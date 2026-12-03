@@ -79,7 +79,9 @@ class DanmuLoadController(
         if (danmuView == null) return
         val config = DanmuSettingsState.config
         if (!config.open) {
-            releaseView()
+            videoView?.stopDanmuClock()
+            danmuView?.pause()
+            setViewVisible(false)
             controller?.setHasDanmu(!TextUtils.isEmpty(danmuText))
             return
         }
@@ -162,6 +164,31 @@ class DanmuLoadController(
         pendingPrepare = false
         placeholderRetryCount = 0
         releaseView()
+    }
+
+    fun setDisplayEnabled(enabled: Boolean) {
+        DanmuSettingsState.open = enabled
+        temporarilyClosed = false
+        if (!enabled) {
+            videoView?.stopDanmuClock()
+            danmuView?.pause()
+            setViewVisible(false)
+            return
+        }
+        applySettings(false)
+        val view = videoView
+        val danmu = danmuView
+        if (view != null && danmu != null && danmu.isPrepared) {
+            danmu.seekTo(view.currentPosition)
+            setViewVisible(true)
+            if (view.isPlaying) {
+                danmu.start(view.currentPosition)
+                view.startDanmuClock()
+            }
+        } else {
+            pendingPrepare = !TextUtils.isEmpty(danmuText)
+            startIfReady()
+        }
     }
 
     fun toggle(): Boolean {

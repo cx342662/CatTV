@@ -449,7 +449,7 @@ private fun PlayerArea(state: LivePlayUiState, actions: LivePlayActions, modifie
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 6.dp),
             ) {
                 Icon(
-                    Icons.Filled.PictureInPictureAlt,
+                    painter = androidx.compose.ui.res.painterResource(com.github.avbox.osc.R.drawable.cinema_pip),
                     contentDescription = stringResource(R.string.player_picture_in_picture),
                     tint = Color.White,
                 )

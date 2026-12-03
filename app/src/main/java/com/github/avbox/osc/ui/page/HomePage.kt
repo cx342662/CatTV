@@ -142,6 +142,13 @@ fun HomePage(
     val rec by vm.rec.collectAsStateWithLifecycle()
     val partitions by vm.partitions.collectAsStateWithLifecycle()
     val sorts by vm.sorts.collectAsStateWithLifecycle()
+    val collectionEntries = partitions.map { partition ->
+        com.github.avbox.osc.ui.components.CardCollectionEntry(partition.sort.id.orEmpty(), partition.sort.name.orEmpty(),
+            partition.videos.mapNotNull { it.pic?.takeIf(String::isNotBlank) }.take(3), partition.videos.size)
+    }
+    val openCollection: (com.github.avbox.osc.ui.components.CardCollectionEntry) -> Unit = { entry ->
+        sorts.firstOrNull { it.id == entry.key }?.let { PartitionListActivity.startForPartition(context, it) }
+    }
     val vodMenu = rememberVodCardMenuState(
         lookupCollected = vm::isVideoCollected,
         onCollectToggle = vm::toggleVideoCollect,
@@ -154,6 +161,8 @@ fun HomePage(
     val pageLoading by vm.pageLoading.collectAsStateWithLifecycle()
     val sortLoadFailed by vm.sortLoadFailed.collectAsStateWithLifecycle()
     val homeLayout by HomeSettings.layoutFlow.collectAsStateWithLifecycle()
+    val cardConfig by vm.cardLayoutConfig.collectAsStateWithLifecycle()
+    val cardPercents by vm.cardPlayedPercents.collectAsStateWithLifecycle()
     LaunchedEffect(homeLayout) { vm.onLayoutChanged() }
     LaunchedEffect(vm) {
         vm.pageErrorEvents.collect { msg ->
@@ -170,14 +179,16 @@ fun HomePage(
 
     var showSourceSheet by remember { mutableStateOf(false) }
     var showSearchSettings by remember { mutableStateOf(false) }
+    var showBrowsePanel by remember { mutableStateOf(false) }
+
     var backdropSeed by remember { mutableStateOf<Int?>(null) }
     var backdropPic by remember { mutableStateOf("") }
     val heroBackdropEnabled = homeLayout == HomeSettings.HomeLayout.Horizontal &&
-        homeHeroBackdropSupported
+        homeHeroBackdropSupported && com.github.avbox.osc.util.homeHeroVisible(cardConfig)
     val darkTheme = AppThemeState.isDark(isSystemInDarkTheme())
     val backdropContainer by animateColorAsState(
         targetValue = backdropSeed
-            ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal }
+            ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal && com.github.avbox.osc.util.homeHeroVisible(cardConfig) }
             ?.let { Color(HomeBackdrop.surfaceOf(it, darkTheme)) }
             ?: MaterialTheme.colorScheme.surfaceContainer,
         animationSpec = tween(200),
@@ -189,6 +200,13 @@ fun HomePage(
         topBarStartInset = navStart,
         topScrimEnabled = homeLayout != HomeSettings.HomeLayout.Horizontal,
         containerColor = backdropContainer,
+        floatingBottomInset = navBottom,
+        floatingActions = {
+            if (sorts.isNotEmpty()) com.github.avbox.osc.ui.components.CloverBrowseButton(
+                onClick = { showBrowsePanel = true },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = navBottom + 20.dp),
+            )
+        },
         titleContent = {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -247,6 +265,7 @@ fun HomePage(
             }
         },
         actions = {
+
             Row(
                 modifier = Modifier
                     .height(40.dp)
@@ -348,6 +367,8 @@ fun HomePage(
                 ),
             ) {
                 item(key = "hero") {
+                    if (!com.github.avbox.osc.util.homeHeroVisible(cardConfig)) Spacer(Modifier.height(topPad + 12.dp))
+                    if (com.github.avbox.osc.util.homeHeroVisible(cardConfig)) {
                     when {
                         rec.state == HomeViewModel.PartitionState.Ready && rec.videos.isNotEmpty() -> {
                             ProvideTmdbPosterLookup(vm) {
@@ -361,6 +382,7 @@ fun HomePage(
                                     loadDoubanRating = vm::heroDoubanRating,
                                     loadRatings = vm::heroRatings,
                                 )
+
                             }
                         }
                         rec.state == HomeViewModel.PartitionState.Loading -> {
@@ -392,17 +414,41 @@ fun HomePage(
                         }
                     }
                 }
+                    }
                 item(key = "live_channels") {
                     HomeLiveChannels(modifier = Modifier.padding(start = navStart))
                 }
-                item(key = "cats") {
+                if (vm.cardLayout("@navigation", cardConfig) >= 15) {
+                    item(key = "navigation_components") {
+                        com.github.avbox.osc.ui.components.HomeCardCollection(
+                            vm.cardLayout("@navigation", cardConfig), emptyList(), { null }, {},
+                            collections = collectionEntries, onCollectionClick = openCollection,
+                        )
+                    }
+                }
+                if (vm.cardLayout("@navigation", cardConfig) < 15) item(key = "cats") {
                     HomeCategoryChips(
                         sorts = sorts,
                         onOpenSort = { sort -> PartitionListActivity.startForPartition(context, sort) },
                         modifier = Modifier.padding(start = navStart),
                     )
                 }
-                if (rec.state != HomeViewModel.PartitionState.Empty &&
+                if (rec.state == HomeViewModel.PartitionState.Ready && rec.videos.isNotEmpty() && vm.cardLayout("@recommendations", cardConfig) >= 0) {
+                    item(key = "custom_recommendations") {
+                        ProvideTmdbPosterLookup(vm) {
+                            Column(Modifier.padding(vertical = 12.dp)) {
+                                Text(stringResource(R.string.home_recommend), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+                                com.github.avbox.osc.ui.components.HomeCardCollection(
+                                    vm.cardLayout("@recommendations", cardConfig), rec.videos,
+                                    { vm.cardPlayedPercent(it, cardPercents) }, { handleCardClick(vm, it, context) }, { vodMenu.show(it) },
+                                    presentation = vm.cardPresentation("@recommendations", cardConfig),
+                                    collections = collectionEntries, onCollectionClick = openCollection,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (vm.cardLayout("@recommendations", cardConfig) < 0 && rec.state != HomeViewModel.PartitionState.Empty &&
                     (rec.state == HomeViewModel.PartitionState.Loading ||
                         rec.videos.size > HomeViewModel.HERO_VIDEO_COUNT)
                 ) {
@@ -447,6 +493,10 @@ fun HomePage(
                             title = p.sort.name ?: "",
                             state = p.state,
                             videos = p.videos,
+                            cardLayout = vm.cardLayout(p.sort.id.orEmpty(), cardConfig),
+                            presentation = vm.cardPresentation(p.sort.id.orEmpty(), cardConfig),
+                            collections = collectionEntries, onCollectionClick = openCollection,
+                            cardProgress = { vm.cardPlayedPercent(it, cardPercents) },
                             onLoadMore = { vm.loadMorePartition(p) },
                             onCardClick = { video -> handleCardClick(vm, video, context) },
                             onCardLongClick = { video -> vodMenu.show(video) },
@@ -470,6 +520,22 @@ fun HomePage(
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }
+    }
+
+    if (showBrowsePanel) {
+        com.github.avbox.osc.ui.components.HomeBrowsePanel(
+            sorts = sorts,
+            onDismiss = { showBrowsePanel = false },
+            onView = { sort, filters ->
+                val request = MovieSort.SortData(sort.id, sort.name).also {
+                    it.filters = ArrayList(sort.filters)
+                    it.filterSelect = HashMap(filters)
+                    it.flag = sort.flag
+                }
+                showBrowsePanel = false
+                PartitionListActivity.startForPartition(context, request)
+            },
+        )
     }
 
     if (showSourceSheet) {
@@ -649,11 +715,15 @@ fun HomePullRefreshIndicator(
 }
 
 private fun handleCardClick(vm: HomeViewModel, video: Movie.Video, context: android.content.Context) {
-    context.dispatchVodCardClick(video, onAction = { vm.handleAction(it) })
+    vm.rememberCardDouban(video)
+    context.dispatchHomeCardClick(video, onAction = { vm.handleAction(it) })
 }
 
 @Composable
 private fun PartitionSection(
+    collections: List<com.github.avbox.osc.ui.components.CardCollectionEntry> = emptyList(),
+    onCollectionClick: (com.github.avbox.osc.ui.components.CardCollectionEntry) -> Unit = {},
+    presentation: com.github.avbox.osc.util.CardPresentation = com.github.avbox.osc.util.CardPresentation(),
     title: String,
     state: HomeViewModel.PartitionState,
     videos: List<Movie.Video>,
@@ -663,6 +733,8 @@ private fun PartitionSection(
     onOpenAll: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
     cardWidth: Dp = 110.dp,
+    cardLayout: Int = -1,
+    cardProgress: (Movie.Video) -> Int? = { null },
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.padding(vertical = 8.dp)) {
@@ -734,7 +806,9 @@ private fun PartitionSection(
                 }
             }
 
-            HomeViewModel.PartitionState.Ready -> LazyRow(
+            HomeViewModel.PartitionState.Ready -> if (cardLayout >= 0) {
+                com.github.avbox.osc.ui.components.HomeCardCollection(cardLayout, videos, cardProgress, onCardClick, onCardLongClick, presentation = presentation, collections = collections, onCollectionClick = onCollectionClick)
+            } else LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {

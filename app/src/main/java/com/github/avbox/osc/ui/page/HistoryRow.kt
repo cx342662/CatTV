@@ -58,6 +58,7 @@ internal const val PROGRESS_ENTER_DURATION_MS = 600
 @Composable
 internal fun HistoryRow(
     item: VodInfo,
+    episodeMetadata: com.github.avbox.osc.bean.TmdbEpisode? = null,
     totalEpisodes: Int?,
     playedPercent: Int?,
     // 必须传 State 且在行内取值：分钟跳动靠本行作用域失效驱动，不依赖父级是否重组
@@ -129,7 +130,11 @@ internal fun HistoryRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = listOf(episodeLabel, watchedLabel.orEmpty())
+                    text = listOf(
+                        episodeMetadata?.takeIf { it.seasonNumber > 0 && it.episodeNumber > 0 }?.let {
+                            stringResource(R.string.detail_episode_season_metadata, it.seasonNumber, it.episodeNumber)
+                        } ?: episodeLabel,
+                        episodeMetadata?.name.orEmpty(), watchedLabel.orEmpty())
                         .filter { it.isNotEmpty() }
                         .joinToString(HistoryMetaSeparator),
                     style = MaterialTheme.typography.bodyMedium,

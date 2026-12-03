@@ -143,10 +143,20 @@ class DetailActivity : BaseActivity(), PageHost {
             }
         })
         vm.initFromIntent(intent)
+        if (vm.backgroundPlaybackRestored) ensurePlayContainer().adoptBackgroundSession()
         findViewById<androidx.compose.ui.platform.ComposeView>(R.id.compose_view).setContent {
             AVBoxTheme(manageStatusBarIcons = false) {
                 SheetHostScaffold {
                     DetailScreen(activity = this, vm = vm)
+                    if (timerSheetOpen.value) {
+                        PlaybackStopTimerSheet(
+                            onDismiss = { timerSheetOpen.value = false },
+                            onApply = { minutes ->
+                                PlaybackService.engine(this).setStopTimer(minutes)
+                                timerSheetOpen.value = false
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -369,12 +379,10 @@ class DetailActivity : BaseActivity(), PageHost {
             .putExtra(Intent.EXTRA_TEXT, text), null))
     }
 
+    private val timerSheetOpen = androidx.compose.runtime.mutableStateOf(false)
+
     fun showPlaybackStopTimer() {
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(R.string.detail_stop_timer)
-            .setItems(arrayOf("15 min", "30 min", "60 min", getString(android.R.string.cancel))) { _, index ->
-                PlaybackService.peek()?.setStopTimer(if (index < 3) listOf(15L, 30L, 60L)[index] else null)
-            }.show()
+        timerSheetOpen.value = true
     }
 
     fun requestDetailPip() {
@@ -462,6 +470,7 @@ class DetailActivity : BaseActivity(), PageHost {
         if (isInPictureInPictureMode) return
         wasInPictureInPicture = false
         playContainer?.hostResume()
+        vm.refreshDoubanRating()
         syncEpisodeAfterMusicPage()
         val container = playContainer ?: return
         vm.applyPlaybackEntry(
@@ -564,5 +573,12 @@ class DetailActivity : BaseActivity(), PageHost {
 
     companion object {
         private val webViewPreheated = AtomicBoolean(false)
+    }
+    internal fun detailParseChoices(): List<String> =
+        com.github.avbox.osc.api.ApiConfig.get().parseBeanList.map { it.name.orEmpty() }
+
+    internal fun selectDetailParse(position: Int) {
+        val controller = playContainer?.playerController as? com.github.avbox.osc.player.controller.VideoPlayerController ?: return
+        controller.actions.onParseSelected(position)
     }
 }

@@ -304,7 +304,8 @@ object TmdbPoster {
                 .mapValues { (_, request) -> request.await() }
         }
         val episodes = refs.map { ref ->
-            seasonCache[ref.seasonNumber]?.getOrNull(ref.episodeNumber - 1) ?: TmdbEpisode("", "")
+            seasonCache[ref.seasonNumber]?.firstOrNull { it.episodeNumber == ref.episodeNumber }
+                ?.copy(seasonNumber = ref.seasonNumber) ?: TmdbEpisode("", "", ref.seasonNumber, ref.episodeNumber)
         }
         val fold = TmdbApi.foldSegmentsPerEpisode(detail.seasons, episodeCount, seasonHint)
         AppLog.i("echo-tmdb episodes tv=${best.id} count=$episodeCount hint=$seasonHint fold=$fold byNumber=${byNumber != null}")
@@ -416,12 +417,12 @@ object TmdbPoster {
         val normalized = TmdbApi.normalizeForMatch(name)
         if (normalized.isEmpty()) return null
         val numbers = episodeNumbers?.joinToString(",").orEmpty()
-        return EPISODES_CACHE_PREFIX + MD5.encode(
+        return EPISODES_CACHE_PREFIX + "numbered_v2_" + MD5.encode(
             normalized + "|" + episodeCount + "|" + (seasonHint ?: 0) + "|" + numbers,
         )
     }
 
-    private fun seasonKey(tvId: Int, seasonNumber: Int): String = SEASON_CACHE_PREFIX + tvId + "_" + seasonNumber
+    private fun seasonKey(tvId: Int, seasonNumber: Int): String = SEASON_CACHE_PREFIX + "numbered_v2_" + tvId + "_" + seasonNumber
 
     internal fun decodeAliasHitValue(raw: String): TmdbSearchHit? = try {
         gson.fromJson(raw, aliasHitType)

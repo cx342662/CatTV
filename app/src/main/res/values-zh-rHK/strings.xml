@@ -90,4 +90,64 @@
     <string name="tab_following">追劇</string>
     <string name="tab_mine">我的</string>
     <string name="following_empty">暫無追劇</string>
+    <string name="settings_update_notes">更新内容与优化</string>
+    <string name="settings_update_notes_fallback">修复已知问题，提升使用体验。</string>
+    <string name="settings_update_source">下载来源：CatTV GitHub 仓库</string>
+    <string name="settings_update_copy_url">复制下载地址</string>
+    <string name="settings_update_copied">下载地址已复制</string>
+    <string name="card_preview_compact">紧凑图文</string>
+    <string name="card_preview_empty">请先加载首页影片，再预览卡片</string>
+    <string name="card_preview_portrait">竖向卡片</string>
+
+    <string name="card_preview_title">卡片预览</string>
+    <string name="card_preview_landscape">横向卡片</string>
+
+<string name="card_preview_no_progress">当前影片暂无观看进度</string>
+<string-array name="card_preview_patterns"><item>轮播图</item><item>双列海报</item><item>三列海报</item><item>侧边信息卡</item><item>纵向图文</item><item>列表序号预览</item><item>标准堆叠</item><item>瀑布流</item><item>大小混合拼贴</item><item>横向背景</item><item>观看进度</item></string-array>
+
+<string name="card_select_view">选择视图</string><string name="card_select_data">选择数据源</string><string name="card_apply_home">应用到主页</string>
+<string name="home_clover_browse">四叶草内容筛选</string><string name="home_browse_title">浏览内容</string><string name="home_browse_hint">选好分类与筛选条件后查看</string><string name="home_browse_view">查看内容</string>
+<string name="card_local_sample_hint">本地示例，不读取主页海报，不请求接口图片或 TMDB</string><string name="card_categories_not_loaded">当前接口分类尚未加载，可返回主页加载；卡片预览不受影响</string><string-array name="card_local_sample_titles"><item>时光代理人</item><item>火柴盒大电影</item><item>人性本兽</item><item>魔女嘉莉</item><item>蜘蛛侠：崭新之日</item><item>暗潮之下</item><item>剧场版 Doctor-X</item><item>恋爱充电中</item></string-array>
+
+<string name="card_portrait_deck">竖向海报堆叠</string>
+<string name="card_batch_add">批量添加</string>
+<string name="card_batch_hint">一次勾选多个分类，都使用刚才选中的视图</string>
+<string name="card_sample_synopsis">在一家不起眼的照相馆里，两位伙伴接下不同的委托，走进照片中的时光，在一段段故事里寻找答案。</string>
+<string-array name="card_view_descriptions"><item>2:3 竖版海报卡片</item><item>16:9 横版封面卡片</item><item>大图封面轮播</item><item>双列竖版海报</item><item>三列竖版海报</item><item>左侧海报 + 右侧信息</item><item>横版封面 + 下方信息</item><item>影片序号与封面列表</item><item>标准堆叠轮播（无描述）</item><item>不同高度的海报排列</item><item>大小海报混合排列</item><item>横向背景与标题</item><item>影片封面与观看进度</item><item>紧凑型海报与信息</item><item>竖版海报堆叠轮播（无描述）</item></string-array>
+    <string name="card_custom_enabled">自定义首页卡片</string>
+    <string name="card_restore_default">恢复默认卡片</string>
+    <string name="player_scale_height">高度拉伸</string>
+    <string name="player_scale_width">宽度拉伸</string>
+    <string name="player_scale_adaptive">自适应</string>
+    <string name="player_direction_auto">自动</string>
+    <string name="player_direction_landscape">横屏</string>
+    <string name="player_direction_portrait">竖屏</string>
+    <string name="player_direction_sensor">跟随手机</string>
+    <string name="player_direction_title">屏幕方向</string>
+    <string name="player_scale_mode_hint">自适应保留完整画面；裁剪铺满可能裁掉边缘；拉伸与固定比例可能改变画面形状。</string>
+    <string name="player_direction_hint">横屏或竖屏会立即切换并锁定方向；跟随手机使用方向传感器。</string>
+    <string name="player_panel_close">关闭</string>
+    <string name="search_strict_short">精準</string>
+    <string name="search_source_filter">筛选片源</string>
+    <string name="settings_short_drama">短剧模式</string>
+    <string name="settings_short_drama_hint">竖屏全屏隐藏控件，上滑下一集、下滑上一集，轻点显示操作</string>
+    <string name="detail_episode_season_metadata">第%1$d季 · 第%2$d集</string>
+<string name="launcher_icon_title">桌面图标</string>
+<string-array name="launcher_icon_choices"><item>默认</item><item>蓝色</item><item>红色</item><item>白色</item></string-array>
+<string name="media_badges_catalog_count">%1$d 个徽章 · %2$d 个分组</string>
+<string name="media_badges_all">全部徽章</string>
+<string name="card_show_title">显示标题</string>
+<string name="card_show_year">显示年份</string>
+<string-array name="card_sizes"><item>小</item><item>中</item><item>大</item></string-array>
+<string name="card_top_information">顶部信息卡</string>
+<string-array name="card_collection_styles"><item>分类竖向卡片</item><item>分类横向卡片</item><item>叠放媒体分类卡片</item><item>媒体库卡片</item><item>资源统计卡片</item></string-array>
+<string name="card_loaded_resources">当前已加载资源</string>
+<string name="card_navigation_title">导航与信息组件</string>
+<string name="card_navigation_hint">使用当前接口的分类数据，独立添加到首页，不替换影视栏目。</string>
+<string name="danmu_display_enabled">显示弹幕</string>
+<string name="danmu_match_entry">匹配</string>
+<string name="player_subtitle_search_entry">搜索字幕</string>
+    <string name="danmu_style_adjust">樣式調節</string>
+<string name="home_hero_visible">頂部流動海報</string>
+<string name="media_badges_hide_partial">部分媒體徽章隱藏</string>
 </resources>

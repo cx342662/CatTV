@@ -320,3 +320,5 @@
     *** longE(...);
     *** getArgsStr(...);
 }
+
+-keep class androidx.compose.material.icons.**.AnnouncementKt { *; }

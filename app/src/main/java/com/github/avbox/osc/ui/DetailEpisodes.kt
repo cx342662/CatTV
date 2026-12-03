@@ -8,6 +8,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -75,6 +78,7 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.bean.TmdbEpisode
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.data.EpisodeMatcher
+import com.github.avbox.osc.ui.components.glassTopBarSurface
 import com.github.avbox.osc.ui.components.AVBoxBottomSheet
 import com.github.avbox.osc.ui.components.LocalSheetDismiss
 import com.github.avbox.osc.ui.theme.filterChipColors
@@ -95,7 +99,10 @@ internal fun EpisodeRow(
     episodeNumbers: List<Int>,
     episodeMeta: List<TmdbEpisode>?,
     cover: String?,
+    selectionControls: @Composable () -> Unit = {},
 ) {
+    val watchProgress by vm.episodeProgress.collectAsState()
+    LaunchedEffect(info.sourceKey, info.id, currentFlag, info.reverseSort, playIndex) { vm.loadEpisodeProgress(info) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -113,24 +120,16 @@ internal fun EpisodeRow(
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 8.dp),
+                    .padding(start = 8.dp, end = 8.dp),
             )
-            PillAction(
-                iconRes = if (info.reverseSort) {
-                    R.drawable.ic_episode_order_asc
-                } else {
-                    R.drawable.ic_episode_reverse
-                },
-                text = stringResource(if (info.reverseSort) R.string.detail_order_asc else R.string.detail_order_desc),
-                onClick = { vm.toggleReverse() },
-            )
-            Spacer(Modifier.width(2.dp))
-            PillAction(
-                iconRes = R.drawable.ic_episode_grid_all,
-                text = stringResource(R.string.common_all),
-                onClick = { vm.showEpisodeSheet() },
-            )
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                selectionControls()
+                PillAction(iconRes = R.drawable.ic_episode_reverse,
+                    text = stringResource(if (info.reverseSort) R.string.detail_order_asc else R.string.detail_order_desc),
+                    onClick = { vm.toggleReverse() })
+                PillAction(iconRes = R.drawable.ic_episode_grid_all, text = stringResource(R.string.common_all), onClick = { vm.showEpisodeSheet() })
+            }
         }
         val listState = rememberLazyListState()
         var prevReverseSort by remember { mutableStateOf(info.reverseSort) }
@@ -151,11 +150,12 @@ internal fun EpisodeRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             itemsIndexed(episodes) { index, ep ->
-                if (thumbnails) {
+                if (thumbnails && !com.github.avbox.osc.bean.StreamLabels.isQuality(ep.name)) {
                     EpisodeCard(
                         name = ep.name ?: (index + 1).toString(),
                         episodeNumber = episodeNumbers.getOrNull(index)?.takeIf { it > 0 } ?: (index + 1),
                         episode = episodeMeta?.getOrNull(index),
+                        watchedFraction = watchProgress[index],
                         cover = cover,
                         selected = index == playIndex,
                         onClick = { vm.onEpisodeClick(index) },
@@ -226,12 +226,17 @@ private fun EpisodeCard(
     name: String,
     episodeNumber: Int,
     episode: TmdbEpisode?,
+    watchedFraction: Float?,
     cover: String?,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     val stillPath = episode?.stillPath.orEmpty()
-    val title = episode?.name?.takeIf { it.isNotBlank() } ?: name
+    val number = episode?.episodeNumber?.takeIf { it > 0 } ?: episodeNumber
+    val numberLabel = stringResource(R.string.detail_episode_cover_number, number)
+    val rawTitle = episode?.name?.takeIf { it.isNotBlank() } ?: name
+    val title = rawTitle.replace(Regex("^第[0-9零一二三四五六七八九十百]+[集话話]\\s*[·:：.、-]?\\s*"), "").trim()
+    val heading = if (title.isBlank() || title == number.toString()) numberLabel else "$numberLabel · $title"
     Column(
         modifier = Modifier
             .width(EpisodeThumbWidth)
@@ -274,7 +279,7 @@ private fun EpisodeCard(
                 ),
             )
             Text(
-                text = stringResource(R.string.detail_episode_cover_number, episodeNumber),
+                text = numberLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White,
                 maxLines = 1,
@@ -283,8 +288,16 @@ private fun EpisodeCard(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
+        watchedFraction?.let { fraction ->
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth().height(3.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
+            )
+        }
         Text(
-            text = title,
+            text = heading,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Medium,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
@@ -295,6 +308,17 @@ private fun EpisodeCard(
                 .fillMaxWidth()
                 .padding(top = 6.dp),
         )
+        episode?.seasonNumber?.takeIf { it > 0 }?.let { season ->
+            Text(
+                stringResource(R.string.detail_episode_season_metadata, season, number),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
@@ -341,9 +365,9 @@ private fun PillAction(iconRes: Int, text: String, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .glassTopBarSurface(RoundedCornerShape(50), MaterialTheme.colorScheme.surfaceContainer)
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Icon(
             painter = painterResource(iconRes),
@@ -381,125 +405,74 @@ internal fun EpisodeSheet(vm: DetailViewModel, slideFromEnd: Boolean, showQualit
         if (playIndex in episodes.indices) listState.scrollToItem(playIndex)
     }
 
-    val posterUrl = poster?.takeIf { it.isNotBlank() } ?: info.pic?.takeIf { it.isNotBlank() }
-    val panelSize = if (slideFromEnd) Modifier else Modifier.fillMaxHeight(EpisodeSheetHeightFraction)
-    val panelModifier = if (posterUrl == null) panelSize else {
-        val sizeResolver = rememberConstraintsSizeResolver()
-        val context = LocalContext.current
-        val request = remember(context, posterUrl, sizeResolver) {
-            ImageRequest.Builder(context).data(posterUrl).size(sizeResolver).build()
-        }
-        val artwork = rememberAsyncImagePainter(request, contentScale = ContentScale.Crop)
-        val surface = Color(0xFF20242D)
-        panelSize.then(sizeResolver).drawWithContent {
-            drawRect(Brush.horizontalGradient(listOf(Color(0xFF463441), Color(0xFF202E37))))
-            val imageSize = artwork.intrinsicSize
-            if (imageSize.width.isFinite() && imageSize.height.isFinite() &&
-                imageSize.width > 0 && imageSize.height > 0
-            ) {
-                val scale = ContentScale.Crop.computeScaleFactor(imageSize, size)
-                val cropSize = Size(imageSize.width * scale.scaleX, imageSize.height * scale.scaleY)
-                clipRect {
-                    translate(left = (size.width - cropSize.width) / 2f) {
-                        with(artwork) { draw(cropSize) }
-                    }
-                }
-                drawRect(Brush.verticalGradient(listOf(surface.copy(alpha = 0.79f), surface.copy(alpha = 0.94f))))
-            }
-            drawContent()
-        }
-    }
+    var group by rememberSaveable(currentFlag) { mutableStateOf((playIndex.coerceAtLeast(0)) / 20) }
+    val panelModifier = if (slideFromEnd) Modifier.widthIn(max = 340.dp) else Modifier.fillMaxHeight(EpisodeSheetHeightFraction)
 
     AVBoxBottomSheet(
         onDismissRequest = { vm.dismissEpisodeSheet() },
         isScrollable = false,
         slideFromEnd = slideFromEnd,
         modifier = panelModifier,
-        containerColor = if (posterUrl == null) Color(0xFF252B34) else Color.Transparent,
+        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface,
     ) {
         val dismissAnimated = LocalSheetDismiss.current
         Column(Modifier.fillMaxWidth()) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 Text(
                     stringResource(R.string.detail_all_episodes_count, episodes.size),
-                    color = Color.White,
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 72.dp),
                     textAlign = TextAlign.Center,
                 )
                 TextButton(onClick = dismissAnimated, modifier = Modifier.align(Alignment.CenterEnd)) {
-                    Text(stringResource(R.string.common_done), color = Color.White)
+                    Text(stringResource(R.string.common_done), color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface)
                 }
             }
             val flags = info.seriesFlags.orEmpty().mapNotNull { it.name?.takeIf(String::isNotBlank) }
             if (flags.size > 1) {
-                EpisodeSheetOptions(flags, flags.indexOf(currentFlag)) { vm.onFlagClick(flags[it]) }
+                var linesOpen by remember { mutableStateOf(false) }
+                Box(Modifier.padding(horizontal = 10.dp)) {
+                    TextButton(onClick = { linesOpen = true }) {
+                        Text(currentFlag.orEmpty(), color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface)
+                    }
+                    androidx.compose.material3.DropdownMenu(expanded = linesOpen, onDismissRequest = { linesOpen = false }) {
+                        flags.forEach { flag ->
+                            androidx.compose.material3.DropdownMenuItem(text = { Text(flag) }, onClick = { linesOpen = false; vm.onFlagClick(flag) })
+                        }
+                    }
+                }
             }
             if (showQuality && qualityOptions.size > 1) {
                 EpisodeSheetOptions(qualityOptions, qualitySelected, vm::switchQuality)
             }
-            val jumpNumber = jump.toIntOrNull()
-            val jumpIndex = jumpNumber?.let { number ->
-                episodes.indexOfFirst { EpisodeMatcher.extractEpisodeNumber(it.name) == number }
-                    .takeIf { it >= 0 } ?: (if (info.reverseSort) episodes.size - number else number - 1)
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = jump,
-                    onValueChange = { jump = it.filter(Char::isDigit).take(6) },
-                    placeholder = { Text(stringResource(R.string.detail_jump_episode), color = Color.White.copy(alpha = 0.65f)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    enabled = jumpIndex != null && jumpIndex in episodes.indices,
-                    onClick = { jumpIndex?.let { scope.launch { listState.scrollToItem(it) } } },
-                ) { Text("#", color = Color.White.copy(alpha = if (jumpIndex != null && jumpIndex in episodes.indices) 1f else 0.45f)) }
-                TextButton(onClick = vm::toggleReverse) {
-                    Text(stringResource(if (info.reverseSort) R.string.detail_episode_ascending else R.string.detail_episode_descending), color = Color.White)
-                }
-            }
+            val groups = (episodes.size + 19) / 20
+            if (groups > 0) EpisodeSheetOptions((0 until groups).map { "${it * 20 + 1} - ${minOf((it + 1) * 20, episodes.size)}" }, group.coerceAtMost(groups - 1)) { group = it }
             LazyColumn(
-                state = listState,
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    bottom = WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding() + 16.dp,
-                ),
+                contentPadding = PaddingValues(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                itemsIndexed(episodes) { index, episode ->
-                    val number = EpisodeMatcher.extractEpisodeNumber(episode.name).takeIf { it > 0 }
-                        ?: if (info.reverseSort) episodes.size - index else index + 1
-                    val shape = RoundedCornerShape(18.dp)
-                    val selected = index == playIndex
-                    Row(
-                        Modifier.fillMaxWidth().clip(shape)
-                            .background(Color.White.copy(alpha = if (selected) 0.22f else 0.10f))
-                            .border(1.dp, Color.White.copy(alpha = if (selected) 0.45f else 0.14f), shape)
-                            .clickable { vm.onEpisodeClick(index); dismissAnimated() }
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(number.toString(), color = Color.White.copy(alpha = 0.7f), modifier = Modifier.width(30.dp))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(
-                            episode.name?.takeIf { it.isNotBlank() } ?: number.toString(),
-                            color = Color.White,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            )
-                            if (com.github.avbox.osc.ui.components.MediaBadges.display.cards) {
-                                com.github.avbox.osc.ui.components.MediaBadgeRow(episode.name.orEmpty())
+                val begin = group.coerceIn(0, (groups - 1).coerceAtLeast(0)) * 20
+                val indices = (begin until minOf(begin + 20, episodes.size)).toList().chunked(2)
+                items(indices.size) { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        indices[row].forEach { index ->
+                            val episode = episodes[index]
+                            val number = EpisodeMatcher.extractEpisodeNumber(episode.name).takeIf { it > 0 }
+                                ?: if (info.reverseSort) episodes.size - index else index + 1
+                            val selected = index == playIndex
+                            val colors = androidx.compose.material3.MaterialTheme.colorScheme
+                            val shape = RoundedCornerShape(10.dp)
+                            Box(Modifier.weight(1f).height(40.dp).clip(shape)
+                                .background(if (selected) colors.onSurface.copy(alpha = .18f) else colors.surface)
+                                .border(1.dp, colors.onSurface.copy(alpha = .35f), shape)
+                                .clickable { vm.onEpisodeClick(index); dismissAnimated() }, contentAlignment = Alignment.Center) {
+                                Text(episode.name?.takeIf { it.isNotBlank() } ?: number.toString(), color = colors.onSurface,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
+                        if (indices[row].size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -520,10 +493,10 @@ private fun EpisodeSheetOptions(labels: List<String>, selected: Int, onSelect: (
                 label = { Text(label) },
                 shape = RoundedCornerShape(20.dp),
                 colors = FilterChipDefaults.filterChipColors(
-                    labelColor = Color.White,
-                    selectedLabelColor = Color.White,
-                    containerColor = Color.White.copy(alpha = 0.09f),
-                    selectedContainerColor = Color.White.copy(alpha = 0.23f),
+                    labelColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                    selectedLabelColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface,
+                    containerColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f),
+                    selectedContainerColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface.copy(alpha = 0.23f),
                 ),
             )
         }

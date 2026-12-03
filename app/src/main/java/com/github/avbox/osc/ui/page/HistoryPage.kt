@@ -66,6 +66,7 @@ internal fun HistoryTab(
 ) {
     val context = LocalContext.current
     val items by vm.items.collectAsStateWithLifecycle()
+    val episodeMetadata by vm.episodeMetadata.collectAsStateWithLifecycle()
     val loading by vm.loading.collectAsStateWithLifecycle()
     val episodeTotals by vm.episodeTotals.collectAsStateWithLifecycle()
     val playedPercents by vm.playedPercents.collectAsStateWithLifecycle()
@@ -132,7 +133,9 @@ internal fun HistoryTab(
                     ) {
                         items(content.items, key = { HistoryViewModel.key(it) }) { item ->
                             val itemKey = HistoryViewModel.key(item)
+                            LaunchedEffect(itemKey, item.playFlag, item.playIndex, item.reverseSort) { vm.ensureEpisodeMetadata(item) }
                             HistoryRow(
+                                episodeMetadata = episodeMetadata[vm.episodeMetadataKey(item)],
                                 item = item,
                                 totalEpisodes = content.episodeTotals[
                                     EpisodeTotals.key(item.sourceKey, item.id),

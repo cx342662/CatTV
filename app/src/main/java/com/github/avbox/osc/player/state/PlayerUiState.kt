@@ -57,6 +57,10 @@ class PlayerUiState {
 
     var title: String by mutableStateOf("")
         private set
+    var portraitVideo: Boolean by mutableStateOf(false)
+        private set
+    fun updatePortraitVideo(width: Int, height: Int) { portraitVideo = width > 0 && height > width }
+
     var videoSize: String by mutableStateOf(VideoSizeGate.UNKNOWN)
         private set
     var videoRect: VideoRect by mutableStateOf(VideoRect(0, 0, 0, 0))
@@ -518,6 +522,8 @@ class SelectDialogState(
     val tip: String,
     val items: List<String>,
     val defaultIndex: Int,
+    val orientation: ParamsChoice? = null,
+    val helperText: String = "",
     val onSelected: (Int) -> Unit,
 )
 
@@ -559,6 +565,9 @@ class PictureParamsState(
 )
 
 class DanmuSettingSheetState(
+    val onVisibilityChanged: (Boolean) -> Unit = {},
+    val onLegacySearch: () -> Unit = {},
+    val onLegacyMatch: () -> Unit = {},
     val onOpenSearch: () -> Unit,
     val onReset: () -> Unit = {},
     val onSettingsApplied: (Boolean) -> Unit = {},

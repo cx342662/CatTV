@@ -144,7 +144,7 @@ internal const val TOP_BAR_ROOT_TAG = "playerTopBarRoot"
 internal const val TOP_BAR_BACK_TAG = "playerTopBarBack"
 
 @Composable
-fun PlayerTopBar(state: PlayerUiState, actions: PlayerActions) {
+fun PlayerTopBar(state: PlayerUiState, actions: PlayerActions, onPictureInPicture: (() -> Unit)? = null) {
     val configuration = LocalConfiguration.current
     val showActionsInTopBar = configuration.orientation != Configuration.ORIENTATION_PORTRAIT
     val rightVisible = state.topRightVisible && !state.previewMode
@@ -282,7 +282,7 @@ fun PlayerTopBar(state: PlayerUiState, actions: PlayerActions) {
                             )
                         }
                         if (showActionsInTopBar) {
-                            PlayerActionIcons(actions = actions)
+                            if (cinemaPlayerLayout(state)) CinemaTopActions(actions, onPictureInPicture, com.github.avbox.osc.util.DanmuSettingsState.config.open) else PlayerActionIcons(actions = actions)
                         }
                     }
                 }

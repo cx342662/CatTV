@@ -38,6 +38,30 @@ class HistoryViewModel(
     override fun tmdbCachedPoster(name: String?, year: Int, altName: String?): String? =
         TmdbPoster.cachedPoster(name, year, altName)
 
+    private val _episodeMetadata = MutableStateFlow<Map<String, com.github.avbox.osc.bean.TmdbEpisode>>(emptyMap())
+    val episodeMetadata = _episodeMetadata.asStateFlow()
+    private val episodeRequests = mutableSetOf<String>()
+
+    fun ensureEpisodeMetadata(item: VodInfo) {
+        val entries = item.seriesMap?.get(item.playFlag).orEmpty()
+        if (entries.isEmpty() || item.playIndex !in entries.indices) return
+        val requestKey = key(item) + "|" + item.playFlag + "|" + item.playIndex + "|" + item.reverseSort
+        if (!episodeRequests.add(requestKey)) return
+        val order = entries.map { com.github.avbox.osc.data.EpisodeMatcher.extractEpisodeNumber(it.name) }
+        val numbers = if (item.reverseSort) order.reversed() else order
+        val position = if (item.reverseSort) entries.lastIndex - item.playIndex else item.playIndex
+        viewModelScope.launch {
+            val metadata = TmdbPoster.resolveEpisodeMeta(item.name, item.year, entries.size,
+                com.github.avbox.osc.api.TmdbApi.parseSeasonHint(item.name)
+                    ?: com.github.avbox.osc.api.TmdbApi.parseSeasonHint(item.playFlag), numbers, item.en)
+            metadata?.getOrNull(position)?.let { episode ->
+                if (!HistoryHelper.isIncognito()) _episodeMetadata.value = _episodeMetadata.value + (requestKey to episode)
+            }
+        }
+    }
+
+    fun episodeMetadataKey(item: VodInfo): String = key(item) + "|" + item.playFlag + "|" + item.playIndex + "|" + item.reverseSort
+
     private val _loading = MutableStateFlow(true)
     val loading = _loading.asStateFlow()
     private val _items = MutableStateFlow<List<VodInfo>>(emptyList())

@@ -48,8 +48,20 @@ import com.github.avbox.osc.ui.components.toVodInfo
 import kotlinx.coroutines.withContext
 
 class HomeViewModel : ViewModel(), TmdbPosterCache {
+    val cardLayoutConfig = com.github.avbox.osc.util.HomeCardSettings.config
+    fun cardLayout(section: String, config: String): Int = com.github.avbox.osc.util.homeCardLayout(config, currentSource.value?.key.orEmpty(), section)
+    internal fun cardPresentation(section: String, config: String) = com.github.avbox.osc.util.cardPresentation(config, currentSource.value?.key.orEmpty(), section)
+    fun applyCardLayout(section: String, layout: Int) = com.github.avbox.osc.util.HomeCardSettings.apply(currentSource.value?.key.orEmpty(), section, layout)
+    val cardPlayedPercents = com.github.avbox.osc.data.PlaybackProgress.percents
+    fun cardPlayedPercent(video: Movie.Video, percents: Map<String, Int>): Int? =
+        if (HistoryHelper.isIncognito()) null else percents[com.github.avbox.osc.data.PlaybackProgress.key(video.sourceKey, video.id)]
+
 
     suspend fun heroRatings(video: Movie.Video, onRatings: (Map<String, Double>) -> Unit) {
+        val source = ApiConfig.get().getSource(video.sourceKey)
+        val isDouban = com.github.avbox.osc.sourcedata.SourceHelper.isDoubanSource(source)
+        com.github.avbox.osc.api.DoubanRatings.rememberScore(video.name, video.year,
+            com.github.avbox.osc.api.DoubanRatings.sourceScore(video, isDouban))
         val detail = TmdbPoster.cachedDetail(video.name, video.year, video.en)
             ?: TmdbPoster.resolveDetail(video.name, video.year, video.en)
             ?: return
@@ -60,7 +72,23 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         onRatings(external.orEmpty() + tmdb)
     }
 
+    fun rememberCardDouban(video: Movie.Video) {
+        val source = ApiConfig.get().getSource(video.sourceKey)
+        val score = com.github.avbox.osc.api.DoubanRatings.sourceScore(video,
+            com.github.avbox.osc.sourcedata.SourceHelper.isDoubanSource(source))
+        if (score != null) {
+            video.doubanScore = score
+            com.github.avbox.osc.api.DoubanRatings.rememberScore(video.name, video.year, score)
+        }
+    }
+
     suspend fun heroDoubanRating(video: Movie.Video): Double? {
+        val score = com.github.avbox.osc.api.DoubanRatings.rememberScore(video.name, video.year, resolveHeroDoubanRating(video))
+        if (score != null) video.doubanScore = score
+        return score
+    }
+
+    private suspend fun resolveHeroDoubanRating(video: Movie.Video): Double? {
         val ratings = com.github.avbox.osc.api.DoubanRatings
         val source = ApiConfig.get().getSource(video.sourceKey)
         val isDouban = com.github.avbox.osc.sourcedata.SourceHelper.isDoubanSource(source)
@@ -69,6 +97,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         val subject = ratings.parseBinding(video.doubanId.orEmpty())
             ?: ratings.parseBinding(id.orEmpty()).takeIf { isDouban || id.orEmpty().startsWith("https://movie.douban.com/") }
         if (subject != null) return ratings.score(subject)
+        if (id.orEmpty().startsWith("f:") || id.orEmpty().startsWith("h:")) return null
         val key = video.sourceKey ?: return null
         if (source == null || id.isNullOrBlank()) return null
         val result = kotlinx.coroutines.withTimeoutOrNull(6500) {
@@ -433,6 +462,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
             sortsLoaded.value = true
             return
         }
+        CardPreviewCatalog.record(key, visible)
         _sorts.value = visible
         val vertical = HomeSettings.layout == HomeSettings.HomeLayout.Vertical
         val active = _activeSortId.value?.takeIf { id -> visible.any { it.id == id } } ?: visible.firstOrNull()?.id

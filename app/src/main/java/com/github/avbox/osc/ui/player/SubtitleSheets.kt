@@ -4,6 +4,9 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,27 +68,27 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
     PlayerDialog(onDismiss = onDismiss) {
         val dismiss = LocalPlayerSheetDismiss.current
         val dismissThen = LocalPlayerSheetDismissThen.current
-        SheetPanel(width = playerDim(R.dimen.vs_640)) {
+        SheetPanel(width = playerDim(R.dimen.vs_640), modifier = Modifier.heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .82f).dp)) {
                 Column(
                     Modifier
                         .align(Alignment.CenterHorizontally)
-                        .width(playerDim(R.dimen.vs_480))
-                        .padding(vertical = playerDim(R.dimen.vs_30)),
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                        .padding(vertical = playerDim(R.dimen.vs_12)),
                 ) {
-                    if (sheet.hasInternal) {
-                        SheetButton(stringResource(R.string.subtitle_builtin), onClick = {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (sheet.hasInternal) SheetButton(stringResource(R.string.subtitle_builtin), onClick = {
                             dismissThen { sheet.onSelectInternal() }
-                        }, modifier = Modifier.fillMaxWidth())
-                        Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
+                        }, modifier = Modifier.weight(1f))
+                        SheetButton(stringResource(R.string.subtitle_local), onClick = {
+                            dismissThen { sheet.onSelectLocal() }
+                        }, modifier = Modifier.weight(1f))
+                        SheetButton(stringResource(R.string.subtitle_online), onClick = {
+                            dismissThen { sheet.onSelectRemote() }
+                        }, modifier = Modifier.weight(1f))
                     }
-                    SheetButton(stringResource(R.string.subtitle_local), onClick = {
-                        dismissThen { sheet.onSelectLocal() }
-                    }, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
-                    SheetButton(stringResource(R.string.subtitle_online), onClick = {
-                        dismissThen { sheet.onSelectRemote() }
-                    }, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
+                    Spacer(Modifier.height(8.dp))
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -104,7 +107,7 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
                                 SubtitleHelper.setTextSize(next)
                                 sheet.onTextSizeChange()
                             }
-                        }, modifier = Modifier.width(playerDim(R.dimen.vs_140)))
+                        }, modifier = Modifier.weight(1f))
                         Text(
                             text = sizeText,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -127,7 +130,7 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
                                 SubtitleHelper.setTextSize(next)
                                 sheet.onTextSizeChange()
                             }
-                        }, modifier = Modifier.width(playerDim(R.dimen.vs_140)))
+                        }, modifier = Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
                     Row(
@@ -149,7 +152,7 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
                                     Toast.makeText(context, context.getString(R.string.toast_subtitle_style_ok), Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            modifier = Modifier.width(playerDim(R.dimen.vs_140)),
+                            modifier = Modifier.weight(1f),
                         )
                         SheetTextAction(
                             text = stringResource(R.string.theme_reset),
@@ -178,7 +181,7 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
                                     Toast.makeText(context, context.getString(R.string.toast_subtitle_style_ok), Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            modifier = Modifier.width(playerDim(R.dimen.vs_140)),
+                            modifier = Modifier.weight(1f),
                         )
                     }
                     if (exo) {
@@ -213,7 +216,7 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
                             var time = (delayText.toDoubleOrNull() ?: 0.0) - 0.5
                             SubtitleHelper.timeDelay = (time * 1000).toInt()
                             delayText = if (time == 0.0) "0" else time.toString()
-                        }, modifier = Modifier.width(playerDim(R.dimen.vs_140)))
+                        }, modifier = Modifier.weight(1f))
                         Text(
                             text = delayText,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -228,7 +231,7 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
                             var time = (delayText.toDoubleOrNull() ?: 0.0) + 0.5
                             SubtitleHelper.timeDelay = (time * 1000).toInt()
                             delayText = if (time == 0.0) "0" else time.toString()
-                        }, modifier = Modifier.width(playerDim(R.dimen.vs_140)))
+                        }, modifier = Modifier.weight(1f))
                     }
                 }
             }

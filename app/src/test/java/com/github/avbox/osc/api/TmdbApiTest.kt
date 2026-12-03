@@ -538,6 +538,14 @@ class TmdbApiTest {
         val episodes = TmdbApi.parseSeasonEpisodes(json)
         assertEquals(listOf("第一集", "第二集", "第三集"), episodes.map { it.name })
         assertEquals(listOf("/a.jpg", "/b.jpg", ""), episodes.map { it.stillPath })
+        assertEquals(listOf(1, 2, 3), episodes.map { it.episodeNumber })
+    }
+
+    @Test
+    fun parseSeasonEpisodes_preservesSeasonAndMissingEpisodeNumbers() {
+        val episodes = TmdbApi.parseSeasonEpisodes("""{"season_number":2,"episodes":[{"episode_number":3,"name":"第三集"},{"episode_number":1,"name":"第一集"}]}""")
+        assertEquals(listOf(1, 3), episodes.map { it.episodeNumber })
+        assertEquals(listOf(2, 2), episodes.map { it.seasonNumber })
     }
 
     @Test

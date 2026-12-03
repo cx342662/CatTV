@@ -17,9 +17,16 @@ class PlayContainerControlListener(private val container: PlayContainer) : VodCo
         if (!container.isAttached()) return
         container.playerController.getUiState().openDanmuSettingSheet(
             DanmuSettingSheetState(
+                onVisibilityChanged = { enabled ->
+                    val loader = container.danmuLoadController
+                    if (loader != null) loader.setDisplayEnabled(enabled) else DanmuSettingsState.open = enabled
+                },
+                onLegacySearch = { searchDanmuUi(false) },
+                onLegacyMatch = { searchDanmuUi(true) },
                 onOpenSearch = { container.openDanmuSearchSheet() },
                 onReset = {
                     DanmuSettingsState.reset()
+                    container.danmuLoadController?.setDisplayEnabled(DanmuSettingsState.config.open)
                     container.applyDanmuSettings(false)
                 },
                 onSettingsApplied = { forColor -> container.applyDanmuSettings(forColor) },

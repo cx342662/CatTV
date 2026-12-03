@@ -1,5 +1,6 @@
 package com.github.avbox.osc.player.controller
 
+import kotlin.math.roundToInt
 import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
@@ -56,6 +57,7 @@ internal class VideoGestureActionsImpl(private val host: VideoPlayerController) 
         host.context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
 
+    private var cinemaSession = false
     private val systemEffects = SystemEffectDispatcher({ host.playerActivity() }, { audioManager })
 
     override fun inPlayback(): Boolean = host.isInPlaybackState()
@@ -78,14 +80,15 @@ internal class VideoGestureActionsImpl(private val host: VideoPlayerController) 
         volumeBase = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)
         cachedStreamMax = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
         lastAppliedBrightness = Float.NaN
-        lastAppliedVolume = Int.MIN_VALUE
+        cinemaSession = activity is com.github.avbox.osc.ui.DetailActivity && width > height && !host.state.previewMode
+        lastAppliedVolume = if (cinemaSession) volumeBase ?: Int.MIN_VALUE else Int.MIN_VALUE
         val view = host.playerView
         val paused = host.state.playState == PlayState.PAUSED
         return VideoGestureSession(
             inPlayback = host.isInPlaybackState(),
             canChangePosition = host.gestureCanChangePosition(),
             enableInNormal = host.gestureEnableInNormal(),
-            fullScreen = host.state.playerState == BasePlayerView.PLAYER_FULL_SCREEN,
+            fullScreen = host.state.playerState == BasePlayerView.PLAYER_FULL_SCREEN || (activity is com.github.avbox.osc.ui.DetailActivity && width > height && !host.state.previewMode),
             locked = host.isLocked,
             previewMode = host.state.previewMode,
             paused = paused,
@@ -96,6 +99,7 @@ internal class VideoGestureActionsImpl(private val host: VideoPlayerController) 
             screenWidth = screenWidth,
             edge = isInBottomGestureBand(downY, height, bottomGestureBandPx(activity)),
             fromTopBand = downY < height * topBandFraction,
+            responsiveVertical = activity is com.github.avbox.osc.ui.DetailActivity && width > height && !host.state.previewMode,
         )
     }
 
@@ -195,7 +199,7 @@ internal class VideoGestureActionsImpl(private val host: VideoPlayerController) 
         var index = base + delta
         if (index > streamMax) index = streamMax.toFloat()
         if (index < 0f) index = 0f
-        val applied = index.toInt()
+        val applied = if (cinemaSession) index.roundToInt() else index.toInt()
         if (applied != lastAppliedVolume) {
             systemEffects.dispatch(SystemEffect.Volume(applied))
             lastAppliedVolume = applied
@@ -207,6 +211,6 @@ internal class VideoGestureActionsImpl(private val host: VideoPlayerController) 
             )
         }
         showSlideHintOnly()
-        host.showSlideHint(host.context.getString(R.string.player_gesture_percent, (index / streamMax * 100).toInt()), brightness = false)
+        host.showSlideHint(host.context.getString(R.string.player_gesture_percent, (if (cinemaSession) applied.toFloat() / streamMax * 100 else index / streamMax * 100).toInt()), brightness = false)
     }
 }

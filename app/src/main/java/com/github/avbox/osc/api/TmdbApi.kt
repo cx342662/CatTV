@@ -304,6 +304,8 @@ object TmdbApi {
                 TmdbEpisode(
                     name = item.stringOrNull("name").orEmpty(),
                     stillPath = item.stringOrNull("still_path").orEmpty(),
+                    seasonNumber = item.intOrNull("season_number") ?: root.intOrNull("season_number") ?: 0,
+                    episodeNumber = number,
                 ),
                 number,
             )

@@ -95,12 +95,9 @@ internal fun DetailContent(
                 val detail = rememberTmdbDetail(vm, info.name, info.en, info.year)
                 val ratings by vm.mdbListRatings.collectAsState()
                 val douban by vm.doubanRating.collectAsState()
-                val lookupId = vm.doubanBinding(info.sourceKey ?: vm.firstsourceKey, info.id, info.name.orEmpty(), info.year)
-                    ?: info.doubanId
-                androidx.compose.runtime.LaunchedEffect(vm, lookupId) { vm.ensureDoubanRating(lookupId) }
                 val inlineRatings = ratings + listOfNotNull(
                     detail?.rating?.takeIf { it > 0 && it <= 10 }?.let { "tmdb" to it },
-                    (douban?.takeIf { it.first == lookupId }?.second ?: info.doubanScore)?.let { "douban" to it },
+                    douban?.let { "douban" to it },
                 )
                 Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     AsyncImage(
@@ -112,7 +109,7 @@ internal fun DetailContent(
                         val date = detail?.releaseDate?.takeIf { it.isNotBlank() } ?: info.year.takeIf { it > 0 }?.toString()
                         val meta = listOfNotNull(date, info.type?.takeIf { it.isNotBlank() }).joinToString(" · ")
                         if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelMedium)
-                        DetailRatingBadges(inlineRatings, MaterialTheme.colorScheme.onSurface)
+                        DetailRatingBadges(inlineRatings, MaterialTheme.colorScheme.onSurface, alwaysShowDouban = false)
                         if (description.isNotBlank()) Text(description, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -155,61 +152,10 @@ internal fun DetailContent(
 
         if (episodes.isNotEmpty()) {
             item(key = "episodes") {
-                EpisodeRow(vm, info, episodes, playIndex, currentFlag, episodeNumbers, episodeMeta, episodeCover)
-            }
-        }
-
-        if (flags.isNotEmpty()) {
-            item(key = "flags") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 16.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                    ) {
-                        SectionTitleIcon(painterResource(R.drawable.ic_detail_line))
-                        Text(
-                            text = stringResource(R.string.detail_line),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            text = stringResource(R.string.detail_source, displaySourceName),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .padding(start = 12.dp)
-                                .widthIn(max = 180.dp),
-                        )
-                    }
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        itemsIndexed(flags, key = { i, f -> "${i}_${f.name}" }) { _, flag ->
-                            LineCard(
-                                name = flag.name ?: "",
-                                count = info.seriesMap?.get(flag.name)?.size ?: 0,
-                                selected = flag.name == currentFlag,
-                                onClick = { vm.onFlagClick(flag.name ?: "") },
-                            )
-                        }
-                    }
+                EpisodeRow(vm, info, episodes, playIndex, currentFlag, episodeNumbers, episodeMeta, episodeCover) {
+                    DetailSelectionControls(activity, vm, displaySourceName, flags.map { it.name.orEmpty() }, currentFlag.orEmpty())
                 }
             }
-        }
-
-        item(key = "sources") {
-            SourceSection(vm, currentSourceName = displaySourceName)
         }
 
         item(key = "tmdb_info") {

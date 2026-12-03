@@ -162,7 +162,7 @@ private val HeroCircleButtonSize = 50.dp
 
 private val HeroCircleButtonSpacing = 24.dp
 
-private val HeroActionSpacing = 16.dp
+private val HeroActionSpacing = 12.dp
 
 private val HeroButtonRowSpacing = 16.dp
 
@@ -228,13 +228,9 @@ internal fun DetailHero(
     val detail = rememberTmdbDetail(vm, title, altTitle, year)
     val mdbListRatings by vm.mdbListRatings.collectAsState()
     val fetchedDoubanRating by vm.doubanRating.collectAsState()
-    val binding = vm.doubanBinding(bindingSource, bindingVideoId, title, year)
-    val lookupId = binding ?: doubanId.takeIf { doubanScore == null }
-    LaunchedEffect(vm, lookupId) { vm.ensureDoubanRating(lookupId) }
     val ratings = mdbListRatings + listOfNotNull(
         detail?.rating?.takeIf { it > 0.0 && it <= 10.0 }?.let { "tmdb" to it },
-        (fetchedDoubanRating?.takeIf { it.first == lookupId }?.second ?: doubanScore.takeIf { binding == null })
-            ?.let { "douban" to it },
+        fetchedDoubanRating?.let { "douban" to it },
     )
     val types = type.orEmpty()
         .split(TypeSeparators)
@@ -491,7 +487,7 @@ private fun DetailHeroInfoBlock(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        DetailRatingBadges(ratings, captionColor)
+        DetailRatingBadges(ratings, captionColor, alwaysShowDouban = false)
         if (!descriptionText.isNullOrEmpty()) {
             DetailHeroDescription(
                 text = descriptionText,
@@ -506,10 +502,10 @@ private fun DetailHeroInfoBlock(
             onClick = onPlay,
             modifier = Modifier
                 .padding(top = HeroActionSpacing)
-                .then(if (flat) Modifier.widthIn(min = HeroPlayCapsuleMinWidth) else Modifier.fillMaxWidth(0.76f))
+                .then(if (flat) Modifier.widthIn(min = HeroPlayCapsuleMinWidth) else Modifier.fillMaxWidth())
                 .height(HeroPlayCapsuleHeight)
                 .pressScale(playInteraction, PLAYER_PRESS_SCALE)
-                .detailGlass(CircleShape),
+                .detailFrostedSurface(CircleShape),
             colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = captionColor),
             elevation = ButtonDefaults.buttonElevation(),
             shapes = PressMorphButtonShapes,
@@ -549,6 +545,7 @@ internal fun DetailActionRow(
     modifier: Modifier = Modifier,
 ) {
     val host = androidx.compose.ui.platform.LocalContext.current as? DetailActivity
+    val timerDeadline by com.github.avbox.osc.player.PlaybackStopTimerState.deadline.collectAsState()
     val labels = listOf(R.string.detail_short_music, R.string.common_cast, R.string.tab_following,
         R.string.detail_stop_timer, R.string.player_picture_in_picture)
     val icons = listOf(R.drawable.ic_detail_music_player, R.drawable.ic_detail_cast,
@@ -563,12 +560,12 @@ internal fun DetailActionRow(
             ) {
                 Box(
                     Modifier.fillMaxWidth().height(44.dp)
-                        .background(Color.Black.copy(alpha = 0.32f), RoundedCornerShape(16.dp)),
+                        .detailFrostedSurface(RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(painterResource(icons[index]), null, tint = Color.White, modifier = Modifier.size(24.dp))
                 }
-                Text(stringResource(label), color = MaterialTheme.colorScheme.onSurface, fontSize = 10.sp,
+                Text(stringResource(if (label == R.string.detail_stop_timer && timerDeadline > 0L) R.string.stop_timer_active else label), color = MaterialTheme.colorScheme.onSurface, fontSize = 10.sp,
                     textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 5.dp))
             }
@@ -615,7 +612,7 @@ private fun HeroCircleButton(
         modifier = Modifier
             .size(HeroCircleButtonSize)
             .playerPressEffect(onTap = onClick)
-            .detailGlass(CircleShape),
+            .detailFrostedSurface(CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

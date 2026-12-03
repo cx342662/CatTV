@@ -49,6 +49,8 @@ internal fun PlayerParamsSheet(
     onToggleOsd: () -> Unit,
     slideFromEnd: Boolean,
     onDismiss: () -> Unit,
+    onSubtitle: (() -> Unit)? = null,
+    onSubtitleSearch: (() -> Unit)? = null,
 ) {
     AVBoxBottomSheet(
         onDismissRequest = onDismiss,
@@ -65,6 +67,10 @@ internal fun PlayerParamsSheet(
                     bottom = playerDim(R.dimen.vs_30),
                 ),
         ) {
+            if (onSubtitle != null) SheetButton(text = stringResource(R.string.player_menu_subtitle),
+                onClick = { onDismiss(); onSubtitle() })
+            if (onSubtitleSearch != null) SheetButton(text = stringResource(R.string.player_subtitle_search_entry),
+                onClick = { onDismiss(); onSubtitleSearch() })
             CapsuleSegmentedButton(
                 options = listOf(
                     SegmentOption(

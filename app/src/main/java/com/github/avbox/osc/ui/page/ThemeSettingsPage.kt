@@ -34,6 +34,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -42,6 +43,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -84,9 +86,15 @@ private const val PresetSeedWideColumns = 8
 
 @Composable
 fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
+    val cardConfig by com.github.avbox.osc.util.HomeCardSettings.config.collectAsState()
+    val cardsEnabled = com.github.avbox.osc.util.homeCardsEnabled(cardConfig)
     val config = AppThemeState.config
     val isCustom = config.source == ThemeSource.CUSTOM
     var seedPickerOpen by remember { mutableStateOf(false) }
+    var navigationPreviewOpen by remember { mutableStateOf(false) }
+    if (navigationPreviewOpen) NavigationCardPreview { navigationPreviewOpen = false }
+    var cardPreviewOpen by remember { mutableStateOf(false) }
+    if (cardPreviewOpen) ThemeCardPreview(onDismiss = { cardPreviewOpen = false })
     val glassConfig = LiquidGlassState.config
     var blurValue by remember(glassConfig.blurDp) { mutableStateOf(glassConfig.blurDp) }
     var distortionValue by remember(glassConfig.distortionDp) { mutableStateOf(glassConfig.distortionDp) }
@@ -124,6 +132,41 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                     contentAlignment = Alignment.Center,
                 ) {
                     PhoneMockupPreview()
+                }
+            }
+
+            LauncherIconSettings()
+            SettingsCard(SettingsCardPosition.SINGLE) {
+                SettingsSwitchRow(title = stringResource(R.string.home_hero_visible),
+                    checked = com.github.avbox.osc.util.homeHeroVisible(cardConfig),
+                    onCheckedChange = { com.github.avbox.osc.util.HomeCardSettings.setHeroVisible(it) })
+            }
+
+            SettingsGroup(title = stringResource(R.string.card_preview_title)) {
+                SettingsCard(SettingsCardPosition.FIRST) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.card_custom_enabled),
+                        checked = cardsEnabled,
+                        onCheckedChange = { com.github.avbox.osc.util.HomeCardSettings.setEnabled(it) },
+                    )
+                }
+                SettingsCard(SettingsCardPosition.MIDDLE) {
+                    com.github.avbox.osc.ui.components.SettingsRow(
+                        title = stringResource(R.string.card_preview_title),
+                        onClick = { cardPreviewOpen = true },
+                    )
+                }
+                SettingsCard(SettingsCardPosition.MIDDLE) {
+                    com.github.avbox.osc.ui.components.SettingsRow(
+                        title = stringResource(R.string.card_navigation_title),
+                        onClick = { navigationPreviewOpen = true },
+                    )
+                }
+                SettingsCard(SettingsCardPosition.LAST) {
+                    com.github.avbox.osc.ui.components.SettingsRow(
+                        title = stringResource(R.string.card_restore_default),
+                        onClick = { com.github.avbox.osc.util.HomeCardSettings.reset() },
+                    )
                 }
             }
 
@@ -584,6 +627,34 @@ private fun PresetSeedCard(
                         maxLines = 1,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+internal fun LauncherIconSettings() {
+    val vm: LauncherIconViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val selected by vm.selected.collectAsState()
+    val labels = androidx.compose.ui.res.stringArrayResource(R.array.launcher_icon_choices)
+    val icons = listOf(R.drawable.launcher_choice_default, R.drawable.launcher_choice_blue, R.drawable.launcher_choice_red, R.drawable.launcher_choice_white)
+    SettingsGroup(title = stringResource(R.string.launcher_icon_title)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            icons.forEachIndexed { index, icon ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    androidx.compose.material3.IconButton(onClick = { vm.select(index) }, modifier = Modifier.size(64.dp)) {
+                        Box(Modifier.size(56.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                            androidx.compose.foundation.Image(painterResource(icon), labels[index], Modifier.size(56.dp).graphicsLayer {
+                                val factor = when (index) { 1, 3 -> 1.5f; 2 -> 1.05f; else -> 1f }
+                                scaleX = factor
+                                scaleY = factor
+                            })
+                        }
+                    }
+                    Text(labels[index], style = MaterialTheme.typography.labelMedium)
+                    androidx.compose.material3.RadioButton(selected == index, onClick = { vm.select(index) })
                 }
             }
         }

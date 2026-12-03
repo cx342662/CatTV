@@ -17,8 +17,8 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // Release workflow can override the packaged version.
-        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 40
-        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.3.4"
+        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 42
+        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.3.6"
         multiDexEnabled = true
         ndk {
             abiFilters += setOf("arm64-v8a")
@@ -70,7 +70,11 @@ android {
 
     buildTypes {
         debug {
-            isMinifyEnabled = false
+            val compact = providers.gradleProperty("CATTV_COMPACT_DEBUG").orNull == "true"
+            isDebuggable = !compact
+            isMinifyEnabled = compact
+            isShrinkResources = compact
+            if (compact) proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-python.pro")
         }
         release {
             isMinifyEnabled = true
@@ -181,7 +185,9 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.compose.ui.tooling.preview)
-    debugImplementation(libs.androidx.compose.ui.tooling)
+    if (providers.gradleProperty("CATTV_COMPOSE_INSPECTOR").orNull == "true") {
+        debugImplementation(libs.androidx.compose.ui.tooling)
+    }
     implementation(libs.coil.compose)
     implementation(libs.coil.svg)
     implementation(libs.re2j)

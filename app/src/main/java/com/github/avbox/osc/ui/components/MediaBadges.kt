@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,7 +25,6 @@ import com.github.avbox.osc.util.KV
 import com.github.avbox.osc.util.KVKeys
 import com.github.avbox.osc.util.net.Http
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import com.google.re2j.Pattern
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
@@ -32,13 +32,15 @@ import kotlinx.coroutines.withContext
 
 internal data class MediaBadgeRule(
     val label: String,
-    val pattern: Pattern,
+    val pattern: BadgePattern,
     val image: String? = null,
     val group: String = label,
 )
 
+internal fun hiddenMediaBadgeGroup(group: String): Boolean = group.startsWith("jp-") || group in setOf("release-group", "cn-brand", "us-brand")
+
 internal object MediaBadges {
-    data class Display(val enabled: Boolean, val player: Boolean, val followControls: Boolean, val cards: Boolean)
+    data class Display(val enabled: Boolean, val player: Boolean, val followControls: Boolean, val cards: Boolean, val hidePartial: Boolean = false)
 
     var display by mutableStateOf(readDisplay())
         private set
@@ -72,7 +74,7 @@ internal object MediaBadges {
             val json = JSONObject(saved)
             val urls = json.getJSONArray("urls")
             val entries = List(urls.length()) { urls.getString(it) }
-            return Library(entries, json.optString("selected").takeIf { it in entries }.orEmpty())
+            return Library(entries, json.optString("selected").takeIf { it.isEmpty() || it in entries }.orEmpty())
         }
         val legacy = KV.get(legacyUrlKey, "")
         return Library(listOf(legacy).filter(String::isNotEmpty), legacy)
@@ -86,13 +88,6 @@ internal object MediaBadges {
         revision++
     }
 
-    private val xinyue by lazy {
-        runCatching {
-            val context = requireNotNull(com.github.avbox.osc.util.AppContextHolder.context())
-            parsePack(context.assets.open("media-badges/xinyue.json").bufferedReader().use { it.readText() })
-        }.getOrDefault(emptyList())
-    }
-
     private val builtIn = listOf(
         "8K" to "\\b(?:8k|4320p?)\\b", "4K" to "\\b(?:4k|uhd|2160p?)\\b",
         "1080p" to "\\b(?:1080[pi]?|fhd)\\b", "720p" to "\\b720p?\\b",
@@ -102,20 +97,28 @@ internal object MediaBadges {
         "H.265" to "\\b(?:hevc|[hx][ ._-]?265)\\b", "H.264" to "\\b(?:avc|[hx][ ._-]?264)\\b",
         "AAC" to "\\baac\\b", "AV1" to "\\bav1\\b", "Atmos" to "\\batmos\\b", "Dolby Digital Plus" to "\\b(?:eac3|ddp)\\b",
         "DTS" to "\\bdts\\b", "10-bit" to "\\b10[ ._-]?bit\\b",
-    ).map { (label, pattern) -> MediaBadgeRule(label, Pattern.compile(pattern, Pattern.CASE_INSENSITIVE), group = if (label.startsWith("HDR")) "HDR" else label) }
+        "SDR" to "\\bsdr\\b", "8-bit" to "\\b8[ ._-]?bit\\b",
+        "TrueHD" to "\\btrue[ ._-]?hd\\b", "FLAC" to "\\bflac\\b",
+        "Dolby Digital" to "\\b(?:ac[ ._-]?3|dd)(?![p+])\\b",
+        "DTS-HD MA" to "\\bdts[ ._-]?hd[ ._-]?(?:ma|master)\\b",
+        "7.1" to "(?<![0-9])7[.]1(?![0-9])", "5.1" to "(?<![0-9])5[.]1(?![0-9])",
+        "2.0" to "(?<![0-9])2[.]0(?![0-9])", "MKV" to "\\bmkv\\b", "MP4" to "\\bmp4\\b",
+    ).map { (label, pattern) -> MediaBadgeRule(label, BadgePattern.compile(pattern), group = if (label.startsWith("HDR")) "HDR" else label) }
 
     private fun readDisplay() = Display(
         KV.get(KVKeys.MEDIA_BADGES + "_enabled", true),
         KV.get(KVKeys.MEDIA_BADGES + "_player", true),
         KV.get(KVKeys.MEDIA_BADGES + "_controls", true),
         KV.get(KVKeys.MEDIA_BADGES + "_cards", true),
+        KV.get(KVKeys.MEDIA_BADGES + "_hide_partial", false),
     )
 
     fun update(value: Display) {
-        KV.put(KVKeys.MEDIA_BADGES + "_enabled", value.enabled)
-        KV.put(KVKeys.MEDIA_BADGES + "_player", value.player)
-        KV.put(KVKeys.MEDIA_BADGES + "_controls", value.followControls)
-        KV.put(KVKeys.MEDIA_BADGES + "_cards", value.cards)
+        check(KV.put(KVKeys.MEDIA_BADGES + "_enabled", value.enabled))
+        check(KV.put(KVKeys.MEDIA_BADGES + "_player", value.player))
+        check(KV.put(KVKeys.MEDIA_BADGES + "_controls", value.followControls))
+        check(KV.put(KVKeys.MEDIA_BADGES + "_cards", value.cards))
+        check(KV.put(KVKeys.MEDIA_BADGES + "_hide_partial", value.hidePartial))
         display = value
     }
 
@@ -151,43 +154,64 @@ internal object MediaBadges {
         }
     }
 
-    internal fun parsePack(json: String): List<MediaBadgeRule> {
-        require(json.length <= 2_000_000)
-        val filters = JSONObject(json).getJSONArray("filters")
-        return (0 until minOf(filters.length(), 3_000)).mapNotNull { index ->
-            val item = filters.optJSONObject(index) ?: return@mapNotNull null
-            if (!item.optBoolean("isEnabled", true)) return@mapNotNull null
-            val label = item.optString("name").trim().take(40)
-            val raw = item.optString("pattern")
-            if (label.isEmpty() || raw.length !in 1..2_000) return@mapNotNull null
-            val pattern = runCatching { Pattern.compile(raw, Pattern.CASE_INSENSITIVE) }.getOrNull() ?: return@mapNotNull null
-            val rawImage = item.optString("imageURL")
-            val image = if (rawImage.startsWith("file:///android_asset/media-badges/") && !rawImage.contains("..")) rawImage
-                else rawImage.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString()
-            MediaBadgeRule(label, pattern, image, item.optString("groupId").ifBlank { label })
+    internal fun parsePack(json: String): List<MediaBadgeRule> = MediaBadgePackParser.parse(json)
+
+    private val referenceBuiltIn by lazy {
+        val context = com.github.avbox.osc.util.AppContextHolder.context()
+        if (context == null) emptyList() else runCatching {
+            context.assets.open("media_badges_reference.json").bufferedReader().use { parsePack(it.readText()) }
+        }.getOrElse {
+            com.github.avbox.osc.util.AppLog.e("MediaBadges", it)
+            emptyList()
         }
     }
 
+    fun groups(): List<Pair<String, List<MediaBadgeRule>>> {
+        val rules = imported.ifEmpty { referenceBuiltIn.ifEmpty { builtIn } }
+        val raw = if (packUrl.isEmpty()) com.github.avbox.osc.util.AppContextHolder.context()
+            ?.assets?.open("media_badges_reference.json")?.bufferedReader()?.use { it.readText() }.orEmpty() else readPack(packUrl)
+        val names = runCatching {
+            val groups = JSONObject(raw).optJSONArray("groups") ?: JSONArray()
+            (0 until groups.length()).mapNotNull { index -> groups.optJSONObject(index)?.let {
+                it.optString("id") to it.optString("name")
+            } }.toMap()
+        }.getOrDefault(emptyMap())
+        return rules.groupBy { it.group }.map { (id, items) -> (names[id]?.takeIf { it.isNotBlank() } ?: id) to items }
+    }
+
     fun match(value: String): List<MediaBadgeRule> =
-        imported.ifEmpty { xinyue.ifEmpty { builtIn } }.asSequence().filter { it.pattern.matcher(value.take(240)).find() }
-            .distinctBy { it.group }.take(7).toList()
+        imported.ifEmpty { referenceBuiltIn.ifEmpty { builtIn } }.asSequence().filter { it.pattern.matcher(value.take(4096)).find() }
+            .distinctBy { it.group }.take(24).toList()
 }
 
 @Composable
 internal fun MediaBadgeRow(value: String, modifier: Modifier = Modifier, preview: Boolean = false, onVideo: Boolean = false) {
     if (!preview && !MediaBadges.display.enabled) return
     val revision = MediaBadges.revision
-    val badges = remember(value, revision) { MediaBadges.match(value) }
-    if (badges.isEmpty()) return
+    val badgeInput = value
+    val badges by produceState<List<MediaBadgeRule>>(emptyList(), value, revision) {
+        this.value = withContext(Dispatchers.Default) { MediaBadges.match(badgeInput) }
+    }
+    MediaBadgeItems(badges, modifier, preview, onVideo)
+}
+
+@Composable
+internal fun MediaBadgeItems(badges: List<MediaBadgeRule>, modifier: Modifier = Modifier, preview: Boolean = false, onVideo: Boolean = false) {
+    val visibleBadges = if (!onVideo && MediaBadges.display.hidePartial) badges.filterNot { hiddenMediaBadgeGroup(it.group) } else badges
+    if (visibleBadges.isEmpty()) return
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (badge in badges) {
+        for (badge in visibleBadges) {
             val context = LocalContext.current
             val image = badge.image
             if (image != null) {
                 var failed by remember(image) { mutableStateOf(false) }
                 if (!failed) {
                     val request = remember(context, image) {
-                        ImageRequest.Builder(context).data(image).decoderFactory(SvgDecoder.Factory()).build()
+                        ImageRequest.Builder(context).data(image).apply {
+                            if (image.substringBefore('?').endsWith(".svg", ignoreCase = true)) {
+                                decoderFactory(SvgDecoder.Factory())
+                            }
+                        }.build()
                     }
                     AsyncImage(
                         model = request,
@@ -199,12 +223,20 @@ internal fun MediaBadgeRow(value: String, modifier: Modifier = Modifier, preview
                     continue
                 }
             }
+            val accent = when (badge.label.uppercase()) {
+                "8K", "4K" -> androidx.compose.ui.graphics.Color(0xFFFFD27D)
+                "DOLBY VISION", "ATMOS", "DOLBY DIGITAL PLUS" -> androidx.compose.ui.graphics.Color(0xFFE0B5FF)
+                "HDR", "HDR10", "HDR10+", "10-BIT" -> androidx.compose.ui.graphics.Color(0xFFFFBF83)
+                "1080P", "720P" -> androidx.compose.ui.graphics.Color(0xFF8ADFFF)
+                "H.265", "H.264", "AV1" -> androidx.compose.ui.graphics.Color(0xFF9DE0C3)
+                else -> androidx.compose.ui.graphics.Color(0xFFC7D5FF)
+            }
             Text(
                 badge.label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (onVideo) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
+                color = if (onVideo) accent else MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.background(
-                    if (onVideo) androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f) else MaterialTheme.colorScheme.secondaryContainer,
+                    if (onVideo) accent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.secondaryContainer,
                     RoundedCornerShape(4.dp),
                 )
                     .padding(horizontal = 5.dp, vertical = 2.dp),

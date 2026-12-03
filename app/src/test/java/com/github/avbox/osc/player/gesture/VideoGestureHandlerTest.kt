@@ -6,6 +6,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoGestureHandlerTest {
+    @Test fun responsiveVerticalStartsBeforeOldThresholdAndUpdatesDuringMove() {
+        val recorder = Recorder()
+        val handler = VideoGestureHandler(recorder)
+        handler.beginSession(session().copy(responsiveVertical = true), 200f, 300f)
+        assertTrue(handler.onMove(200f, 279f, 8f))
+        assertEquals("brightness:-21.0", recorder.calls.last())
+        assertTrue(handler.onMove(200f, 270f, 8f))
+        assertEquals("brightness:-30.0", recorder.calls.last())
+    }
+
+    @Test fun responsiveVerticalDoesNotLowerSeekThreshold() {
+        val recorder = Recorder()
+        val handler = VideoGestureHandler(recorder)
+        handler.beginSession(session().copy(responsiveVertical = true), 200f, 300f)
+        assertFalse(handler.onMove(221f, 300f, 8f))
+        assertTrue(recorder.calls.isEmpty())
+    }
+
 
     private class Recorder : VideoGestureActions {
         val calls = mutableListOf<String>()

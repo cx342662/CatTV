@@ -38,6 +38,8 @@ data class TmdbSeason(
 data class TmdbEpisode(
     val name: String,
     val stillPath: String,
+    val seasonNumber: Int = 0,
+    val episodeNumber: Int = 0,
 )
 
 data class TmdbEpisodeRef(

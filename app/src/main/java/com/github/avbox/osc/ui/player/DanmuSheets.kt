@@ -1,6 +1,7 @@
 package com.github.avbox.osc.ui.player
 
 import android.widget.Toast
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -37,10 +38,16 @@ import kotlinx.coroutines.launch
 private val DANMU_SPEEDS = listOf(2.4f, 1.8f, 1.5f, 1.0f)
 
 @Composable
-fun DanmuSettingSheet(sheet: DanmuSettingSheetState, onDismiss: () -> Unit) {
+fun DanmuSettingSheet(sheet: DanmuSettingSheetState, onSubtitle: (() -> Unit)? = null, onDismiss: () -> Unit) {
+    val cinema = LocalContext.current is com.github.avbox.osc.ui.DetailActivity
+    val colors = androidx.compose.material3.MaterialTheme.colorScheme
+    androidx.compose.material3.MaterialTheme(colorScheme = if (cinema) colors.copy(primary = colors.onSurface,
+        onPrimary = androidx.compose.ui.graphics.Color.Black, primaryContainer = androidx.compose.ui.graphics.Color.DarkGray,
+        onPrimaryContainer = androidx.compose.ui.graphics.Color.White) else colors) {
     PlayerDialog(onDismiss = onDismiss) {
         val dismissThen = LocalPlayerSheetDismissThen.current
-        SheetPanel(width = playerDim(R.dimen.vs_520)) {
+        SheetPanel(width = playerDim(R.dimen.vs_520), modifier = if (cinema) Modifier.height(androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .88f) else Modifier) {
+            var tab by remember { mutableIntStateOf(0) }
             var colorIdx by remember { mutableIntStateOf(if (DanmuSettingsState.config.randomColor) 1 else 0) }
             var speedIdx by remember {
                 mutableIntStateOf(DANMU_SPEEDS.indexOf(DanmuSettingsState.config.speed).coerceAtLeast(0))
@@ -69,6 +76,25 @@ fun DanmuSettingSheet(sheet: DanmuSettingSheetState, onDismiss: () -> Unit) {
                 sheet.onSettingsApplied(forColor)
             }
 
+            if (cinema) {
+                SheetChipRow(listOf(stringResource(R.string.danmu_settings), stringResource(R.string.danmu_style_adjust)), tab, { tab = it }, Modifier.padding(horizontal = 20.dp))
+                Spacer(Modifier.height(12.dp))
+            }
+            androidx.compose.foundation.layout.Column(Modifier.weight(1f, fill = false).then(if (cinema) Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()) else Modifier)) {
+            if (cinema && tab == 0) {
+                SheetLabelRow(stringResource(R.string.danmu_display_enabled)) {
+                    androidx.compose.material3.Switch(checked = DanmuSettingsState.config.open,
+                        onCheckedChange = sheet.onVisibilityChanged,
+                        colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = androidx.compose.ui.graphics.Color.Black,
+                            checkedTrackColor = androidx.compose.ui.graphics.Color.White, uncheckedThumbColor = androidx.compose.ui.graphics.Color.LightGray,
+                            uncheckedTrackColor = androidx.compose.ui.graphics.Color.DarkGray))
+                }
+                Row {
+                    SheetButton(text = stringResource(R.string.common_search), onClick = { dismissThen { sheet.onLegacySearch() } }, modifier = Modifier.weight(1f))
+                    SheetButton(text = stringResource(R.string.danmu_match_entry), onClick = { dismissThen { sheet.onLegacyMatch() } }, modifier = Modifier.weight(1f))
+                }
+            }
+            if (!cinema || tab == 0) {
             SheetLabelRow(stringResource(R.string.danmu_online)) {
                 SheetButton(
                     text = stringResource(R.string.common_search),
@@ -78,6 +104,8 @@ fun DanmuSettingSheet(sheet: DanmuSettingSheetState, onDismiss: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
             }
+            }
+            if (!cinema || tab == 1) {
                 SheetLabelRow(stringResource(R.string.danmu_color)) {
                     SheetChipRow(
                         listOf(
@@ -164,7 +192,10 @@ fun DanmuSettingSheet(sheet: DanmuSettingSheetState, onDismiss: () -> Unit) {
                     )
                 }
                 Spacer(Modifier.height(playerDim(R.dimen.vs_24)))
+            }
+            }
         }
+    }
     }
 }
 
@@ -208,6 +239,11 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
         onDispose { DanmakuApi.cancel() }
     }
 
+    val cinema = context is com.github.avbox.osc.ui.DetailActivity && androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val colors = androidx.compose.material3.MaterialTheme.colorScheme
+    androidx.compose.material3.MaterialTheme(colorScheme = if (cinema) colors.copy(primary = colors.onSurface,
+        onPrimary = androidx.compose.ui.graphics.Color.Black, primaryContainer = androidx.compose.ui.graphics.Color.DarkGray,
+        onPrimaryContainer = androidx.compose.ui.graphics.Color.White) else colors) {
     PlayerDialog(onDismiss = onDismiss) {
         val dismiss = LocalPlayerSheetDismiss.current
         SheetPanel(
@@ -262,5 +298,6 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
                 }
                 Spacer(Modifier.height(playerDim(R.dimen.vs_30)))
             }
+    }
     }
 }

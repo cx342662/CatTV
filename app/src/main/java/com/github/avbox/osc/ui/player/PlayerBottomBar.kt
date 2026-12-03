@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -126,6 +127,7 @@ fun PlayerBottomBar(
         }
 
         if (portraitActions && !state.previewMode) {
+            if (cinemaPlayerLayout(state)) CinemaTopActions(actions, onPictureInPicture) else
             PlayerActionIcons(
                 actions = actions,
                 modifier = Modifier
@@ -230,6 +232,7 @@ private fun PlayerActionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PlayerTransportRow(state = state, actions = actions, modifier = Modifier.weight(1f))
+        if (cinemaPlayerLayout(state)) CinemaBottomActions(state, actions) else
         Row(
             horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_12)),
             verticalAlignment = Alignment.CenterVertically,
@@ -243,6 +246,13 @@ private fun PlayerActionRow(
                 box = actionBox,
                 iconSize = actionIcon,
                 onClick = actions::onEpisodeClicked,
+            )
+            TransportButton(
+                iconRes = R.drawable.player_ic_speed,
+                contentDescription = stringResource(R.string.player_params_speed),
+                box = actionBox,
+                iconSize = actionIcon,
+                onClick = actions::onSpeedClicked,
             )
             TransportButton(
                 iconRes = R.drawable.player_ic_params,
@@ -284,12 +294,13 @@ private fun PlayerTransportRow(
     actions: PlayerActions,
     modifier: Modifier = Modifier,
 ) {
-    val gap = playerDim(R.dimen.vs_12)
-    val preferred = playerDim(R.dimen.vs_70)
+    val cinema = cinemaPlayerLayout(state)
+    val gap = if (cinema) 8.dp else playerDim(R.dimen.vs_12)
+    val preferred = if (cinema) 48.dp else playerDim(R.dimen.vs_70)
     BoxWithConstraints(modifier) {
         val box = minOf(preferred, (maxWidth - gap * (TRANSPORT_COUNT - 1)) / TRANSPORT_COUNT)
             .coerceAtLeast(1.dp)
-        val sideIcon = box * TRANSPORT_SIDE_RATIO
+        val sideIcon = if (cinema) 23.dp else box * TRANSPORT_SIDE_RATIO
         val playing = state.playbackActive
         Row(
             horizontalArrangement = Arrangement.spacedBy(gap),
@@ -344,17 +355,22 @@ private fun TransportButton(
     onClick: () -> Unit,
     testTag: String? = null,
 ) {
+    val cinema = androidx.compose.ui.platform.LocalContext.current is com.github.avbox.osc.ui.DetailActivity &&
+        androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val playPause = testTag == TRANSPORT_PLAY_PAUSE_TAG
     Box(
-        Modifier.size(box),
+        Modifier.size(box).then(if (cinema && playPause) Modifier.background(Color.White.copy(alpha = .12f), androidx.compose.foundation.shape.CircleShape) else Modifier)
+            .then(if (cinema) Modifier.playerPressEffect(onTap = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Image(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
             modifier = Modifier
-                .size(iconSize)
+                .size(if (cinema && playPause) iconSize * .65f else iconSize)
                 .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-                .playerPressEffect(onTap = onClick),
+                .then(if (!cinema) Modifier.playerPressEffect(onTap = onClick) else Modifier),
+            colorFilter = if (cinema) androidx.compose.ui.graphics.ColorFilter.tint(Color.White) else null,
         )
     }
 }

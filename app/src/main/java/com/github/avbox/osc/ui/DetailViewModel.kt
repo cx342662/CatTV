@@ -120,9 +120,24 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     val tmdbDetail = _tmdbDetail.asStateFlow()
     private val _mdbListRatings = MutableStateFlow<Map<String, Double>>(emptyMap())
     val mdbListRatings = _mdbListRatings.asStateFlow()
-    private val _doubanRating = MutableStateFlow<Pair<String, Double>?>(null)
-    val doubanRating = _doubanRating.asStateFlow()
-    private var doubanRatingJob: Job? = null
+    private val doubanLoader = com.github.avbox.osc.api.DoubanRatingLoader(viewModelScope) { query ->
+        val resolver = com.github.avbox.osc.api.DoubanRatingResolver(
+            metadataSources = {
+                ApiConfig.get().getSourceBeanList()
+                    .filter(com.github.avbox.osc.sourcedata.SourceHelper::isDoubanSource)
+                    .mapNotNull { it.key }
+            },
+            search = sourceViewModel::lookupSearch,
+            detail = sourceViewModel::lookupDetail,
+            fetchScore = DoubanRatings::score,
+            cachedScore = { DoubanRatings.rememberedScore(it.title, it.year) },
+            publicScore = com.github.avbox.osc.api.DoubanPublicRatings()::lookup,
+        )
+        resolver.resolve(query)?.also { DoubanRatings.rememberScore(query.title, query.year, it) }
+    }
+    val doubanRating = doubanLoader.rating
+    private var navigationDoubanScore: Double? = null
+    private var navigationDoubanId: String? = null
     private var detailRatingsJob: Job? = null
     private val _tmdbLogoPath = MutableStateFlow<String?>(null)
     val tmdbLogoPath = _tmdbLogoPath.asStateFlow()
@@ -148,15 +163,20 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         return KV.get(legacyKey)
     }
 
-    fun ensureDoubanRating(id: String?) {
-        doubanRatingJob?.cancel()
-        if (id != null && _doubanRating.value?.first == id) return
-        _doubanRating.value = null
-        if (id == null) return
-        doubanRatingJob = viewModelScope.launch {
-            val score = DoubanRatings.score(id) ?: return@launch
-            _doubanRating.value = id to score
+    fun refreshDoubanRating() {
+        val info = vodInfo
+        if (info == null) {
+            doubanLoader.load(null)
+            return
         }
+        val source = info.sourceKey ?: firstsourceKey
+        doubanLoader.load(com.github.avbox.osc.api.DoubanRatingQuery(
+            title = info.name.orEmpty(), year = info.year, sourceKey = source, videoId = info.id,
+            subjectId = info.doubanId, sourceScore = info.doubanScore,
+            binding = doubanBinding(source, info.id, info.name.orEmpty(), info.year),
+            sourceIsDouban = com.github.avbox.osc.sourcedata.SourceHelper.isDoubanSource(ApiConfig.get().getSource(source)),
+            altTitle = info.en,
+        ))
     }
 
     fun ensureTmdbDetail(name: String?, altName: String?, year: Int) {
@@ -411,7 +431,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             }
         }
         viewModelScope.launch {
-            sourceViewModel.searchResult.flow.collect { onSearchResult(it) }
+            searchCaller.searchResult.flow.collect { onSearchResult(it) }
         }
         observeUiEvents()
         observeEngineState()
@@ -462,10 +482,29 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 
+    var backgroundPlaybackRestored = false; private set
+
     fun initFromIntent(intent: Intent?) {
         if (vodId.isNotEmpty()) return
         val target = parseTarget(intent) ?: return
         navStack.push(target)
+        val engine = PlaybackService.peek()
+        val playing = engine?.controller()?.vod()
+        if (com.github.avbox.osc.player.state.PlaybackSettingsState.config.backgroundPlayback &&
+            engine?.controller()?.isPlaybackStarted() == true && playing != null &&
+            playing.id == target.vodId && playing.sourceKey == target.sourceKey
+        ) {
+            vodId = target.vodId
+            sourceKey = target.sourceKey
+            firstsourceKey = target.sourceKey
+            vodName = target.title
+            vodPicture = target.picture
+            publishVodInfo(playing)
+            _pageState.value = PageState.Ready
+            _inlinePlayback.value = true
+            backgroundPlaybackRestored = true
+            return
+        }
         applyTarget(target)
     }
 
@@ -489,6 +528,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             title = bundle.getString("title", "").orEmpty(),
             picture = bundle.getString("picture", "").orEmpty(),
             fromCollect = bundle.getBoolean("collect", false),
+            doubanScore = if (bundle.containsKey("doubanScore")) bundle.getDouble("doubanScore").takeIf { it > 0 && it <= 10 } else null,
+            doubanId = DoubanRatings.parseBinding(bundle.getString("doubanId").orEmpty()),
         )
     }
 
@@ -498,6 +539,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         sendCommand(PlaybackCommand.StopForContentSwitch)
         sendCommand(PlaybackCommand.SetEpisodeSheetOpen(false))
         fromCollect = target.fromCollect
+        navigationDoubanScore = target.doubanScore
+        navigationDoubanId = target.doubanId
         vodName = target.title
         vodPicture = target.picture
         loadDetail(target.vodId, target.sourceKey)
@@ -570,11 +613,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
 
     private fun commitVodInfo(info: VodInfo) {
         vodInfo = info
+        refreshDoubanRating()
         _vodUi.update { it?.copy(info = info, rev = it.rev + 1) }
     }
 
     private fun publishVodInfo(info: VodInfo?) {
         vodInfo = info
+        refreshDoubanRating()
         _vodUi.value = info?.let { VodUiSnapshot(0, it) }
     }
 
@@ -748,7 +793,18 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             val keep = vodInfo?.takeIf { it.sourceKey == detailVideo.sourceKey }
             val keepFlag = keep?.playFlag
             val keepIndex = keep?.playIndex
-            var info = VodInfo.fromVideo(detailVideo)
+            val source = ApiConfig.get().getSource(detailVideo.sourceKey ?: sourceKey)
+            val isDouban = com.github.avbox.osc.sourcedata.SourceHelper.isDoubanSource(source)
+            val matchesNavigation = com.github.avbox.osc.api.DoubanRatingResolver.sameTitle(detailVideo.name, vodName)
+            val sourceScore = DoubanRatings.sourceScore(detailVideo, isDouban)
+                ?: navigationDoubanScore.takeIf { matchesNavigation }
+            val sourceSubject = DoubanRatings.parseBinding(detailVideo.doubanId.orEmpty())
+                ?: DoubanRatings.parseBinding(detailVideo.id.orEmpty()).takeIf { isDouban }
+            var info = VodInfo.fromVideo(detailVideo).copy(
+                doubanScore = DoubanRatings.rememberScore(detailVideo.name, detailVideo.year, sourceScore)
+                    ?: DoubanRatings.rememberedScore(detailVideo.name, detailVideo.year),
+                doubanId = sourceSubject ?: navigationDoubanId.takeIf { matchesNavigation },
+            )
             info = info.copy(sourceKey = detailVideo.sourceKey)
             sourceKey = detailVideo.sourceKey ?: sourceKey
 
@@ -841,6 +897,29 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         return true
     }
 
+    private val _episodeProgress = MutableStateFlow<Map<Int, Float>>(emptyMap())
+    val episodeProgress = _episodeProgress.asStateFlow()
+    private var episodeProgressRequest = 0
+
+    fun loadEpisodeProgress(info: VodInfo) {
+        val request = ++episodeProgressRequest
+        _episodeProgress.value = emptyMap()
+        viewModelScope.launch(Dispatchers.IO) {
+            val values = info.seriesMap?.get(info.playFlag).orEmpty().mapIndexedNotNull { index, entry ->
+                val key = info.sourceKey + info.id + info.playFlag + index + entry.name
+                val hash = com.github.avbox.osc.util.MD5.string2MD5(key)
+                val position = AppGraph.cacheRepository.get(hash) as? Long ?: return@mapIndexedNotNull null
+                val duration = AppGraph.cacheRepository.get(hash + "_duration") as? Long ?: return@mapIndexedNotNull null
+                if (duration <= 0 || position <= 0) null else index to (position.toFloat() / duration).coerceIn(0f, 1f)
+            }.toMap()
+            if (request == episodeProgressRequest) _episodeProgress.value = values
+        }
+    }
+
+    fun refreshSourceChoices() {
+        if (!_sourcesSearching.value) startSourceSearch()
+    }
+
     private fun startSourceSearch() {
         val title = searchTitle.ifEmpty { vodName.trim() }
         if (title.isEmpty()) return
@@ -852,7 +931,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val checked = SearchHelper.getSourcesForSearch()
         val home = ApiConfig.get().homeSourceBean()
         val sources = ApiConfig.get().getSourceBeanList()
-            .filter { it.isSearchable() && it.isQuickSearch() && (checked == null || checked.containsKey(it.key)) }
+            .filter { it.isSearchable() && (checked == null || checked.containsKey(it.key)) }
             .sortedBy { it.key != home.key }
         _sourcesSearching.value = sources.isNotEmpty()
         if (sources.isEmpty()) return
@@ -1154,8 +1233,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val info = vodInfo ?: return
         val list = info.seriesMap?.get(info.playFlag) ?: return
         if (list.size <= 1) return
-        info.reverse()
-        commitVodInfo(info.copy(reverseSort = !info.reverseSort, playIndex = (list.size - 1) - info.playIndex))
+        val reversed = java.util.LinkedHashMap<String?, MutableList<VodInfo.VodSeries>>()
+        info.seriesMap?.forEach { (flag, entries) -> reversed[flag] = entries.asReversed().toMutableList() }
+        commitVodInfo(info.copy(seriesMap = reversed, reverseSort = !info.reverseSort,
+            playIndex = list.lastIndex - info.playIndex.coerceIn(list.indices)))
     }
 
     fun toggleCollect() {

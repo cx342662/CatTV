@@ -46,6 +46,7 @@ class WarmQueue(private val owner: ApiConfig, private val spiderLoader: SpiderLo
                     break
                 }
                 if (source == null || source.type != 3 || !source.isSearchable()) continue
+                if (home == null || source.jar.orEmpty() != home.jar.orEmpty()) continue
                 if (home != null && TextUtils.equals(home.key, source.key)) continue
                 if (sharedSpiderApis.contains(source.jar + "|" + source.api)) continue
                 if (eligibleCount >= 10) break

@@ -2,6 +2,14 @@ package com.github.avbox.osc.ui.player
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -75,6 +83,35 @@ class PlayerActionIconsPlacementTest {
 
     @get:Rule
     val rule = createAndroidComposeRule<ComposeTestActivity>()
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w800dp-h400dp-land-xxhdpi")
+    fun cinemaActionsKeepRequiredOrderAndSinglePipEntry() {
+        var pipClicked = false
+        rule.setContent {
+            Column(Modifier.size(640.dp, 160.dp).background(androidx.compose.ui.graphics.Color.Black).testTag("cinemaActions")) {
+                CinemaTopActions(NoopPlacementActions(), { pipClicked = true })
+                CinemaBottomActions(PlayerUiState(), NoopPlacementActions())
+            }
+        }
+        rule.waitForIdle()
+        val labels = listOf(R.string.common_cast, R.string.player_picture_in_picture, R.string.player_menu_danmu,
+            R.string.player_menu_audio_track, R.string.player_menu_video_track).map { rule.activity.getString(it) }
+        val positions = labels.map { rule.onNodeWithContentDescription(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.center.x }
+        assertTrue(positions.zipWithNext().all { (left, right) -> left < right })
+        rule.onNodeWithContentDescription(labels[1], useUnmergedTree = true).performClick()
+        assertTrue(pipClicked)
+        val speed = rule.onNodeWithText("1.0x").fetchSemanticsNode().boundsInRoot.center.x
+        val timer = rule.onNodeWithContentDescription(rule.activity.getString(R.string.detail_stop_timer), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.center.x
+        val episodes = rule.onNodeWithContentDescription(rule.activity.getString(R.string.detail_episodes), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.center.x
+        val settings = rule.onNodeWithContentDescription(rule.activity.getString(R.string.player_menu_more), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.center.x
+        assertTrue(speed < timer && timer < episodes && episodes < settings)
+        System.getenv("CATTV_UI_SCREENSHOT_DIR")?.let { directory ->
+            val file = java.io.File(java.io.File(directory).also { it.mkdirs() }, "cinema-action-rows.png")
+            file.outputStream().use { rule.onNodeWithTag("cinemaActions").captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
 
     @Test
     @Config(qualifiers = "w840dp-h1280dp-port-xxhdpi")

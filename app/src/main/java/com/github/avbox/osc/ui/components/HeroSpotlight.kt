@@ -18,6 +18,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +94,20 @@ fun HeroSpotlight(
         initialPage = count * (HERO_SPOTLIGHT_PAGES_PER_SET / 2),
         pageCount = { count * HERO_SPOTLIGHT_PAGES_PER_SET },
     )
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val dragging by pagerState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(lifecycleOwner, pagerState, count, dragging, pagerState.settledPage) {
+        if (count <= 1 || dragging) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(5000)
+                if (!pagerState.isScrollInProgress) {
+                    val next = (pagerState.currentPage + 1).takeIf { it < pagerState.pageCount } ?: count * (HERO_SPOTLIGHT_PAGES_PER_SET / 2)
+                    pagerState.animateScrollToPage(next)
+                }
+            }
+        }
+    }
     val heroHeight = heroSpotlightHeight(LocalConfiguration.current.screenHeightDp)
     val current = videos[pagerState.currentPage % count]
     val scope = rememberCoroutineScope()

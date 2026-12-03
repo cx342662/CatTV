@@ -1,5 +1,6 @@
 package com.github.avbox.osc.ui.page
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.selectable
@@ -50,6 +51,7 @@ internal fun MediaBadgeSettings(onDismiss: () -> Unit) {
     }
     AVBoxBottomSheet(onDismissRequest = onDismiss, title = stringResource(R.string.media_badges_title)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            SettingsSwitchRow(stringResource(R.string.media_badges_hide_partial), display.hidePartial, { MediaBadges.update(display.copy(hidePartial = it)) })
             SettingsSwitchRow(stringResource(R.string.media_badges_enable), display.enabled, {
                 MediaBadges.update(display.copy(enabled = it))
             })
@@ -104,8 +106,8 @@ internal fun MediaBadgeSettings(onDismiss: () -> Unit) {
                 }
             }
             Text(stringResource(R.string.media_badges_preview), modifier = Modifier.padding(vertical = 8.dp))
-            MediaBadgeRow("2160p WEB-DL Dolby Vision HDR10+ HEVC Atmos 10bit", preview = true)
-            MediaBadgeRow("1080p BluRay REMUX HDR10 H.265 DTS", Modifier.padding(top = 8.dp), preview = true)
+            BadgeCatalogPreview()
+
         }
     }
 }
@@ -137,6 +139,38 @@ private fun BadgePackOption(
             TextButton(onClick = onDelete, enabled = enabled) {
                 Text(stringResource(R.string.common_delete))
             }
+        }
+    }
+}
+
+@Composable
+private fun BadgeCatalogPreview() {
+    val revision = MediaBadges.revision
+    val groups by produceState<List<Pair<String, List<MediaBadgeRule>>>>(emptyList(), revision) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { MediaBadges.groups() }
+    }
+    val visibleGroups = if (MediaBadges.display.hidePartial) groups.filterNot { (_, rules) -> rules.any { com.github.avbox.osc.ui.components.hiddenMediaBadgeGroup(it.group) } } else groups
+    Text(stringResource(R.string.media_badges_catalog_count, visibleGroups.sumOf { it.second.size }, visibleGroups.size), modifier = Modifier.padding(vertical = 8.dp))
+    val samples = listOf(
+        "WEB-DL" to "2160p WEB-DL Dolby Vision HEVC Atmos",
+        "720P WEB-DL" to "720p WEB-DL AVC EAC3 MKV",
+        "4K HDR" to "2160p WEB-DL HDR10 Atmos",
+        "BluRay Remux" to "1080p BluRay REMUX SDR FLAC MKV",
+        "BluRay" to "2160p BluRay HDR10 TrueHD MKV",
+    )
+    samples.forEach { (title, tokens) ->
+        Text(title, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
+        MediaBadgeRow(tokens, Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Color(0xFF17171D), androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).padding(14.dp), preview = true, onVideo = true)
+    }
+    Text(stringResource(R.string.media_badges_all), modifier = Modifier.padding(vertical = 16.dp))
+    visibleGroups.forEach { (name, rules) ->
+        Text("$name (${rules.size})", style = androidx.compose.material3.MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
+        androidx.compose.foundation.lazy.LazyRow(
+            modifier = Modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Color(0xFF17171D), androidx.compose.foundation.shape.RoundedCornerShape(18.dp)),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+        ) {
+            items(rules.size) { index -> MediaBadgeItems(listOf(rules[index]), preview = true, onVideo = true) }
         }
     }
 }

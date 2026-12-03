@@ -56,6 +56,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 data class PlayerEngineConfig(
     val bufferTimes: Int = DEFAULT_BUFFER_TIMES,
+    val adaptiveBuffering: Boolean = true,
     val tunnelingRequested: Boolean = false,
     val surfaceRender: Boolean = true,
     val preferAac: Boolean = false,
@@ -201,12 +202,21 @@ class PlayerEngine(
     private val engineListener = object : Player.Listener {
 
         override fun onTracksChanged(tracks: Tracks) {
+            for (group in tracks.groups) {
+                for (index in 0 until group.length) {
+                    if (group.isTrackSelected(index)) {
+                        val format = group.getTrackFormat(index)
+                        AppLog.i("echo-player-format: mime=${format.sampleMimeType} codecs=${format.codecs} size=${format.width}x${format.height} channels=${format.channelCount} rate=${format.sampleRate}")
+                    }
+                }
+            }
             trackSelection.loadDefaultSubtitleTrackBeforeReady()
             reportVideoSizeFromTracks(tracks)
             reportAudioFormat(tracks)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            AppLog.i("echo-player-buffer-state: state=$playbackState bufferedMs=${internalPlayer?.totalBufferedDuration} positionMs=${internalPlayer?.currentPosition}")
             if (playbackState == Player.STATE_READY) {
                 trackSelection.markSubtitleSelectionClosed()
             }
@@ -243,6 +253,18 @@ class PlayerEngine(
     }
 
     private val analyticsListener = object : AnalyticsListener {
+
+        override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+            AppLog.i("echo-player-first-frame: renderTimeMs=$renderTimeMs")
+        }
+
+        override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+            AppLog.i("echo-player-video-decoder: name=$decoderName initializationMs=$initializationDurationMs")
+        }
+
+        override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+            AppLog.i("echo-player-audio-decoder: name=$decoderName initializationMs=$initializationDurationMs")
+        }
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
             droppedFramesTotal += droppedFrames
         }
@@ -285,14 +307,18 @@ class PlayerEngine(
         AppLog.i("echo-exo-video-dynamic-scheduling: ${config.dynamicScheduling}")
 
         val bufferTimes = config.bufferTimes.coerceIn(1, 10)
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                DefaultLoadControl.DEFAULT_MIN_BUFFER_MS * bufferTimes,
-                DefaultLoadControl.DEFAULT_MAX_BUFFER_MS * bufferTimes,
-                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
-                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
-            )
-            .build()
+        val manager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val profile = AdaptiveBufferProfile.forDevice(manager?.memoryClass ?: 256, manager?.isLowRamDevice == true)
+        val loadControl = DefaultLoadControl.Builder().apply {
+            if (config.adaptiveBuffering && bufferTimes == PlayerEngineConfig.DEFAULT_BUFFER_TIMES) {
+                setBufferDurationsMs(profile.minMs, profile.maxMs, profile.startMs, profile.resumeMs)
+                setTargetBufferBytes(profile.bytes)
+                setPrioritizeTimeOverSizeThresholds(true)
+                AppLog.i("echo-player-buffer-profile: $profile")
+            } else {
+                setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS * bufferTimes, DefaultLoadControl.DEFAULT_MAX_BUFFER_MS * bufferTimes, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+            }
+        }.build()
         AppLog.i("echo-exo-low-memory-load-control")
 
         val builder = ExoPlayer.Builder(
@@ -308,7 +334,7 @@ class PlayerEngine(
         val exo = builder.build()
         exo.playWhenReady = true
         if (config.enableLog) {
-            exo.addAnalyticsListener(EventLogger(trackSelector, "ExoPlayer"))
+            AppLog.i("echo-player-diagnostics-enabled")
         }
         return exo
     }
@@ -318,7 +344,7 @@ class PlayerEngine(
     }
 
     fun setDataSource(path: String, headers: Map<String, String>?, isLive: Boolean) {
-        AppLog.i("echo-setDataSource:$path")
+        AppLog.i("echo-setDataSource:$path live=$isLive headers=$headers")
         var playPath = path
         if (SourcePolicy.isRtmp(playPath) && isLive) {
             val flagged = SourcePolicy.applyRtmpLiveFlag(playPath, true)

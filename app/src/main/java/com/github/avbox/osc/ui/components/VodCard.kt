@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.avbox.osc.bean.Movie
 
-enum class VodCardStyle { Overlay, Stacked }
+enum class VodCardStyle { Overlay, Stacked, Wide, Portrait, Landscape }
 
 @Composable
 fun VodCard(
@@ -32,29 +32,33 @@ fun VodCard(
     modifier: Modifier = Modifier,
     style: VodCardStyle = VodCardStyle.Overlay,
 ) {
-    if (style == VodCardStyle.Stacked) {
+    if (style == VodCardStyle.Stacked || style == VodCardStyle.Portrait || style == VodCardStyle.Landscape) {
         Column(modifier = modifier) {
             PressableCard(
                 onClick = onClick,
                 onLongClick = onLongClick,
                 shape = RoundedCornerShape(16.dp),
             ) {
-                Box(modifier = Modifier.aspectRatio(2f / 3f)) {
+                Box(modifier = Modifier.aspectRatio(if (style == VodCardStyle.Wide || style == VodCardStyle.Landscape) 16f / 9f else 2f / 3f)) {
                     VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, altName = video.en)
                     RatingBadge(video, Modifier.align(Alignment.TopEnd))
                 }
             }
-            Text(
+            if (LocalCardPresentation.current.title) Text(
                 text = video.name ?: "",
-                style = MaterialTheme.typography.titleSmall,
+                style = if (style == VodCardStyle.Stacked) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
+                textAlign = if (style != VodCardStyle.Stacked) TextAlign.Start else TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp),
             )
+            if (LocalCardPresentation.current.year && style != VodCardStyle.Stacked && video.year > 0) {
+                Text(video.year.toString(), style = MaterialTheme.typography.bodyMedium, color = Color(0xFF8E8E93),
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
+            }
         }
         return
     }
@@ -65,7 +69,7 @@ fun VodCard(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
     ) {
-        Box(modifier = Modifier.aspectRatio(2f / 3f)) {
+        Box(modifier = Modifier.aspectRatio(if (style == VodCardStyle.Wide || style == VodCardStyle.Landscape) 16f / 9f else 2f / 3f)) {
             VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, altName = video.en)
             Box(
                 modifier = Modifier
@@ -79,7 +83,7 @@ fun VodCard(
             )
             RatingBadge(video, Modifier.align(Alignment.TopEnd))
             Column(modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)) {
-                Text(
+                if (LocalCardPresentation.current.title) Text(
                     text = video.name ?: "",
                     style = MaterialTheme.typography.titleLarge,
                     fontSize = 16.sp,
@@ -89,7 +93,7 @@ fun VodCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val meta = buildString {
-                    if (video.year > 0) append(video.year)
+                    if (LocalCardPresentation.current.year && video.year > 0) append(video.year)
                     if (!video.area.isNullOrBlank()) {
                         if (isNotEmpty()) append(" / ")
                         append(video.area)

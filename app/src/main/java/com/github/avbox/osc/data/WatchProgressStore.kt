@@ -85,6 +85,8 @@ object WatchProgressStore {
         return submit {
             if (isDiscarded(progressKey) || HistoryHelper.isIncognito()) return@submit
             cache.save(md5(progressKey), positionMs)
+            val duration = resolveDuration(owner, durationMs)
+            if (duration > 0) cache.save(md5(progressKey) + "_duration", duration)
             remember(owner, progressKey)
         }
     }

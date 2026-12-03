@@ -38,6 +38,7 @@ data class VideoGestureSession(
     val screenWidth: Int,
     val edge: Boolean,
     val fromTopBand: Boolean = false,
+    val responsiveVertical: Boolean = false,
 )
 
 enum class GestureVerdict {
@@ -115,7 +116,7 @@ class VideoGestureHandler(
             if (adx > ady) {
                 if (adx <= commitPx) return false
             } else {
-                if (ady <= commitPx) return false
+                if (ady <= (if (s.responsiveVertical) slop * 2f else commitPx)) return false
             }
             mode = decideMode(dx, dy, s)
         }
