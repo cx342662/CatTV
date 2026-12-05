@@ -113,11 +113,14 @@ internal fun DetailContent(
                         if (description.isNotBlank()) Text(description, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                DetailPlaybackShortcuts(
+                DetailActionRow(
+                    followed = followRecord != null,
                     collected = collected,
                     onCollect = vm::toggleCollect,
-                    onPip = activity::requestDetailPip,
+                    onMusic = activity::openMusicPlayer,
                     onCast = activity::openCast,
+                    onFollow = { followScheduleOpen = true },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             } else DetailHero(
                 title = info.name ?: "TVBox",
@@ -146,7 +149,7 @@ internal fun DetailContent(
                 onCollect = { vm.toggleCollect() },
                 onFollow = { followScheduleOpen = true },
                 vm = vm,
-                rollPaused = heroRollPaused,
+                rollPaused = heroRollPaused || listState.firstVisibleItemIndex > 0 || listState.isScrollInProgress,
             )
         }
 
@@ -159,7 +162,7 @@ internal fun DetailContent(
         }
 
         item(key = "tmdb_info") {
-            TmdbCastSection(vm, info.name, info.en, info.year)
+            TmdbCastSection(vm, info.name, info.en, info.year, info.actor)
         }
 
         item(key = "tmdb_genres") {

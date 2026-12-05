@@ -24,11 +24,11 @@ internal fun CloverBrowseButton(onClick: () -> Unit, modifier: Modifier = Modifi
 
 @Composable
 internal fun CloverRoundControl(onClick: () -> Unit, modifier: Modifier = Modifier, decoration: Modifier = Modifier) {
-    Box(
-        modifier = modifier.size(56.dp).then(decoration).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(painterResource(R.drawable.ic_clover), stringResource(R.string.home_clover_browse), Modifier.size(26.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    val diameter = 56.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(1)
+    Box(modifier.size(maxOf(48.dp, diameter)).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(diameter).then(decoration), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_clover), stringResource(R.string.home_clover_browse), Modifier.size(26.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(1)), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

@@ -36,6 +36,17 @@ private const val DANMU_CLOCK_TRACK_GAIN_PER_SEC = 0.3
 
 class PlayerKernelView : BasePlayerView, DrawHandler.Callback {
 
+    private var configuredKernelType = 2
+
+    fun configureKernel(type: Int) {
+        if (configuredKernelType == type) return
+        configuredKernelType = type
+        requireKernelRebuild()
+    }
+
+    override fun createPlayer(): com.github.avbox.osc.player.core.KernelPlayer =
+        if (configuredKernelType == 3 && android.os.Build.VERSION.SDK_INT >= 26) MpvPlayer(context) else ExoPlayer(context)
+
     private var danmuView: DanmakuView? = null
 
     @Volatile

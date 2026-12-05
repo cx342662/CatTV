@@ -331,7 +331,7 @@ fun FloatingNavBar(
                     onDrawSurface = { drawRect(containerColor) }
                 )
                 .then(interactiveHighlight?.modifier ?: Modifier)
-                .crossAxisSize(axis, 64.dp)
+                .crossAxisSize(axis, if (axis == NavAxis.Horizontal) 64.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(2) else 64.dp)
                 .mainAxisStretch(axis)
                 .padding(4.dp),
             horizontalContent = {
@@ -399,7 +399,7 @@ fun FloatingNavBar(
                         onDrawSurface = { drawRect(containerColor) }
                     )
                     .then(interactiveHighlight?.modifier ?: Modifier)
-                    .crossAxisSize(axis, 56.dp)
+                    .crossAxisSize(axis, if (axis == NavAxis.Horizontal) (64.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(2) - 8.dp) else 56.dp)
                     .mainAxisStretch(axis)
                     .mainAxisPadding(axis, 4.dp)
                     .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
@@ -493,7 +493,7 @@ fun FloatingNavBar(
                         drawRect(Color.Black.copy(alpha = 0.03f * progress))
                     }
                 )
-                .crossAxisSize(axis, 56.dp)
+                .crossAxisSize(axis, if (axis == NavAxis.Horizontal) (64.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(2) - 8.dp) else 56.dp)
                 .mainAxisLength(
                     axis,
                     with(density) { ((totalStridePx - 8f.dp.toPx()) / slotCount).toDp() }
@@ -609,7 +609,7 @@ private fun NavTabItem(
             painter = painterResource(tab.iconRes),
             contentDescription = null,
             tint = iconColor,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(minOf(24.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(3), (64.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(2) - 26.dp).coerceAtLeast(12.dp)))
         )
         if (selected) {
             Text(

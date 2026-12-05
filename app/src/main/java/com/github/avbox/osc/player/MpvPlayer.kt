@@ -1,0 +1,258 @@
+package com.github.avbox.osc.player
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
+import android.view.SurfaceHolder
+import com.github.avbox.osc.player.core.*
+import com.github.avbox.osc.util.AppLog
+import com.github.avbox.osc.util.KV
+import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.StateFlow
+
+class MpvPlayer(private val context: Context) : KernelPlayer() {
+    private val state = PlaybackStateMachine()
+    private val main = Handler(Looper.getMainLooper())
+    private var mpv: MPVLib? = null
+    private var target = ""
+    private var requestHeaders: Map<String, String> = emptyMap()
+    private var playbackSpeed = 1f
+    private var observer: MPVLib.EventObserver? = null
+    private var surface: Surface? = null
+    private var reportedWidth = 0
+    private var reportedHeight = 0
+    private var generation = 0
+    private var requestedPlay = false
+    private var activeLoad = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var prepareJob: Job? = null
+    override val playState get() = state.currentState
+    override val stateFlow: StateFlow<PlayState> get() = state.state
+
+    override fun initPlayer() {
+        try {
+            initializeNativePlayer()
+        } catch (error: LinkageError) {
+            AppLog.e("MPV", error)
+            state.onError()
+            playerEventListener?.onError()
+        } catch (error: RuntimeException) {
+            AppLog.e("MPV", error)
+            state.onError()
+            playerEventListener?.onError()
+        }
+    }
+
+    private fun initializeNativePlayer() {
+        val instance = requireNotNull(MPVLib.create(context.applicationContext)) { "MPV initialization failed" }
+        mpv = instance
+        instance.setOptionString("vo", "gpu")
+        instance.setOptionString("gpu-context", "android")
+        instance.setOptionString("hwdec", KV.get("mpv_hwdec", "mediacodec-copy"))
+        instance.setOptionString("cache", "yes")
+        instance.setOptionString("demuxer-max-bytes", "${KV.get("mpv_cache_mb", 64)}MiB")
+        instance.setOptionString("idle", "yes")
+        instance.setOptionString("keep-open", "no")
+        instance.setOptionString("input-default-bindings", "no")
+        instance.setOptionString("pause", "yes")
+        instance.init()
+        instance.requestLogMessages("warn")
+        val token = generation
+        val listener = object : MPVLib.EventObserver {
+            override fun event(eventId: Int) {
+                main.post {
+                    if (mpv !== instance || generation != token || !activeLoad) return@post
+                    when (eventId) {
+                        MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                            if (startPosition > 0) instance.command(arrayOf("seek", (startPosition / 1000.0).toString(), "absolute+exact"))
+                            markStartPositionApplied()
+                            state.onPrepared()
+                            playerEventListener?.onPrepared()
+                            instance.setPropertyBoolean("pause", !requestedPlay)
+                            if (!requestedPlay) state.onPauseRequested()
+                            reportSize()
+                            AppLog.i("echo-mpv-video: codec=${instance.getPropertyString("video-codec")} hwdec=${instance.getPropertyString("hwdec-current")} format=${instance.getPropertyString("video-params/pixelformat")} primaries=${instance.getPropertyString("video-params/primaries")} gamma=${instance.getPropertyString("video-params/gamma")}")
+                        }
+                        MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG -> reportSize()
+                        MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                            state.onRenderingStart()
+                            playerEventListener?.onInfo(MEDIA_INFO_RENDERING_START, 0)
+                            signal()
+                        }
+                    }
+                }
+            }
+            override fun eventEndFile(reason: Int, error: Int) {
+                main.post {
+                    if (mpv !== instance || generation != token || !activeLoad) return@post
+                    when (reason) {
+                        MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_EOF -> {
+                            state.onCompletion()
+                            playerEventListener?.onCompletion()
+                        }
+                        MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_ERROR -> {
+                            AppLog.i("echo-mpv-error: code=$error")
+                            state.onError()
+                            playerEventListener?.onError()
+                        }
+                    }
+                    signal()
+                }
+            }
+            override fun eventProperty(property: String, value: Boolean) {
+                main.post {
+                    if (mpv !== instance || generation != token || !activeLoad || !playState.isInPlaybackState) return@post
+                    if (property == "paused-for-cache") {
+                        if (value) state.onBufferingStart() else state.onBufferingEnd(isPlaying)
+                        playerEventListener?.onInfo(if (value) MEDIA_INFO_BUFFERING_START else MEDIA_INFO_BUFFERING_END, 0)
+                        signal()
+                    }
+                }
+            }
+        }
+        observer = listener
+        instance.addObserver(listener)
+        instance.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        surface?.let(instance::attachSurface)
+    }
+
+    private fun reportSize() {
+        val instance = mpv ?: return
+        val width = instance.getPropertyInt("dwidth") ?: 0
+        val height = instance.getPropertyInt("dheight") ?: 0
+        if (width > 0 && height > 0 && (width != reportedWidth || height != reportedHeight)) {
+            reportedWidth = width
+            reportedHeight = height
+            playerEventListener?.onVideoSizeChanged(width, height)
+        }
+    }
+    private fun signal() { playerEventListener?.onKernelPlayStateChanged() }
+    override fun setDataSource(path: String, headers: Map<String, String>?) {
+        target = path
+        reportedWidth = 0
+        reportedHeight = 0
+        requestHeaders = headers.orEmpty()
+        state.onContentReplaced()
+    }
+    override fun prepareAsync() {
+        val instance = mpv ?: return
+        prepareJob?.cancel()
+        activeLoad = true
+        requestedPlay = true
+        state.onPrepareRequested()
+        signal()
+        prepareJob = scope.launch {
+            try {
+                val certificates = withContext(Dispatchers.IO) { com.github.avbox.osc.util.MpvCertificates.prepare(context.applicationContext) }
+                if (mpv !== instance) return@launch
+                instance.setPropertyString("tls-ca-file", certificates.absolutePath)
+                instance.setPropertyBoolean("tls-verify", true)
+                instance.setPropertyBoolean("pause", true)
+                val fields = requestHeaders.filter { (k, v) -> k.all { it.code in 33..126 && it != ':' } && v.all { it == '\t' || it.code in 32..126 } }
+                instance.setPropertyString("http-header-fields", fields.entries.joinToString(",") { "${it.key}: ${it.value.replace("\\", "\\\\").replace(",", "\\,")}" })
+                instance.setPropertyDouble("speed", playbackSpeed.toDouble())
+                instance.command(arrayOf("loadfile", target, "replace"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.e("MPV prepare", e)
+                state.onError()
+                playerEventListener?.onError()
+            }
+        }
+    }
+    override fun start(): Boolean {
+        val instance = mpv ?: return false
+        if (!playState.isInPlaybackState) return false
+        requestedPlay = true
+        instance.setPropertyBoolean("pause", false)
+        state.onPlayRequested()
+        signal()
+        return true
+    }
+    override fun pause(): Boolean {
+        val instance = mpv ?: return false
+        if (!playState.isInPlaybackState) return false
+        requestedPlay = false
+        instance.setPropertyBoolean("pause", true)
+        state.onPauseRequested()
+        signal()
+        return true
+    }
+    override fun stop(): Boolean {
+        activeLoad = false
+        requestedPlay = false
+        prepareJob?.cancel()
+        mpv?.command(arrayOf("stop")) ?: return false
+        state.onStopRequested()
+        signal()
+        return true
+    }
+    override fun reset() { stop(); state.onReset() }
+    override val isPlaying get() = mpv?.getPropertyBoolean("pause") == false && playState.isInPlaybackState
+    override fun seekTo(time: Long) { mpv?.command(arrayOf("seek", (time.coerceAtLeast(0) / 1000.0).toString(), "absolute+exact")) }
+    override fun release() {
+        activeLoad = false
+        requestedPlay = false
+        prepareJob?.cancel()
+        scope.cancel()
+        generation++
+        val instance = mpv
+        mpv = null
+        if (instance != null) {
+            observer?.let(instance::removeObserver)
+            instance.detachSurface()
+            instance.destroy()
+        }
+        observer = null
+        state.onReset()
+    }
+    override val currentPosition get() = ((mpv?.getPropertyDouble("time-pos") ?: 0.0) * 1000).toLong()
+    override val duration get() = ((mpv?.getPropertyDouble("duration") ?: 0.0) * 1000).toLong()
+    override val bufferedPercentage get() = if (duration <= 0) 0 else ((((mpv?.getPropertyDouble("demuxer-cache-time") ?: 0.0) * 1000) / duration) * 100).toInt().coerceIn(0, 100)
+    override fun getTrackInfo(): TrackInfo {
+        val instance = mpv ?: return TrackInfo()
+        val result = TrackInfo()
+        repeat((instance.getPropertyInt("track-list/count") ?: 0).coerceIn(0, 200)) { index ->
+            val prefix = "track-list/$index/"
+            val kind = instance.getPropertyString(prefix + "type")
+            val bean = TrackInfoBean().apply {
+                trackId = instance.getPropertyInt(prefix + "id") ?: return@repeat
+                type = when (kind) { "audio" -> 1; "video" -> 2; "sub" -> 3; else -> return@repeat }
+                renderId = type
+                name = instance.getPropertyString(prefix + "title")?.takeIf { it.isNotBlank() }
+                    ?: instance.getPropertyString(prefix + "codec").orEmpty()
+                language = instance.getPropertyString(prefix + "lang")
+                selected = instance.getPropertyBoolean(prefix + "selected") == true
+            }
+            when (bean.type) { 1 -> result.addAudio(bean); 2 -> result.addVideo(bean); 3 -> result.addSubtitle(bean) }
+        }
+        return result
+    }
+    override fun setTrack(track: TrackInfoBean?) {
+        track ?: return
+        val property = when (track.type) { 1 -> "aid"; 2 -> "vid"; 3 -> "sid"; else -> return }
+        mpv?.setPropertyString(property, if (track.trackId < 0) "no" else track.trackId.toString())
+    }
+
+    override fun setSurface(surface: Surface?) {
+        if (this.surface === surface) return
+        this.surface = surface
+        if (surface != null && surface.isValid) mpv?.attachSurface(surface) else mpv?.detachSurface()
+    }
+    override fun setDisplay(holder: SurfaceHolder?) {
+        holder?.surfaceFrame?.takeIf { it.width() > 0 && it.height() > 0 }?.let {
+            mpv?.setPropertyString("android-surface-size", "${it.width()}x${it.height()}")
+        }
+        setSurface(holder?.surface)
+    }
+    override fun detachVideoSurface() = setSurface(null)
+    override fun setVolume(leftVolume: Float, rightVolume: Float) { mpv?.setPropertyDouble("volume", ((leftVolume + rightVolume) * 50).toDouble()) }
+    override fun setLooping(isLooping: Boolean) { mpv?.setPropertyString("loop-file", if (isLooping) "inf" else "no") }
+    override fun setOptions() = Unit
+    override fun setSpeed(speed: Float) { playbackSpeed = speed; mpv?.setPropertyDouble("speed", speed.toDouble()) }
+    override val speed get() = playbackSpeed
+    override val tcpSpeed get() = (mpv?.getPropertyDouble("demuxer-cache-state/raw-input-rate") ?: 0.0).toLong()
+}

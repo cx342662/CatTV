@@ -3,6 +3,9 @@ package com.github.avbox.osc.ui.components
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
@@ -23,17 +26,26 @@ internal fun HomeCardCollection(layout: Int, videos: List<Movie.Video>, progress
         return
     }
     if (videos.isEmpty()) return
+    val itemKeys = remember(videos) {
+        val occurrences = mutableMapOf<String, Int>()
+        videos.map { video ->
+            val identity = listOf(video.sourceKey, video.id, video.name).joinToString("|")
+            val occurrence = occurrences.getOrDefault(identity, 0)
+            occurrences[identity] = occurrence + 1
+            "$identity#$occurrence"
+        }
+    }
     LaunchedEffect(layout, videos) { onActiveVideo(videos.first()) }
     CompositionLocalProvider(LocalCardPresentation provides presentation) {
     when (layout) {
         0, 1 -> LazyRow(contentPadding = PaddingValues(horizontal = edgePadding), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            itemsIndexed(videos) { _, video ->
-                VodCard(video, { onClick(video) }, { onLongClick(video) }, Modifier.width((if (layout == 0) 128.dp else 256.dp) * presentation.scale), if (layout == 0) VodCardStyle.Portrait else VodCardStyle.Landscape)
+            itemsIndexed(videos, key = { index, _ -> itemKeys[index] }, contentType = { _, _ -> layout }) { _, video ->
+                VodCard(video, { onClick(video) }, { onLongClick(video) }, Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)).width((if (layout == 0) 128.dp else 256.dp) * presentation.scale), if (layout == 0) VodCardStyle.Portrait else VodCardStyle.Landscape)
             }
         }
         6 -> LazyRow(contentPadding = PaddingValues(horizontal = edgePadding), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            itemsIndexed(videos) { _, video ->
-                Column(Modifier.width(240.dp * presentation.scale)) {
+            itemsIndexed(videos, key = { index, _ -> itemKeys[index] }, contentType = { _, _ -> layout }) { _, video ->
+                Column(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)).width(240.dp * presentation.scale)) {
                     VodCard(video, { onClick(video) }, { onLongClick(video) }, Modifier.fillMaxWidth(), VodCardStyle.Landscape)
                     video.des?.takeIf { it.isNotBlank() }?.let {
                         androidx.compose.material3.Text(it.replace(Regex("<[^>]*>"), ""),
@@ -47,7 +59,7 @@ internal fun HomeCardCollection(layout: Int, videos: List<Movie.Video>, progress
         }
         2 -> ReferenceCardCarousel(videos, false, onClick, onLongClick, onActiveVideo, edgePadding)
         5 -> ReferenceCardCarousel(videos, true, onClick, onLongClick, onActiveVideo, edgePadding)
-        8, 14 -> Box(Modifier.padding(horizontal = edgePadding)) { CardDeck(videos, layout == 14, onClick, onLongClick, onActiveVideo) }
+        8, 14 -> Box(Modifier.padding(horizontal = if (layout == 14) 0.dp else edgePadding)) { CardDeck(videos, layout == 14, onClick, onLongClick, onActiveVideo) }
     }
     }
 }

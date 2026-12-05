@@ -851,7 +851,7 @@ class PlaybackController {
         val rebuildKernel = view.consumeKernelRebuildRequired()
         val kernelPresent = view.mediaPlayer != null
         val reusePlayer =
-            KernelReusePolicy.decide(kernelPresent, rebuildKernel, forceExoPlayer, true) == KernelDecision.REUSE
+            KernelReusePolicy.decide(kernelPresent, rebuildKernel, forceExoPlayer, view.mediaPlayer is ExoPlayer) == KernelDecision.REUSE
         val sameContent = reusePlayer && isSameStartedContent()
         if (!reusePlayer && kernelPresent) releaseKernel()
         if (sameContent) view.saveCurrentProgress()

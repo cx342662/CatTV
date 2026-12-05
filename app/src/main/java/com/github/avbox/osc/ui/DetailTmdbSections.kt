@@ -60,10 +60,21 @@ private val CastSheetLoadingSize = 40.dp
 private const val CastSheetHeightFraction = 0.6f
 
 @Composable
-internal fun TmdbCastSection(vm: DetailViewModel, name: String?, altName: String?, year: Int) {
-    val detail = rememberTmdbDetail(vm, name, altName, year) ?: return
-    if (detail.cast.isNotEmpty()) TmdbCastBlock(vm, detail.cast)
+internal fun TmdbCastSection(vm: DetailViewModel, name: String?, altName: String?, year: Int, fallbackActors: String? = null) {
+    val detail = rememberTmdbDetail(vm, name, altName, year)
+    val fallback = remember(fallbackActors) {
+        sourceCastNames(fallbackActors).map { TmdbCastMember(0, it, "", "") }
+    }
+    val cast = detail?.cast?.takeIf { it.isNotEmpty() } ?: fallback
+    if (cast.isNotEmpty()) TmdbCastBlock(vm, cast)
 }
+
+internal fun sourceCastNames(raw: String?): List<String> = raw.orEmpty()
+    .split(Regex("[,，、/|;；]"))
+    .map { it.trim() }
+    .filter { it.isNotEmpty() && it !in setOf("暂无", "未知", "不详", "内详", "N/A") }
+    .distinct()
+    .take(30)
 
 @Composable
 internal fun TmdbGenreSection(vm: DetailViewModel, name: String?, altName: String?, year: Int) {
@@ -150,7 +161,7 @@ private fun TmdbCastBlock(vm: DetailViewModel, cast: List<TmdbCastMember>) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(cast, key = { it.name + "|" + it.profilePath }) { member ->
-                TmdbCastItem(member, onClick = { selected = member })
+                TmdbCastItem(member, onClick = { if (member.id > 0) selected = member })
             }
         }
     }
@@ -166,7 +177,11 @@ private fun TmdbCastItem(member: TmdbCastMember, onClick: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.width(CastItemWidth),
     ) {
-        AsyncImage(
+        if (member.profilePath.isBlank()) {
+            Box(Modifier.size(CastAvatarSize).clip(CircleShape).background(detailCardColor()), contentAlignment = Alignment.Center) {
+                Text(member.name.take(1), style = MaterialTheme.typography.headlineSmall)
+            }
+        } else         AsyncImage(
             model = TmdbImages.profileUrl(member.profilePath),
             contentDescription = member.name,
             contentScale = ContentScale.Crop,

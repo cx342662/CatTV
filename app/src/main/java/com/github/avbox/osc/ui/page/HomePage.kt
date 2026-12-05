@@ -218,18 +218,18 @@ fun HomePage(
                             ),
                         )
                         .glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.cardContainer)
-                        .heightIn(min = 40.dp)
+                        .heightIn(min = (40.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                         .clickable {
                             vm.refreshSubscribes()
                             showSourceSheet = true
                         }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0), vertical = 8.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val capsuleLogo = remember { ContextCompat.getDrawable(context, R.drawable.cattv_logo_clear) }
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size((26.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                             .drawBehind {
                                 capsuleLogo?.let { drawable ->
                                     val w = size.width
@@ -244,22 +244,22 @@ fun HomePage(
                                 }
                             },
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(6.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                     Text(
                         text = currentSource?.name?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.home_subscription_source),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)),
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Spacer(modifier = Modifier.width(2.dp))
+                    Spacer(modifier = Modifier.width(2.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                     Icon(
                         painter = painterResource(R.drawable.ic_arrow_down),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size((20.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0))),
                     )
                 }
             }
@@ -268,25 +268,26 @@ fun HomePage(
 
             Row(
                 modifier = Modifier
-                    .height(40.dp)
+                    .height((40.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                     .glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.surfaceBright),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size((40.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                         .clickable { showSearchSettings = true },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_more_vert),
                         contentDescription = stringResource(R.string.search_settings),
+                        modifier = Modifier.size(24.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)),
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size((40.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                         .clickable {
                             context.startActivity(Intent(context, SearchActivity::class.java))
                         },
@@ -295,6 +296,7 @@ fun HomePage(
                     Icon(
                         imageVector = Icons.Filled.Search,
                         contentDescription = stringResource(R.string.common_search),
+                        modifier = Modifier.size(24.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)),
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -487,7 +489,7 @@ fun HomePage(
                         }
                     }
                 }
-                items(partitions, key = { it.sort.id.orEmpty() }) { p ->
+                items(partitions, key = { it.sort.id.orEmpty() }, contentType = { "partition" }) { p ->
                     ProvideTmdbPosterLookup(vm) {
                         PartitionSection(
                             title = p.sort.name ?: "",

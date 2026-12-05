@@ -17,8 +17,8 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // Release workflow can override the packaged version.
-        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 42
-        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.3.6"
+        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 51
+        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.3.8"
         multiDexEnabled = true
         ndk {
             abiFilters += setOf("arm64-v8a")
@@ -154,6 +154,7 @@ dependencies {
     implementation(libs.mmkv)
     implementation(libs.danmaku.flame.master)
 
+    implementation(libs.mpv)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.dash)
     implementation(libs.media3.exoplayer.hls)

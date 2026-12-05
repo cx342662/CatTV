@@ -14,6 +14,8 @@ object PlayerCatalog {
     @JvmStatic
     fun name(playType: Int): String {
         return when (playType) {
+            4 -> str(R.string.player_auto_kernel)
+            3 -> str(R.string.player_mpv)
             13 -> str(R.string.player_nearby_tvbox)
             else -> str(R.string.player_exo)
         }
@@ -29,6 +31,8 @@ object PlayerCatalog {
         if (cached != null) return cached
         val playersExist = HashMap<Int, Boolean>()
         playersExist[2] = true
+        playersExist[4] = android.os.Build.VERSION.SDK_INT >= 26
+        playersExist[3] = android.os.Build.VERSION.SDK_INT >= 26
         playersExist[13] = RemoteTVBox.avalible != null
         playersExistInfo = playersExist
         return playersExist

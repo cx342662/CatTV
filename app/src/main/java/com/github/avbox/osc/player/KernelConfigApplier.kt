@@ -25,6 +25,7 @@ object KernelConfigApplier {
             else -> EngineTextureRenderViewFactory.create()
         }
         if (videoView != null) {
+            videoView.configureKernel(if (playerCfg.optInt("pl", 2) == 3) 3 else 2)
             if (exoDecodeChanged && videoView.mediaPlayer is ExoPlayer) {
                 videoView.requireKernelRebuild()
                 AppLog.i("echo-exo-decode-changed: rebuild kernel on next start")

@@ -1,4 +1,5 @@
 [versions]
+mpv = "1.1.0"
 agp = "9.4.1"
 chaquopy = "17.1.0"
 compileSdk = "37"
@@ -53,6 +54,7 @@ shapes = "1.2.1"
 capsule = "2.1.3"
 
 [libraries]
+mpv = { module = "dev.jdtech.mpv:libmpv", version.ref = "mpv" }
 coil-svg = { group = "io.coil-kt.coil3", name = "coil-svg", version.ref = "coil" }
 re2j = { module = "com.google.re2j:re2j", version = "1.8" }
 nanohttpd = { group = "org.nanohttpd", name = "nanohttpd", version.ref = "nanohttpd" }

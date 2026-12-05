@@ -254,6 +254,15 @@ class PlayerEngine(
 
     private val analyticsListener = object : AnalyticsListener {
 
+        override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
+            val profileLevel = androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getCodecProfileAndLevel(format)
+            AppLog.i("echo-player-video-format: mime=${format.sampleMimeType} codecs=${format.codecs} profile=${profileLevel?.first} level=${profileLevel?.second} size=${format.width}x${format.height} fps=${format.frameRate} bitrate=${format.bitrate} color=${format.colorInfo} reuse=${decoderReuseEvaluation?.result}")
+        }
+
+        override fun onVideoCodecError(eventTime: AnalyticsListener.EventTime, videoCodecError: Exception) {
+            AppLog.e("echo-player-video-codec-error", videoCodecError)
+        }
+
         override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
             AppLog.i("echo-player-first-frame: renderTimeMs=$renderTimeMs")
         }

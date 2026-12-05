@@ -40,7 +40,7 @@ internal data class MediaBadgeRule(
 internal fun hiddenMediaBadgeGroup(group: String): Boolean = group.startsWith("jp-") || group in setOf("release-group", "cn-brand", "us-brand")
 
 internal object MediaBadges {
-    data class Display(val enabled: Boolean, val player: Boolean, val followControls: Boolean, val cards: Boolean, val hidePartial: Boolean = false)
+    data class Display(val enabled: Boolean, val player: Boolean, val followControls: Boolean, val cards: Boolean, val hidePartial: Boolean = true)
 
     var display by mutableStateOf(readDisplay())
         private set
@@ -110,7 +110,7 @@ internal object MediaBadges {
         KV.get(KVKeys.MEDIA_BADGES + "_player", true),
         KV.get(KVKeys.MEDIA_BADGES + "_controls", true),
         KV.get(KVKeys.MEDIA_BADGES + "_cards", true),
-        KV.get(KVKeys.MEDIA_BADGES + "_hide_partial", false),
+        KV.get(KVKeys.MEDIA_BADGES + "_hide_partial", true),
     )
 
     fun update(value: Display) {

@@ -322,3 +322,5 @@
 }
 
 -keep class androidx.compose.material.icons.**.AnnouncementKt { *; }
+
+-keep class dev.jdtech.mpv.** { *; }

@@ -6006,3 +6006,34 @@ echo-exo-selector: mime=video/avc preferSoft=false count=3 first=c2.qti.avc.deco
 **审查结论（10-22，收敛：0 阻断 / 0 高 / 0 中）**：F1 已接受 —— 回退刷新时 `PictureEffects.onPlayerReleased` 已把 `current` 置空，面板画质 tab 的 `unavailableReason` 会从真实原因退成 `None`（只少一条提示，重开面板恢复；彻底修需新增「只刷解码项」接口，跨 4 文件）；F3 既有 —— `videoDecodeKind` 无时序，复用内核起播时可携带上一部片的值，只导致少一次回退；F4 口味差异 —— 起播超时 / `ERROR_KIND_UNKNOWN` 在软解档同样会触发切档（`classifyError` 只把 IO/PARSING 归 NETWORK），与既有硬→软对称。
 
 **验证**：`assembleDebug` + `testDebugUnitTest` → `BUILD SUCCESSFUL`（36s），**1350 例 / 0 失败**（`PlayerHelperTest` 12/12）；已装 MuMu（`127.0.0.1:16384`）。**未真机**。**走查判据**：软解档播放失败时日志出现 `soft->hard decode` + toast「软解失败，已切换硬解重试」，面板开着时「解码方式」应立即变成「硬解码」，面板档位不落库、换线后恢复软解档；HDR 源或设备无硬解时应只见 `skip hard decode`（带 `kind=` / `candidate=`）而不重播。**未提交**。
+
+## 2026-11-27 卡片基础预览
+新增 CardLayoutPreview、CardPreviewPatterns、ThemeCardPreview；扩展 VodCardStyle.Wide；HomeViewModel 提供现有进度映射；ThemeSettingsPage 添加入口；四语资源新增卡片标签。三轮 debug 构建和现有单测通过，1469 tests，0 failures/errors，3 skipped。未安装到正式版手机：debug签名不同。真实设备视觉和交互回归尚未完成。没有修改 TV 或播放器参数。
+
+## 2026-11-27 四叶草透镜崩溃修复及本地预览
+真机logcat确认GenericShape进入Lens效果抛UnsupportedOperationException。新增backdrop支持形状查询，玻璃调用前判定；四叶草保留模糊，圆角/胶囊保留折射。BootGuard将已知backdrop/shapes UI栈排除源归因，但真实源帧仍触发保护，新增4项回归用例。全套1477用例0失败、3跳过。本地预览不再实例化HomeViewModel或请求主页/海报，改用Canvas示例和既有分类快照。修复包同签名构建中，真机恢复源与绘制验证待完成。
+
+
+## 2026-12-04 详情页视频海报与接口延迟
+
+- 外观设置可切换视频海报与普通海报，默认保留普通海报，选择经 KV 保存。预览独立解析最多四条线路，限时检查前 4KB，静音播放约 15 秒片段；使用 TextureView 保留 Compose 裁剪与透明度，首帧前保持原海报。
+- 详情页滚动、离屏、后台、进入正式播放时取消预览并释放独立播放器；正式播放会话、进度和线路不由预览修改。需要网页嗅探的线路保留静态海报回退。
+- 配置管理卡片显示配置请求延迟和站点数量，限制三请求并发；结果缓存一天、失败十分钟，支持点按重测；支持现有解密入口与 M3U 列表，不加载插件或切换接口。
+- Debug 编译、解析与缓存回归测试见本次构建日志；未连接设备时不得视为已完成首帧、裁剪、后台释放的真机验收。
+
+
+## 2026-12-04 视频海报修正版
+
+- 按用户录屏将海报/视频选择移到详情页顶部，增加预览声音开关，移除外观设置里的模式开关。
+- 视频视图正常挂载，静态海报作为首帧前遮挡层；复用正式播放网络配置，移除 Range 探测的硬性准入条件。
+- 修正 parse/jx 标记与实际视频直链不一致时被拒绝的问题，支持 URL 数组；增加 HLS 类型回退与失败线路回退。
+- 修正版仍须通过用户手机核对实际片源与画面，编译成功不代表片源实机出帧已验收。
+
+
+## 2026-12-05 MPV 与最新界面修正
+
+- 内置 dev.jdtech.mpv:libmpv:1.1.0，MPV 作为编号 3 接入现有 KernelPlayer、服务托管、内核选择及播放控件，默认仍保留 Exo。库最低 API 26，通过运行时可用性与工厂双重判断，旧系统使用原内核。
+- MPV 适配准备、自动起播、暂停、拖动、进度、音量、速度、Surface 挂摘及轨道枚举；设置页提供兼容硬解、直接硬解、软解和缓存上限，下次启动播放生效。JNI 类增加 keep；原生库许可说明随包。
+- 竖向海报堆叠移除 HomeCardCollection 额外横向 padding；没有修改顶部 HeroSpotlight 或背景渐变。接口延迟暂按 500ms、1500ms 分级为绿、黄、红，失败红色，测速中保留中性色；不宣称阈值与 Pobox 字节码完全一致。
+- 部分媒体徽章隐藏默认 true，保留已有明确保存值；全屏徽章显示逻辑不变。
+- 单元测试 1527 项、0 失败、0 错误、3 跳过。ADB 无设备；MPV 实际出帧、HDR、后台恢复、画中画、跨页及转屏仍需实机验收。不能将新内核接入等同于高码率黑屏已解决。

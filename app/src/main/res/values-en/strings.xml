@@ -749,4 +749,27 @@
     <string name="danmu_style_adjust">Style</string>
 <string name="home_hero_visible">Home poster carousel</string>
 <string name="media_badges_hide_partial">Hide selected media badge groups</string>
+<string name="control_size_title">控件尺寸</string>
+<string name="control_size_hint">自定义首页控件大小，调整后实时生效</string>
+<string name="control_size_top">顶部按钮大小</string>
+<string name="control_size_clover">四叶草按钮大小</string>
+<string name="control_size_nav_height">底部导航栏高度</string>
+<string name="control_size_nav_icon">底部导航图标大小</string>
+    <string name="detail_poster_mode">Detail poster</string>
+    <string name="detail_video_poster">Video poster (off: standard poster)</string>
+    <string name="config_probe_loading">Testing</string>
+    <string name="config_probe_failed">Failed · Tap to retry</string>
+    <string name="config_probe_latency">%1$d ms · %2$d sources</string>
+    <string name="config_probe_retest">Retest</string>
+    <string name="poster_mode_image">Poster</string>
+    <string name="poster_mode_video">Video</string>
+    <string name="poster_mute">Mute</string>
+    <string name="poster_unmute">Unmute</string>
+    <string name="player_mpv">MPV</string>
+    <string name="mpv_decode">MPV decoding</string>
+    <string name="mpv_decode_compatible">Compatible hardware decoding</string>
+    <string name="mpv_decode_direct">Direct hardware decoding</string>
+    <string name="mpv_decode_software">Software decoding</string>
+    <string name="mpv_cache">MPV cache limit</string>
+    <string name="mpv_settings_next_play">MPV options apply the next time playback starts</string>
 </resources>

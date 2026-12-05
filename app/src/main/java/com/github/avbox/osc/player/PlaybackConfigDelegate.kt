@@ -38,6 +38,10 @@ class PlaybackConfigDelegate(private val host: Host) {
                 val sourcePlayerType = if (source == null) -1 else source.playerType
                 cfg.put("pl", if (sourcePlayerType == -1) (KV.get(KVKeys.PLAY_TYPE, 2) as Int) else sourcePlayerType)
             }
+            if (cfg.optInt("pl", 2) == 4) {
+                cfg.put("autoKernel", true)
+                cfg.put("pl", 2)
+            }
             val configuredType = cfg.optInt("pl", 2)
             if (configuredType == 0 || configuredType == 1 || !PlayerCatalog.exists(configuredType)) {
                 cfg.put("pl", 2)

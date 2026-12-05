@@ -13,6 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -464,11 +466,24 @@ internal fun EpisodeSheet(vm: DetailViewModel, slideFromEnd: Boolean, showQualit
                             val selected = index == playIndex
                             val colors = androidx.compose.material3.MaterialTheme.colorScheme
                             val shape = RoundedCornerShape(10.dp)
+                            var fullTitleOpen by remember(episode.name) { mutableStateOf(false) }
+                            val originalTitle = episode.name.orEmpty()
+                            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                            if (fullTitleOpen) androidx.compose.material3.AlertDialog(
+                                onDismissRequest = { fullTitleOpen = false },
+                                text = { Text(originalTitle) },
+                                confirmButton = { TextButton(onClick = {
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(originalTitle))
+                                    fullTitleOpen = false
+                                }) { Text(stringResource(android.R.string.copy)) } },
+                                dismissButton = { TextButton(onClick = { fullTitleOpen = false }) { Text(stringResource(android.R.string.cancel)) } },
+                            )
                             Box(Modifier.weight(1f).height(40.dp).clip(shape)
                                 .background(if (selected) colors.onSurface.copy(alpha = .18f) else colors.surface)
                                 .border(1.dp, colors.onSurface.copy(alpha = .35f), shape)
-                                .clickable { vm.onEpisodeClick(index); dismissAnimated() }, contentAlignment = Alignment.Center) {
+                                .combinedClickable(onClick = { vm.onEpisodeClick(index); dismissAnimated() }, onLongClick = { fullTitleOpen = true }), contentAlignment = Alignment.Center) {
                                 Text(episode.name?.takeIf { it.isNotBlank() } ?: number.toString(), color = colors.onSurface,
+                                    modifier = if (selected) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, repeatDelayMillis = 1500) else Modifier,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }

@@ -392,12 +392,14 @@ class DetailActivity : BaseActivity(), PageHost {
 
     fun expandInlinePlayer() {
         vm.onFullScreenToggleRequested(true, playbackFacts())
+        if (vm.fullScreen.value) applyFullscreen(true)
     }
 
     fun applyFullscreen(full: Boolean) {
         if (appliedFullscreen == full) return
         appliedFullscreen = full
-        requestedOrientation = orientationPolicyValue()
+        requestedOrientation = if (full && playContainer?.isPortraitVideo() != true)
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else orientationPolicyValue()
         if (full) {
             armVideoSizeWatch()
             hideSysBar()
@@ -464,8 +466,69 @@ class DetailActivity : BaseActivity(), PageHost {
 
     fun startDetailFallbackAfterLinesExhausted(): Boolean = vm.startFallbackAfterLinesExhausted()
 
+    private var swipeFullscreenStartX = 0f
+    private var swipeFullscreenStartY = 0f
+    private var swipeFullscreenTracking = false
+    private var swipeFullscreenConsumed = false
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                swipeFullscreenConsumed = false
+                swipeFullscreenTracking = vm.inlinePlayback.value && !isFullBox() && !isInPictureInPictureMode && com.github.avbox.osc.player.state.PlaybackSettingsState.config.swipeDownFullscreen
+                swipeFullscreenStartX = event.x
+                swipeFullscreenStartY = event.y
+            }
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> swipeFullscreenTracking = false
+            android.view.MotionEvent.ACTION_MOVE -> if (swipeFullscreenTracking) {
+                val dx = kotlin.math.abs(event.x - swipeFullscreenStartX)
+                val dy = event.y - swipeFullscreenStartY
+                val threshold = 72f * resources.displayMetrics.density
+                if (dx > threshold || dy < -threshold) swipeFullscreenTracking = false
+                else if (dy > threshold && dy > dx * 1.5f) {
+                    swipeFullscreenTracking = false
+                    swipeFullscreenConsumed = true
+                    val cancel = android.view.MotionEvent.obtain(event)
+                    cancel.action = android.view.MotionEvent.ACTION_CANCEL
+                    try { super.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
+                    expandInlinePlayer()
+                    return true
+                }
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                swipeFullscreenTracking = false
+                if (swipeFullscreenConsumed) {
+                    swipeFullscreenConsumed = false
+                    return true
+                }
+            }
+        }
+        if (swipeFullscreenConsumed) return true
+        return super.dispatchTouchEvent(event)
+    }
+
+    private var landscapeTiltHandled = false
+    private val fullscreenOrientationListener by lazy {
+        object : android.view.OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                val landscape = orientation in 70..110 || orientation in 250..290
+                if (!landscape) {
+                    if (orientation in 0..20 || orientation in 160..200 || orientation in 340..359) landscapeTiltHandled = false
+                    return
+                }
+                if (landscapeTiltHandled) return
+                if (!com.github.avbox.osc.player.state.PlaybackSettingsState.config.rotateAutoFullscreen) return
+                if (!vm.inlinePlayback.value || isFullBox() || isInPictureInPictureMode) return
+                landscapeTiltHandled = true
+                expandInlinePlayer()
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        if (fullscreenOrientationListener.canDetectOrientation()) fullscreenOrientationListener.enable()
         applyStatusBarAppearance()
         if (isInPictureInPictureMode) return
         wasInPictureInPicture = false
@@ -480,6 +543,7 @@ class DetailActivity : BaseActivity(), PageHost {
     }
 
     override fun onPause() {
+        fullscreenOrientationListener.disable()
         if (!isInPictureInPictureMode && !enteringPictureInPicture) {
             playContainer?.hostPause()
         }

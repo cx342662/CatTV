@@ -59,7 +59,11 @@ internal class LiveProxyLoader(private val host: Host) {
     }
 
     fun load(url: String) {
-        var realUrl = url
+        var realUrl = when {
+            url.startsWith("clan://localhost/") -> com.github.avbox.osc.util.LocalAddress.get() + "file/" + url.removePrefix("clan://localhost/")
+            url.startsWith("file://") -> com.github.avbox.osc.util.LocalAddress.get() + "file/" + url.removePrefix("file://").trimStart('/')
+            else -> url
+        }
         try {
             val parsedUrl = Uri.parse(realUrl)
             realUrl = String(

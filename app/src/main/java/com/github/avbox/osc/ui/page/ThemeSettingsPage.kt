@@ -138,6 +138,7 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
             LauncherIconSettings()
             SettingsCard(SettingsCardPosition.SINGLE) {
                 SettingsSwitchRow(title = stringResource(R.string.home_hero_visible),
+                        leadingIconRes = R.drawable.ic_layout_horizontal,
                     checked = com.github.avbox.osc.util.homeHeroVisible(cardConfig),
                     onCheckedChange = { com.github.avbox.osc.util.HomeCardSettings.setHeroVisible(it) })
             }
@@ -146,6 +147,7 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                 SettingsCard(SettingsCardPosition.FIRST) {
                     SettingsSwitchRow(
                         title = stringResource(R.string.card_custom_enabled),
+                        leadingIconRes = R.drawable.ic_card_source,
                         checked = cardsEnabled,
                         onCheckedChange = { com.github.avbox.osc.util.HomeCardSettings.setEnabled(it) },
                     )
@@ -153,18 +155,21 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                 SettingsCard(SettingsCardPosition.MIDDLE) {
                     com.github.avbox.osc.ui.components.SettingsRow(
                         title = stringResource(R.string.card_preview_title),
+                        leadingIconRes = R.drawable.ic_episode_grid_all,
                         onClick = { cardPreviewOpen = true },
                     )
                 }
                 SettingsCard(SettingsCardPosition.MIDDLE) {
                     com.github.avbox.osc.ui.components.SettingsRow(
                         title = stringResource(R.string.card_navigation_title),
+                        leadingIconRes = R.drawable.ic_pref_nav_animation,
                         onClick = { navigationPreviewOpen = true },
                     )
                 }
                 SettingsCard(SettingsCardPosition.LAST) {
                     com.github.avbox.osc.ui.components.SettingsRow(
                         title = stringResource(R.string.card_restore_default),
+                        leadingIconRes = R.drawable.ic_player_rotate,
                         onClick = { com.github.avbox.osc.util.HomeCardSettings.reset() },
                     )
                 }
@@ -183,6 +188,7 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                 SettingsCard(SettingsCardPosition.MIDDLE) {
                     SettingsSwitchRow(
                         title = stringResource(R.string.theme_pure_black),
+                        leadingIconRes = R.drawable.ic_dark_mode,
                         checked = config.pureBlack,
                         onCheckedChange = { AppThemeState.pureBlack = it },
                     )
@@ -294,6 +300,20 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                 }
             }
 
+            SettingsCard(SettingsCardPosition.SINGLE) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.control_size_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { com.github.avbox.osc.ui.theme.ControlSizeState.reset() }) { Text(stringResource(R.string.theme_reset)) }
+                }
+                Text(stringResource(R.string.control_size_hint), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium)
+                val labels = listOf(R.string.control_size_top, R.string.control_size_clover, R.string.control_size_nav_height, R.string.control_size_nav_icon)
+                labels.forEachIndexed { index, label ->
+                    val value = com.github.avbox.osc.ui.theme.ControlSizeState.values[index]
+                    GlassSliderRow(stringResource(label), value.toFloat(), 60f..120f,
+                        { com.github.avbox.osc.ui.theme.ControlSizeState.update(index, it.roundToInt()) }, {}, "$value%", steps = 11)
+                }
+            }
+
             Spacer(Modifier.height(36.dp))
         }
     }
@@ -358,6 +378,7 @@ private fun GlassSliderRow(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
     valueText: String = value.roundToInt().toString(),
+    steps: Int = 0,
 ) {
     Column(
         modifier = Modifier
@@ -390,7 +411,7 @@ private fun GlassSliderRow(
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
-            steps = 0,
+            steps = steps,
             colors = SliderDefaults.colors(
                 thumbColor = MaterialTheme.colorScheme.primary,
                 activeTrackColor = MaterialTheme.colorScheme.primary,

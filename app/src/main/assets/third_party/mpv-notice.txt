@@ -1,0 +1,8 @@
+libmpv-android 1.1.0
+Maven artifact: dev.jdtech.mpv:libmpv:1.1.0
+Source and build scripts: https://github.com/jarnedemeulemeester/libmpv-android
+Android bindings derive from mpv-android: https://github.com/mpv-android/mpv-android
+Bindings source: MIT license.
+Bundled native binaries: GPL-3.0-or-later; includes mpv, FFmpeg and supporting libraries.
+License text: https://www.gnu.org/licenses/gpl-3.0.txt
+Library notices and dependency versions: https://github.com/jarnedemeulemeester/libmpv-android/blob/main/README.md

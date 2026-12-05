@@ -303,6 +303,8 @@ internal fun DetailHero(
                     descriptionExpanded = descriptionExpanded,
                     onToggleDescription = { descriptionExpanded = !descriptionExpanded },
                     onPlay = onPlay,
+                    collected = collected,
+                    onCollect = onCollect,
                     followed = followed,
                     onMusic = onMusic,
                     onCast = onCast,
@@ -393,6 +395,8 @@ internal fun DetailHero(
             descriptionExpanded = descriptionExpanded,
             onToggleDescription = { descriptionExpanded = !descriptionExpanded },
             onPlay = onPlay,
+            collected = collected,
+            onCollect = onCollect,
             followed = followed,
             onMusic = onMusic,
             onCast = onCast,
@@ -415,7 +419,6 @@ private fun DetailHeroTopActions(
     onCollect: () -> Unit,
     fallbackColor: Color,
 ) {
-    val shareContext = androidx.compose.ui.platform.LocalContext.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -423,31 +426,10 @@ private fun DetailHeroTopActions(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TopBarActionBox(
-            iconRes = R.drawable.ic_arrow_left,
-            contentDescription = stringResource(R.string.common_back),
-            onClick = onBack,
-            fallbackColor = fallbackColor,
-        )
+        com.github.avbox.osc.ui.components.PosterSoundButton()
         Spacer(Modifier.weight(1f))
-        TopBarActionBox(
-            iconRes = if (collected) R.drawable.ic_tab_collect_filled else R.drawable.ic_tab_collect,
-            contentDescription = stringResource(
-                if (collected) R.string.detail_uncollect else R.string.detail_collect,
-            ),
-            onClick = onCollect,
-            fallbackColor = fallbackColor,
-            tint = MaterialTheme.colorScheme.onSurface,
-        )
-        TopBarActionBox(
-            iconRes = R.drawable.ic_detail_share,
-            contentDescription = stringResource(R.string.detail_share),
-            onClick = {
-                val host = shareContext as? DetailActivity
-                host?.shareCurrentFeature()
-            },
-            fallbackColor = fallbackColor,
-        )
+        com.github.avbox.osc.ui.components.PosterModeSelector()
+
     }
 }
 
@@ -460,6 +442,8 @@ private fun DetailHeroInfoBlock(
     descriptionExpanded: Boolean,
     onToggleDescription: () -> Unit,
     onPlay: () -> Unit,
+    collected: Boolean,
+    onCollect: () -> Unit,
     followed: Boolean,
     onMusic: () -> Unit,
     onCast: () -> Unit,
@@ -528,6 +512,8 @@ private fun DetailHeroInfoBlock(
         }
         DetailActionRow(
             followed = followed,
+            collected = collected,
+            onCollect = onCollect,
             onMusic = onMusic,
             onCast = onCast,
             onFollow = onFollow,
@@ -538,6 +524,8 @@ private fun DetailHeroInfoBlock(
 
 @Composable
 internal fun DetailActionRow(
+    collected: Boolean,
+    onCollect: () -> Unit,
     followed: Boolean,
     onMusic: () -> Unit,
     onCast: () -> Unit,
@@ -545,13 +533,12 @@ internal fun DetailActionRow(
     modifier: Modifier = Modifier,
 ) {
     val host = androidx.compose.ui.platform.LocalContext.current as? DetailActivity
-    val timerDeadline by com.github.avbox.osc.player.PlaybackStopTimerState.deadline.collectAsState()
     val labels = listOf(R.string.detail_short_music, R.string.common_cast, R.string.tab_following,
-        R.string.detail_stop_timer, R.string.player_picture_in_picture)
+        if (collected) R.string.detail_uncollect else R.string.detail_collect, R.string.player_picture_in_picture)
     val icons = listOf(R.drawable.ic_detail_music_player, R.drawable.ic_detail_cast,
-        R.drawable.ic_tab_following, R.drawable.ic_detail_timer, R.drawable.ic_detail_pip)
+        R.drawable.ic_tab_following, if (collected) R.drawable.ic_tab_collect_filled else R.drawable.ic_tab_collect, R.drawable.ic_detail_pip)
     val actions: List<() -> Unit> = listOf(onMusic, onCast, onFollow,
-        { host?.showPlaybackStopTimer() }, { host?.requestDetailPip() })
+        onCollect, { host?.requestDetailPip() })
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         labels.forEachIndexed { index, label ->
             Column(
@@ -565,7 +552,7 @@ internal fun DetailActionRow(
                 ) {
                     Icon(painterResource(icons[index]), null, tint = Color.White, modifier = Modifier.size(24.dp))
                 }
-                Text(stringResource(if (label == R.string.detail_stop_timer && timerDeadline > 0L) R.string.stop_timer_active else label), color = MaterialTheme.colorScheme.onSurface, fontSize = 10.sp,
+                Text(stringResource(label), color = MaterialTheme.colorScheme.onSurface, fontSize = 10.sp,
                     textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 5.dp))
             }
@@ -719,6 +706,31 @@ internal fun DetailHeroPoster(
     onBackdropPic: (String) -> Unit,
     paused: Boolean = false,
     modifier: Modifier = Modifier,
+) {
+    val inline by vm.inlinePlayback.collectAsState()
+    val videoPoster by com.github.avbox.osc.util.HeroPosterSettings.enabled.collectAsState()
+    var videoReady by remember(title, picture, videoPoster) { mutableStateOf(false) }
+    Box(modifier) {
+        if (videoPoster && !paused && !inline) {
+            com.github.avbox.osc.ui.components.DetailVideoPoster(vm, Modifier.fillMaxSize()) { videoReady = it }
+        }
+        if (!videoPoster || !videoReady || paused || inline) {
+            DetailHeroPosterImage(vm, title, altTitle, picture, year, onImage, onBackdropPic, paused, Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun DetailHeroPosterImage(
+    vm: DetailViewModel,
+    title: String,
+    altTitle: String?,
+    picture: String?,
+    year: Int,
+    onImage: (Image) -> Unit,
+    onBackdropPic: (String) -> Unit,
+    paused: Boolean,
+    modifier: Modifier,
 ) {
     val epoch by TmdbImages.configEpoch.collectAsState()
     val posterStyleCode by vm.tmdbPosterStyleCode.collectAsState()

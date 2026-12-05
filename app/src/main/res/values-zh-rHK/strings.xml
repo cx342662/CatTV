@@ -150,4 +150,27 @@
     <string name="danmu_style_adjust">樣式調節</string>
 <string name="home_hero_visible">頂部流動海報</string>
 <string name="media_badges_hide_partial">部分媒體徽章隱藏</string>
+<string name="control_size_title">控件尺寸</string>
+<string name="control_size_hint">自定义首页控件大小，调整后实时生效</string>
+<string name="control_size_top">顶部按钮大小</string>
+<string name="control_size_clover">四叶草按钮大小</string>
+<string name="control_size_nav_height">底部导航栏高度</string>
+<string name="control_size_nav_icon">底部导航图标大小</string>
+    <string name="detail_poster_mode">詳情頁海報</string>
+    <string name="detail_video_poster">影片海報（關閉後顯示普通海報）</string>
+    <string name="config_probe_loading">測速中</string>
+    <string name="config_probe_failed">測速失敗 · 點擊重測</string>
+    <string name="config_probe_latency">%1$d ms · %2$d 個站點</string>
+    <string name="config_probe_retest">重新測速</string>
+    <string name="poster_mode_image">海報</string>
+    <string name="poster_mode_video">影片</string>
+    <string name="poster_mute">靜音</string>
+    <string name="poster_unmute">開啟聲音</string>
+    <string name="player_mpv">MPV</string>
+    <string name="mpv_decode">MPV 解码方式</string>
+    <string name="mpv_decode_compatible">兼容硬解码</string>
+    <string name="mpv_decode_direct">直接硬解码</string>
+    <string name="mpv_decode_software">软件解码</string>
+    <string name="mpv_cache">MPV 缓存上限</string>
+    <string name="mpv_settings_next_play">MPV 专属设置在下次启动播放时生效</string>
 </resources>

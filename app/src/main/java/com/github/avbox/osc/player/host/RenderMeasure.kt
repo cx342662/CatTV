@@ -12,7 +12,8 @@ object RenderMeasure {
     const val SCALE_FIT_WIDTH = 7
     const val SCALE_1_1 = 8
     const val SCALE_9_16 = 9
-    const val SCALE_COUNT = 10
+    const val SCALE_AUTO = 10
+    const val SCALE_COUNT = 11
 
     fun measure(
         widthSpec: Int,
@@ -34,7 +35,12 @@ object RenderMeasure {
         if (videoWidth == 0 || videoHeight == 0) {
             return intArrayOf(w, h)
         }
-        when (scaleType) {
+        val effectiveScale = if (scaleType == SCALE_AUTO) {
+            val viewportAspect = w.toDouble() / h.coerceAtLeast(1)
+            val videoAspect = videoWidth.toDouble() / videoHeight
+            if (minOf(viewportAspect, videoAspect) / maxOf(viewportAspect, videoAspect) >= .90) SCALE_CENTER_CROP else SCALE_DEFAULT
+        } else scaleType
+        when (effectiveScale) {
             SCALE_ORIGINAL -> {
                 w = videoWidth
                 h = videoHeight

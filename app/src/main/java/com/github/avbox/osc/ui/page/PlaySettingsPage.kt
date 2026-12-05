@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +76,29 @@ fun PlaySettingsScreen(onNavigateBack: () -> Unit) {
 
             val playerTypes = PlayerCatalog.all().sortedDescending()
             val currentPlayType = if (playerTypes.contains(config.playType)) config.playType else 2
+            if (currentPlayType == 3) SettingsGroup(title = stringResource(R.string.player_mpv)) {
+                val decode by com.github.avbox.osc.util.MpvSettings.decode.collectAsState()
+                val cache by com.github.avbox.osc.util.MpvSettings.cache.collectAsState()
+                SettingsCard(SettingsCardPosition.FIRST) {
+                    SettingsOptionMenuRow(
+                        title = stringResource(R.string.mpv_decode),
+                        options = listOf(stringResource(R.string.mpv_decode_compatible), stringResource(R.string.mpv_decode_direct), stringResource(R.string.mpv_decode_software)),
+                        valueText = stringResource(when (decode) { "mediacodec" -> R.string.mpv_decode_direct; "no" -> R.string.mpv_decode_software; else -> R.string.mpv_decode_compatible }),
+                        selectedIndex = com.github.avbox.osc.util.MpvSettings.decoders.indexOf(decode).coerceAtLeast(0),
+                        onSelect = com.github.avbox.osc.util.MpvSettings::selectDecoder,
+                    )
+                }
+                SettingsCard(SettingsCardPosition.LAST) {
+                    SettingsOptionMenuRow(
+                        title = stringResource(R.string.mpv_cache),
+                        valueText = "$cache MB",
+                        options = com.github.avbox.osc.util.MpvSettings.caches.map { "$it MB" },
+                        selectedIndex = com.github.avbox.osc.util.MpvSettings.caches.indexOf(cache).coerceAtLeast(0),
+                        onSelect = com.github.avbox.osc.util.MpvSettings::selectCache,
+                    )
+                }
+                Text(stringResource(R.string.mpv_settings_next_play), style = MaterialTheme.typography.bodySmall)
+            }
             SettingsGroup(title = stringResource(R.string.settings_group_play_picture)) {
                 SettingsCard(SettingsCardPosition.FIRST) {
                     SettingsOptionMenuRow(
@@ -102,6 +126,7 @@ fun PlaySettingsScreen(onNavigateBack: () -> Unit) {
                 }
                 SettingsCard(SettingsCardPosition.MIDDLE) {
                     val scales = listOf(
+                        com.github.avbox.osc.player.host.RenderMeasure.SCALE_AUTO to stringResource(R.string.player_scale_auto),
                         BasePlayerView.SCREEN_SCALE_DEFAULT to stringResource(R.string.common_default),
                         BasePlayerView.SCREEN_SCALE_16_9 to "16:9",
                         BasePlayerView.SCREEN_SCALE_4_3 to "4:3",
@@ -198,7 +223,22 @@ fun PlaySettingsScreen(onNavigateBack: () -> Unit) {
                 }
                 SettingsCard(SettingsCardPosition.MIDDLE) {
                     SettingsSwitchRow(
+                        title = stringResource(R.string.settings_swipe_fullscreen),
+                        leadingIconRes = R.drawable.ic_detail_fullscreen,
+                        subtitle = stringResource(R.string.settings_swipe_fullscreen_hint),
+                        checked = config.swipeDownFullscreen,
+                        onCheckedChange = { PlaybackSettingsState.swipeDownFullscreen = it },
+                    )
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.settings_rotate_fullscreen),
+                        leadingIconRes = R.drawable.ic_player_rotate,
+                        subtitle = stringResource(R.string.settings_rotate_fullscreen_hint),
+                        checked = config.rotateAutoFullscreen,
+                        onCheckedChange = { PlaybackSettingsState.rotateAutoFullscreen = it },
+                    )
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_short_drama),
+                        leadingIconRes = R.drawable.ic_layout_vertical,
                         subtitle = stringResource(R.string.settings_short_drama_hint),
                         checked = config.shortDramaMode,
                         onCheckedChange = { PlaybackSettingsState.shortDramaMode = it },

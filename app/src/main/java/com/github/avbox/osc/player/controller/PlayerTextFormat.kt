@@ -23,6 +23,7 @@ object PlayerTextFormat {
     @JvmStatic
     fun scaleName(screenScaleType: Int): String {
         return when (screenScaleType) {
+            com.github.avbox.osc.player.host.RenderMeasure.SCALE_AUTO -> str(R.string.player_scale_auto)
             BasePlayerView.SCREEN_SCALE_16_9 -> "16:9"
             BasePlayerView.SCREEN_SCALE_4_3 -> "4:3"
             BasePlayerView.SCREEN_SCALE_FIT_HEIGHT -> str(R.string.player_scale_height)

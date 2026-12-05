@@ -4,6 +4,8 @@ interface VideoGestureActions {
 
     fun inPlayback(): Boolean
 
+    fun onSwipeDownFullscreen() {}
+
     fun onSingleTap()
 
     fun onDoubleTapTogglePlay()
@@ -64,6 +66,7 @@ class VideoGestureHandler(
     private var lastX = 0f
     private var moved = false
     private var longPressed = false
+    private var expandRequested = false
 
     var lastTapTime: Long = -1L
         private set
@@ -84,6 +87,7 @@ class VideoGestureHandler(
         this.lastX = x
         this.mode = Mode.UNDECIDED
         this.moved = false
+        this.expandRequested = false
         this.longPressed = false
 
         if (session.locked) return GestureVerdict.CLAIMED
@@ -108,6 +112,12 @@ class VideoGestureHandler(
                 return false
             }
         }
+
+        if (s.previewMode && !s.locked && dy > maxOf(slop * 4f, s.height * .18f) && dy > kotlin.math.abs(dx) * 1.5f) {
+            expandRequested = true
+            return true
+        }
+        if (expandRequested) return true
 
         if (mode == Mode.UNDECIDED) {
             val commitPx = s.height * commitFraction
@@ -175,6 +185,8 @@ class VideoGestureHandler(
         }
 
         if (moved) {
+            if (expandRequested && !cancelled) actions.onSwipeDownFullscreen()
+            expandRequested = false
             tapPending = false
             if (endedMode == Mode.SEEK) {
                 if (cancelled) actions.onSeekCancel() else actions.onSeekCommit()

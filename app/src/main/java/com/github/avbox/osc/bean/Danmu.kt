@@ -31,11 +31,35 @@ class Danmu {
         fun fromXml(xml: String?): Danmu {
             val danmu = Danmu()
             if (TextUtils.isEmpty(xml)) return danmu
-            val fixedXml = escapeIllegalEntities(xml ?: return danmu)
+            val source = xml ?: return danmu
+            val trimmed = source.trimStart('﻿', ' ', '\t', '\r', '\n')
+            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                parseJsonComments(danmu, trimmed)
+                return danmu
+            }
+            val fixedXml = escapeIllegalEntities(source)
             if (parseByXmlPull(danmu, fixedXml)) return danmu
             danmu.data.clear()
             parseByTag(danmu, xml)
             return danmu
+        }
+
+        private fun parseJsonComments(danmu: Danmu, source: String) {
+            try {
+                val comments = if (source.startsWith("[")) org.json.JSONArray(source) else {
+                    val root = org.json.JSONObject(source)
+                    root.optJSONArray("comments") ?: root.optJSONArray("data")
+                        ?: root.optJSONObject("data")?.optJSONArray("comments") ?: return
+                }
+                for (index in 0 until comments.length()) {
+                    val item = comments.optJSONObject(index) ?: continue
+                    val param = item.optString("p", "")
+                    val text = item.optString("m", "").ifEmpty { item.optString("text", "") }.ifEmpty { item.optString("content", "") }
+                    if (param.isNotEmpty() && text.isNotEmpty()) danmu.data.add(Data(param, text))
+                }
+            } catch (error: org.json.JSONException) {
+                com.github.avbox.osc.util.AppLog.e("Danmu JSON parse failed: " + error.message)
+            }
         }
 
         private fun parseByXmlPull(danmu: Danmu, xml: String): Boolean {

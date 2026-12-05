@@ -74,6 +74,24 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     override fun tmdbCachedPoster(name: String?, year: Int, altName: String?): String? =
         TmdbPoster.cachedPoster(name, year, altName)
 
+    private val heroPreviewResolver = com.github.avbox.osc.sourcedata.HeroPreviewResolver()
+
+    fun rejectHeroPreview(preview: com.github.avbox.osc.bean.HeroPreview) = heroPreviewResolver.reject(preview)
+
+    fun heroPreviewDataSource(headers: Map<String, String>): androidx.media3.datasource.DataSource.Factory {
+        val client = com.github.avbox.osc.net.HttpClients.itvClient()
+            ?: com.github.avbox.osc.net.HttpClients.defaultClient
+            ?: okhttp3.OkHttpClient()
+        return com.github.avbox.osc.player.core.OkHttpDataSource.Factory(client)
+            .setDefaultRequestProperties(headers)
+    }
+
+    suspend fun resolveHeroPreview(): com.github.avbox.osc.bean.HeroPreview? {
+        val info = vodInfo ?: return null
+        if (_inlinePlayback.value || _fullScreen.value) return null
+        return heroPreviewResolver.resolve(info)
+    }
+
     private fun str(resId: Int, vararg args: Any): String {
         val context = AppContextHolder.context() ?: return ""
         return LanguageManager.localized(context).getString(resId, *args)
@@ -634,13 +652,15 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
 
     internal fun applyPlaybackEntry(entry: DetailPlaybackEntry, resumable: Boolean = false) {
         val plan = DetailPlaybackPolicy.plan(entry, resumable)
-        if (entry == DetailPlaybackEntry.Inline) _inlinePlayback.value = true
+        if (entry == DetailPlaybackEntry.Inline || entry == DetailPlaybackEntry.PlayCapsule) _inlinePlayback.value = true
         if (plan.enterFullScreen) enterFullscreen()
         if (plan.startPlayback) _playSignal.value += 1
     }
 
     private fun enterFullscreen() {
-        val next = DetailFullScreenSlide.enter(slideState()) ?: return
+        val next = if (_inlinePlayback.value) DetailFullScreenSlide.enterInline(slideState())
+            else DetailFullScreenSlide.enter(slideState())
+        next ?: return
         applySlideState(next)
     }
 

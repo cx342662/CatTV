@@ -43,6 +43,10 @@ internal object DetailFullScreenSlide {
         if (state.fullScreen || state.entering) null
         else state.copy(entering = true, exiting = false)
 
+    fun enterInline(state: DetailFullScreenSlideState): DetailFullScreenSlideState? =
+        if (state.fullScreen || state.exiting) null
+        else state.copy(fullScreen = true, entering = false, exiting = false)
+
     fun exit(state: DetailFullScreenSlideState): DetailFullScreenSlideState? =
         if (state.exiting || (!state.fullScreen && !state.entering)) null
         else state.copy(fullScreen = false, entering = false, exiting = true)

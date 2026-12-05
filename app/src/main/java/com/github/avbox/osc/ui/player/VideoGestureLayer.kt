@@ -8,6 +8,11 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import com.github.avbox.osc.player.gesture.GestureVerdict
 import com.github.avbox.osc.player.gesture.VERBOSE_GESTURE_LOG
 import com.github.avbox.osc.player.gesture.VideoGestureHandler
@@ -20,13 +25,15 @@ fun Modifier.videoGestureLayer(
     sessionProvider: (IntSize, downY: Float) -> VideoGestureSession?,
     onTapPending: () -> Unit = {},
 ): Modifier = composed {
-    var size = IntSize.Zero
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val currentSessionProvider by rememberUpdatedState(sessionProvider)
+    val currentTapPending by rememberUpdatedState(onTapPending)
     this
         .onSizeChanged { size = it }
         .pointerInput(handler) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = true)
-                val snapshot = sessionProvider(size, down.position.y) ?: return@awaitEachGesture
+                val snapshot = currentSessionProvider(size, down.position.y) ?: return@awaitEachGesture
                 if (handler.beginSession(snapshot, down.position.x, down.position.y) ==
                     GestureVerdict.IGNORE
                 ) {
@@ -82,7 +89,7 @@ fun Modifier.videoGestureLayer(
                 val result = handler.endSession(cancelled, System.currentTimeMillis())
 
                 if (result == VideoGestureHandler.EndResult.TAP_PENDING) {
-                    onTapPending()
+                    currentTapPending()
                 }
             }
         }

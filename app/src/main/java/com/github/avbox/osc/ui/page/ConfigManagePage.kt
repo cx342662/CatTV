@@ -98,6 +98,8 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
     var mode by rememberSaveable { mutableStateOf(ConfigMode.Vod) }
     var addDialogOpen by remember { mutableStateOf(false) }
     var repoSheetOpen by remember { mutableStateOf(false) }
+    val sourceStats by vm.sourceStats.collectAsState()
+    val probingUrls by vm.probingUrls.collectAsState()
     val vodItems by vm.vodItems.collectAsState()
     val liveItems by vm.liveItems.collectAsState()
     val activeUrl by vm.activeUrl.collectAsState()
@@ -115,6 +117,10 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
     val isVod = mode == ConfigMode.Vod
     val isTmdb = mode == ConfigMode.Tmdb
     val currentItems = if (isVod) vodItems else liveItems
+
+    LaunchedEffect(currentItems, mode) {
+        if (!isTmdb) vm.ensureSourceStats(currentItems.map { parseSubscribe(it).url })
+    }
 
     LaunchedEffect(toastEvent) {
         toastEvent?.let {
@@ -354,6 +360,9 @@ fun ConfigManageScreen(onNavigateBack: () -> Unit) {
                             SubscribeCard(
                                 modifier = Modifier.animateItem(),
                                 item = item,
+                                probeResult = sourceStats[item.url],
+                                probing = item.url in probingUrls,
+                                onRetest = { vm.ensureSourceStats(listOf(item.url), force = true) },
                                 active = inUse,
                                 disabled = item.url in disabledUrls,
                                 manageMode = manageMode,
@@ -533,6 +542,9 @@ private fun FollowVodCard(
 @Composable
 private fun SubscribeCard(
     item: SubscribeSource,
+    probeResult: com.github.avbox.osc.bean.SourceProbeResult?,
+    probing: Boolean,
+    onRetest: () -> Unit,
     active: Boolean,
     disabled: Boolean,
     manageMode: Boolean,
@@ -580,6 +592,24 @@ private fun SubscribeCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (probing || probeResult != null) {
+                androidx.compose.material3.TextButton(onClick = onRetest, enabled = !probing, modifier = Modifier.widthIn(max = 110.dp)) {
+                    Text(
+                        text = if (probing) stringResource(R.string.config_probe_loading)
+                            else if (probeResult?.success == true) stringResource(R.string.config_probe_latency, probeResult.latencyMs, probeResult.siteCount)
+                            else stringResource(R.string.config_probe_failed),
+                        color = when {
+                            probing -> MaterialTheme.colorScheme.onSurfaceVariant
+                            probeResult?.success != true -> androidx.compose.ui.graphics.Color(0xFFD64545)
+                            probeResult.latencyMs < 500 -> androidx.compose.ui.graphics.Color(0xFF258548)
+                            probeResult.latencyMs < 1500 -> androidx.compose.ui.graphics.Color(0xFF9A7400)
+                            else -> androidx.compose.ui.graphics.Color(0xFFD64545)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2,
+                    )
+                }
             }
             Spacer(Modifier.width(12.dp))
             AnimatedContent(

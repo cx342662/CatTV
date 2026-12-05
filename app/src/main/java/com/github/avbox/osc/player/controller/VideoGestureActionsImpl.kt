@@ -103,9 +103,20 @@ internal class VideoGestureActionsImpl(private val host: VideoPlayerController) 
         )
     }
 
+    override fun onSwipeDownFullscreen() {
+        if (host.isLocked || !host.state.previewMode || !com.github.avbox.osc.player.state.PlaybackSettingsState.config.swipeDownFullscreen) return
+        val detail = host.playerActivity() as? com.github.avbox.osc.ui.DetailActivity ?: return
+        if (!detail.isFullBox()) detail.expandInlinePlayer()
+    }
+
     override fun onSingleTap() {
         if (host.isLocked) {
             host.showLockView()
+            return
+        }
+        val detail = host.playerActivity() as? com.github.avbox.osc.ui.DetailActivity
+        if (detail != null && host.state.previewMode && !detail.isFullBox()) {
+            detail.expandInlinePlayer()
             return
         }
         host.actions.toggleControls()

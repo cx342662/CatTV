@@ -72,7 +72,7 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
     fun buildParamsSheet(): ParamsSheetState? {
         val cfg = host.playerConfig ?: return null
         val speed = cfg.optDouble("sp", 1.0).toFloat()
-        val playerType = cfg.optInt("pl", 2)
+        val playerType = if (cfg.optBoolean("autoKernel", false)) 4 else cfg.optInt("pl", 2)
         val players = sheetPlayerOrder(PlayerCatalog.all())
         val scaleType = cfg.optInt("sc", 0)
         return ParamsSheetState(
@@ -88,7 +88,7 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
             ),
             scale = ParamsChoice(
                 options = (0 until com.github.avbox.osc.player.host.RenderMeasure.SCALE_COUNT).map { PlayerTextFormat.scaleName(it) },
-                selected = scaleType.coerceIn(0, 9),
+                selected = scaleType.coerceIn(0, com.github.avbox.osc.player.host.RenderMeasure.SCALE_COUNT - 1),
                 onSelect = { applyScale(it) },
             ),
             picture = PictureParamsState(
@@ -213,7 +213,7 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
         host.actions.keepControlsAlive()
         val cfg = host.playerConfig ?: return
         if (playerType == cfg.optInt("pl", 2)) return
-        host.listener?.updatePlayerCfg(suppressAutoSwitch = true) { it.put("pl", playerType) }
+        host.listener?.updatePlayerCfg(suppressAutoSwitch = true) { it.put("autoKernel", playerType == 4); it.put("pl", if (playerType == 4) 2 else playerType) }
         host.listener?.replay(false)
     }
 

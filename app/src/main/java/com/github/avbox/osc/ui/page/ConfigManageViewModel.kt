@@ -109,6 +109,35 @@ class ConfigManageViewModel(
     private val tmdbClientFactory: () -> TmdbApi.TmdbClient,
 ) : ViewModel() {
 
+    private val _sourceStats = MutableStateFlow(com.github.avbox.osc.util.SourceProbe.load())
+    val sourceStats = _sourceStats.asStateFlow()
+    private val _probingUrls = MutableStateFlow(emptySet<String>())
+    val probingUrls = _probingUrls.asStateFlow()
+    private val probeGate = kotlinx.coroutines.sync.Semaphore(3)
+
+    fun ensureSourceStats(urls: List<String>, force: Boolean = false) {
+        urls.distinct().filter { it.startsWith("http://") || it.startsWith("https://") }.forEach { url ->
+            if (url in _probingUrls.value || (!force && _sourceStats.value[url]?.isFresh(System.currentTimeMillis()) == true)) return@forEach
+            _probingUrls.value = _probingUrls.value + url
+            viewModelScope.launch {
+                probeGate.acquire()
+                try {
+                    val result = com.github.avbox.osc.util.SourceProbe.probe(url) { raw ->
+                        val key = url.substringAfter(";pk;", "").takeIf { it.isNotEmpty() }
+                        val decoded = ApiConfig.FindResult(raw, key) ?: raw
+                        if (decoded.trimStart().startsWith("#EXTM3U")) decoded
+                        else com.github.avbox.osc.api.ConfigParser.trimJsonObject(decoded)
+                    }
+                    _sourceStats.value = _sourceStats.value + (url to result)
+                    com.github.avbox.osc.util.SourceProbe.save(_sourceStats.value)
+                } finally {
+                    probeGate.release()
+                    _probingUrls.value = _probingUrls.value - url
+                }
+            }
+        }
+    }
+
     private val _vodItems = MutableStateFlow(loadSubscribes(SubscribeMode.Vod))
     val vodItems = _vodItems.asStateFlow()
     private val _liveItems = MutableStateFlow(loadSubscribes(SubscribeMode.Live))

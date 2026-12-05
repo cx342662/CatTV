@@ -10,10 +10,10 @@ class DetailPlaybackPolicyTest {
         DetailPlaybackPolicy.plan(entry, resumable)
 
     @Test
-    fun playCapsuleStartsAndEntersFullScreen() {
+    fun playCapsuleStartsInlineWithoutEnteringFullScreen() {
         val plan = decide(DetailPlaybackEntry.PlayCapsule)
         assertTrue(plan.startPlayback)
-        assertTrue(plan.enterFullScreen)
+        assertFalse(plan.enterFullScreen)
         assertFalse(plan.stopPlayback)
     }
 
@@ -93,8 +93,7 @@ class DetailPlaybackPolicyTest {
     fun onlyPlayEntriesEnterFullScreen() {
         for (entry in DetailPlaybackEntry.entries) {
             val plan = decide(entry, resumable = true)
-            val shouldEnterFullScreen = entry == DetailPlaybackEntry.PlayCapsule ||
-                entry == DetailPlaybackEntry.Episode
+            val shouldEnterFullScreen = entry == DetailPlaybackEntry.Episode
             if (shouldEnterFullScreen) {
                 assertTrue("$entry 应进全屏", plan.enterFullScreen)
             } else {

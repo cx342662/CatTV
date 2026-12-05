@@ -400,7 +400,11 @@ class PlaybackRetryDelegate(private val host: Host) {
                 AppLog.i("echo-autoRetry switch player and replay current url")
                 val playerType = requireNotNull(host.playerCfg()).optInt("pl", -1)
                 val view = host.view()
-                val switchSkipped = view != null && view.switchPlayerKernel()
+                val cfg = requireNotNull(host.playerCfg())
+                val automaticMpv = cfg.optBoolean("autoKernel", false) && playerType == 2 && com.github.avbox.osc.player.thirdparty.PlayerCatalog.exists(3) && exoErrorKind != ExoPlayer.ERROR_KIND_NETWORK
+                val switchSkipped = if (automaticMpv) {
+                    !host.commitPlayerCfg({ it.put("pl", 3) }, false)
+                } else true
                 host.updateAttemptState { it.copy(hasAutoSwitchedPlayer = true, allowSwitchPlayer = false) }
                 if (!switchSkipped) {
                     host.updateAttemptState { it.copy(autoSwitchedPlayerType = playerType) }
