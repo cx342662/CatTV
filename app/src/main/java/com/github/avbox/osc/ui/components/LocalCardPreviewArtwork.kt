@@ -12,6 +12,8 @@ import com.github.avbox.osc.bean.Movie
 
 internal val LocalCardPreviewMode = staticCompositionLocalOf { false }
 private val SamplePortraits = intArrayOf(R.drawable.card_sample_p1, R.drawable.card_sample_p2, R.drawable.card_sample_p3, R.drawable.card_sample_p4, R.drawable.card_sample_p5, R.drawable.card_sample_p6, R.drawable.card_sample_p7, R.drawable.card_sample_p8)
+internal fun categoryPlaceholder(seed: Int) = SamplePortraits[(seed and Int.MAX_VALUE) % SamplePortraits.size]
+
 private val SampleBackdrops = intArrayOf(R.drawable.card_sample_b1, R.drawable.card_sample_b2, R.drawable.card_sample_b3, R.drawable.card_sample_b4, R.drawable.card_sample_b5, R.drawable.card_sample_b6, R.drawable.card_sample_b7, R.drawable.card_sample_b8)
 
 internal fun localCardPreviewVideos(titles: List<String>, description: String): List<Movie.Video> = titles.mapIndexed { index, title ->

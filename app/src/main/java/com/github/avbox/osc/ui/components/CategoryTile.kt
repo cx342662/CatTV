@@ -184,7 +184,19 @@ private fun TileTitle(title: String, modifier: Modifier, small: Boolean = false)
 @Composable
 internal fun TileArtwork(url: String, modifier: Modifier) {
     if (LocalCardPreviewMode.current) LocalCardPreviewArtwork(url, modifier)
-    else coil3.compose.AsyncImage(url, null, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+    else {
+        val local = url.startsWith("cattv-local-category:")
+        val cover = painterResource(categoryPlaceholder(url.hashCode()))
+        if (local) {
+            Image(cover, null, modifier, contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        } else {
+            coil3.compose.AsyncImage(
+                model = url, contentDescription = null, modifier = modifier,
+                placeholder = cover, error = cover, fallback = cover,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            )
+        }
+    }
 }
 
 @Composable

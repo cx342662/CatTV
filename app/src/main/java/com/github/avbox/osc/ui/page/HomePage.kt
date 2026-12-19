@@ -804,10 +804,13 @@ private fun HomeCategoryChips(
             items(sorts.size) { index ->
                 val sort = sorts[index]
                 val own = covers[sort.id.orEmpty()].orEmpty()
-                val images = remember(style, own, fallback, index, sort.topicCover) {
+                val images = remember(style, own, fallback, index, sort.topicCover, sort.id) {
                     val shift = (index*4) % fallback.size.coerceAtLeast(1)
-                    (own + listOfNotNull(sort.topicCover) + fallback.drop(shift) + fallback.take(shift))
+                    val coversForSort = (own + listOfNotNull(sort.topicCover) + fallback.drop(shift) + fallback.take(shift))
                         .filter { it.isNotBlank() }.distinct().take(style.pictureLimit)
+                    List(style.pictureLimit) { slot ->
+                        coversForSort.getOrNull(slot) ?: "cattv-local-category:${sort.id}:$slot"
+                    }
                 }
                 com.github.avbox.osc.ui.components.CategoryTile(
                     style, sort.name.orEmpty(), images, index, width
