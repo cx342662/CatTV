@@ -228,6 +228,7 @@ fun SettingsPage(
                     { com.github.avbox.osc.ui.AgeBadgeSettings.select(modes[it]) },
                     valueText = options[modes.indexOf(com.github.avbox.osc.ui.AgeBadgeSettings.mode).coerceAtLeast(0)])
 
+                com.github.avbox.osc.ui.PlaybackRatingSettings()
                 SettingsCard(SettingsCardPosition.MIDDLE) {
                     SettingsRow(
                         title = stringResource(R.string.media_badges_title),

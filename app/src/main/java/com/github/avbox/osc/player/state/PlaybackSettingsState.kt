@@ -35,7 +35,8 @@ data class PlaybackSettingsConfig(
     val backgroundPlayback: Boolean = false,
     val shortDramaMode: Boolean = false,
     val rotateAutoFullscreen: Boolean = false,
-    val swipeDownFullscreen: Boolean = true,
+    val detailPlayFullscreen: Boolean = true,
+    val swipeDownFullscreen: Boolean = false,
 )
 
 object PlaybackSettingsState {
@@ -71,7 +72,8 @@ object PlaybackSettingsState {
         backgroundPlayback = KV.get("background_playback", false),
         shortDramaMode = KV.get("short_drama_mode", false),
         rotateAutoFullscreen = KV.get("rotate_auto_fullscreen", false),
-        swipeDownFullscreen = KV.get("swipe_down_fullscreen", true),
+        detailPlayFullscreen = KV.get("detail_play_fullscreen", true),
+        swipeDownFullscreen = KV.get("swipe_down_fullscreen", false),
         subtitleTextStyle = KV.get(KVKeys.SUBTITLE_TEXT_STYLE, 0),
     )
 
@@ -82,6 +84,12 @@ object PlaybackSettingsState {
             current = current.copy(backgroundPlayback = value)
         }
 
+    var detailPlayFullscreen: Boolean
+        get() = current.detailPlayFullscreen
+        set(value) {
+            check(KV.put("detail_play_fullscreen", value))
+            current = current.copy(detailPlayFullscreen = value)
+        }
     var swipeDownFullscreen: Boolean
         get() = current.swipeDownFullscreen
         set(value) {

@@ -20,6 +20,13 @@ internal fun HomeQuickMenu(expanded: Boolean, dismiss: () -> Unit, menuColors: C
     val count by HomeSettings.heroCount.collectAsStateWithLifecycle()
     val filter by HomeSettings.filterVisible.collectAsStateWithLifecycle()
     val current = lists.firstOrNull { it.first == selected } ?: ("" to "推荐")
+    var picker by remember { mutableStateOf("") }
+    MaterialTheme(colorScheme = menuColors) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides menuColors.onSurface) {
+            if (picker == "cards") ThemeCardPreview { picker = "" }
+            if (picker == "categories") CategoryStylePicker { picker = "" }
+        }
+    }
     var page by remember { mutableStateOf("") }
     LaunchedEffect(expanded) { if (!expanded) page = "" }
     val layout by HomeSettings.layoutFlow.collectAsStateWithLifecycle()
@@ -58,6 +65,8 @@ internal fun HomeQuickMenu(expanded: Boolean, dismiss: () -> Unit, menuColors: C
                 QuickToggle(platform.uppercase(), RatingDisplaySettings.visible(platform)) { RatingDisplaySettings.setVisible(platform, it) }
             }
             else -> {
+                DropdownMenuItem(text = { Text("卡片选择") }, onClick = { dismiss(); picker = "cards" })
+                DropdownMenuItem(text = { Text("分类设置") }, onClick = { dismiss(); picker = "categories" })
                 DropdownMenuItem(text = { Text("海报样式") },
                     trailingIcon = { Text(if (layout == HomeSettings.HomeLayout.Horizontal) "沉浸 ›" else "普通 ›") },
                     onClick = { page = "海报样式" })

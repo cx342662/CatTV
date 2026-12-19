@@ -315,6 +315,13 @@ internal fun PlayControls(section: Int) {
                         onCheckedChange = { PlaybackSettingsState.persistentClock = it },
                     )
                     SettingsSwitchRow(
+                        title = stringResource(R.string.settings_detail_play_fullscreen),
+                        leadingIconRes = R.drawable.ic_detail_fullscreen,
+                        subtitle = stringResource(R.string.settings_detail_play_fullscreen_hint),
+                        checked = config.detailPlayFullscreen,
+                        onCheckedChange = { PlaybackSettingsState.detailPlayFullscreen = it },
+                    )
+                    SettingsSwitchRow(
                         title = stringResource(R.string.settings_swipe_fullscreen),
                         leadingIconRes = R.drawable.ic_detail_fullscreen,
                         subtitle = stringResource(R.string.settings_swipe_fullscreen_hint),

@@ -400,8 +400,13 @@ class PlayerEngine(
         )
         val renderersFactory = factory
         audioRenderersFactory = renderersFactory
-        renderersFactory.forceDisableMediaCodecAsynchronousQueueing()
-        AppLog.i("echo-exo-disable-async-codec-queue")
+        // Let Media3 schedule codec buffers on recent phones for high frame rate playback.
+        val useDefaultQueue = android.os.Build.VERSION.SDK_INT >= 31 &&
+            appContext.resources.configuration.smallestScreenWidthDp in 1..599 &&
+            config.surfaceRender && !config.tunnelingRequested &&
+            !com.github.avbox.osc.player.core.CodecPreferences.preferSoftwareDecode
+        if (!useDefaultQueue) renderersFactory.forceDisableMediaCodecAsynchronousQueueing()
+        AppLog.i("echo-exo-default-codec-queue: $useDefaultQueue")
         AppLog.i("echo-exo-video-dynamic-scheduling: ${config.dynamicScheduling}")
 
         val bufferTimes = config.bufferTimes.coerceIn(1, 10)

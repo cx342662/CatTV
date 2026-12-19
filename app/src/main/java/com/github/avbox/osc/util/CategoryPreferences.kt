@@ -3,10 +3,12 @@ package com.github.avbox.osc.util
 import androidx.compose.runtime.*
 
 internal enum class CategoryStyle {
-    Auto, Gallery, Midnight, Duo, Steps, Panorama, Filmstrip, Classic, Cinema, Fan, Mosaic, Index, Hidden;
+    Auto, Gallery, Midnight, Duo, Steps, Panorama, Filmstrip, Classic, Cinema, Fan, Mosaic, Index, Wings, Crown, Cascade, Bubbles, Stamp, Capsules, Arcade, Folder, Compass, Ribbon, Hidden;
 
     val gallerySize get() = when (this) {
-        Gallery -> 5
+        Gallery, Crown -> 5
+        Wings -> 3
+        Cascade -> 4
         Duo -> 2
         Midnight, Steps, Panorama -> 3
         Filmstrip -> 4

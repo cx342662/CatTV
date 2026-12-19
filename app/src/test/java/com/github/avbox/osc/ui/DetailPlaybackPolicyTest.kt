@@ -6,20 +6,29 @@ import org.junit.Test
 
 class DetailPlaybackPolicyTest {
 
+    @Test
+    fun episodeAlwaysStartsInline() {
+        for (fullscreen in listOf(true, false)) {
+            val plan = DetailPlaybackPolicy.plan(DetailPlaybackEntry.Episode, playFullscreen = fullscreen)
+            assertTrue(plan.startPlayback)
+            assertFalse(plan.enterFullScreen)
+        }
+    }
+
     private fun decide(entry: DetailPlaybackEntry, resumable: Boolean = false) =
         DetailPlaybackPolicy.plan(entry, resumable)
 
     @Test
     fun playCapsuleStartsInlineWithoutEnteringFullScreen() {
-        val plan = decide(DetailPlaybackEntry.PlayCapsule)
+        val plan = DetailPlaybackPolicy.plan(DetailPlaybackEntry.PlayCapsule, playFullscreen = false)
         assertTrue(plan.startPlayback)
         assertFalse(plan.enterFullScreen)
         assertFalse(plan.stopPlayback)
     }
 
     @Test
-    fun episodeEntryStartsAndEntersFullScreen() {
-        val plan = decide(DetailPlaybackEntry.Episode)
+    fun playCapsuleDefaultsToFullscreen() {
+        val plan = decide(DetailPlaybackEntry.PlayCapsule)
         assertTrue(plan.startPlayback)
         assertTrue(plan.enterFullScreen)
         assertFalse(plan.stopPlayback)
@@ -93,7 +102,7 @@ class DetailPlaybackPolicyTest {
     fun onlyPlayEntriesEnterFullScreen() {
         for (entry in DetailPlaybackEntry.entries) {
             val plan = decide(entry, resumable = true)
-            val shouldEnterFullScreen = entry == DetailPlaybackEntry.Episode
+            val shouldEnterFullScreen = entry == DetailPlaybackEntry.PlayCapsule
             if (shouldEnterFullScreen) {
                 assertTrue("$entry 应进全屏", plan.enterFullScreen)
             } else {

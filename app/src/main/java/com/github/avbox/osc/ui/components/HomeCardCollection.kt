@@ -36,7 +36,7 @@ internal fun HomeCardCollection(layout: Int, videos: List<Movie.Video>, progress
     LaunchedEffect(layout, videos) { onActiveVideo(videos.first()) }
     CompositionLocalProvider(LocalCardPresentation provides presentation) {
     when (layout) {
-        20, 21, 22, 23, 24, 25, 26, 27 -> ShowcaseCards(layout, videos, edgePadding, onClick, onLongClick, onActiveVideo)
+        in 20..37 -> ShowcaseCards(layout, videos, edgePadding, onClick, onLongClick, onActiveVideo)
         0, 1, 6, 7, 10, 11, 12 -> BoxWithConstraints(Modifier.fillMaxWidth()) {
             val available = (maxWidth - edgePadding * 2).coerceAtLeast(1.dp)
             val count = com.github.avbox.osc.ui.HomePosterPreference.count

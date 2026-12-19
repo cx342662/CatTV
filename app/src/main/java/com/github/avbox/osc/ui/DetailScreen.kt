@@ -410,6 +410,16 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
+                    if (!inPictureInPicture && PlaybackRatings.enabled) {
+                        val metadata by vm.tmdbDetail.collectAsState()
+                        val state = playerContainer.uiState()
+                        PlaybackRatingOverlay(
+                            listOf(titleInfo?.sourceKey, titleInfo?.id, titleInfo?.playFlag, titleInfo?.playIndex),
+                            state.playState, vodRating(metadata?.certifications.orEmpty(),
+                                metadata?.ageHint, metadata?.genres.orEmpty()),
+                            state.controlsVisible
+                        )
+                    }
                 }
             }
 

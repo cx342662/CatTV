@@ -49,8 +49,8 @@ internal fun CardLayoutPreview(videos: List<Movie.Video>, progress: (Movie.Video
                 Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, border = if (selected == layout) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null, modifier = Modifier.fillMaxWidth().clickable { onChoose(layout) }) {
                     Column(Modifier.padding(top = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(if (layout in 20..27) special[layout-20] else if (layout >= 15) collectionNames[layout - 15] else if (layout == 6) stringResource(R.string.card_top_information) else names[layout], fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            Text(if (layout in 20..27) hints[layout-20] else if(layout >= 15) stringArrayResource(R.array.navigation_descriptions)[layout - 15] else descriptions[layout], fontSize = 13.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (layout in 20..37) special[layout-20] else if (layout >= 15) collectionNames[layout - 15] else if (layout == 6) stringResource(R.string.card_top_information) else names[layout], fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text(if (layout in 20..37) hints[layout-20] else if(layout >= 15) stringArrayResource(R.array.navigation_descriptions)[layout - 15] else descriptions[layout], fontSize = 13.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         HomeCardCollection(layout, videos, progress, { onChoose(layout) }, edgePadding = 16.dp, onCollectionClick = { onChoose(layout) })
                     }

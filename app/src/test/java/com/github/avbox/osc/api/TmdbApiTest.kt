@@ -560,13 +560,13 @@ class TmdbApiTest {
 
     @Test
     fun stillUrl_joinsStillSize() {
-        assertEquals("https://images.tmdb.org/t/p/w300/a.jpg", TmdbImages.stillUrl("", "/a.jpg"))
+        assertEquals("https://img.amodb.dev/t/p/w300/a.jpg", TmdbImages.stillUrl("", "/a.jpg"))
     }
 
     @Test
     fun profileUrl_joinsProfileSizeAndBase() {
         assertEquals(
-            "https://images.tmdb.org/t/p/w185/a.jpg",
+            "https://img.amodb.dev/t/p/w185/a.jpg",
             TmdbImages.profileUrl("", "/a.jpg"),
         )
         assertEquals(
@@ -577,7 +577,7 @@ class TmdbApiTest {
 
     @Test
     fun fullPosterUrl_joinsOriginalSize() {
-        assertEquals("https://images.tmdb.org/t/p/original/a.jpg", TmdbImages.fullPosterUrl("", "/a.jpg"))
+        assertEquals("https://img.amodb.dev/t/p/original/a.jpg", TmdbImages.fullPosterUrl("", "/a.jpg"))
         assertEquals(
             "https://mirror.example.com/t/p/original/a.jpg",
             TmdbImages.fullPosterUrl("https://mirror.example.com/t/p/", "/a.jpg"),
@@ -586,7 +586,7 @@ class TmdbApiTest {
 
     @Test
     fun backdropUrl_joinsW1280Size() {
-        assertEquals("https://images.tmdb.org/t/p/w1280/b.jpg", TmdbImages.backdropUrl("", "/b.jpg"))
+        assertEquals("https://img.amodb.dev/t/p/w1280/b.jpg", TmdbImages.backdropUrl("", "/b.jpg"))
         assertEquals(
             "https://mirror.example.com/t/p/w1280/b.jpg",
             TmdbImages.backdropUrl("https://mirror.example.com/t/p/", "/b.jpg"),
@@ -596,11 +596,11 @@ class TmdbApiTest {
     @Test
     fun imageUrl_joinsSizeAndBase() {
         assertEquals(
-            "https://images.tmdb.org/t/p/w342/a.jpg",
+            "https://img.amodb.dev/t/p/w342/a.jpg",
             TmdbImages.imageUrl("", "/a.jpg", large = false),
         )
         assertEquals(
-            "https://images.tmdb.org/t/p/w780/a.jpg",
+            "https://img.amodb.dev/t/p/w780/a.jpg",
             TmdbImages.imageUrl("", "/a.jpg", large = true),
         )
         assertEquals(

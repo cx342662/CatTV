@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.aspectRatio
@@ -123,7 +124,7 @@ internal fun DetailContent(
     val sidePanel = adaptive().split && inlinePlayback
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().then(if (sidePanel) Modifier.statusBarsPadding() else Modifier),
+        modifier = Modifier.fillMaxSize().navigationBarsPadding().then(if (sidePanel) Modifier.statusBarsPadding() else Modifier),
         contentPadding = PaddingValues(top = if (sidePanel) 54.dp else 0.dp, bottom = 32.dp),
     ) {
         item(key = "hero") {
@@ -201,7 +202,7 @@ internal fun DetailContent(
 
         if (episodes.isNotEmpty()) {
             item(key = "episodes") {
-                EpisodeRow(vm, info, episodes, playIndex, currentFlag, episodeNumbers, episodeMeta, episodeCover) {
+                EpisodeRow(vm, info, episodes, playIndex, currentFlag, episodeNumbers, episodeMeta, episodeCover, metadata?.mediaType) {
                     DetailSelectionControls(activity, vm, displaySourceName, flags.map { it.name.orEmpty() }, currentFlag.orEmpty())
                 }
             }

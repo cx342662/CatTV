@@ -30,8 +30,7 @@ object TmdbImages {
                base: String = KV.get(KVKeys.TMDB_API_BASE, "")): String =
         selectKey(personal, base, com.github.avbox.osc.BuildConfig.TMDB_DEFAULT_KEY)
 
-    fun enabled(): Boolean = if (KV.contains(KVKeys.TMDB_ENABLE)) KV.get(KVKeys.TMDB_ENABLE, false)
-        else apiKey("", KV.get(KVKeys.TMDB_API_BASE, "")).isNotEmpty()
+    fun enabled(): Boolean = KV.get(KVKeys.TMDB_ENABLE, true)
 
     fun isActive(): Boolean = try {
         enabled() && apiKey().isNotBlank()
@@ -77,6 +76,14 @@ object TmdbImages {
         stillUrl(readImageBase(), stillPath)
 
     fun companyBadgeUrl(path:String):String = imageBaseUrl(readImageBase()) + "/w185" + path
+
+    fun logoCandidates(path: String): List<String> = logoCandidates(readImageBase(), path)
+
+    internal fun logoCandidates(base: String, path: String): List<String> {
+        if (path.isBlank()) return emptyList()
+        val png = if (path.endsWith(".svg", ignoreCase = true)) path.dropLast(4) + ".png" else path
+        return listOf(imageBaseUrl(base) + "/w500" + png, logoUrl(base, png)).distinct()
+    }
 
     fun logoUrl(logoPath: String): String =
         logoUrl(readImageBase(), logoPath)

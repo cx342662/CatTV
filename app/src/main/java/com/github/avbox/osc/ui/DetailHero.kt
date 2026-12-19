@@ -131,7 +131,7 @@ private val DetailHeroFadeStops = arrayOf(
 
 private const val HERO_TMDB_LOADING_TIMEOUT_MS = 1200L
 
-private const val HERO_TMDB_LOGO_TIMEOUT_MS = 1200L
+
 
 private const val HeroLogoWidthFraction = 0.62f
 
@@ -165,13 +165,13 @@ private val HeroCircleButtonSize = 50.dp
 
 private val HeroCircleButtonSpacing = 24.dp
 
-private val HeroActionSpacing = 12.dp
+private val HeroActionSpacing = 9.dp
 
 private val HeroButtonRowSpacing = 16.dp
 
 private val HeroLogoHeight = 72.dp
 
-private val HeroDescriptionSpacing = 14.dp
+private val HeroDescriptionSpacing = 10.dp
 
 private const val HeroDescriptionAlpha = 0.82f
 
@@ -259,9 +259,11 @@ internal fun DetailHero(
     var descriptionExpanded by rememberSaveable(title) { mutableStateOf(false) }
     val configuration = LocalConfiguration.current
     val layout = adaptive()
-    val imageHeight = if (layout.tablet) layout.hero.dp else (configuration.screenHeightDp * HERO_IMAGE_HEIGHT_RATIO)
-        .dp
-        .coerceIn(HeroImageMinHeight, HeroImageMaxHeight)
+    val imageHeight = if (layout.tablet) layout.hero.dp else {
+        val portraitInset = if (configuration.screenHeightDp > configuration.screenWidthDp) 30.dp else 0.dp
+        ((configuration.screenHeightDp * HERO_IMAGE_HEIGHT_RATIO).dp.coerceAtMost(HeroImageMaxHeight) - portraitInset)
+            .coerceAtLeast(HeroImageMinHeight)
+    }
     val flat = !layout.tablet && flatHeroLayout(
         configuration.smallestScreenWidthDp,
         configuration.screenWidthDp,
@@ -652,30 +654,24 @@ private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String
         vm.ensureTmdbLogo(title, altTitle, year)
     }
     val logoPath by vm.tmdbLogoPath.collectAsState()
-    var waitExpired by remember(title, altTitle, year, epoch) { mutableStateOf(false) }
-    LaunchedEffect(title, altTitle, year, epoch, logoPath) {
-        waitExpired = false
-        if (logoPath == null) {
-            delay(HERO_TMDB_LOGO_TIMEOUT_MS)
-            waitExpired = true
-        }
-    }
-    val logo = logoPath
-    if (logo == null) {
-        if (waitExpired) DetailHeroTitleText(title, color)
-    } else if (logo.isEmpty()) {
+    val logo = logoPath.orEmpty()
+    val urls = TmdbImages.logoCandidates(logo)
+    var attempt by remember(urls) { mutableStateOf(0) }
+    var ready by remember(urls) { mutableStateOf(false) }
+    if (attempt >= urls.size) {
         DetailHeroTitleText(title, color)
-    } else {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(widthFraction)
-                .height(HeroLogoHeight),
-            contentAlignment = Alignment.Center,
-        ) {
-            var ready by remember(logo) { mutableStateOf(false) }
+        return
+    }
+    Box(
+        modifier = Modifier.fillMaxWidth(widthFraction).height(HeroLogoHeight),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!ready) DetailHeroTitleText(title, color)
+        if (attempt < urls.size) {
             AsyncImage(
                 onSuccess = { ready = true },
-                model = TmdbImages.logoUrl(logo),
+                onError = { attempt++ },
+                model = urls[attempt],
                 contentDescription = title,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().titleSweep(logo,ready),

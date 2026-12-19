@@ -131,7 +131,6 @@ fun HomeGridLayout(
                 .fillMaxSize()
                 .padding(top = topPadding),
         ) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             HomeSortTabRow(
                 sorts = sorts,
                 selectedId = selectedSortId,
@@ -140,7 +139,6 @@ fun HomeGridLayout(
                 onFilter = { filterOpen = true },
                 startInset = navStart,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             Crossfade(
                 targetState = selectedSortId,
                 animationSpec = tween(220),
@@ -153,9 +151,9 @@ fun HomeGridLayout(
             val tabSort = tabPartition?.sort ?: sorts.firstOrNull { it.id == tabId }
             val tabGridState = gridStates.getOrPut(tabId) { LazyGridState() }
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val gridColumns = com.github.avbox.osc.ui.posterColumns(
-                availableWidthDp = (maxWidth - 32.dp - navStart).value.toInt(),
-                minColumns = 3,
+            val gridColumns = com.github.avbox.osc.ui.libraryColumns(
+                (maxWidth - 32.dp - navStart).value.toInt(),
+
             )
             LazyVerticalGrid(
                 columns = GridCells.Fixed(gridColumns),
@@ -244,7 +242,7 @@ fun HomeGridLayout(
                                 video = video,
                                 onClick = { onCardClick(video) },
                                 onLongClick = { onCardLongClick(video) },
-                                style = VodCardStyle.Stacked,
+                                style = VodCardStyle.Stacked, compactGrid = true,
                             )
                         }
                         item(key = "more_$tabId", span = { GridItemSpan(maxLineSpan) }) {
@@ -362,17 +360,7 @@ private fun HomeSortTabRow(
             contentColor = MaterialTheme.colorScheme.primary,
             edgePadding = 16.dp,
             divider = {},
-            indicator = {
-                Box(
-                    modifier = Modifier
-                        .tabIndicatorOffset(selectedIndex)
-                        .fillMaxWidth()
-                        .padding(horizontal = HomeTabIndicatorInset)
-                        .height(HomeTabIndicatorHeight)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                )
-            },
+            indicator = {},
         ) {
             sorts.forEach { item ->
                 Tab(
@@ -381,6 +369,9 @@ private fun HomeSortTabRow(
                     text = {
                         Text(
                             text = item.name ?: "",
+                            modifier = Modifier.background(if (item.id == selectedId) Color(0xFFBFE4DF) else Color.Black.copy(alpha = .22f), CircleShape)
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                            color = if (item.id == selectedId) Color(0xFF244443) else Color.White,
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -483,23 +474,13 @@ private fun HomeFilterChip(
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
-        color = if (selected) {
-            MaterialTheme.colorScheme.onPrimary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        color = if (selected) Color(0xFF163B3A) else Color.White,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         textAlign = textAlign,
         modifier = modifier
             .clip(ContinuousCapsule)
-            .background(
-                if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surfaceBright
-                }
-            )
+            .background(if (selected) Color(0xFFBFE4DF) else Color(0xFF344254))
             .clickable(onClick = onClick)
             .padding(horizontal = HomeFilterChipPadding, vertical = 7.dp),
     )

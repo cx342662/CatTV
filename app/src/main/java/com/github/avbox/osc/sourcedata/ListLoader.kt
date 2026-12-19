@@ -40,6 +40,18 @@ class ListLoader(
             listResult.postValue(null)
             return
         }
+        if (sortData.id == ANIME_ID) {
+            val result = try {
+                animePage(HashMap(sortData.filterSelect), page).apply { this.sourceKey = sourceKey }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.i("anime-page-failed: " + e.javaClass.simpleName)
+                null
+            }
+            listResult.postValue(result)
+            return
+        }
         val type = sourceBean.type
         if (type == 3) {
             listFromSpider(sourceBean, sortData, page)

@@ -23,19 +23,12 @@ internal object AgeBadgeSettings {
     }
 }
 
-@Composable
-internal fun AgeCertificationBadge(detail: com.github.avbox.osc.bean.TmdbDetail?, color: Color, modifier: Modifier = Modifier) {
-    val mode = AgeBadgeSettings.mode
-    if (mode == "OFF" || detail == null) return
-    val values = detail.certifications.orEmpty()
+internal fun ratingFallback(values: Map<String, String>, ageHint: Int?, genres: List<String>): Int? {
     val explicit18 = values.values.any { it.trim().uppercase() in setOf("18+", "18", "R18+", "R18", "限制級", "限制级") }
-    val us = values["US"]?.let { AgeCert.us(it, it.startsWith("TV-")) }
-    val tw = AgeCert.tw(values["TW"])
-    val direct = if (mode == "TW") tw != null else us != null
     val global = values.entries.firstNotNullOfOrNull { (region, raw) ->
         AgeCert.globalLevel(raw, region, raw.startsWith("TV-")).takeIf { it in 0..4 }
     }
-    val level = if (explicit18 && !direct) 4 else global ?: detail.ageHint ?: detail.genres.maxOfOrNull {
+    val level = if (explicit18) 4 else global ?: ageHint ?: genres.maxOfOrNull {
         when (it) {
             "恐怖" -> 3
             "犯罪", "悬疑", "惊悚", "动作", "战争" -> 2
@@ -43,9 +36,20 @@ internal fun AgeCertificationBadge(detail: com.github.avbox.osc.bean.TmdbDetail?
             else -> -1
         }
     }
+    return level?.takeIf { it in 0..4 }
+}
+
+@Composable
+internal fun AgeCertificationBadge(detail: com.github.avbox.osc.bean.TmdbDetail?, color: Color, modifier: Modifier = Modifier) {
+    val mode = AgeBadgeSettings.mode
+    if (mode == "OFF" || detail == null) return
+    val values = detail.certifications.orEmpty()
+    val us = values["US"]?.let { AgeCert.us(it, it.startsWith("TV-")) }
+    val tw = AgeCert.tw(values["TW"])
+    val direct = if (mode == "TW") tw != null else us != null
     val shape = RoundedCornerShape(3.dp)
     val inset = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-    val band = level?.takeIf { it in 0..4 }
+    val band = if (direct) null else ratingFallback(values, detail.ageHint, detail.genres)
     if (!direct && band == null) return
     Row(modifier, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         if (mode == "TW") {

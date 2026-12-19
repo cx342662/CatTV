@@ -31,7 +31,31 @@ fun VodCard(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     style: VodCardStyle = VodCardStyle.Overlay,
+    compactGrid: Boolean = false,
 ) {
+    if (compactGrid) {
+        PressableCard(onClick = onClick, onLongClick = onLongClick, shape = RoundedCornerShape(7.dp), modifier = modifier) {
+            Column(Modifier.fillMaxWidth().background(Color(0xFF394454))) {
+                Box(Modifier.fillMaxWidth().aspectRatio(.75f)) {
+                    VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, altName = video.en)
+                    val value = ratingBadgeText(video.note)
+                    val label = when {
+                        value.isNullOrBlank() -> "暂无评分"
+                        value.toFloatOrNull() != null -> "评分 $value"
+                        else -> value
+                    }
+                    Text(label, Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .86f))))
+                        .padding(start = 2.dp, end = 2.dp, top = 14.dp, bottom = 4.dp),
+                        color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, textAlign = TextAlign.Center)
+                }
+                Text(video.name.orEmpty(), Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 5.dp),
+                    color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            }
+        }
+        return
+    }
     if (style == VodCardStyle.Stacked || style == VodCardStyle.Portrait || style == VodCardStyle.Landscape) {
         Column(modifier = modifier) {
             PressableCard(

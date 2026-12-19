@@ -77,3 +77,17 @@ internal fun posterColumns(availableWidthDp: Int, minColumns: Int): Int {
     return if (layout.tablet) layout.columns(availableWidthDp)
     else WindowSize.gridColumns(availableWidthDp, minColumns)
 }
+
+internal object HomeCanvas {
+    var poster = ""
+    var fallback: String? = null
+    var surface = androidx.compose.ui.graphics.Color(0xFF101216)
+    var ink = androidx.compose.ui.graphics.Color.White
+    val mist = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(
+        androidx.compose.ui.graphics.Color(0xFF516078), androidx.compose.ui.graphics.Color(0xFF697583),
+        androidx.compose.ui.graphics.Color(0xFF353E55), androidx.compose.ui.graphics.Color(0xFF365158)))
+}
+
+@Composable
+internal fun libraryColumns(space: Int): Int =
+    HomePosterPreference.count.takeIf { it > 0 } ?: if (adaptive().tablet) adaptive().columns(space) else 4

@@ -103,6 +103,7 @@ internal fun EpisodeRow(
     episodeNumbers: List<Int>,
     episodeMeta: List<TmdbEpisode>?,
     cover: String?,
+    mediaType: String?,
     selectionControls: @Composable () -> Unit = {},
 ) {
     val watchProgress by vm.episodeProgress.collectAsState()
@@ -110,59 +111,39 @@ internal fun EpisodeRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 10.dp)
+            .padding(top = 4.dp, bottom = 12.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 10.dp)
-                .height(48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            var expanded by rememberSaveable(info.id,info.sourceKey) { mutableStateOf(false) }
-            Text(
-                text = stringResource(R.string.detail_episodes),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .episodeTap { expanded = !expanded }.padding(top=10.dp,bottom=10.dp,end=8.dp),
-            )
-            androidx.compose.animation.AnimatedVisibility(
-                visible = expanded,
-                modifier = Modifier.weight(1f),
-                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150)) +
-                    androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(150)) { it / 24 },
-                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(100)),
-            ) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    selectionControls()
-                    PillAction(iconRes = R.drawable.ic_episode_reverse,
-                    text = stringResource(if (info.reverseSort) R.string.detail_order_asc else R.string.detail_order_desc),
-                    onClick = { vm.toggleReverse() })
-                PillAction(iconRes = R.drawable.ic_episode_grid_all, text = stringResource(R.string.common_all), onClick = { vm.showEpisodeSheet() })
-                }
-            }
-        }
-        val pager = androidx.compose.foundation.pager.rememberPagerState(
-            initialPage = playIndex.coerceIn(0, (episodes.size - 2).coerceAtLeast(0)),
-            pageCount = { episodes.size },
-        )
-        var prevReverseSort by remember { mutableStateOf(info.reverseSort) }
-        val thumbnails = !cover.isNullOrBlank() || !episodeMeta.isNullOrEmpty()
-        LaunchedEffect(playIndex, currentFlag, episodes.size, info.reverseSort) {
-            if (episodes.isEmpty()) return@LaunchedEffect
-            val reverseChanged = info.reverseSort != prevReverseSort
-            prevReverseSort = info.reverseSort
-            if (reverseChanged) pager.scrollToPage(0)
-            else if (playIndex >= 0) pager.scrollToPage(playIndex.coerceAtMost((episodes.size - 2).coerceAtLeast(0)))
+        selectionControls()
+        val kind = info.type.orEmpty()
+        val movie = mediaType == "movie" || kind.contains("电影") || kind.equals("movie", true)
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp).height(48.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.detail_episodes), Modifier.weight(1f),
+                style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            EpisodeAction(R.drawable.ic_episode_reverse,
+                stringResource(if (info.reverseSort) R.string.detail_order_asc else R.string.detail_order_desc)) { vm.toggleReverse() }
+            EpisodeAction(R.drawable.ic_episode_grid_all, "全集") { vm.showEpisodeSheet() }
         }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val columns = episodeColumns(maxWidth.value, adaptive().tablet)
+            val pager = androidx.compose.foundation.pager.rememberPagerState(
+                initialPage = playIndex.coerceIn(0, (episodes.size - columns).coerceAtLeast(0)),
+                pageCount = { episodes.size },
+            )
+            var prevReverseSort by remember { mutableStateOf(info.reverseSort) }
+            val thumbnails = !cover.isNullOrBlank() || !episodeMeta.isNullOrEmpty()
+            LaunchedEffect(playIndex, currentFlag, episodes.size, columns, info.reverseSort) {
+                if (episodes.isEmpty()) return@LaunchedEffect
+                val reverseChanged = info.reverseSort != prevReverseSort
+                prevReverseSort = info.reverseSort
+                if (reverseChanged) pager.scrollToPage(0)
+                else if (playIndex >= 0) pager.scrollToPage(playIndex.coerceAtMost((episodes.size - columns).coerceAtLeast(0)))
+            }
             val inset = 16.dp
             val gap = with(LocalDensity.current) { (inset.roundToPx() + 1).toDp() }
             val cardWidth = with(LocalDensity.current) {
                 val available = (constraints.maxWidth - 2 * inset.roundToPx()).coerceAtLeast(1)
-                episodeCardWidthPx(available, gap.roundToPx(), episodes.size).toDp()
+                episodeCardWidthPx(available, gap.roundToPx(), episodes.size.coerceAtLeast(2), columns).toDp()
             }
             // Keep the clipping boundary at the screen edge while cards pass through the gutters.
             androidx.compose.foundation.pager.HorizontalPager(
@@ -175,9 +156,10 @@ internal fun EpisodeRow(
                 userScrollEnabled = episodes.size > 2,
             ) { index ->
                 val ep = episodes[index]
-                if (thumbnails && !com.github.avbox.osc.bean.StreamLabels.isQuality(ep.name)) {
+                if (thumbnails) {
                     EpisodeCard(
                         cardWidth = cardWidth,
+                        movie = movie,
                         name = ep.name ?: (index + 1).toString(),
                         episodeNumber = episodeNumbers.getOrNull(index)?.takeIf { it > 0 } ?: (index + 1),
                         episode = episodeMeta?.getOrNull(index),
@@ -249,6 +231,7 @@ internal fun PrefetchEpisodeThumbnails(episodes: List<TmdbEpisode>?, playIndex: 
 
 @Composable
 private fun EpisodeCard(
+    movie: Boolean,
     cardWidth: androidx.compose.ui.unit.Dp,
     name: String,
     episodeNumber: Int,
@@ -260,10 +243,10 @@ private fun EpisodeCard(
 ) {
     val stillPath = episode?.stillPath.orEmpty()
     val number = episode?.episodeNumber?.takeIf { it > 0 } ?: episodeNumber
-    val numberLabel = stringResource(R.string.detail_episode_cover_number, number)
+    val numberLabel = if (movie) "正片" else stringResource(R.string.detail_episode_cover_number, number)
     val rawTitle = episode?.name?.takeIf { it.isNotBlank() } ?: name
     val title = rawTitle.replace(Regex("^第[0-9零一二三四五六七八九十百]+[集话話]\\s*[·:：.、-]?\\s*"), "").trim()
-    val heading = if (title.isBlank() || title == number.toString()) numberLabel else "$numberLabel · $title"
+    val heading = if (movie) name else if (title.isBlank() || title == number.toString()) numberLabel else "$numberLabel · $title"
     Column(
         modifier = Modifier
             .width(cardWidth)
@@ -321,17 +304,22 @@ private fun EpisodeCard(
                 maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(start = 12.dp, bottom = 11.dp),
             )
+            watchedFraction?.let { fraction ->
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { fraction.coerceIn(0f, 1f) },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(start = 8.dp, end = 8.dp, bottom = 5.dp)
+                        .fillMaxWidth().height(3.dp),
+                    color = Color(0xFFE0B35F),
+                    trackColor = Color.White.copy(alpha = 0.3f),
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+            }
         }
-        watchedFraction?.let { fraction ->
-            androidx.compose.material3.LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth().height(3.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
-            )
-        }
+        val tablet = adaptive().tablet
         Text(
             text = heading,
             style = MaterialTheme.typography.labelLarge,
@@ -339,12 +327,20 @@ private fun EpisodeCard(
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = if (tablet) TextOverflow.Ellipsis else TextOverflow.Clip,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
+                .padding(top = 6.dp)
+                .then(
+                    if (tablet) Modifier else Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        initialDelayMillis = 1200,
+                        repeatDelayMillis = 1600,
+                        velocity = 30.dp,
+                    )
+                ),
         )
-        episode?.seasonNumber?.takeIf { it > 0 }?.let { season ->
+        episode?.seasonNumber?.takeIf { !movie && it > 0 }?.let { season ->
             Text(
                 stringResource(R.string.detail_episode_season_metadata, season, number),
                 style = MaterialTheme.typography.labelSmall,
@@ -397,26 +393,10 @@ private fun EpisodeNameCard(
 }
 
 @Composable
-private fun PillAction(iconRes: Int, text: String, onClick: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .glassTopBarSurface(RoundedCornerShape(50), MaterialTheme.colorScheme.surfaceContainer)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(16.dp),
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(start = 4.dp),
-        )
+private fun EpisodeAction(iconRes: Int, text: String, onClick: () -> Unit) {
+    androidx.compose.material3.IconButton(onClick = onClick) {
+        Icon(painterResource(iconRes), contentDescription = text, modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -562,5 +542,8 @@ private fun Modifier.episodeTap(action: () -> Unit): Modifier {
         .clickable(interactionSource = interaction, indication = null, onClick = action)
 }
 
-internal fun episodeCardWidthPx(available: Int, gap: Int, count: Int): Int =
-    if (count <= 1) available else ((available - gap) / 2).coerceAtLeast(1)
+internal fun episodeColumns(widthDp: Float, tablet: Boolean): Int =
+    if (tablet) ((widthDp - 16f) / 202f).toInt().coerceIn(2, 8) else 2
+
+internal fun episodeCardWidthPx(available: Int, gap: Int, count: Int, columns: Int = 2): Int =
+    if (count <= 1) available else ((available - gap * (columns - 1)) / columns).coerceAtLeast(1)

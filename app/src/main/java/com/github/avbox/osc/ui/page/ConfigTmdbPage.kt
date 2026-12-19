@@ -102,7 +102,7 @@ fun ConfigTmdbScreen(
                     label = stringResource(R.string.tmdb_api_base),
                     value = state.apiBase,
                     onValueChange = actions.setApiBase,
-                    placeholder = stringResource(R.string.tmdb_field_optional),
+                    placeholder = com.github.avbox.osc.util.KVKeys.TMDB_API_BASE_DEFAULT,
                     errorText = if (state.apiBaseError) {
                         stringResource(R.string.tmdb_api_base_invalid)
                     } else {
@@ -116,7 +116,7 @@ fun ConfigTmdbScreen(
                     label = stringResource(R.string.tmdb_image_base),
                     value = state.imageBase,
                     onValueChange = actions.setImageBase,
-                    placeholder = stringResource(R.string.tmdb_field_optional),
+                    placeholder = com.github.avbox.osc.util.KVKeys.TMDB_IMAGE_BASE_DEFAULT,
                     errorText = if (state.imageBaseError) {
                         stringResource(R.string.tmdb_api_base_invalid)
                     } else {

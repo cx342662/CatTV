@@ -123,7 +123,7 @@ internal fun rememberHeroPager(count: Int): androidx.compose.foundation.pager.Pa
 
 // Keep the active recommendation set alive across lazy item disposal on tablets.
 internal class HeroSession {
-    val artwork = androidx.compose.runtime.mutableStateMapOf<Movie.Video, Pair<String, String>>()
+    val artwork = androidx.compose.runtime.mutableStateMapOf<Movie.Video, String>()
     val captions = mutableMapOf<Movie.Video, Caption>()
     class Caption {
         var ratings by mutableStateOf(emptyMap<String, Double>())
@@ -213,24 +213,30 @@ internal fun HeroSpotlight(
         LocalConfiguration.current.screenWidthDp.dp.roundToPx().coerceIn(640, 1920)
     } else 480
     val imageHeight = if (tablet) imageWidth * 9 / 16 else 720
-    val artworkCache = session?.artwork ?: remember(videos, artTitles, tablet) { androidx.compose.runtime.mutableStateMapOf<Movie.Video, Pair<String, String>>() }
-    val heroArtwork = artworkCache[settledVideo]?.first.orEmpty()
+    val artworkCache = session?.artwork ?: remember(videos, artTitles, tablet) { androidx.compose.runtime.mutableStateMapOf<Movie.Video, String>() }
+    val logoEpoch by com.github.avbox.osc.util.TmdbImages.configEpoch.collectAsState()
+    val logos = remember(videos, artTitles, logoEpoch) { androidx.compose.runtime.mutableStateMapOf<Movie.Video, String>() }
+    LaunchedEffect(settledVideo, logos, artTitles, logoEpoch) {
+        if (artTitles && logos[settledVideo] == null) {
+            loadLogo(settledVideo).takeIf { it.isNotBlank() }?.let { logos[settledVideo] = it }
+        }
+    }
+    val heroArtwork = artworkCache[settledVideo].orEmpty()
     val imageContextForArtwork = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(settledVideo, artTitles, tablet) {
         if ((tablet || artTitles) && !artworkCache.containsKey(settledVideo)) {
             val artwork = loadArtwork(settledVideo)
-            val logo = if (artTitles && artwork.isNotEmpty()) loadLogo(settledVideo) else ""
             if (artwork.isNotEmpty()) {
                 val result = coil3.SingletonImageLoader.get(imageContextForArtwork).execute(
                     coil3.request.ImageRequest.Builder(imageContextForArtwork).data(tmdbUrlOf(artwork, heroSize)).size(imageWidth, imageHeight).build())
                 if (result !is coil3.request.SuccessResult) return@LaunchedEffect
             }
             snapshotFlow { pagerState.isScrollInProgress }.first { !it }
-            if (!artworkCache.containsKey(settledVideo)) artworkCache[settledVideo] = artwork to logo
+            if (!artworkCache.containsKey(settledVideo)) artworkCache[settledVideo] = artwork
         }
     }
     val imageContext = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(settledVideo, artTitles, videos, tablet) {
+    LaunchedEffect(settledVideo, artTitles, videos, tablet, logoEpoch) {
         delay(800)
         val next = videos[(settledPage + 1) % count]
         val loader = coil3.SingletonImageLoader.get(imageContext)
@@ -241,17 +247,17 @@ internal fun HeroSpotlight(
             }
             if ((tablet || artTitles) && !artworkCache.containsKey(next)) {
                 val artwork = loadArtwork(next)
-                val logo = if (artTitles && artwork.isNotEmpty()) loadLogo(next) else ""
                 val ready = if (artwork.isEmpty()) true else loader.execute(
                     coil3.request.ImageRequest.Builder(imageContext).data(tmdbUrlOf(artwork, heroSize))
                         .size(imageWidth, imageHeight).build()) is coil3.request.SuccessResult
                 if (ready) {
                     snapshotFlow { pagerState.isScrollInProgress }.first { !it }
-                    if (!artworkCache.containsKey(next)) artworkCache[next] = artwork to logo
+                    if (!artworkCache.containsKey(next)) artworkCache[next] = artwork
                 }
             }
-            if (artTitles) artworkCache[next]?.second?.takeIf { it.isNotEmpty() }?.let {
-                requests += loader.enqueue(coil3.request.ImageRequest.Builder(imageContext).data(com.github.avbox.osc.util.TmdbImages.logoUrl(it)).size(600, 240).build())
+            if (artTitles) (logos[next] ?: loadLogo(next)).takeIf { it.isNotBlank() }?.let {
+                logos[next] = it
+                requests += loader.enqueue(coil3.request.ImageRequest.Builder(imageContext).data(com.github.avbox.osc.util.TmdbImages.logoCandidates(it).first()).size(600, 240).build())
             }
             kotlinx.coroutines.awaitCancellation()
         } finally {
@@ -270,14 +276,14 @@ internal fun HeroSpotlight(
         if (tablet) {
             val pinned = pinnedPaths[video]
             if (pinned != null) return pinned.takeIf { it.isNotEmpty() }
-            if (!candidate.isNullOrBlank() && artworkCache[video]?.first == candidate) {
+            if (!candidate.isNullOrBlank() && artworkCache[video] == candidate) {
                 pinnedPaths[video] = candidate
                 return candidate
             }
             return null
         }
         if (video.pic.isNullOrBlank()) return candidate
-        if (!candidate.isNullOrBlank() && artworkCache[video]?.first == candidate) return candidate
+        if (!candidate.isNullOrBlank() && artworkCache[video] == candidate) return candidate
         return pinnedPaths[video] ?: candidate?.takeIf { it.isNotBlank() }?.also { pinnedPaths[video] = it }
     }
     val settledPath = stablePath(settledVideo, heroArtwork.takeIf { it.isNotEmpty() } ?: settledTmdbPath?.takeIf { it.isNotEmpty() })
@@ -321,7 +327,7 @@ internal fun HeroSpotlight(
             beyondViewportPageCount = 1,
         ) { page ->
             val video = videos[page % count]
-            val candidatePath = artworkCache[video]?.first?.takeIf { it.isNotEmpty() }
+            val candidatePath = artworkCache[video]?.takeIf { it.isNotEmpty() }
                 ?: if (video.sourceKey == TMDB_SOURCE_KEY) null else LocalTmdbPosterLookup.current(video.name, video.year, video.en)?.takeIf { it.isNotEmpty() }
             val pagePath = stablePath(video, candidatePath)
             val pageUrl = pagePath?.let { tmdbUrlOf(it, heroSize) } ?: video.pic
@@ -411,7 +417,7 @@ internal fun HeroSpotlight(
             val info = captions.getOrPut(video) { HeroSession.Caption() }
             HeroSpotlightCaption(
                 video, info.certs, info.ratings, info.douban,
-                artworkCache[video]?.second.orEmpty(),
+                if (artTitles) logos[video].orEmpty() else "",
             )
             if (immersive || split) {
                 val overview = info.overview
@@ -450,8 +456,10 @@ private fun HeroSpotlightCaption(video: Movie.Video, certifications: com.github.
     val whiteText by com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState()
     val split = com.github.avbox.osc.ui.adaptive().split
     val captionColor = if (whiteText) Color.White else Color.Black
-    var logoFailed by remember(logo) { mutableStateOf(false) }
-    var logoReady by remember(logo) { mutableStateOf(false) }
+    val urls = com.github.avbox.osc.util.TmdbImages.logoCandidates(logo)
+    var attempt by remember(urls) { mutableStateOf(0) }
+    var logoFailed by remember(urls) { mutableStateOf(false) }
+    var logoReady by remember(urls) { mutableStateOf(false) }
     androidx.compose.foundation.layout.Box(contentAlignment = if (split) Alignment.CenterStart else Alignment.Center, modifier = Modifier.fillMaxWidth()) {
         if (!logoReady || logoFailed || logo.isEmpty()) {
     Text(
@@ -468,11 +476,11 @@ private fun HeroSpotlightCaption(video: Movie.Video, certifications: com.github.
     )
         }
         if (logo.isNotEmpty() && !logoFailed) coil3.compose.AsyncImage(
-            model = com.github.avbox.osc.util.TmdbImages.logoUrl(logo),
+            model = urls[attempt],
             contentDescription = video.name,
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             onSuccess = { logoReady = true },
-            onError = { logoFailed = true },
+            onError = { if (attempt < urls.lastIndex) attempt++ else logoFailed = true },
             alignment = if (split) Alignment.CenterStart else Alignment.Center,
             modifier = Modifier.fillMaxWidth(if (split) .55f else .65f).height(if (split) 86.dp else 76.dp),
         )

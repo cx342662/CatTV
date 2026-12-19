@@ -1,0 +1,87 @@
+package com.github.avbox.osc.sourcedata
+
+import com.github.avbox.osc.bean.AbsXml
+import com.github.avbox.osc.bean.Movie
+import com.github.avbox.osc.bean.MovieSort
+import com.github.avbox.osc.util.net.Http
+import com.google.gson.JsonParser
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal const val ANIME_ID = "@cattv:anime-filter"
+private const val PAGE_SIZE = 20
+private val animeName = Regex("(动漫|动画|番剧).*筛选")
+
+internal fun animeSorts(sorts: List<MovieSort.SortData>): List<MovieSort.SortData> {
+    if (sorts.none { it.id != "my0" }) return sorts
+    val other = sorts.filterNot { it.id == ANIME_ID || animeName.containsMatchIn(it.name.orEmpty()) }
+    fun option(id: String, label: String, choices: LinkedHashMap<String,String>) =
+        MovieSort.SortFilter().apply { key = id; name = label; values = choices }
+    val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+    val years = linkedMapOf("" to "全部年份")
+    for (y in year downTo 1980) years[y.toString()] = y.toString()
+    val anime = MovieSort.SortData(ANIME_ID, "动漫筛选").apply {
+        filters.add(option("order", "排序", linkedMapOf("hot" to "热度", "new" to "最新", "score" to "评分")))
+        filters.add(option("format", "形式", linkedMapOf("tv" to "剧集", "movie" to "电影")))
+        filters.add(option("year", "年份", years))
+    }
+    val after = other.indexOfLast { it.name.orEmpty().contains("筛选") }
+    val position = if (after >= 0) after + 1 else other.size.coerceAtMost(4)
+    return other.toMutableList().apply { add(position, anime) }
+}
+
+internal fun animeParams(selection: Map<String, String>, page: Int): Map<String,String> {
+    val year = selection["year"]?.toIntOrNull()?.takeIf { it in 1980..2100 }
+    val order = when (selection["order"]) {
+        "score" -> "S"
+        "new" -> "R"
+        else -> "U"
+    }
+    return mapOf("start" to ((page - 1).coerceAtLeast(0) * PAGE_SIZE).toString(),
+        "count" to PAGE_SIZE.toString(), "sort" to order,
+        "tags" to if (year == null) "动画" else "动画,$year")
+}
+
+private val animeCache by lazy { android.util.LruCache<String, String>(18) }
+
+internal suspend fun animePage(selection: Map<String,String>, page: Int): AbsXml {
+    val type = if (selection["format"] == "movie") "movie" else "tv"
+    val query = animeParams(selection, page)
+    val key = "$type/$query"
+    val raw = animeCache.get(key) ?: withTimeoutOrNull(6000) {
+        Http.once("https://m.douban.com/rexxar/api/v2/$type/recommend") {
+            headers("Referer", "https://m.douban.com/")
+            params(query)
+        }
+    }
+        ?: error("Douban timeout")
+    val result = parseAnimePage(raw, page)
+    if (!result.movie?.videoList.isNullOrEmpty()) animeCache.put(key, raw)
+    return result
+}
+
+internal fun parseAnimePage(raw: String, page: Int): AbsXml {
+    val response = JsonParser.parseString(raw).asJsonObject
+    val rows = response.getAsJsonArray("items")
+    val result = Movie().apply {
+        this.page = page
+        pagesize = PAGE_SIZE
+        recordcount = response.get("total")?.asInt ?: rows.size()
+        pagecount = (recordcount + PAGE_SIZE - 1) / PAGE_SIZE
+        videoList = rows.mapNotNull { item ->
+            val row = item.asJsonObject
+            val subject = row.get("id")?.takeIf { it.isJsonPrimitive }?.asString
+                ?.takeIf { it.toLongOrNull() != null } ?: return@mapNotNull null
+            val title = row.get("title")?.takeIf { it.isJsonPrimitive }?.asString
+                ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            Movie.Video().apply {
+                id = "msearch:douban:$subject"
+                doubanId = subject
+                name = title
+                year = row.get("year")?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull() ?: 0
+                pic = row.get("pic")?.takeIf { it.isJsonObject }?.asJsonObject?.get("normal")?.takeIf { it.isJsonPrimitive }?.asString
+                doubanScore = row.get("rating")?.takeIf { it.isJsonObject }?.asJsonObject?.get("value")?.takeIf { it.isJsonPrimitive }?.asString?.toDoubleOrNull()
+            }
+        }.distinctBy { it.id }.toMutableList()
+    }
+    return AbsXml().apply { movie = result }
+}

@@ -159,7 +159,7 @@ class KVKeySpec : KVDecoder.TypeRegistry {
             register(KVKeys.LIQUID_GLASS_CONTROLS, false)
             register(KVKeys.LIQUID_GLASS_DISPERSION, false)
             register(KVKeys.THEME_PURE_BLACK, false)
-            register(KVKeys.TMDB_ENABLE, false)
+            register(KVKeys.TMDB_ENABLE, true)
 
             register(KVKeys.LIQUID_GLASS_BLUR, 0f)
             register(KVKeys.LIQUID_GLASS_DISTORTION, 0f)

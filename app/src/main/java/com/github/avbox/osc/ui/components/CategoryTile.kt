@@ -63,6 +63,88 @@ internal fun CategoryTile(style: CategoryStyle, title: String, images: List<Stri
         .clip(shape).background(Brush.linearGradient(listOf(tint, Color(0xFF13182A))))
         .clickable(onClick = onOpen)) {
         when (style) {
+            CategoryStyle.Arcade -> {
+                Row(Modifier.fillMaxSize().padding(horizontal=8.dp,vertical=6.dp),
+                    horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                    images.take(3).forEachIndexed { i,url ->
+                        TileArtwork(url,Modifier.weight(1f).padding(top=if (i==1) 0.dp else 10.dp)
+                            .fillMaxHeight().clip(RoundedCornerShape(50,50,0,0)))
+                    }
+                }
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(.32f to Color.Transparent,1f to Color(0xFF161127))))
+                TileTitle(title,Modifier.align(Alignment.BottomCenter).padding(bottom=7.dp),true)
+            }
+            CategoryStyle.Folder -> {
+                Row(Modifier.fillMaxSize().padding(8.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
+                    images.take(3).forEach { TileArtwork(it,Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp))) }
+                }
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(.52f).fillMaxHeight(.48f)
+                    .background(Color(0xFFF3BE64),RoundedCornerShape(topEnd=18.dp)))
+                Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.39f)
+                    .background(Color(0xFFFFDA93)).padding(horizontal=9.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text(title,Modifier.weight(1f),color=Color(0xFF3C2519),fontWeight=FontWeight.Bold,
+                        fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Box(Modifier.size(7.dp).background(Color(0xFF8C4A25),androidx.compose.foundation.shape.CircleShape))
+                }
+            }
+            CategoryStyle.Compass -> {
+                images.firstOrNull()?.let { TileArtwork(it,Modifier.fillMaxSize()) }
+                Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+                    listOf(Color(0xF306111D),Color.Transparent))))
+                Canvas(Modifier.matchParentSize()) {
+                    val c = androidx.compose.ui.geometry.Offset(this.size.width*.73f,this.size.height*.5f)
+                    val r = this.size.height*.37f
+                    repeat(32) { i ->
+                        val a = i * Math.PI / 16
+                        val v = androidx.compose.ui.geometry.Offset(kotlin.math.cos(a).toFloat(),kotlin.math.sin(a).toFloat())
+                        drawLine(Color.White.copy(.85f),c+v*r,c+v*(r+if(i%4==0) 6.dp.toPx() else 2.dp.toPx()),1.dp.toPx())
+                    }
+                }
+                TileTitle(title,Modifier.align(Alignment.CenterStart).padding(start=10.dp).width(36.dp),true)
+            }
+            CategoryStyle.Ribbon -> {
+                images.firstOrNull()?.let { TileArtwork(it,Modifier.fillMaxSize()) }
+                Box(Modifier.matchParentSize().background(Color.Black.copy(.22f)))
+                Row(Modifier.align(Alignment.Center).graphicsLayer { rotationZ = -9f; scaleX=1.13f }
+                    .fillMaxWidth().background(Color(0xFFB8F757)).padding(vertical=4.dp),
+                    horizontalArrangement=Arrangement.Center, verticalAlignment=Alignment.CenterVertically) {
+                    Text("//  ",color=Color(0xFF324514),fontWeight=FontWeight.Black)
+                    Text(title,color=Color(0xFF111A0A),maxLines=1,fontWeight=FontWeight.Black,fontSize=13.sp,
+                        modifier=Modifier.widthIn(max=size*.65f),overflow=TextOverflow.Ellipsis)
+                    Text("  //",color=Color(0xFF324514),fontWeight=FontWeight.Black)
+                }
+            }
+            CategoryStyle.Bubbles -> {
+                repeat(minOf(3, images.size)) { i ->
+                    TileArtwork(images[i], Modifier.align(Alignment.CenterEnd)
+                        .offset(x = -(i*15+6).dp, y = ((i-1)*8).dp).size(size*.39f)
+                        .border(2.dp,Color.White.copy(alpha=.75f),androidx.compose.foundation.shape.CircleShape)
+                        .clip(androidx.compose.foundation.shape.CircleShape))
+                }
+                TileTitle(title, Modifier.align(Alignment.CenterStart).fillMaxWidth(.46f).padding(start=9.dp), true)
+            }
+            CategoryStyle.Stamp -> {
+                images.firstOrNull()?.let { TileArtwork(it,Modifier.fillMaxSize()) }
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color(0xEA051226)))))
+                Canvas(Modifier.fillMaxSize()) {
+                    for (y in listOf(0f, this.size.height)) repeat(12) {
+                        drawCircle(Color(0xFFF7E9C6),this.size.width/45f,androidx.compose.ui.geometry.Offset((it+.5f)*this.size.width/12f,y))
+                    }
+                }
+                Text("Nº " + (index+1).toString().padStart(2,'0'), Modifier.padding(9.dp)
+                    .background(Color(0xFFF7E9C6)).padding(horizontal=5.dp), color=Color.Black, fontSize=10.sp)
+                TileTitle(title, Modifier.align(Alignment.BottomStart).padding(10.dp))
+            }
+            CategoryStyle.Capsules -> {
+                Row(Modifier.fillMaxSize().background(Color(0xFF121321)).padding(5.dp), horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                    images.take(4).forEachIndexed { i,url ->
+                        TileArtwork(url,Modifier.weight(1f).fillMaxHeight(if (i%2==0) .84f else 1f)
+                            .align(Alignment.CenterVertically).clip(RoundedCornerShape(50)))
+                    }
+                }
+                TileTitle(title,Modifier.align(Alignment.Center).background(Color(0xDE0E101B),RoundedCornerShape(50))
+                    .padding(horizontal=10.dp,vertical=4.dp),true)
+            }
             CategoryStyle.Index -> Row(Modifier.align(Alignment.Center).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text((index + 1).toString().padStart(2, '0'), color = Color.White.copy(alpha = .72f),
@@ -134,6 +216,27 @@ private fun PosterComposition(style: CategoryStyle, images: List<String>, w: Dp,
                 }.clip(RoundedCornerShape(radius)))
         }
         when (style) {
+            CategoryStyle.Wings -> {
+                poster(1, -.06f, .47f, angle = -12f, light = .78f)
+                poster(2, .59f, .47f, angle = 12f, light = .78f)
+                poster(0, .30f, .40f, radius = 4.dp)
+            }
+            CategoryStyle.Crown -> {
+                for (level in 2 downTo 1) {
+                    for (side in listOf(-1, 1)) {
+                        poster(level * 2 - if (side < 0) 1 else 0,
+                            .34f + side * level * .19f, .32f, y = level * .12f,
+                            angle = side * level * 6f, light = 1f - level * .18f, radius = 3.dp)
+                    }
+                }
+                poster(0, .34f, .32f, radius = 3.dp)
+            }
+            CategoryStyle.Cascade -> {
+                for (i in 3 downTo 0) {
+                    poster(i, i * .208f, .38f, y = i * .055f, angle = -7f,
+                        light = 1f - i * .11f, radius = 4.dp)
+                }
+            }
             CategoryStyle.Gallery -> repeat(5) {
                 poster(it, it*.233f-.078f, .224f, angle=11f)
             }

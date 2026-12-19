@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
@@ -218,8 +219,16 @@ private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () ->
         }
     }
 
+    val layout by com.github.avbox.osc.util.HomeSettings.layoutFlow.collectAsState()
+    val ordinary = layout == com.github.avbox.osc.util.HomeSettings.HomeLayout.Vertical
+    val poster = remember { HomeCanvas.poster.ifBlank { HomeCanvas.fallback.orEmpty() } }
+    val fallback = remember { HomeCanvas.fallback }
+    val ink = if (ordinary) Color.White else HomeCanvas.ink
+    MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurface = ink, onSurfaceVariant = ink)) {
     AppTopBarScaffold(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        topScrimEnabled = false,
+        modifier = if (ordinary) Modifier.background(HomeCanvas.mist) else Modifier,
+        containerColor = if (ordinary) Color.Transparent else HomeCanvas.surface,
         titleContent = {
             Text(
                 text = title,
@@ -247,6 +256,10 @@ private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () ->
             }
         },
     ) { topPad, _ ->
+        if (!ordinary && poster.isNotBlank()) {
+            com.github.avbox.osc.ui.components.AmbientPoster(poster, Modifier.fillMaxSize(), home = true, fallback = fallback)
+            Box(Modifier.fillMaxSize().background(if (ink == Color.White) Color.Black.copy(alpha = .45f) else Color.White.copy(alpha = .62f)))
+        }
         when {
             mode == PartitionListActivity.MODE_SEARCH -> ProvideTmdbPosterLookup(vm) {
                 VideoGrid(
@@ -296,6 +309,7 @@ private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () ->
         }
     }
 
+    }
     val menuContext = LocalContext.current
     VodCardMenu(vodMenu) { menuContext.jumpToSearch(it) }
 
@@ -372,9 +386,10 @@ private fun VideoGrid(
         }
     }
     if (left > 0.dp) cover(Modifier.width(left).fillMaxHeight().padding(start = 16.dp, top = topPadding + 28.dp, bottom = 16.dp))
-    val gridColumns = com.github.avbox.osc.ui.posterColumns(
-        availableWidthDp = (maxWidth - left - 32.dp).value.toInt(),
-        minColumns = 3,
+    val layoutMode by com.github.avbox.osc.util.HomeSettings.layoutFlow.collectAsState()
+    val gridColumns = com.github.avbox.osc.ui.libraryColumns(
+        (maxWidth - left - 32.dp).value.toInt(),
+
     )
     val gridState = rememberLazyGridState()
     LaunchedEffect(resetKey) {
@@ -383,7 +398,7 @@ private fun VideoGrid(
     LazyVerticalGrid(
         columns = GridCells.Fixed(gridColumns),
         state = gridState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPadding + 28.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPadding + 28.dp, bottom = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.padding(start = left).fillMaxSize(),
@@ -396,7 +411,7 @@ private fun VideoGrid(
                 video = video,
                 onClick = { onCardClick(video) },
                 onLongClick = { onCardLongClick(video) },
-                style = VodCardStyle.Stacked,
+                style = VodCardStyle.Stacked, compactGrid = layoutMode == com.github.avbox.osc.util.HomeSettings.HomeLayout.Vertical,
             )
         }
         if (enableLoadMore) {

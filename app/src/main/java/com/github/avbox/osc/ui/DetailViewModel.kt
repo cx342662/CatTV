@@ -790,8 +790,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     }
 
     internal fun applyPlaybackEntry(entry: DetailPlaybackEntry, resumable: Boolean = false) {
-        val plan = DetailPlaybackPolicy.plan(entry, resumable)
-        if (entry == DetailPlaybackEntry.Inline || entry == DetailPlaybackEntry.PlayCapsule) _inlinePlayback.value = true
+        val plan = DetailPlaybackPolicy.plan(entry, resumable, com.github.avbox.osc.player.state.PlaybackSettingsState.config.detailPlayFullscreen)
+        if (entry == DetailPlaybackEntry.Inline || entry == DetailPlaybackEntry.Episode || entry == DetailPlaybackEntry.PlayCapsule) _inlinePlayback.value = true
         if (plan.enterFullScreen) enterFullscreen()
         if (plan.startPlayback) _playSignal.value += 1
     }
@@ -1366,7 +1366,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         if (position < 0 || position >= list.size) return
         if (position != manualLineSwitchTargetIndex) manualLineSwitchPending = false
         commitVodInfo(info.copy(playIndex = position))
-        onPlayRequested(if (_inlinePlayback.value && !_fullScreen.value) DetailPlaybackEntry.Inline else DetailPlaybackEntry.Episode)
+        onPlayRequested(DetailPlaybackEntry.Episode)
     }
 
     fun onFlagClick(flagName: String) {

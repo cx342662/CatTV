@@ -1,5 +1,7 @@
 package com.github.avbox.osc.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.*
@@ -24,25 +26,31 @@ internal fun DetailSelectionControls(activity: DetailActivity, vm: DetailViewMod
     val sources by vm.sourceChips.collectAsState()
     val searching by vm.sourcesSearching.collectAsState()
     var expanded by remember { mutableStateOf(-1) }
-    val parses = activity.detailParseChoices()
-    Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(source, currentFlag, stringResource(R.string.player_menu_parse)).forEachIndexed { index, title ->
-            Box(Modifier.widthIn(max = 180.dp)) {
-                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.glassTopBarSurface(RoundedCornerShape(50), MaterialTheme.colorScheme.surfaceContainer)
-                        .clickable { if (index == 0) vm.refreshSourceChoices(); expanded = index }.padding(horizontal = 12.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.labelLarge)
-                if (index == 0 && expanded == 0) {
-                    SourcePicker(vm, source, sources, searching) { expanded = -1 }
-                }
-                DropdownMenu(index != 0 && expanded == index, containerColor = androidx.compose.ui.graphics.Color(0xFF22232A), shape = RoundedCornerShape(18.dp), onDismissRequest = { expanded = -1 }, modifier = Modifier.widthIn(min = 180.dp, max = 320.dp).heightIn(max = 360.dp)) {
-                    val menuColors = MenuDefaults.itemColors(textColor = androidx.compose.ui.graphics.Color.White, disabledTextColor = androidx.compose.ui.graphics.Color.LightGray)
-                    when(index) {
-                        1 -> flags.forEach { flag -> DropdownMenuItem(colors = menuColors, text = { Text(flag) }, onClick = { expanded = -1; vm.onFlagClick(flag) }) }
-                        2 -> parses.forEachIndexed { position, name -> DropdownMenuItem(colors = menuColors, text = { Text(name) }, onClick = { expanded = -1; activity.selectDetailParse(position) }) }
-                    }
+
+    val ink = MaterialTheme.colorScheme.onSurface
+    val compact = !adaptive().tablet
+    Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.widthIn(max = if (compact) 120.dp else 132.dp)) {
+            Text(source.ifBlank { "站点" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(ink.copy(alpha = .19f))
+                    .clickable { vm.refreshSourceChoices(); expanded = 0 }.padding(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 6.dp else 9.dp),
+                color = ink, style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
+            if (expanded == 0) SourcePicker(vm, source, sources, searching) { expanded = -1 }
+        }
+        Box(Modifier.padding(horizontal = if (compact) 7.dp else 10.dp).size(1.dp, 18.dp).background(ink.copy(alpha = .32f)))
+        val scroll = rememberScrollState()
+        Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+            flags.forEach { flag ->
+                val active = flag == currentFlag
+                Column(Modifier.clickable { vm.onFlagClick(flag) }.padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 4.dp else 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(flag, maxLines = 1, style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleSmall,
+                        color = ink.copy(alpha = if (active) 1f else .92f))
+                    Box(Modifier.padding(top = 4.dp).size(if (compact) 30.dp else 22.dp, if (compact) 2.dp else 3.dp).background(
+                        if (active) ink else Color.Transparent, RoundedCornerShape(50)))
                 }
             }
+
         }
     }
 }

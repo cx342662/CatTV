@@ -248,6 +248,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     private val recViewModel = SourceViewModel()
     private val loaders = HashMap<String, PartitionLoader>()
     private val loadSemaphore = Semaphore(2)
+    private val animeSemaphore = Semaphore(1)
     private var loadGeneration = 0
     private var loadingSourceKey: String? = null
     private var configReloading = false
@@ -558,11 +559,12 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
 
         AppLog.i("echo--sort-result: src=$key hasClasses=${absXml?.classes?.sortList != null} sortSize=${absXml?.classes?.sortList?.size}")
         val sortList = absXml?.classes?.sortList
-        val adjusted = if (sortList != null) {
+        val sourceSorts = if (sortList != null) {
             SortAdjuster.adjustSort(key, sortList, true)
         } else {
             SortAdjuster.adjustSort(key, ArrayList(), true)
         }
+        val adjusted = com.github.avbox.osc.sourcedata.animeSorts(sourceSorts)
         _allSorts.value = adjusted
 
         val recSort = adjusted.firstOrNull { it.id == "my0" }
@@ -641,7 +643,8 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         val sourceKey = loadingSourceKey
         val loader = loaders.getOrPut(current.sort.id.orEmpty()) { PartitionLoader(sourceKey, current.sort) }
         scope.launch {
-            loadSemaphore.withPermit {
+            val queue = if (current.sort.id == com.github.avbox.osc.sourcedata.ANIME_ID) animeSemaphore else loadSemaphore
+            queue.withPermit {
                 if (generation != loadGeneration || loader.released || loader.sourceKey != loadingSourceKey) return@withPermit
                 armWatchdog()
                 val result = suspendCancellableCoroutine<LoaderResult> { cont ->

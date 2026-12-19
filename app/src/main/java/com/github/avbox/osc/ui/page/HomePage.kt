@@ -245,9 +245,15 @@ fun HomePage(
     )
 
     val quickMenuScheme = MaterialTheme.colorScheme
-    val backdropContainer = if (ordinary) quickMenuScheme.surface else immersiveContainer
-    val foreground = if (ordinary) quickMenuScheme.onSurface else if (whiteText) Color.White else Color.Black
-    val homeScheme = if (ordinary) quickMenuScheme else quickMenuScheme.copy(
+    val backdropContainer = if (ordinary) Color.Transparent else immersiveContainer
+    val foreground = if (ordinary || whiteText) Color.White else Color.Black
+    androidx.compose.runtime.SideEffect {
+        com.github.avbox.osc.ui.HomeCanvas.poster = backdropPic
+        com.github.avbox.osc.ui.HomeCanvas.fallback = sitePic
+        com.github.avbox.osc.ui.HomeCanvas.surface = immersiveContainer
+        com.github.avbox.osc.ui.HomeCanvas.ink = foreground
+    }
+    val homeScheme = quickMenuScheme.copy(
         onSurface = foreground, onSurfaceVariant = foreground, onBackground = foreground,
         onSecondaryContainer = foreground, onPrimaryContainer = foreground)
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides foreground) {
@@ -261,11 +267,11 @@ fun HomePage(
     val topSlide = androidx.compose.animation.core.animateFloatAsState(
         if (hidden.value) 1f else 0f, androidx.compose.animation.core.tween(190), label = "homeControls")
     AppTopBarScaffold(
-        modifier = Modifier.nestedScroll(scroll),
+        modifier = Modifier.then(if (ordinary) Modifier.background(com.github.avbox.osc.ui.HomeCanvas.mist) else Modifier).nestedScroll(scroll),
         topMotion = Modifier.graphicsLayer { translationY = -size.height * topSlide.value },
         collapseEnabled = false,
         topBarStartInset = navStart,
-        topScrimEnabled = homeLayout != HomeSettings.HomeLayout.Horizontal,
+        topScrimEnabled = false,
         containerColor = backdropContainer,
         floatingBottomInset = navBottom,
         floatingActions = {
@@ -389,7 +395,7 @@ fun HomePage(
             if (homeLayout == HomeSettings.HomeLayout.Vertical) {
                 ProvideTmdbPosterLookup(vm) {
                     HomeGridLayout(
-                        categoryStrip = if (sorts.isNotEmpty() && categoryStyle.explicitlyShown) categoryStrip else null,
+                        categoryStrip = null,
                         vm = vm,
                         topPadding = topPad,
                         contentPadding = contentPadding,

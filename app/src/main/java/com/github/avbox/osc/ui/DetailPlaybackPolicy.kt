@@ -19,10 +19,10 @@ internal data class DetailPlaybackPlan(
 
 internal object DetailPlaybackPolicy {
 
-    fun plan(entry: DetailPlaybackEntry, resumable: Boolean = false): DetailPlaybackPlan = when (entry) {
-        DetailPlaybackEntry.Episode -> DetailPlaybackPlan(startPlayback = true, enterFullScreen = true, stopPlayback = false)
+    fun plan(entry: DetailPlaybackEntry, resumable: Boolean = false, playFullscreen: Boolean = true): DetailPlaybackPlan = when (entry) {
+        DetailPlaybackEntry.PlayCapsule -> DetailPlaybackPlan(startPlayback = true, enterFullScreen = playFullscreen, stopPlayback = false)
 
-        DetailPlaybackEntry.PlayCapsule,
+        DetailPlaybackEntry.Episode,
         DetailPlaybackEntry.Inline -> DetailPlaybackPlan(startPlayback = true, enterFullScreen = false, stopPlayback = false)
 
         DetailPlaybackEntry.SwitchRollback,
