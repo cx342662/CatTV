@@ -234,7 +234,15 @@ class ApiConfig private constructor() {
         spiderLoader.spider = DefaultConfig.safeJsonString(infoJson, "spider", "")
         spiderLoader.jarCache = DefaultConfig.safeJsonString(infoJson, "jarCache", "true")
         danmaku = DefaultConfig.safeJsonString(infoJson, "danmaku", "")
-        val sites = ConfigParser.parseSites(infoJson)
+        val original = ConfigParser.parseSites(infoJson)
+        val sites = original.filter { site ->
+            val edit = KV.get(siteEditKey(apiUrl, site.key.orEmpty()), "")
+            if (edit.startsWith("name:")) site.name = edit.removePrefix("name:")
+            edit != "deleted"
+        }.let { filtered ->
+            if (filtered.none { !it.isHidden() }) listOfNotNull(firstVisibleSite(original)) + filtered.filterNot { it === firstVisibleSite(original) }
+            else filtered
+        }
         val siteMap = LinkedHashMap<String?, SourceBean>()
         for (sb in sites) {
             siteMap[sb.key] = sb
@@ -809,6 +817,24 @@ class ApiConfig private constructor() {
             return null
         }
         return sourceBeanList[key]
+    }
+
+    private fun siteEditKey(url: String, id: String) =
+        "site_edit_" + com.github.avbox.osc.util.MD5.encode(url) + "_" + id
+
+    fun editSite(site: SourceBean, label: String?): Boolean {
+        val id = site.key ?: return false
+        if (sourceBeanList[id] !== site) return false
+        val replacement = switchSourceBeanList().firstOrNull { it.key != id && !it.isHidden() }
+        if (label == null && replacement == null) return false
+        val key = siteEditKey(KV.get(KVKeys.API_URL, ""), id)
+        if (!KV.put(key, if (label == null) "deleted" else "name:" + label.trim())) return false
+        if (label == null) {
+            if (homeSource?.key == id) setSourceBean(requireNotNull(replacement))
+            sourceBeanList = LinkedHashMap(sourceBeanList).apply { remove(id) }
+            searchSourceBeanList = ArrayList()
+        } else site.name = label.trim()
+        return true
     }
 
     fun setSourceBean(sourceBean: SourceBean) {

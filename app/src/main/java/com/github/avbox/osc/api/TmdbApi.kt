@@ -55,7 +55,7 @@ object TmdbApi {
     private const val ALT_TITLE_FIELD = "title"
     private const val CAST_KEY = "cast"
     private const val GENRES_KEY = "genres"
-    private const val MAX_CAST_MEMBERS = 12
+
     private const val HTTP_SUCCESS_MIN = 200
     private const val HTTP_SUCCESS_MAX = 299
     private const val MAX_HERO_POSTERS = 10
@@ -477,7 +477,8 @@ object TmdbApi {
         return entries.mapNotNull { element ->
             if (!element.isJsonObject) return@mapNotNull null
             val item = element.asJsonObject
-            val profile = item.stringOrNull("profile_path") ?: return@mapNotNull null
+            val profile = item.stringOrNull("profile_path").orEmpty()
+            if (item.stringOrNull("name").isNullOrBlank()) return@mapNotNull null
             Pair(
                 TmdbCastMember(
                     id = item.intOrNull("id") ?: 0,
@@ -487,7 +488,7 @@ object TmdbApi {
                 ),
                 item.intOrNull("order") ?: Int.MAX_VALUE,
             )
-        }.sortedBy { it.second }.map { it.first }.take(MAX_CAST_MEMBERS)
+        }.sortedBy { it.second }.map { it.first }.distinctBy { Triple(it.id, it.name, it.character) }
     }
 
     fun parseAlternativeTitles(json: String): List<String> {
@@ -502,7 +503,28 @@ object TmdbApi {
 
     fun parsePerson(json: String): TmdbPerson? {
         val root = parseJsonObject(json) ?: return null
+        val credits = root.get("combined_credits")?.takeIf { it.isJsonObject }?.asJsonObject
+        val works = listOf("cast", "crew").flatMap { group ->
+            credits?.arrayOrNull(group)?.mapNotNull { element ->
+                val row = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                val type = row.stringOrNull("media_type") ?: return@mapNotNull null
+                if (type != "movie" && type != "tv") return@mapNotNull null
+                val title = row.stringOrNull(if (type == "movie") "title" else "name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val job = if (group == "cast") "演员" else when (row.stringOrNull("job")) {
+                    "Director" -> "导演"
+                    "Writer", "Screenplay", "Story", "Teleplay" -> "编剧"
+                    "Producer", "Executive Producer" -> "制片人"
+                    else -> "幕后"
+                }
+                com.github.avbox.osc.bean.PersonWork(
+                    row.intOrNull("id") ?: return@mapNotNull null, type, title,
+                    row.stringOrNull(if (type == "movie") "release_date" else "first_air_date").orEmpty(),
+                    row.stringOrNull("poster_path").orEmpty(), row.doubleOrNull("vote_average") ?: 0.0,
+                    row.stringOrNull(if (group == "cast") "character" else "job").orEmpty(), job)
+            }.orEmpty()
+        }.sortedByDescending { it.date }
         return TmdbPerson(
+            works = works,
             name = root.stringOrNull("name").orEmpty(),
             biography = root.stringOrNull("biography").orEmpty(),
             birthday = root.stringOrNull("birthday").orEmpty(),
@@ -648,6 +670,17 @@ object TmdbApi {
         }
     }
 
+    internal suspend fun findPersonId(key: String, base: String, name: String): Int? {
+        val response = Http.getRaw(apiBaseUrl(base) + "/" + API_PATH + "/search/person", authInit(key) {
+            params("language", searchLanguage())
+            params("query", name)
+        })
+        if (response.code !in 200..299) return null
+        val results = parseJsonObject(String(response.body, Charsets.UTF_8))?.arrayOrNull("results") ?: return null
+        return results.mapNotNull { it.takeIf { row -> row.isJsonObject }?.asJsonObject }
+            .firstOrNull { it.stringOrNull("name").equals(name, true) }?.intOrNull("id")
+    }
+
     class DefaultTmdbClient : TmdbClient {
 
         override suspend fun testApi(apiKey: String, apiBaseUrl: String): Boolean {
@@ -759,6 +792,7 @@ object TmdbApi {
         override suspend fun person(apiKey: String, apiBaseUrl: String, id: Int): TmdbPerson? {
             val url = apiBaseUrl(apiBaseUrl) + "/" + API_PATH + "/person/" + id
             val response = Http.getRaw(url, authInit(apiKey) {
+                params("append_to_response", "combined_credits")
                 params("language", searchLanguage())
             })
             val text = String(response.body, Charsets.UTF_8)

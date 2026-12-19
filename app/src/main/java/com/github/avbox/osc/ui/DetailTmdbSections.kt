@@ -45,19 +45,11 @@ import coil3.compose.AsyncImage
 import com.github.avbox.osc.R
 import com.github.avbox.osc.bean.TmdbCastMember
 import com.github.avbox.osc.bean.TmdbDetail
-import com.github.avbox.osc.bean.TmdbPerson
-import com.github.avbox.osc.ui.components.AVBoxBottomSheet
 import com.github.avbox.osc.util.TmdbImages
 
 private val CastAvatarSize = 80.dp
 
 private val CastItemWidth = 104.dp
-
-private val CastSheetAvatarSize = 96.dp
-
-private val CastSheetLoadingSize = 40.dp
-
-private const val CastSheetHeightFraction = 0.6f
 
 @Composable
 internal fun TmdbCastSection(vm: DetailViewModel, name: String?, altName: String?, year: Int, fallbackActors: String? = null) {
@@ -65,8 +57,11 @@ internal fun TmdbCastSection(vm: DetailViewModel, name: String?, altName: String
     val fallback = remember(fallbackActors) {
         sourceCastNames(fallbackActors).map { TmdbCastMember(0, it, "", "") }
     }
-    val cast = detail?.cast?.takeIf { it.isNotEmpty() } ?: fallback
-    if (cast.isNotEmpty()) TmdbCastBlock(vm, cast)
+    val cast = remember(detail, fallback) {
+        val members = detail?.cast.orEmpty()
+        members + fallback.filterNot { actor -> members.any { it.name == actor.name } }
+    }
+    if (cast.isNotEmpty()) TmdbCastBlock(cast)
 }
 
 internal fun sourceCastNames(raw: String?): List<String> = raw.orEmpty()
@@ -74,7 +69,7 @@ internal fun sourceCastNames(raw: String?): List<String> = raw.orEmpty()
     .map { it.trim() }
     .filter { it.isNotEmpty() && it !in setOf("暂无", "未知", "不详", "内详", "N/A") }
     .distinct()
-    .take(30)
+
 
 @Composable
 internal fun TmdbGenreSection(vm: DetailViewModel, name: String?, altName: String?, year: Int) {
@@ -135,7 +130,7 @@ internal fun rememberTmdbDetail(vm: DetailViewModel, name: String?, altName: Str
 }
 
 @Composable
-private fun TmdbCastBlock(vm: DetailViewModel, cast: List<TmdbCastMember>) {
+private fun TmdbCastBlock(cast: List<TmdbCastMember>) {
     var selected by remember { mutableStateOf<TmdbCastMember?>(null) }
     Column(
         modifier = Modifier
@@ -158,13 +153,13 @@ private fun TmdbCastBlock(vm: DetailViewModel, cast: List<TmdbCastMember>) {
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(cast, key = { it.name + "|" + it.profilePath }) { member ->
-                TmdbCastItem(member, onClick = { if (member.id > 0) selected = member })
+            items(cast) { member ->
+                TmdbCastItem(member, onClick = { selected = member })
             }
         }
     }
     selected?.let { member ->
-        TmdbCastSheet(vm = vm, member = member, onDismiss = { selected = null })
+        ActorTimeline(member, onDismiss = { selected = null })
     }
 }
 
@@ -173,7 +168,7 @@ private fun TmdbCastBlock(vm: DetailViewModel, cast: List<TmdbCastMember>) {
 private fun TmdbCastItem(member: TmdbCastMember, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(CastItemWidth),
+        modifier = Modifier.width(CastItemWidth).clickable(onClick = onClick),
     ) {
         if (member.profilePath.isBlank()) {
             Box(Modifier.size(CastAvatarSize).clip(CircleShape).background(detailCardColor()), contentAlignment = Alignment.Center) {
@@ -186,7 +181,6 @@ private fun TmdbCastItem(member: TmdbCastMember, onClick: () -> Unit) {
             modifier = Modifier
                 .size(CastAvatarSize)
                 .clip(CircleShape)
-                .clickable(onClick = onClick)
                 .background(detailCardColor()),
         )
         Text(
@@ -207,104 +201,5 @@ private fun TmdbCastItem(member: TmdbCastMember, onClick: () -> Unit) {
             maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top=4.dp),
         )
-    }
-}
-
-private sealed interface CastPersonState {
-    object Loading : CastPersonState
-
-    data class Ready(val person: TmdbPerson?) : CastPersonState
-}
-
-@Composable
-private fun rememberCastPerson(vm: DetailViewModel, id: Int): CastPersonState {
-    if (id <= 0) return CastPersonState.Ready(null)
-    val epoch by TmdbImages.configEpoch.collectAsState()
-    LaunchedEffect(vm, id, epoch) {
-        vm.ensureTmdbPerson(id)
-    }
-    val state by vm.tmdbPerson.collectAsState()
-    val current = state?.takeIf { it.id == id && it.epoch == epoch }
-    return if (current == null || current.loading) {
-        CastPersonState.Loading
-    } else {
-        CastPersonState.Ready(current.person)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun TmdbCastSheet(vm: DetailViewModel, member: TmdbCastMember, onDismiss: () -> Unit) {
-    AVBoxBottomSheet(
-        onDismissRequest = onDismiss,
-        isScrollable = false,
-        modifier = Modifier.fillMaxHeight(CastSheetHeightFraction),
-    ) {
-        val state = rememberCastPerson(vm, member.id)
-        val person = (state as? CastPersonState.Ready)?.person
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AsyncImage(
-                    model = TmdbImages.profileUrl(
-                        person?.profilePath?.takeIf { it.isNotEmpty() } ?: member.profilePath,
-                    ),
-                    contentDescription = member.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(CastSheetAvatarSize)
-                        .clip(CircleShape)
-                        .background(detailCardColor()),
-                )
-                Spacer(Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = person?.name?.takeIf { it.isNotBlank() } ?: member.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    val meta = listOfNotNull(
-                        person?.birthday?.takeIf { it.isNotBlank() },
-                        person?.placeOfBirth?.takeIf { it.isNotBlank() },
-                    ).joinToString(" · ")
-                    if (meta.isNotEmpty()) {
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                }
-            }
-            if (state is CastPersonState.Loading) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(top = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ContainedLoadingIndicator(Modifier.size(CastSheetLoadingSize))
-                }
-            } else {
-                val biography = person?.biography.orEmpty()
-                if (biography.isNotBlank()) {
-                    Text(
-                        text = biography,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                            .padding(top = 16.dp),
-                    )
-                }
-            }
-        }
     }
 }

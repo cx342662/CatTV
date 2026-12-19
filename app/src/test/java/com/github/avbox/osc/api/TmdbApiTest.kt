@@ -11,6 +11,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TmdbApiTest {
+    @Test fun personTimelineIncludesMoviesSeriesAndCrew() {
+        val person = TmdbApi.parsePerson("""{"combined_credits":{"cast":[{"id":1,"media_type":"movie","title":"甲","release_date":"2023-02-01"},{"id":2,"media_type":"tv","name":"乙","first_air_date":"2025-01-01","character":"小乙"}],"crew":[{"id":1,"media_type":"movie","title":"甲","job":"Director"}]}}""")!!
+        assertEquals(listOf("乙", "甲", "甲"), person.works.map { it.title })
+        assertEquals("导演", person.works.last().department)
+    }
+
 
     private fun hit(
         id: Int = 1,
@@ -330,7 +336,7 @@ class TmdbApiTest {
     }
 
     @Test
-    fun parseDetail_readsMetaAndCastSortedWithProfileOnly() {
+    fun parseDetail_readsMetaAndCastSortedIncludingMissingPortraits() {
         val json = """
             {
               "overview":"剧情简介",
@@ -350,9 +356,9 @@ class TmdbApiTest {
         assertEquals(6.1, detail.rating, 0.001)
         assertEquals("2002-08-07", detail.releaseDate)
         assertEquals(listOf("喜剧", "动作"), detail.genres)
-        assertEquals(listOf("张小斐", "迪丽热巴", "刘嘉玲"), detail.cast.map { it.name })
-        assertEquals(listOf(1043, 1044, 1041), detail.cast.map { it.id })
-        assertEquals(listOf("/a.jpg", "/b.jpg", "/c.jpg"), detail.cast.map { it.profilePath })
+        assertEquals(listOf("张小斐", "无头像", "迪丽热巴", "刘嘉玲"), detail.cast.map { it.name })
+        assertEquals(listOf(1043, 1042, 1044, 1041), detail.cast.map { it.id })
+        assertEquals(listOf("/a.jpg", "", "/b.jpg", "/c.jpg"), detail.cast.map { it.profilePath })
     }
 
     @Test

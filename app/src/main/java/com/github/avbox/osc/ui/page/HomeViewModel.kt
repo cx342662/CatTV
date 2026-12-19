@@ -344,6 +344,16 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         loadHome()
     }
 
+    val siteRevision = androidx.compose.runtime.mutableIntStateOf(0)
+
+    fun editSite(site: SourceBean, label: String?): Boolean {
+        if (!ApiConfig.get().editSite(site, label)) return false
+        siteRevision.intValue++
+        com.github.avbox.osc.api.SearchSourcesState.refresh()
+        loadHome()
+        return true
+    }
+
     fun switchSource(bean: SourceBean) {
         AppLog.i("echo--sort-switch: key=${bean.key}")
         ApiConfig.get().setSourceBean(bean)
@@ -395,6 +405,9 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
                 api.startsWith("https://") || api.startsWith("http://") -> {
                     val request = com.github.avbox.osc.net.sourceRequest(api).newBuilder().head().build()
                     pingClient.newCall(request).execute().close()
+                }
+                site.type == 3 && api.startsWith("csp_") -> {
+                    if (ApiConfig.get().getCSP(site).homeContent(false).isNullOrBlank()) return@withContext "无响应"
                 }
                 else -> return@withContext "不支持测速"
             }

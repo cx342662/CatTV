@@ -54,10 +54,16 @@ data class TmdbEpisodeRef(
     val episodeNumber: Int,
 )
 
+data class PersonWork(
+    val id: Int, val type: String, val title: String, val date: String,
+    val poster: String, val score: Double, val role: String, val department: String,
+)
+
 data class TmdbPerson(
     val name: String,
     val biography: String,
     val birthday: String,
     val placeOfBirth: String,
     val profilePath: String,
+    val works: List<PersonWork> = emptyList(),
 )

@@ -1,6 +1,7 @@
 package com.github.avbox.osc.ui.page
 
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.combinedClickable
+import kotlinx.coroutines.ensureActive
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -31,9 +32,41 @@ internal fun ResourceSwitchCenter(
     var interfaces by remember { mutableStateOf(startInterfaces) }
     var query by remember { mutableStateOf("") }
     val cat = vm.isCatSubscription(sources)
-    val sites = remember(sources, query) { vm.filterResourceSites(sources, query) }
+    var editing by remember { mutableStateOf<SourceBean?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    val timings = remember(sources, active, refresh) { mutableStateMapOf<SourceBean, String>() }
+    val configVm: ConfigManageViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = ConfigManageViewModel.defaultFactory())
+    val stats by configVm.sourceStats.collectAsStateWithLifecycle()
+    val pending by configVm.probingUrls.collectAsStateWithLifecycle()
+    val sites = remember(sources, query, vm.siteRevision.intValue) { vm.filterResourceSites(sources, query) }
     val configs = remember(subscriptions, query, group) {
         subscriptions.filter { (group == null || it in group) && (it.name.contains(query, true) || it.url.contains(query, true)) }
+    }
+    LaunchedEffect(interfaces, configs, refresh) {
+        if (interfaces) configVm.ensureSourceStats(configs.map { it.url }, force = refresh > 0)
+    }
+    editing?.let { site ->
+        var name by remember(site) { mutableStateOf(site.name.orEmpty()) }
+        var deleting by remember(site) { mutableStateOf(false) }
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        AlertDialog(onDismissRequest = { editing = null },
+            title = { Text(if (deleting) "删除站点？" else "编辑站点名称") },
+            text = {
+                if (deleting) Text("从当前接口的本机列表删除「${site.name}」，不会修改远端订阅。")
+                else OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("站点名称") })
+            },
+            dismissButton = {
+                if (!deleting) TextButton(onClick = { deleting = true }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { editing = null }) { Text("取消") }
+            },
+            confirmButton = {
+                TextButton(enabled = deleting || name.isNotBlank(), onClick = {
+                    if (vm.editSite(site, if (deleting) null else name.trim())) {
+                        query = ""
+                        editing = null
+                    } else android.widget.Toast.makeText(ctx, "无法保存，请至少保留一个可用站点", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text(if (deleting) "确认删除" else "保存") }
+            })
     }
     val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 500
     val list = rememberLazyGridState()
@@ -68,6 +101,10 @@ internal fun ResourceSwitchCenter(
             }
             OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
                 placeholder = { Text(if (interfaces) "搜索接口名称或地址" else "搜索站点名称或地址") },
+                trailingIcon = { TextButton(onClick = {
+                    refresh++
+                    if (interfaces) vm.refreshSubscribes() else vm.reload()
+                }) { Text("刷新") } },
                 shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth())
             if (!compact) Text((subscriptions.getOrNull(active)?.displayTitle() ?: "当前接口") + " · " +
                 (if (interfaces) "${configs.size} 个接口" else "${sites.size} 个站点"),
@@ -79,11 +116,26 @@ internal fun ResourceSwitchCenter(
                 .clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow),
                 contentPadding = PaddingValues(8.dp)) {
                 if (interfaces) itemsIndexed(configs) { _, sub ->
-                    ResourceRow(sub.displayTitle(), sub == subscriptions.getOrNull(active)) {
+                    val result = stats[sub.url]
+                    val latency = when {
+                        sub.url in pending -> "测速中"
+                        result?.success == true -> "${result.latencyMs} ms"
+                        result != null -> "未测通"
+                        else -> ""
+                    }
+                    ResourceRow(sub.displayTitle(), sub == subscriptions.getOrNull(active), latency) {
                         if (sub != subscriptions.getOrNull(active) && !vm.isSubscribeDisabled(sub)) { vm.switchSubscribe(sub); onDismiss() }
                     }
                 } else itemsIndexed(sites) { _, site ->
-                    ResourceRow(site.name ?: site.key.orEmpty(), site.key == current?.key) {
+                    LaunchedEffect(site, refresh, active) {
+                        if (site !in timings) {
+                            val result = vm.siteLatency(site)
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            timings[site] = result
+                        }
+                    }
+                    ResourceRow(site.name ?: site.key.orEmpty(), site.key == current?.key,
+                        timings[site] ?: "测速中", { editing = site }) {
                         if (site.key != current?.key) vm.switchSource(site)
                         onDismiss()
                     }
@@ -98,14 +150,24 @@ internal fun ResourceSwitchCenter(
 }
 
 @Composable
-private fun ResourceRow(name: String, selected: Boolean, onClick: () -> Unit) {
+private fun ResourceRow(name: String, selected: Boolean, latency: String, edit: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(RoundedCornerShape(14.dp))
         .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
-        .selectable(selected = selected, onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
+        .combinedClickable(onClick = onClick, onLongClick = edit).padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+        Column(Modifier.weight(1f)) {
+        Text(name, style = MaterialTheme.typography.bodyMedium,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
             color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+        val ms = latency.substringBefore(" ").toLongOrNull()
+        if (latency.isNotEmpty()) Text(latency, style = MaterialTheme.typography.labelSmall, color = when {
+            selected -> MaterialTheme.colorScheme.onPrimary
+            ms == null -> MaterialTheme.colorScheme.onSurfaceVariant
+            ms < 500 -> androidx.compose.ui.graphics.Color(0xFF258548)
+            ms < 1500 -> androidx.compose.ui.graphics.Color(0xFF9A7400)
+            else -> MaterialTheme.colorScheme.error
+        })
+        }
         if (selected) Text("✓", color = MaterialTheme.colorScheme.onPrimary)
     }
 }

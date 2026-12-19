@@ -334,7 +334,7 @@ fun HomePage(
                     )
                     Spacer(modifier = Modifier.width(6.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                     Text(
-                        text = currentSource?.name?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.home_subscription_source),
+                        text = remember(vm.siteRevision.intValue, currentSource) { currentSource?.name }?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.home_subscription_source),
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)),
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,

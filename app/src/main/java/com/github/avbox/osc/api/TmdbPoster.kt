@@ -29,11 +29,11 @@ object TmdbPoster {
     private const val HITS_CACHE_PREFIX = "cache_tmdb_hits_"
     private const val IMAGES_CACHE_PREFIX = "cache_tmdb_images_v2_"
     private const val LOGOS_CACHE_PREFIX = "cache_tmdb_logos2_"
-    private const val DETAIL_CACHE_PREFIX = "cache_tmdb_detail5_"
+    private const val DETAIL_CACHE_PREFIX = "cache_tmdb_detail6_"
     private const val EPISODES_CACHE_PREFIX = "cache_tmdb_episodes2_"
     private const val SEASON_CACHE_PREFIX = "cache_tmdb_season_"
     private const val STILLS_CACHE_PREFIX = "cache_tmdb_stills_"
-    private const val PERSON_CACHE_PREFIX = "cache_tmdb_person_"
+    private const val PERSON_CACHE_PREFIX = "cache_tmdb_person2_"
     private const val ALIAS_HIT_CACHE_PREFIX = "cache_tmdb_alias_"
     private const val ALTS_CACHE_PREFIX = "cache_tmdb_alts_"
     private const val MAX_ALIAS_CANDIDATES = 2
@@ -204,6 +204,11 @@ object TmdbPoster {
         if (id <= 0 || !isActive()) return null
         val raw = readCached(personKey(id)) ?: return null
         return decodePersonValue(raw)
+    }
+
+    internal suspend fun personId(name: String): Int? {
+        if (!isActive() || name.isBlank()) return null
+        return TmdbApi.findPersonId(readApiKey(), readApiBase(), name)
     }
 
     suspend fun resolvePerson(id: Int): TmdbPerson? {
@@ -705,7 +710,9 @@ object TmdbPoster {
         }
     }
 
-    private suspend fun fetchPerson(id: Int): String? = semaphore.withPermit {
+    // User-initiated actor requests should not queue behind home poster prefetch.
+    private val personSlots = Semaphore(2)
+    private suspend fun fetchPerson(id: Int): String? = personSlots.withPermit {
         try {
             val person = clientFactory().person(readApiKey(), readApiBase(), id) ?: return@withPermit null
             AppLog.i("echo-tmdb person id=$id bio=${person.biography.length}")

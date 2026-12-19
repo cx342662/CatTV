@@ -26,7 +26,6 @@ import com.github.avbox.osc.api.TmdbApi
 import com.github.avbox.osc.api.TmdbPoster
 import com.github.avbox.osc.bean.TmdbDetail
 import com.github.avbox.osc.bean.TmdbEpisode
-import com.github.avbox.osc.bean.TmdbPerson
 import com.github.avbox.osc.bean.TmdbPosterCache
 import com.github.avbox.osc.util.KV
 import com.github.avbox.osc.util.KVKeys
@@ -169,8 +168,6 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     val tmdbHeroImages = _tmdbHeroImages.asStateFlow()
     private val _tmdbHeroBackdrops = MutableStateFlow<TmdbImagesState?>(null)
     val tmdbHeroBackdrops = _tmdbHeroBackdrops.asStateFlow()
-    private val _tmdbPerson = MutableStateFlow<TmdbPersonState?>(null)
-    val tmdbPerson = _tmdbPerson.asStateFlow()
     private val _tmdbPosterPath = MutableStateFlow<TmdbPosterPathState?>(null)
     val tmdbPosterPath = _tmdbPosterPath.asStateFlow()
 
@@ -456,30 +453,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 
-    fun ensureTmdbPerson(id: Int) {
-        if (id <= 0) {
-            _tmdbPerson.value = null
-            return
-        }
-        val epoch = TmdbImages.configEpoch.value
-        val existing = _tmdbPerson.value
-        if (existing?.id == id && existing.epoch == epoch) return
-        val cached = TmdbPoster.cachedPerson(id)
-        _tmdbPerson.value = TmdbPersonState(id, epoch, cached, cached == null)
-        if (cached == null) {
-            viewModelScope.launch {
-                val resolved = TmdbPoster.resolvePerson(id)
-                val current = _tmdbPerson.value
-                if (current?.id == id && current.epoch == epoch) {
-                    _tmdbPerson.value = TmdbPersonState(id, epoch, resolved, false)
-                }
-            }
-        }
-    }
-
     data class TmdbImagesState(val key: List<Any?>, val paths: List<String>?)
 
-    data class TmdbPersonState(val id: Int, val epoch: Int, val person: TmdbPerson?, val loading: Boolean)
 
     data class TmdbPosterPathState(val key: List<Any?>, val path: String?)
 
