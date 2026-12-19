@@ -84,6 +84,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.avbox.osc.R
+import com.github.avbox.osc.ui.components.LocalAnimeArtwork
+import com.github.avbox.osc.ui.components.rememberAnimeArtwork
 import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.MovieSort
 import com.github.avbox.osc.net.SiteSearch
@@ -147,9 +149,19 @@ fun HomePage(
     val tablet = com.github.avbox.osc.ui.adaptive().tablet
     val partitions by vm.partitions.collectAsStateWithLifecycle()
     val sorts by vm.sorts.collectAsStateWithLifecycle()
-    val collectionEntries = remember(partitions) { partitions.map { partition ->
-        com.github.avbox.osc.ui.components.CardCollectionEntry(partition.sort.id.orEmpty(), partition.sort.name.orEmpty(),
-            (listOfNotNull(partition.sort.topicCover).asSequence() + partition.videos.asSequence().mapNotNull { it.pic }).filter(String::isNotBlank).distinct().take(3).toList(), partition.videos.size, partition.sort.topicLogo)
+    val animePictures = remember(partitions) {
+        val anime = partitions.firstOrNull { it.sort.id == com.github.avbox.osc.sourcedata.ANIME_ID }
+            ?: partitions.firstOrNull { it.sort.isAnimeCategory() }
+        anime?.videos.orEmpty().mapNotNull { it.pic }.take(20)
+    }
+    val animeArtwork = rememberAnimeArtwork(animePictures)
+    val animeImages = remember(animeArtwork) { animeArtwork.keys.toList() }
+    val collectionEntries = remember(partitions, animeImages) { partitions.map { partition ->
+        val pictures = if (partition.sort.isAnimeCategory()) animeImages.take(3) else
+            (listOfNotNull(partition.sort.topicCover).asSequence() + partition.videos.asSequence().mapNotNull { it.pic })
+                .filter(String::isNotBlank).distinct().take(3).toList()
+        com.github.avbox.osc.ui.components.CardCollectionEntry(partition.sort.id.orEmpty(),
+            partition.sort.name.orEmpty(), pictures, partition.videos.size, partition.sort.topicLogo)
     } }
     val openCollection: (com.github.avbox.osc.ui.components.CardCollectionEntry) -> Unit = { entry ->
         sorts.firstOrNull { it.id == entry.key }?.let { PartitionListActivity.startForPartition(context, it) }
@@ -212,18 +224,11 @@ fun HomePage(
     var showSourceSheet by remember { mutableStateOf(false) }
     var showSearchSettings by remember { mutableStateOf(false) }
     var showBrowsePanel by remember { mutableStateOf(false) }
-    val animeCovers = partitions.firstOrNull { it.sort.id == com.github.avbox.osc.sourcedata.ANIME_ID }
-        ?.videos.orEmpty().take(5).mapNotNull { it.pic?.takeIf(String::isNotBlank) }
-    LaunchedEffect(animeCovers) {
-        val loader = coil3.SingletonImageLoader.get(context)
-        animeCovers.distinct().forEach { url ->
-            loader.enqueue(coil3.request.ImageRequest.Builder(context).data(url).size(240, 360).build())
-        }
-    }
     val categoryStrip: @Composable (Modifier) -> Unit = { categoryModifier ->
         HomeCategoryChips(
             style = categoryStyle,
             sorts = sorts,
+            animeImages = animeImages,
             covers = remember(partitions) { partitions.associate { part ->
                 part.sort.id.orEmpty() to (part.videos.mapNotNull { it.pic } + listOfNotNull(part.sort.topicCover))
                     .filter { it.isNotBlank() }.distinct().take(5)
@@ -264,7 +269,10 @@ fun HomePage(
     val homeScheme = quickMenuScheme.copy(
         onSurface = foreground, onSurfaceVariant = foreground, onBackground = foreground,
         onSecondaryContainer = foreground, onPrimaryContainer = foreground)
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides foreground) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.material3.LocalContentColor provides foreground,
+        LocalAnimeArtwork provides animeArtwork,
+    ) {
     MaterialTheme(colorScheme = homeScheme) {
     val window = LocalConfiguration.current
     val threshold = with(androidx.compose.ui.platform.LocalDensity.current) { 14.dp.toPx() }
@@ -782,10 +790,15 @@ private fun PartitionSection(
     }
 }
 
+private fun MovieSort.SortData.isAnimeCategory() =
+    id == com.github.avbox.osc.sourcedata.ANIME_ID ||
+        listOf("动漫", "动画", "番剧").any { it in name.orEmpty() }
+
 @Composable
 private fun HomeCategoryChips(
     style: com.github.avbox.osc.util.CategoryStyle,
     sorts: List<MovieSort.SortData>,
+    animeImages: List<String>,
     covers: Map<String,List<String>>,
     fallback: List<String>,
     showAll: () -> Unit,
@@ -804,7 +817,9 @@ private fun HomeCategoryChips(
             items(sorts.size) { index ->
                 val sort = sorts[index]
                 val own = covers[sort.id.orEmpty()].orEmpty()
-                val images = remember(style, own, fallback, index, sort.topicCover, sort.id) {
+                val images = if (sort.isAnimeCategory()) {
+                    animeImages.take(style.pictureLimit).ifEmpty { listOf("") }
+                } else remember(style, own, fallback, index, sort.topicCover, sort.id) {
                     val shift = (index*4) % fallback.size.coerceAtLeast(1)
                     val coversForSort = (own + listOfNotNull(sort.topicCover) + fallback.drop(shift) + fallback.take(shift))
                         .filter { it.isNotBlank() }.distinct().take(style.pictureLimit)

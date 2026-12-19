@@ -4,6 +4,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,6 +17,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import coil3.compose.asPainter
 import com.github.avbox.osc.R
 import com.github.avbox.osc.util.CategoryStyle
 
@@ -183,8 +186,17 @@ private fun TileTitle(title: String, modifier: Modifier, small: Boolean = false)
 
 @Composable
 internal fun TileArtwork(url: String, modifier: Modifier) {
+    val artwork = LocalAnimeArtwork.current[url]
     if (LocalCardPreviewMode.current) LocalCardPreviewArtwork(url, modifier)
-    else {
+    else if (artwork != null) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        Image(remember(context, artwork) { artwork.asPainter(context) }, null, modifier,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+    } else if (url.isBlank()) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.PlayArrow, null, Modifier.size(24.dp))
+        }
+    } else {
         val local = url.startsWith("cattv-local-category:")
         val cover = painterResource(categoryPlaceholder(url.hashCode()))
         if (local) {

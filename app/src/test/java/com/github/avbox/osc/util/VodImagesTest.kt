@@ -6,6 +6,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VodImagesTest {
+    @Test fun animePostersKeepTheSameImageAcrossHostsAndSizes() {
+        val original = "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p2937733578.jpg"
+        val primary = original.replace("img3", "img9")
+        for (url in listOf(original, primary, original.replace("s_ratio", "m_ratio"),
+                original.replace("s_ratio", "l_ratio"))) {
+            assertEquals(listOf(primary, original), VodImages.animePosterUrls(url))
+        }
+        val another = original.replace("img3", "img2")
+        assertEquals(listOf(primary, another), VodImages.animePosterUrls(another))
+    }
+
+    @Test fun animePostersNeverReplayHeadersOrSignedUrlsOnAnotherHost() {
+        val original = "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p123.jpg"
+        for (url in listOf(original + "?sig=abc", original + "@Cookie=abc",
+                original + "@Referer=https://example.org/", original.replace("img3.", "other."),
+                original.replace("https", "http"), original.replace("public", "private"))) {
+            assertEquals(listOf(url), VodImages.animePosterUrls(url))
+        }
+        assertTrue(VodImages.animePosterUrls(null).isEmpty())
+        assertTrue(VodImages.animePosterUrls(" ").isEmpty())
+    }
+
     @Test fun fallbackOnlyForSmallDoubanPosters() {
         val small = "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p123.jpg"
         val medium = small.replace("s_ratio", "m_ratio")

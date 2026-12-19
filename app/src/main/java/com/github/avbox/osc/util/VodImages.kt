@@ -66,6 +66,20 @@ object VodImages {
         }
     }
 
+    // Use the same small image and cache key for the anime row, grid, prefetch and category.
+    // Only switch hosts for public artwork, never for header overrides or signed URLs.
+    internal fun isPublicPoster(url: String) = smallDouban.matches(url) || publicLargePoster.matches(url)
+
+    internal fun animePosterUrls(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        if (!isPublicPoster(raw)) return listOf(raw)
+        val path = "/view/photo/s_ratio_poster/public/" + raw.substringAfterLast('/')
+        val primary = "https://img9.doubanio.com"
+        val original = raw.substringBefore("/view/photo/")
+        val alternate = if (original == primary) "https://img3.doubanio.com" else original
+        return listOf(primary + path, alternate + path)
+    }
+
     internal fun mediumPosterFallback(url: String): String? =
         url.takeIf { smallDouban.matches(it) && "/s_ratio_poster/" in it }
             ?.replace("/s_ratio_poster/", "/m_ratio_poster/")
@@ -83,7 +97,7 @@ object VodImages {
                 } catch (error: java.io.IOException) {
                     if (chain.call().isCanceled()) throw error
                 }
-                return chain.proceed(request.newBuilder().url(medium).build())
+                return attempt.proceed(request.newBuilder().url(medium).build())
             }
             val response=chain.proceed(request)
             if(response.networkResponse!=null || response.cacheResponse==null ||

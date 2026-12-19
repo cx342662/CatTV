@@ -30,6 +30,14 @@ object HomeSettings {
         if (KV.put("home_filter_button", enabled)) filterValue.value = enabled
     }
 
+    // Store only public URLs that decoded successfully. The image bytes stay in Coil's cache.
+    private const val ANIME_COVERS = "home_anime_covers"
+    internal fun cachedAnimeCovers() = KV.get(ANIME_COVERS, "").lines().filter(VodImages::isPublicPoster).take(5)
+    internal fun saveAnimeCovers(urls: List<String>) {
+        val safe = urls.filter(VodImages::isPublicPoster).distinct().take(5)
+        if (safe.isNotEmpty() && safe != cachedAnimeCovers()) KV.put(ANIME_COVERS, safe.joinToString("\n"))
+    }
+
     fun heroList(source: String) = KV.get("hero_list_$source", "")
     fun setHeroList(source: String, id: String) = KV.put("hero_list_$source", id)
 

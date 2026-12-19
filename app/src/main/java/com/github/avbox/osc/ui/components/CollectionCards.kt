@@ -110,6 +110,7 @@ internal fun CollectionCards(layout: Int, entries: List<CardCollectionEntry>, on
 internal fun CollectionPicture(url: String?, modifier: Modifier) {
     Box(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         if (LocalCardPreviewMode.current) LocalCardPreviewArtwork(url)
+        else if (url != null && url in LocalAnimeArtwork.current) TileArtwork(url, Modifier.fillMaxSize())
         else if(!url.isNullOrBlank()) AsyncImage(url, null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
 }

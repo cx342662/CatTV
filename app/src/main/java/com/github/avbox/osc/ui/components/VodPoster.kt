@@ -132,13 +132,37 @@ internal fun cardPosterSize(widthPx: Int, backdrop: Boolean): PosterSize = when 
 internal fun Movie.Video.hasAnimePoster() = id.orEmpty().startsWith("msearch:douban:") && !pic.isNullOrBlank()
 
 @Composable
+internal fun AnimePoster(
+    pic: String?,
+    name: String?,
+    modifier: Modifier,
+) {
+    val urls = remember(pic) { VodImages.animePosterUrls(pic) }
+    var attempt by remember(pic) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val url = urls.getOrNull(attempt)
+    if (url == null) {
+        Box(modifier) { PosterFallback(name) }
+        return
+    }
+    // Also handle failed decoding and stale cached responses, which bypass HTTP retries.
+    androidx.compose.runtime.key(url) {
+        val next = attempt + 1
+        AsyncImage(
+            model = url, contentDescription = name, modifier = modifier,
+            contentScale = ContentScale.Crop,
+            onError = { attempt = next },
+        )
+    }
+}
+
+@Composable
 internal fun CardArtwork(movie: Movie.Video, zoom: Float = 1f) {
     if (LocalCardPreviewMode.current) {
         LocalCardPreviewArtwork(movie.name, Modifier.fillMaxSize())
         return
     }
     if (movie.hasAnimePoster()) {
-        VodPoster(movie.name, movie.pic, Modifier.fillMaxSize(), resolveTmdb = false)
+        AnimePoster(movie.pic, movie.name, Modifier.fillMaxSize())
         return
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
