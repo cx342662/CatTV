@@ -212,6 +212,14 @@ fun HomePage(
     var showSourceSheet by remember { mutableStateOf(false) }
     var showSearchSettings by remember { mutableStateOf(false) }
     var showBrowsePanel by remember { mutableStateOf(false) }
+    val animeCovers = partitions.firstOrNull { it.sort.id == com.github.avbox.osc.sourcedata.ANIME_ID }
+        ?.videos.orEmpty().take(5).mapNotNull { it.pic?.takeIf(String::isNotBlank) }
+    LaunchedEffect(animeCovers) {
+        val loader = coil3.SingletonImageLoader.get(context)
+        animeCovers.distinct().forEach { url ->
+            loader.enqueue(coil3.request.ImageRequest.Builder(context).data(url).size(240, 360).build())
+        }
+    }
     val categoryStrip: @Composable (Modifier) -> Unit = { categoryModifier ->
         HomeCategoryChips(
             style = categoryStyle,

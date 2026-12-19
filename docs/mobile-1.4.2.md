@@ -1,6 +1,10 @@
-# CatTV 1.4.2 手机版
+# CatTV 1.4.2 手机版（修复版 192）
 
-[手机版加速下载](https://gh-proxy.com/https://github.com/cx342662/CatTV/releases/download/v1.4.2/CatTV_1.4.2_coexist_arm64-v8a.apk) · [GitHub 原始下载](https://github.com/cx342662/CatTV/releases/download/v1.4.2/CatTV_1.4.2_coexist_arm64-v8a.apk)
+已安装 1.4.2（191）的用户请手动下载覆盖安装。新版默认每天启动时检查一次更新，发现更高版本后弹窗提示。
+
+- 动漫筛选新增地区选择，可与年份、排序、形式组合使用。首页和筛选结果优先显示豆瓣小图，小图失效时尝试中图。
+
+[手机版加速下载](https://gh-proxy.com/https://github.com/cx342662/CatTV/releases/download/v1.4.2/CatTV_1.4.2_192_coexist_arm64-v8a.apk) · [GitHub 原始下载](https://github.com/cx342662/CatTV/releases/download/v1.4.2/CatTV_1.4.2_192_coexist_arm64-v8a.apk)
 
 - 在线更新默认使用 gh-proxy.com 加速下载安装包，失败后自动切回 GitHub，也可在更新窗口关闭加速。
 

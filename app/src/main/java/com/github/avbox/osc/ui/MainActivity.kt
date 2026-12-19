@@ -112,7 +112,10 @@ class MainActivity : BaseActivity() {
                 val accepted = androidx.compose.runtime.remember {
                     androidx.compose.runtime.mutableStateOf(prefs.getInt("statement_version", 0) >= com.github.avbox.osc.ui.page.StatementVersion)
                 }
-                if (accepted.value) MainScreen()
+                if (accepted.value) {
+                    MainScreen()
+                    com.github.avbox.osc.ui.page.StartupUpdatePrompt()
+                }
                 else com.github.avbox.osc.ui.page.DisclaimerDialog(required = true) {
                     prefs.edit().putInt("statement_version", com.github.avbox.osc.ui.page.StatementVersion).apply()
                     accepted.value = true

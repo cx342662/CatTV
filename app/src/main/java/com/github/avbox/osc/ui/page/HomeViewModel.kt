@@ -603,7 +603,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         val active = _activeSortId.value?.takeIf { id -> visible.any { it.id == id } } ?: visible.firstOrNull()?.id
         _activeSortId.value = active
         val newPartitions = visible.map { sort ->
-            if (vertical && sort.id != active) {
+            if (vertical && sort.id != active && sort.id != com.github.avbox.osc.sourcedata.ANIME_ID) {
                 Partition(sort, PartitionState.Idle, emptyList(), Partition.FIRST_PAGE, 0)
             } else {
                 Partition(sort, PartitionState.Loading, emptyList(), Partition.FIRST_PAGE, 0)

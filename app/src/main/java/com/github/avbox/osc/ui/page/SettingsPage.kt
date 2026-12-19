@@ -212,8 +212,7 @@ fun SettingsPage(
 
     var updateBusy by remember { mutableStateOf(false) }
     var pendingUpdate by remember { mutableStateOf<CatTvUpdater.UpdateInfo?>(null) }
-    var updateProgress by remember { mutableStateOf<Int?>(null) }
-    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+
 
 
     CatSettingsHub(versionName, navStart, navBottom) { section ->
@@ -492,13 +491,45 @@ fun SettingsPage(
         AboutSheet(versionName = versionName, onStatement = { aboutSheet = false; disclaimer = true }, onDismiss = { aboutSheet = false })
     }
 
-    pendingUpdate?.let { update ->
+    pendingUpdate?.let { UpdatePrompt(it) { pendingUpdate = null } }
+}
+
+@Composable
+internal fun StartupUpdatePrompt() {
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<CatTvUpdater.UpdateInfo?>(null) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (context.packageName != "com.cattv.mobile") return@LaunchedEffect
+        val prefs = context.getSharedPreferences("mobile_updates", android.content.Context.MODE_PRIVATE)
+        val elapsed = System.currentTimeMillis() - prefs.getLong("last_success", 0L)
+        if (elapsed in 0L until 24L * 60 * 60 * 1000) return@LaunchedEffect
+        kotlinx.coroutines.delay(2500)
+        try {
+            pending = CatTvUpdater.checkForUpdate(context)
+            prefs.edit().putLong("last_success", System.currentTimeMillis()).apply()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Offline startup should not interrupt browsing.
+        }
+    }
+    pending?.let { UpdatePrompt(it) { pending = null } }
+}
+
+@Composable
+private fun UpdatePrompt(info: CatTvUpdater.UpdateInfo, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    val updateScope = rememberCoroutineScope()
+    var updateBusy by remember { mutableStateOf(false) }
+    var updateProgress by remember { mutableStateOf<Int?>(null) }
+    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+    info.let { update ->
         val progress = updateProgress
         var accelerated by remember(update) { mutableStateOf(true) }
         var currentRoute by remember(update) { mutableStateOf(update.assetUrl) }
         val downloadUrl = if (progress == null) CatTvUpdater.downloadUrls(update.assetUrl, accelerated).first() else currentRoute
         AVBoxAlertDialog(
-            onDismissRequest = { pendingUpdate = null },
+            onDismissRequest = { dismiss() },
             dismissible = progress == null,
             title = { Text("发现 CatTV 新版本 ${update.versionName}") },
             text = {
@@ -535,7 +566,7 @@ fun SettingsPage(
             },
             dismissButton = {
                 TextButton(onClick = {
-                    if (progress == null) pendingUpdate = null
+                    if (progress == null) dismiss()
                     else updateDownloadJob?.cancel()
                 }) {
                     Text(stringResource(R.string.common_cancel))
@@ -555,7 +586,7 @@ fun SettingsPage(
                             } catch (e: Exception) {
                                 Toast.makeText(context, "更新失败：${e.message ?: "请稍后重试"}", Toast.LENGTH_LONG).show()
                             } finally {
-                                pendingUpdate = null
+                                dismiss()
                                 updateProgress = null
                                 updateDownloadJob = null
                                 updateBusy = false

@@ -9,6 +9,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val ANIME_ID = "@cattv:anime-filter"
 private const val PAGE_SIZE = 20
+private val animeRegions = listOf("中国大陆", "日本", "韩国", "美国", "英国", "法国", "中国香港", "中国台湾", "加拿大", "德国")
 private val animeName = Regex("(动漫|动画|番剧).*筛选")
 
 internal fun animeSorts(sorts: List<MovieSort.SortData>): List<MovieSort.SortData> {
@@ -22,6 +23,9 @@ internal fun animeSorts(sorts: List<MovieSort.SortData>): List<MovieSort.SortDat
     val anime = MovieSort.SortData(ANIME_ID, "动漫筛选").apply {
         filters.add(option("order", "排序", linkedMapOf("hot" to "热度", "new" to "最新", "score" to "评分")))
         filters.add(option("format", "形式", linkedMapOf("tv" to "剧集", "movie" to "电影")))
+        filters.add(option("region", "地区", linkedMapOf("" to "全部地区").apply {
+            animeRegions.forEach { put(it, it) }
+        }))
         filters.add(option("year", "年份", years))
     }
     val after = other.indexOfLast { it.name.orEmpty().contains("筛选") }
@@ -38,7 +42,7 @@ internal fun animeParams(selection: Map<String, String>, page: Int): Map<String,
     }
     return mapOf("start" to ((page - 1).coerceAtLeast(0) * PAGE_SIZE).toString(),
         "count" to PAGE_SIZE.toString(), "sort" to order,
-        "tags" to if (year == null) "动画" else "动画,$year")
+        "tags" to listOfNotNull("动画", selection["region"]?.takeIf { it in animeRegions }, year).joinToString(","))
 }
 
 private val animeCache by lazy { android.util.LruCache<String, String>(18) }
@@ -78,7 +82,9 @@ internal fun parseAnimePage(raw: String, page: Int): AbsXml {
                 doubanId = subject
                 name = title
                 year = row.get("year")?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull() ?: 0
-                pic = row.get("pic")?.takeIf { it.isJsonObject }?.asJsonObject?.get("normal")?.takeIf { it.isJsonPrimitive }?.asString
+                val pictures = row.get("pic")?.takeIf { it.isJsonObject }?.asJsonObject
+                pic = listOf(pictures?.get("normal"), pictures?.get("small"), pictures?.get("large"), row.get("cover_url"))
+                    .firstNotNullOfOrNull { it?.takeIf { value -> value.isJsonPrimitive }?.asString?.takeIf(String::isNotBlank) }
                 doubanScore = row.get("rating")?.takeIf { it.isJsonObject }?.asJsonObject?.get("value")?.takeIf { it.isJsonPrimitive }?.asString?.toDoubleOrNull()
             }
         }.distinctBy { it.id }.toMutableList()

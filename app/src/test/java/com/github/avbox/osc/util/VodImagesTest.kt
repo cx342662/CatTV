@@ -6,6 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VodImagesTest {
+    @Test fun fallbackOnlyForSmallDoubanPosters() {
+        val small = "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p123.jpg"
+        val medium = small.replace("s_ratio", "m_ratio")
+        check(VodImages.mediumPosterFallback(small) == medium)
+        check(VodImages.mediumPosterFallback(medium) == null)
+        check(VodImages.mediumPosterFallback(small + "?token=1") == null)
+    }
+
     @Test fun cardImageUsesNativeSizeAndKeepsHeaders() {
         val small = "https://image.tmdb.org/t/p/w342/test.jpg@Referer=https://example.com/"
         assertEquals(small.replace("w342","original"), VodImages.cardPosterUrl(small,1000))

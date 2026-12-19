@@ -129,10 +129,16 @@ internal fun cardPosterSize(widthPx: Int, backdrop: Boolean): PosterSize = when 
     else -> PosterSize.THUMB
 }
 
+internal fun Movie.Video.hasAnimePoster() = id.orEmpty().startsWith("msearch:douban:") && !pic.isNullOrBlank()
+
 @Composable
 internal fun CardArtwork(movie: Movie.Video, zoom: Float = 1f) {
     if (LocalCardPreviewMode.current) {
         LocalCardPreviewArtwork(movie.name, Modifier.fillMaxSize())
+        return
+    }
+    if (movie.hasAnimePoster()) {
+        VodPoster(movie.name, movie.pic, Modifier.fillMaxSize(), resolveTmdb = false)
         return
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {

@@ -13,6 +13,15 @@ class AnimeFilterTest {
         check(animeParams(emptyMap(),2)["start"] == "20")
     }
 
+    @Test fun regionsAndPosterFallback() {
+        val anime = animeSorts(listOf(MovieSort.SortData("tv","电视"))).first { it.id == ANIME_ID }
+        check(anime.filters.any { it.key == "region" })
+        check(animeParams(mapOf("region" to "日本", "year" to "2025"), 1)["tags"] == "动画,日本,2025")
+        check(animeParams(mapOf("region" to ""), 1)["tags"] == "动画")
+        val raw = """{"items":[{"id":"1","title":"甲","pic":{"normal":"small","large":"big"}},{"id":"2","title":"乙","pic":{"normal":"","large":"fallback"}}]}"""
+        check(parseAnimePage(raw,1).movie!!.videoList!!.map { it.pic } == listOf("small","fallback"))
+    }
+
     @Test fun moviePageOmitsPromotions() {
         val page = parseAnimePage("""{"total":500,"items":[{"id":"film_genre_31"},{"id":"123","title":"动画","year":"2024","rating":{"value":8.1},"pic":{"normal":"poster"}}]}""",1)
         check(page.movie!!.pagecount == 25)

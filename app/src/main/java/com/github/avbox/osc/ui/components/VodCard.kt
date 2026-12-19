@@ -37,7 +37,7 @@ fun VodCard(
         PressableCard(onClick = onClick, onLongClick = onLongClick, shape = RoundedCornerShape(7.dp), modifier = modifier) {
             Column(Modifier.fillMaxWidth().background(Color(0xFF394454))) {
                 Box(Modifier.fillMaxWidth().aspectRatio(.75f)) {
-                    VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, altName = video.en)
+                    VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, resolveTmdb = !video.hasAnimePoster(), altName = video.en)
                     val value = ratingBadgeText(video.note)
                     val label = when {
                         value.isNullOrBlank() -> "暂无评分"
@@ -64,7 +64,7 @@ fun VodCard(
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Box(modifier = Modifier.aspectRatio(if (style == VodCardStyle.Wide || style == VodCardStyle.Landscape) 16f / 9f else 2f / 3f)) {
-                    VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, altName = video.en)
+                    VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, resolveTmdb = !video.hasAnimePoster(), altName = video.en)
                     val note = ratingBadgeText(video.note)
                     if (note != null) {
                         val score = note.toFloatOrNull()?.let { it > 0f && it <= 10f } == true
@@ -114,7 +114,7 @@ fun VodCard(
         shape = RoundedCornerShape(16.dp),
     ) {
         Box(modifier = Modifier.aspectRatio(if (style == VodCardStyle.Wide || style == VodCardStyle.Landscape) 16f / 9f else 2f / 3f)) {
-            VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, altName = video.en)
+            VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey, tmdbCacheOnly = true, resolveTmdb = !video.hasAnimePoster(), altName = video.en)
             Box(
                 modifier = Modifier
                     .fillMaxSize()

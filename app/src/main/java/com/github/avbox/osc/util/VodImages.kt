@@ -66,9 +66,25 @@ object VodImages {
         }
     }
 
+    internal fun mediumPosterFallback(url: String): String? =
+        url.takeIf { smallDouban.matches(it) && "/s_ratio_poster/" in it }
+            ?.replace("/s_ratio_poster/", "/m_ratio_poster/")
+
     private fun retryPoster(chain: Interceptor.Chain): okhttp3.Response {
         val request = chain.request()
         if(request.method=="GET" && request.url.host.endsWith(".doubanio.com")){
+            val medium = mediumPosterFallback(request.url.toString())
+            if (medium != null) {
+                val attempt = chain.withConnectTimeout(3, TimeUnit.SECONDS).withReadTimeout(4, TimeUnit.SECONDS)
+                try {
+                    val response = attempt.proceed(request)
+                    if (response.isSuccessful && !response.header("Content-Type").orEmpty().startsWith("text/html", true)) return response
+                    response.close()
+                } catch (error: java.io.IOException) {
+                    if (chain.call().isCanceled()) throw error
+                }
+                return chain.proceed(request.newBuilder().url(medium).build())
+            }
             val response=chain.proceed(request)
             if(response.networkResponse!=null || response.cacheResponse==null ||
                 (response.isSuccessful && !response.header("Content-Type").orEmpty().startsWith("text/html",true))) return response
