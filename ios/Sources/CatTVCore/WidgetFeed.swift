@@ -34,6 +34,22 @@ enum WidgetFeed {
         return nil
     }
 
+    private static let scoreFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 2
+        return formatter
+    }()
+
+    private static func score(_ value: Any?) -> String {
+        let raw = scalar(value)
+        guard let number = Double(raw), number.isFinite else { return raw }
+        return "评分 " + (scoreFormatter.string(from: NSNumber(value: number)) ?? raw)
+    }
+
     static func recognizes(_ value: Any) -> Bool {
         guard let raw = entries(value) else { return false }
         for case let row as Row in raw {
@@ -65,7 +81,7 @@ enum WidgetFeed {
             if let requested, requested != id { continue }
             let title = scalar(row["title"])
             guard search.isEmpty || title.localizedCaseInsensitiveContains(search) else { continue }
-            let rating = scalar(row["rating"])
+            let rating = score(row["rating"])
             let remark = scalar(row["remark"])
             let poster = [row["posterUrl"],row["posterPath"],row["backdropPath"]]
                 .lazy.map { address($0, base: base) }.first { !$0.isEmpty } ?? ""
@@ -73,7 +89,7 @@ enum WidgetFeed {
                 "vod_id": id, "vod_name": title, "vod_pic": poster,
                 "vod_content": scalar(row["description"]), "type_name": scalar(row["genreTitle"]),
                 "vod_year": scalar(row["year"] ?? row["releaseDate"]),
-                "vod_remarks": remark.isEmpty && !rating.isEmpty ? "评分 " + rating : remark
+                "vod_remarks": remark.isEmpty ? rating : remark
             ]
             let link = address(row["videoUrl"], base: base)
             if !link.isEmpty {

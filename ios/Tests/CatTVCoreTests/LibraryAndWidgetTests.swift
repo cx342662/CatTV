@@ -78,4 +78,14 @@ final class LibraryAndWidgetTests: XCTestCase {
         XCTAssertFalse(WidgetFeed.recognizes([["id":"a","title":"b"]]))
         XCTAssertThrowsError(try WidgetFeed.decode(Data(#"{"items":[{"title":"no identifier"}]}"#.utf8), base: url, parameters: [:]))
     }
+
+    func testNumericScoresHaveAtMostTwoDecimalPlaces() throws {
+        let rows: [[String: Any]] = ["7.99999", "8.2551", "9.0", "暂无评分"].map {
+            ["id": $0, "title": "Title", "rating": $0, "mediaType": "tv"]
+        }
+        let data = try JSONSerialization.data(withJSONObject: rows)
+        let url = try XCTUnwrap(URL(string: "https://example.invalid/"))
+        let page = try WidgetFeed.decode(data, base: url, parameters: [:])
+        XCTAssertEqual(page.videos.map(\.remarks), ["评分 8", "评分 8.26", "评分 9", "暂无评分"])
+    }
 }
