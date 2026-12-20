@@ -58,11 +58,31 @@ private final class CompanionTrust: NSObject, URLSessionTaskDelegate {
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        authenticate(challenge, completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        authenticate(challenge, completionHandler)
+    }
+
+    private func authenticate(_ challenge: URLAuthenticationChallenge,
+                              _ completionHandler: (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
-        guard space.host == code.host, space.port == code.port,
+        guard space.host == code.host,
               space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
-              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first,
-              SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map({ String(format: "%02x", $0) }).joined() == code.fingerprint else {
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first else {
+            #if DEBUG && os(macOS)
+            print("Companion challenge rejected: hostMatch=\(space.host == code.host) trust=\(space.serverTrust != nil)")
+            #endif
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let fingerprint = SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02x", $0) }.joined()
+        #if DEBUG && os(macOS)
+        print("Companion certificate match: \(fingerprint == code.fingerprint)")
+        #endif
+        guard fingerprint == code.fingerprint else {
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
@@ -113,18 +133,20 @@ public final class CompanionLink: @unchecked Sendable {
     fileprivate final class Channel: @unchecked Sendable {
         let session: URLSession
         let code: PairingCode
+        let delegate: CompanionTrust
         init(_ code: PairingCode, session: URLSession? = nil) {
             self.code = code
+            delegate = CompanionTrust(code: code)
             let settings = URLSessionConfiguration.ephemeral
             settings.httpShouldSetCookies = false
             settings.urlCredentialStorage = nil
             settings.urlCache = nil
             settings.timeoutIntervalForResource = 120
-            self.session = session ?? URLSession(configuration: settings, delegate: CompanionTrust(code: code), delegateQueue: nil)
+            self.session = session ?? URLSession(configuration: settings, delegate: delegate, delegateQueue: nil)
         }
 
         func read(_ request: URLRequest, limit: Int) async throws -> Data {
-            let (stream, response) = try await session.bytes(for: request)
+            let (stream, response) = try await session.bytes(for: request, delegate: delegate)
             guard let http = response as? HTTPURLResponse else { throw SourceError.invalidURL }
             switch http.statusCode {
             case 200: break

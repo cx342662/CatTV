@@ -62,8 +62,11 @@ class Handler(BaseHTTPRequestHandler):
 with tempfile.TemporaryDirectory() as folder:
     cert = os.path.join(folder, "cert.pem")
     key = os.path.join(folder, "key.pem")
+    conf = os.path.join(folder, "test.cnf")
+    with open(conf, "w") as file:
+        file.write("[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=server\n[dn]\nCN=127.0.0.1\n[server]\nsubjectAltName=IP:127.0.0.1\n")
     subprocess.run(["openssl", "req", "-new", "-x509", "-nodes", "-newkey", "rsa:2048", "-keyout", key,
-                    "-out", cert, "-days", "1", "-subj", "/CN=127.0.0.1"], check=True, stderr=subprocess.DEVNULL)
+                    "-out", cert, "-days", "1", "-config", conf], check=True, stderr=subprocess.DEVNULL)
     with open(cert) as file:
         pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(file.read())).hexdigest()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

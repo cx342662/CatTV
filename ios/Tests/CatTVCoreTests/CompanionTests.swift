@@ -46,6 +46,7 @@ final class CompanionTests: XCTestCase {
         let parsed = try PairingCode(code)
         let link = CompanionLink.shared
         defer { link.install(nil) }
+        let offer = try await link.prepare(code)
         do {
             _ = try await link.prepare(code.replacingOccurrences(of: parsed.fingerprint, with: digest))
             XCTFail("Mismatched certificate was accepted")
@@ -53,8 +54,9 @@ final class CompanionTests: XCTestCase {
         do {
             _ = try await link.prepare(String(code.dropLast(64)) + digest)
             XCTFail("Incorrect pairing token was accepted")
-        } catch {}
-        let offer = try await link.prepare(code)
+        } catch SourceError.invalidConfiguration(let message) {
+            XCTAssertTrue(message.contains("配对已失效"))
+        }
         let serialized = String(decoding: offer.configuration, as: UTF8.self)
         XCTAssertFalse(serialized.contains(parsed.host))
         XCTAssertFalse(serialized.contains(parsed.fingerprint))
