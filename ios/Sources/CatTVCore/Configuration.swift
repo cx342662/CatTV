@@ -128,6 +128,7 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
         parsers = try? c.decode([ParserEndpoint].self, forKey: .parsers)
     }
     public var canLoadCatalog: Bool {
+        if isCompanion { return companionProfile != nil && companionProfile == CompanionLink.shared.profile }
         guard [0, 1, 4].contains(type), let url = URL(string: api), url.host != nil else { return false }
         return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
     }

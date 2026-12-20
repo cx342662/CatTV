@@ -242,7 +242,7 @@ final class PlaybackModel: ObservableObject {
                 let limit = UserDefaults.standard.integer(forKey: "CatTV.segmentMB")
                 let cache = !isLive && [128, 256, 512, 1024].contains(limit) && resource.url.pathExtension.lowercased() == "m3u8"
                 if cache { SegmentCache.store.diskCapacity = limit * 1024 * 1024 }
-                if resource.headers.isEmpty && !cache { nextProxy = nil; url = resource.url }
+                if resource.headers.isEmpty && !cache && resource.url.scheme != "cattv-media" { nextProxy = nil; url = resource.url }
                 else {
                     let created = MediaHTTPProxy(origin: resource.url, headers: resource.headers, exposure: useLANProxy ? .localNetwork : .loopback, cacheSegments: cache)
                     do { url = try await created.start() }

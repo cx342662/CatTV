@@ -39,6 +39,11 @@ public actor PlaybackResolver {
         if site.type == 4 {
             let data = try await repository.requestData(site: site, parameters: ["play": address, "flag": line])
             let descriptor = try JSONDecoder().decode(PlaybackDescriptor.self, from: data)
+            if site.isCompanion, let url = URL(string: descriptor.url), url.scheme == "cattv-media",
+               url.host == site.companionProfile {
+                _ = try CompanionLink.shared.media(url)
+                return ResolvedPlayback(url: url, headers: [:])
+            }
             requiresWeb = descriptor.requiresParser
             let extraHeaders = (descriptor.header ?? [:]).merging(descriptor.headers ?? [:]) { _, new in new }
             for (key, value) in extraHeaders {

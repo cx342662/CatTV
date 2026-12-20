@@ -67,7 +67,8 @@ public actor MediaHTTPProxy {
         segmentSession?.invalidateAndCancel()
     }
     private func address(for url: URL) throws -> URL {
-        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, let port else { throw SourceError.invalidURL }
+        let relay = origin.scheme == "cattv-media" && url.scheme == "cattv-media" && url.host == origin.host
+        guard relay || ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, let port else { throw SourceError.invalidURL }
         let path: String
         if let existing = reverseRoutes[url] { path = existing }
         else {
@@ -102,7 +103,8 @@ public actor MediaHTTPProxy {
                 try await send(Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), connection)
                 return
             }
-            var request = URLRequest(url: url)
+            let relay = url.scheme == "cattv-media" ? try CompanionLink.shared.media(url) : nil
+            var request = relay?.1 ?? URLRequest(url: url)
             request.httpMethod = String(first[0])
             for (name, value) in headers {
                 if ["authorization", "cookie"].contains(name.lowercased()), url.host != origin.host { continue }
@@ -117,7 +119,7 @@ public actor MediaHTTPProxy {
                     }
                 }
             }
-            let activeSession = SegmentCache.eligible(request) ? (segmentSession ?? session) : session
+            let activeSession = relay?.0 ?? (SegmentCache.eligible(request) ? (segmentSession ?? session) : session)
             let (bytes, response) = try await activeSession.bytes(for: request)
             guard let response = response as? HTTPURLResponse else { throw SourceError.invalidURL }
             let mime = response.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"

@@ -47,6 +47,13 @@ private struct SourcePicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
+    private func status(_ site: SourceSite) -> String {
+        if site.isCompanion { return site.canLoadCatalog ? "安卓助手" : "待配对" }
+        if site.isDouban { return "榜单与预告" }
+        if site.biliCategories != nil { return "哔哩分类" }
+        return site.canLoadCatalog ? "直连" : "待适配"
+    }
+
     private var matches: [SourceSite] {
         let word = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return word.isEmpty ? sites : sites.filter {
@@ -63,7 +70,7 @@ private struct SourcePicker: View {
                         HStack {
                             Text(site.name).foregroundStyle(.primary)
                             Spacer()
-                            Text(site.isDouban ? "榜单与预告" : site.biliCategories != nil ? "哔哩分类" : site.canLoadCatalog ? "直连" : "待适配")
+                            Text(status(site))
                                 .font(.caption).foregroundStyle(.secondary)
                             if site.key == current { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                         }.contentShape(Rectangle())
@@ -132,6 +139,9 @@ struct RootView: View {
                             Text("当前配置为直播源，请打开直播").foregroundStyle(.secondary).padding(24)
                         } else if library.site == nil && library.busy {
                             Text("正在自动检测同源点播接口…").foregroundStyle(.secondary)
+                        } else if library.site == nil && library.configuration?.sites.first?.isCompanion == true {
+                            Text("安卓插件助手未连接，请在同一 Wi-Fi 下重新扫码。").foregroundStyle(.secondary).padding()
+                            Button("打开配置中心") { selectedTab = 3 }
                         } else if library.site == nil {
                             Text("配置已保存，暂未找到可直接加载的点播接口。点选站点查看插件类型和可用地址。").foregroundStyle(.secondary).padding(.horizontal, 24)
                             ForEach(library.configuration?.sites ?? []) { site in
@@ -322,9 +332,19 @@ struct ConfigurationView: View {
                         Button(document.name) { library.activate(document.id) }
                         if document.id == library.collection.activeID { Image(systemName: "checkmark").accessibilityLabel("当前配置").accessibilityIdentifier("active-configuration") }
                         Spacer()
-                        Button("编辑") { editor = document; showEditor = true }
+                        if (try? document.configuration().sites.first?.isCompanion) == true {
+                            Text("扫码更新").font(.caption).foregroundStyle(.secondary)
+                        } else { Button("编辑") { editor = document; showEditor = true } }
                     }.swipeActions { Button("删除", role: .destructive) { library.removeConfiguration(document.id) } }
                 }
+            }
+            Section("安卓插件助手") {
+                Button("扫描配对码") { addressFocused = false; showScanner = true }.disabled(library.importing)
+                if library.companionProfile != nil {
+                    Button("断开助手", role: .destructive) { playback.stop(); library.disconnectCompanion() }
+                }
+                Text("在自己的安卓设备上用连接助手打开可信配置，保持同一 Wi-Fi。扫码或在配置地址栏粘贴配对码。不要分享配对码。")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             Section("AirPlay") {
                 Toggle("允许局域网媒体代理", isOn: Binding(get: { playback.allowLANProxy }, set: { playback.setLANProxy($0) }))
@@ -368,7 +388,14 @@ struct ConfigurationView: View {
                 }
             }
             .sheet(isPresented: $showEditor) { ConfigurationEditor(document: editor) }
-            .sheet(isPresented: $showScanner) { QRScannerSheet { library.configurationURL = $0 } }
+            .sheet(isPresented: $showScanner) {
+                QRScannerSheet { code in
+                    library.configurationURL = code
+                    if ConfigurationImport.clean(code).hasPrefix("cattv-pair://") {
+                        Task { await library.importConfiguration() }
+                    }
+                }
+            }
             .sheet(isPresented: $showQRCode) { ConfigurationQRCode(text: library.collection.active?.origin?.absoluteString ?? "") }
     }
 }

@@ -164,6 +164,7 @@ public actor CatalogRepository {
         return try JSONDecoder().decode(CatalogResponse.self, from: data)
     }
     public func requestData(site: SourceSite, parameters: [String: String]) async throws -> Data {
+        if site.isCompanion { return try await CompanionLink.shared.query(site, parameters: parameters) }
         guard [0, 1, 4].contains(site.type) else { throw SourceError.unsupportedSource(site.type) }
         var parameters = parameters
         if site.type == 4, let ext = site.ext {

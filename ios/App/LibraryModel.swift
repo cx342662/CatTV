@@ -24,6 +24,7 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var collection = ConfigurationCollection()
     @Published var error: String?
     @Published var configurationURL = ""
+    @Published private(set) var companionProfile: String?
     @Published private(set) var subscriptionChoices: [SubscriptionChoice] = []
     @Published private(set) var importMessage: String?
     @Published private(set) var catalogFailure: String?
@@ -83,7 +84,12 @@ final class LibraryModel: ObservableObject {
         importing = true
         defer { importing = false }
         do {
-            if input.hasPrefix("{") {
+            if input.hasPrefix("cattv-pair://") {
+                configurationURL = ""
+                let offer = try await CompanionLink.shared.prepare(input)
+                try Task.checkCancellation()
+                try installCompanion(offer)
+            } else if input.hasPrefix("{") {
                 try accept(Data(input.utf8), origin: nil, name: "粘贴的配置")
             } else {
                 let url = try ConfigurationImport.address(input)
@@ -91,6 +97,33 @@ final class LibraryModel: ObservableObject {
                 try accept(data, origin: url, name: url.host ?? "配置")
             }
         } catch is CancellationError {} catch { reportImportFailure(error) }
+    }
+    private func installCompanion(_ offer: CompanionLink.Offer) throws {
+        let existing = collection.documents.first { document in
+            (try? document.configuration().sites.first?.companionProfile) == offer.profile
+        }
+        let document = try ConfigurationDocument(id: existing?.id ?? UUID(), name: existing?.name ?? "安卓插件助手", origin: nil, data: offer.configuration)
+        var next = collection
+        try next.upsert(document)
+        if next.sourceKeys[document.id.uuidString] == nil,
+           let site = try document.configuration().sites.first(where: { $0.searchable?.text != "0" }) {
+            try next.selectSource(site.key)
+        }
+        try persist(next)
+        CompanionLink.shared.install(offer)
+        companionProfile = offer.profile
+        restoreSource()
+        resetAndLoad()
+        importMessage = "已连接 · 助手列出 \(offer.count) 个站点。实际内容取决于插件和登录状态，退出应用后需重新扫码。"
+    }
+    func disconnectCompanion() {
+        CompanionLink.shared.install(nil)
+        companionProfile = nil
+        if configuration?.sites.first?.isCompanion == true {
+            restoreSource()
+            resetAndLoad()
+        }
+        importMessage = "助手已断开，重新扫码可恢复连接。"
     }
     private func reportImportFailure(_ error: Error) {
         let message = "导入失败：\(ConfigurationImport.errorMessage(error))"
@@ -152,7 +185,15 @@ final class LibraryModel: ObservableObject {
         catch { self.error = error.localizedDescription }
     }
     func removeConfiguration(_ id: UUID) {
-        do { var next = collection; next.remove(id); try persist(next); resetAndLoad() }
+        do {
+            let removed = collection.documents.first { $0.id == id }
+            let profile = try? removed?.configuration().sites.first?.companionProfile
+            var next = collection
+            next.remove(id)
+            try persist(next)
+            if let profile, profile == companionProfile { disconnectCompanion() }
+            resetAndLoad()
+        }
         catch { self.error = error.localizedDescription }
     }
     private func persist(_ next: ConfigurationCollection) throws {
@@ -178,6 +219,10 @@ final class LibraryModel: ObservableObject {
     private func resetAndLoad() { categories = []; filters = [:]; query = CatalogQuery(); load() }
     func select(_ selected: SourceSite?) {
         guard let selected else { return }
+        if selected.isCompanion && !selected.canLoadCatalog {
+            error = "请在配置中心重新扫描该连接助手的二维码。"
+            return
+        }
         if selected.key == site?.key, selected.canLoadCatalog {
             resetAndLoad()
             return

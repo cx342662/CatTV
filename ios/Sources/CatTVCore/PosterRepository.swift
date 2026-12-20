@@ -41,6 +41,8 @@ public actor PosterRepository {
         return result
     }
     public func data(address: String, site: SourceSite?) async throws -> Data {
+        if let site, site.isCompanion, let url = URL(string: address), url.scheme == "cattv-media",
+           url.host == site.companionProfile { return try await CompanionLink.shared.poster(address) }
         let request = try Self.makeRequest(address: address, site: site)
         let (data, response) = try await session.data(for: request, delegate: PosterRedirectDelegate(origin: request.url))
         try Task.checkCancellation()
