@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2] / 'python' / 'app.py'
-NAMES = {'encodeSpiderResult', 'homeContent', 'homeVideoContent', 'categoryContent', 'detailContent', 'playerContent', 'searchContent', 'liveContent'}
+NAMES = {'_optional_last', 'encodeSpiderResult', 'homeContent', 'homeVideoContent', 'categoryContent', 'detailContent', 'playerContent', 'searchContent', 'liveContent'}
 TREE = ast.parse(APP.read_text(encoding='utf-8'))
 MODULE = ast.Module(body=[node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name in NAMES], type_ignores=[])
 BRIDGE = {'json': json, 'str2json': json.loads}

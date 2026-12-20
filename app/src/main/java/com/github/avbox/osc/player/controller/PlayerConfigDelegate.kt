@@ -7,6 +7,9 @@ import com.github.avbox.osc.player.core.VideoCodecInfo
 import com.github.avbox.osc.player.effect.PictureEffects
 import com.github.avbox.osc.player.effect.anime4k.Anime4kSettings
 import com.github.avbox.osc.player.effect.anime4k.Anime4kTier
+import com.github.avbox.osc.player.ExoPlayer
+import com.github.avbox.osc.player.engine.iso.IsoDiscInfo
+import com.github.avbox.osc.player.engine.iso.IsoDiscTitle
 import com.github.avbox.osc.player.state.ParamsChoice
 import com.github.avbox.osc.player.state.ParamsSheetState
 import com.github.avbox.osc.player.state.PictureParamsState
@@ -69,13 +72,55 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
         return head.filter { types.contains(it) } + types.filter { it !in head }
     }
 
+    private fun discTime(ms: Long) = PlayerUtils.stringForTime(ms.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+
+    private fun discSummary(title: IsoDiscTitle): String = buildList {
+        add(title.name)
+        add(discTime(title.durationMs))
+        if (title.audioLanguages.isNotEmpty()) {
+            add(host.context.getString(R.string.player_menu_audio_track) + " " + title.audioLanguages.joinToString("/"))
+        }
+        if (title.subtitleLanguages.isNotEmpty()) {
+            add(host.context.getString(R.string.player_menu_subtitle) + " " + title.subtitleLanguages.joinToString("/"))
+        }
+    }.joinToString(" · ")
+
+    private fun showDiscTitles(disc: IsoDiscInfo) {
+        host.state.openSelectDialog(SelectDialogState(
+            host.context.getString(R.string.iso_titles),
+            disc.titles.map { it.name + " · " + discTime(it.durationMs) },
+            disc.titles.indexOf(disc.current),
+        ) { index ->
+            val player = host.playerView?.mediaPlayer as? ExoPlayer
+            if (player != null && player.activeIsoDisc() === disc) player.switchIsoTitle(disc.titles[index].name)
+        })
+    }
+
+    private fun showDiscChapters(disc: IsoDiscInfo) {
+        val starts = disc.current.chaptersMs
+        host.state.openSelectDialog(SelectDialogState(
+            host.context.getString(R.string.iso_chapters),
+            starts.mapIndexed { index, ms -> "${index + 1} · ${discTime(ms)}" },
+            -1, // the active chapter can also be restarted
+        ) { index ->
+            val view = host.playerView
+            if (view != null && (view.mediaPlayer as? ExoPlayer)?.activeIsoDisc() === disc) {
+                view.seekTo(starts[index])
+            }
+        })
+    }
+
     fun buildParamsSheet(): ParamsSheetState? {
         val cfg = host.playerConfig ?: return null
         val speed = cfg.optDouble("sp", 1.0).toFloat()
         val playerType = if (cfg.optBoolean("autoKernel", false)) 4 else cfg.optInt("pl", 2)
         val players = sheetPlayerOrder(PlayerCatalog.all())
         val scaleType = cfg.optInt("sc", 0)
+        val disc = (host.playerView?.mediaPlayer as? ExoPlayer)?.activeIsoDisc()
         return ParamsSheetState(
+            isoSummary = disc?.current?.let(::discSummary),
+            onIsoTitle = if (disc != null && disc.titles.size > 1) ({ showDiscTitles(disc) }) else null,
+            onIsoChapter = if (disc != null && disc.current.chaptersMs.isNotEmpty()) ({ showDiscChapters(disc) }) else null,
             speed = ParamsChoice(
                 options = speedOptions.map { "${it}x" },
                 selected = speedIndex(speed),

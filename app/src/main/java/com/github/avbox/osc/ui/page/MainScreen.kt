@@ -16,7 +16,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -254,6 +258,10 @@ private fun MainContent() {
     val openLive: () -> Unit = remember(context) {
         { context.startActivity(Intent(context, LivePlayActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
     }
+    val openSearch: () -> Unit = {
+        if (pagerState.currentPage == AppTab.BRANDS.ordinal) brandSearch.value = true
+        else context.jumpToSearch("")
+    }
     CompositionLocalProvider(
         LocalSheetHost provides sheetHost,
         LocalTopBarGlassPauseRecording provides pauseTopBarRecording,
@@ -264,42 +272,14 @@ private fun MainContent() {
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (surfaceNavVisible && !railMode) {
-                        ShortNavigationBar(
+                        HomeSurfaceNavigationBar(
                             modifier = navMotion,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            AppTab.entries.forEachIndexed { index, tab ->
-                                if (!navLiveHidden && index == NavMetrics.actionSlotFor(AppTab.entries.size)) {
-                                    ShortNavigationBarItem(
-                                        selected = false,
-                                        onClick = openLive,
-                                        icon = {
-                                            Icon(
-                                                painterResource(liveActionItem.iconRes),
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        label = null,
-                                    )
-                                }
-                                val selected = pagerState.targetPage == index
-                                ShortNavigationBarItem(
-                                    selected = selected,
-                                    onClick = { selectTab(index) },
-                                    icon = {
-                                        Icon(
-                                            painterResource(tab.icon),
-                                            contentDescription = stringResource(tab.labelRes),
-                                        )
-                                    },
-                                    label = if (selected) {
-                                        { Text(stringResource(tab.labelRes)) }
-                                    } else {
-                                        null
-                                    },
-                                )
-                            }
-                        }
+                            selectedPage = pagerState.targetPage,
+                            navLiveHidden = navLiveHidden,
+                            selectTab = selectTab,
+                            openLive = openLive,
+                            openSearch = openSearch,
+                        )
                     }
                 },
             ) { innerPadding ->
@@ -364,7 +344,7 @@ private fun MainContent() {
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .then(navMotion)
-                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
                             .padding(horizontal = 16.dp)
                             .padding(bottom = NavMetrics.MARGIN_DP.dp)
                     } else {
@@ -402,10 +382,8 @@ private fun MainContent() {
                         diameter = searchSize,
                         iconScale = com.github.avbox.osc.ui.theme.ControlSizeState.scale(3) *
                             com.github.avbox.osc.ui.theme.ControlSizeState.scale(5),
-                    ) {
-                        if (pagerState.currentPage == AppTab.BRANDS.ordinal) brandSearch.value = true
-                        else context.startActivity(Intent(context, com.github.avbox.osc.ui.SearchActivity::class.java))
-                    }
+                        onClick = openSearch,
+                    )
                     }
                     }
 
@@ -419,6 +397,11 @@ private fun MainContent() {
                         .windowInsetsPadding(WindowInsets.systemBars),
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
+                    NavigationRailItem(
+                        selected = false,
+                        onClick = openSearch,
+                        icon = { Icon(painterResource(R.drawable.ic_home_search), stringResource(R.string.common_search)) },
+                    )
                     AppTab.entries.forEachIndexed { index, tab ->
                         if (!navLiveHidden && index == NavMetrics.actionSlotFor(AppTab.entries.size)) {
                             NavigationRailItem(
@@ -449,5 +432,65 @@ private fun MainContent() {
             }
             SheetHost(sheetHost)
         }
+    }
+}
+
+@Composable
+internal fun HomeSurfaceNavigationBar(
+    selectedPage: Int,
+    navLiveHidden: Boolean,
+    selectTab: (Int) -> Unit,
+    openLive: () -> Unit,
+    openSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val container = MaterialTheme.colorScheme.surfaceContainerHigh
+    // Reserve the search target first, even when five tabs and large labels share a small phone.
+    Row(
+        modifier = modifier.fillMaxWidth().background(container)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Give the bar a maximum width without forwarding the entire slot as
+        // the minimum width of every item in its equal-width measure policy.
+        ShortNavigationBar(
+            modifier = Modifier.weight(1f).wrapContentWidth(),
+            containerColor = container,
+            windowInsets = WindowInsets(0, 0, 0, 0),
+        ) {
+            AppTab.entries.forEachIndexed { index, tab ->
+                if (!navLiveHidden && index == NavMetrics.actionSlotFor(AppTab.entries.size)) {
+                    ShortNavigationBarItem(
+                        selected = false,
+                        onClick = openLive,
+                        icon = {
+                            Icon(
+                                painterResource(R.drawable.ic_live_fab),
+                                contentDescription = stringResource(R.string.common_live),
+                            )
+                        },
+                        label = null,
+                    )
+                }
+                val selected = selectedPage == index
+                ShortNavigationBarItem(
+                    selected = selected,
+                    onClick = { selectTab(index) },
+                    icon = {
+                        Icon(
+                            painterResource(tab.icon),
+                            contentDescription = stringResource(tab.labelRes),
+                        )
+                    },
+                    label = if (selected) {
+                        { Text(stringResource(tab.labelRes), maxLines = 1) }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+        HomeSearchButton(diameter = 48.dp, iconScale = 1f, onClick = openSearch)
     }
 }

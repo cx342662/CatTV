@@ -230,6 +230,10 @@ class PreloadCoordinator(
                 AppLog.d("PreloadCoordinator", "read saved progress failed, use snapshot start")
             }
         }
+        if (PreloadCachePolicy.urlExpiresSoon(url, System.currentTimeMillis())) {
+            gaveUp(snapshot)
+            return
+        }
         preloadedKey = snapshot.nextKey
         AppLog.i("echo-preload-resolve-ok: " + url)
         Preconnect.warm(url, headers)
@@ -250,7 +254,10 @@ class PreloadCoordinator(
             return null
         }
         val entry = cache.remove(realKey) ?: return null
-        if (PreloadCachePolicy.isExpired(System.currentTimeMillis(), entry.at)) {
+        val now = System.currentTimeMillis()
+        if (PreloadCachePolicy.isExpired(now, entry.at) ||
+            PreloadCachePolicy.urlExpiresSoon(entry.info.optString("url", ""), now)
+        ) {
             AppLog.i("echo-preload-cache-expired: " + realKey)
             return null
         }

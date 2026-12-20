@@ -1,0 +1,4 @@
+<resources>
+    <string name="settings_auto_deinterlace">自动去隔行（实验）</string>
+    <string name="settings_auto_deinterlace_hint">下次播放时，减少隔行 H.264 和 MPEG-2 画面的梳齿。仅用于 1080 线 及以下的 SDR，隧道播放时停用。</string>
+</resources>

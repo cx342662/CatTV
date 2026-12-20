@@ -164,7 +164,6 @@ internal class EngineTrackSelection(private val host: Host) {
                 AppLog.i("echo-setTrack: Invalid track index - group:$groupIndex, track:$trackIndex")
                 return false
             }
-            val override = DefaultTrackSelector.SelectionOverride(groupIndex, trackIndex)
             val builder = host.trackSelector().buildUponParameters()
             builder.setRendererDisabled(rendererIndex, false)
             builder.clearSelectionOverrides(rendererIndex)
@@ -174,7 +173,11 @@ internal class EngineTrackSelection(private val host: Host) {
                     builder.clearSelectionOverrides(i)
                 }
             }
-            builder.setSelectionOverride(rendererIndex, groups, override)
+            if (targetType == C.TRACK_TYPE_AUDIO) {
+                AudioOutput.selectTrack(builder, groups.get(groupIndex), trackIndex)
+            } else {
+                builder.setSelectionOverride(rendererIndex, groups, DefaultTrackSelector.SelectionOverride(groupIndex, trackIndex))
+            }
             host.trackSelector().setParameters(builder.build())
             val applied = groups.get(groupIndex).getFormat(trackIndex)
             AppLog.i(
@@ -310,7 +313,8 @@ internal class EngineTrackSelection(private val host: Host) {
     }
 
     fun resetTrackSelection() {
-        host.trackSelector().setParameters(host.trackSelector().buildUponParameters().clearSelectionOverrides().build())
+        host.trackSelector().setParameters(host.trackSelector().buildUponParameters()
+            .clearSelectionOverrides().clearOverridesOfType(C.TRACK_TYPE_AUDIO).build())
         AppLog.i("echo-setTrack: clear stale overrides on content switch")
     }
 

@@ -16,11 +16,13 @@ internal data class IsoPlaylist(
     val durationMs: Long,
     val streams: List<IsoStream> = emptyList(),
     val videoPid: Int? = null,
+    val chaptersMs: List<Long> = emptyList(),
 )
 
 internal data class IsoStream(
     val pid: Int,
     val language: String?,
+    val subtitle: Boolean = false,
 )
 
 internal fun mplTicksToMicros(ticks: Long): Long = ticks * MICROS_PER_SECOND / TICKS_PER_SECOND
@@ -37,19 +39,22 @@ internal fun parseMplPlaylist(name: String, data: ByteArray): IsoPlaylist? {
     val playListLength = be32(data, start)
     if (playListLength < 0L || playListLength > MAX_OFFSET) return null
     if (start + PLAY_LIST_LENGTH_SIZE + playListLength > data.size) return null
+    val playlistEnd = start + PLAY_LIST_LENGTH_SIZE + playListLength.toInt()
     val clipCount = be16(data, start + COUNT_OFFSET)
     if (clipCount <= 0 || clipCount > MAX_CLIP_COUNT) return null
     val segments = ArrayList<IsoPlaylistSegment>(clipCount)
     val streams = ArrayList<IsoStream>()
     var videoPid: Int? = null
+    val inTicks = LongArray(clipCount)
+    val elapsed = LongArray(clipCount + 1)
     var offset = start + FIRST_PLAY_ITEM_OFFSET
     var totalTicks = 0L
     for (index in 0 until clipCount) {
-        if (offset + PLAY_ITEM_LENGTH_SIZE > data.size) return null
+        if (offset + PLAY_ITEM_LENGTH_SIZE > playlistEnd) return null
         val itemLength = be16(data, offset)
         if (itemLength < PLAY_ITEM_MIN_SIZE) return null
         val body = offset + PLAY_ITEM_LENGTH_SIZE
-        if (body + itemLength > data.size) return null
+        if (body + itemLength > playlistEnd) return null
         val clipId = String(data, body + CLIP_ID_OFFSET, CLIP_ID_LENGTH, StandardCharsets.US_ASCII)
         if (clipId.any { it < '0' || it > '9' }) return null
         val codec = String(data, body + CODEC_ID_OFFSET, CODEC_ID_LENGTH, StandardCharsets.US_ASCII)
@@ -62,10 +67,36 @@ internal fun parseMplPlaylist(name: String, data: ByteArray): IsoPlaylist? {
         )
         val itemVideoPid = readStnStreams(data, body, itemLength, streams)
         if (videoPid == null && itemVideoPid != null) videoPid = itemVideoPid
+        inTicks[index] = inTime
         totalTicks += outTime - inTime
+        elapsed[index + 1] = totalTicks
         offset = body + itemLength
     }
-    return IsoPlaylist(name, segments, mplTicksToMillis(totalTicks), dedupeStreams(streams), videoPid)
+    val chapters = readEntryMarks(data, playlistEnd, inTicks, elapsed)
+    return IsoPlaylist(name, segments, mplTicksToMillis(totalTicks), dedupeStreams(streams), videoPid, chapters)
+}
+
+// MPLS Entry Marks use clip-local 45 kHz timestamps. Convert them to the global
+// playlist clock before rounding, including when a clip appears more than once.
+private fun readEntryMarks(data: ByteArray, playlistEnd: Int, inTicks: LongArray, elapsed: LongArray): List<Long> {
+    if (data.size < 16) return emptyList()
+    val address = be32(data, 12)
+    if (address < playlistEnd || address + 6L > data.size) return emptyList()
+    val start = address.toInt()
+    val size = be32(data, start)
+    val count = be16(data, start + 4)
+    if (size < 2L + count * 14L || address + 4L + size > data.size) return emptyList()
+    val chapters = sortedSetOf<Long>()
+    for (index in 0 until count) {
+        val offset = start + 6 + index * 14
+        if (data[offset + 1].toInt() != 1) continue // skip link marks
+        val item = be16(data, offset + 2)
+        if (item !in inTicks.indices) continue
+        val local = be32(data, offset + 4) - inTicks[item]
+        if (local < 0 || local >= elapsed[item + 1] - elapsed[item]) continue
+        chapters += mplTicksToMillis(elapsed[item] + local)
+    }
+    return chapters.toList()
 }
 
 internal fun pickLongestPlaylist(playlists: List<IsoPlaylist>): IsoPlaylist? =
@@ -179,7 +210,7 @@ private fun readStnStreams(data: ByteArray, body: Int, itemLength: Int, out: Mut
     for (index in 0 until subtitleCount) {
         val record = readStreamRecord(data, position, stnEnd, LANGUAGE_SHIFT_SUBTITLE) ?: return null
         if (record.pid >= 0 && record.language != null) {
-            out.add(IsoStream(record.pid, record.language))
+            out.add(IsoStream(record.pid, record.language, subtitle = true))
         }
         position = record.end
     }

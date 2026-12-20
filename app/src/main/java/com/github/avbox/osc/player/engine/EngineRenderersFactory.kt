@@ -30,6 +30,7 @@ class EngineRenderersFactory(
     private val videoRendererIndices: MutableList<Int>,
     private val dynamicScheduling: Boolean,
     private val videoCodecObserver: VideoCodecObserver?,
+    private val pcmOnly: Boolean = false,
 ) : DefaultRenderersFactory(context) {
 
     @Volatile var baseDovi = false
@@ -89,11 +90,23 @@ class EngineRenderersFactory(
             val outputRenderer = out[i]
             if (out[i] is MediaCodecVideoRenderer) {
                 out[i] = DolbyVisionRenderer(out[i], DolbyVisionCompatibility(context.applicationContext), baseActive={baseDovi=it}) { convertedDovi = it }
+                if (outputRenderer is ReplayableCacheVideoRenderer) {
+                    out[i] = outputRenderer.withInputInspection(out[i])
+                }
             }
             videoRendererIndices.add(i)
             videoRendererSink.add(outputRenderer)
             AppLog.i("echo-exo-video-renderer-registered: index=$i name=${out[i].javaClass.name}")
         }
+    }
+
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+    ): AudioSink? {
+        val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams) ?: return null
+        return if (pcmOnly) PcmAudioSink(sink) else sink
     }
 
     override fun buildAudioRenderers(

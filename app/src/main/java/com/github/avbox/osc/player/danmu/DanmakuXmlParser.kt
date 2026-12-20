@@ -47,12 +47,21 @@ class DanmakuXmlParser : BaseDanmakuParser {
 
     private val danmu: Danmu
     private val cancelChecker: CancelChecker?
+    private val fromSite: Boolean
+    private val randomColor: Boolean
     private var scaleX: Float = 0f
     private var scaleY: Float = 0f
     private var index: Int = 0
 
     @JvmOverloads
-    constructor(input: String?, cancelChecker: CancelChecker? = null) {
+    constructor(
+        input: String?,
+        cancelChecker: CancelChecker? = null,
+        fromSite: Boolean = false,
+        randomColor: Boolean = DanmuSettingsState.config.randomColor,
+    ) {
+        this.randomColor = randomColor
+        this.fromSite = fromSite
         this.cancelChecker = cancelChecker
         this.danmu = Danmu.fromXml(resolveContent(input))
     }
@@ -80,7 +89,7 @@ class DanmakuXmlParser : BaseDanmakuParser {
                 )
                 return content
             } catch (e: SocketTimeoutException) {
-                if (isLocalProxy(source)) {
+                if (!fromSite && isLocalProxy(source)) {
                     try {
                         AppLog.e("echo-danmu load timeout, retry local proxy")
                         if (isCancelled()) return ""
@@ -103,7 +112,7 @@ class DanmakuXmlParser : BaseDanmakuParser {
                 AppLog.e("echo-danmu load error: timeout")
                 return ""
             } catch (th: Throwable) {
-                if (source.startsWith("https") && isSslError(th)) {
+                if (!fromSite && source.startsWith("https") && isSslError(th)) {
                     try {
                         AppLog.i("echo-danmu ssl verify failed, retry unsafe ssl")
                         if (isCancelled()) return ""
@@ -134,7 +143,9 @@ class DanmakuXmlParser : BaseDanmakuParser {
 
     private fun executeHttp(source: String): okhttp3.Response {
         val request = Request.Builder().url(source).get().build()
-        return HTTP_CLIENT.newCall(request).execute()
+        val call = HTTP_CLIENT.newCall(request)
+        if (fromSite) call.timeout().timeout(5, TimeUnit.SECONDS)
+        return call.execute()
     }
 
     private fun executeUnsafeHttp(source: String): okhttp3.Response {
@@ -238,7 +249,7 @@ class DanmakuXmlParser : BaseDanmakuParser {
             if (item == null) return null
             val time = (values[0].toFloat() * 1000).toLong()
             val size = values[2].toFloat() * Math.max(1.0f, mDispDensity - 0.6f)
-            val color = if (DanmuSettingsState.config.randomColor) {
+            val color = if (randomColor) {
                 DanmuSettingsState.randomColor()
             } else {
                 (0x00000000ff000000L or java.lang.Long.parseLong(values[3])).toInt()

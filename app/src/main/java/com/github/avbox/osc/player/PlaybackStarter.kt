@@ -9,6 +9,7 @@ import com.github.avbox.osc.data.PlaybackProgress
 import com.github.avbox.osc.data.WatchProgressStore
 import com.github.avbox.osc.player.core.SlowOpenSignal
 import com.github.avbox.osc.player.engine.MediaSources
+import com.github.avbox.osc.player.engine.iso.BdmvDirectory
 import com.github.avbox.osc.player.engine.SourcePolicy
 import com.github.avbox.osc.player.core.PlayState
 import com.github.avbox.osc.player.thirdparty.PlayerCatalog
@@ -231,7 +232,8 @@ class PlaybackStarter(private val host: Host) {
             return
         }
 
-        if (host.preloadConsumeResult(host.progressKey())) return
+        val progressKey = host.progressKey()
+        if (host.attemptState().canUsePreload(progressKey) && host.preloadConsumeResult(progressKey)) return
         val svm = host.sourceViewModel()
         if (svm != null) {
             svm.getPlay(host.sourceKey(), vod.playFlag, host.progressKey(), vs.url, host.subtitleCacheKey())
@@ -325,6 +327,8 @@ class PlaybackStarter(private val host: Host) {
                 host.resolverCancelParseTimeout()
                 return@launch
             }
+            // A parser can return a different set of media headers from those used to resolve it.
+            host.setWebHeaderMap(headers?.let { HashMap(it) })
             host.setWebPlayUrl(finalUrl)
             host.stopParse()
             if (host.attemptState().castPrepareOnly) {
@@ -337,7 +341,7 @@ class PlaybackStarter(private val host: Host) {
             var targetUrl = finalUrl
             try {
                 val playerType = requireNotNull(host.playerCfg()).getInt("pl")
-                if (playerType >= 10 && PlayerCatalog.exists(playerType)) {
+                if (playerType >= 10 && !BdmvDirectory.isPlaybackUri(targetUrl) && PlayerCatalog.exists(playerType)) {
                     host.view()?.releasePlayer()
                     val vod = host.vod()
                     val seriesMap = vod?.seriesMap

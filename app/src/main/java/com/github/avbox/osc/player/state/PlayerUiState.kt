@@ -551,6 +551,9 @@ class ParamsSheetState(
     val onSetTimeEnd: () -> Unit,
     val onResetTime: () -> Unit,
     val onSearchDanmu: (() -> Unit)?,
+    val isoSummary: String? = null,
+    val onIsoTitle: (() -> Unit)? = null,
+    val onIsoChapter: (() -> Unit)? = null,
 )
 
 class PictureParamsState(

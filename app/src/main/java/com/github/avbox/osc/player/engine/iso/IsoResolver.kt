@@ -36,15 +36,30 @@ internal class IsoResolver(
         return existing ?: value
     }
 
-    fun resolve(probe: IsoProbe, reader: RangeBlockReader, seekMs: Long = 0L): IsoVolumeInfo {
+    fun resolve(probe: IsoProbe, reader: RangeBlockReader, seekMs: Long = 0L, playlistName: String? = null): IsoVolumeInfo {
         val key = isoFingerprint(probe.totalLength, probe.firstBytes)
         logger("echo-iso-volume-key:${key.takeLast(12)}:${probe.firstBytes.size}")
-        val info = try {
+        val cached = try {
             IsoVolumeCache.load(key) { loadVolume(probe.totalLength, reader) }
         } catch (e: IsoFormatException) {
             logger("echo-iso-error:${e.message}")
             throw e
         }
+        return select(cached, seekMs, playlistName)
+    }
+
+    internal fun resolveDirectory(volume: IsoFileSource, seekMs: Long, playlistName: String?): IsoVolumeInfo {
+        val locator = IsoLocator(volume)
+        val selection = locator.locateSelection()
+        val info = IsoVolumeInfo(
+            selection.totalLength, selection, locator, locator.selectedStreams, locator.selectedVideoPid,
+        )
+        return select(info, seekMs, playlistName)
+    }
+
+    private fun select(cached: IsoVolumeInfo, seekMs: Long, playlistName: String?): IsoVolumeInfo {
+        val info = if (playlistName == null) cached else
+            cached.locator?.selectTitle(playlistName, cached) ?: throw IsoFormatException("missing playlist index")
         IsoPlaylistState.publishStreams(info.streams)
         IsoPlaylistState.publishVideoPid(info.videoPid)
         if (seekMs <= 0L) return info

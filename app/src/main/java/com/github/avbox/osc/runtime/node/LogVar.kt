@@ -21,7 +21,9 @@ internal object LogVar {
     private val state = kotlinx.coroutines.flow.MutableStateFlow("待启动")
     val status: kotlinx.coroutines.flow.StateFlow<String> = state
     private fun prefs(c:Context) = c.getSharedPreferences("logvar",Context.MODE_PRIVATE)
-    fun enabled(c:Context) = prefs(c).getBoolean("enabled",true)
+    val supported: Boolean
+        get() = Build.VERSION.SDK_INT >= 24 && android.os.Process.is64Bit() && "arm64-v8a" in Build.SUPPORTED_64_BIT_ABIS
+    fun enabled(c:Context) = supported && prefs(c).getBoolean("enabled",true)
     fun setEnabled(c:Context, value:Boolean) {
         prefs(c).edit().putBoolean("enabled",value).apply()
         if(!value) scope.launch { guard.withLock { if(!enabled(c)) close(c.applicationContext) } }
@@ -80,7 +82,7 @@ internal object LogVar {
 
 class LogVarService:Service(){
     companion object {
-        fun home(c:Context)=File(c.noBackupFilesDir,"logvar-1.21.3-r2")
+        fun home(c:Context)=File(c.noBackupFilesDir,"logvar-1.21.3-r3")
     }
     override fun onBind(intent:Intent):IBinder {
         val key=requireNotNull(intent.getStringExtra("session"))

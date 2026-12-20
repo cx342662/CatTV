@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -9,6 +10,25 @@ plugins {
 
 val bundledNode = providers.gradleProperty("CATTV_FULL").orNull == "true"
 
+val motionAar = providers.gradleProperty("CATTV_MOTION_AAR").orNull?.let { path ->
+    require(providers.gradleProperty("CATTV_PLAY_ABI").orElse("arm64-v8a").get() == "arm64-v8a")
+    val artifact = rootProject.file(path)
+    val digest = MessageDigest.getInstance("SHA-256")
+    artifact.inputStream().buffered().use { stream ->
+        val buffer = ByteArray(65536)
+        while (true) {
+            val n = stream.read(buffer)
+            if (n < 0) break
+            digest.update(buffer, 0, n)
+        }
+    }
+    val hash = digest.digest().joinToString("") { "%02x".format(it) }
+    require(hash == "2517f84df6c30faf43ff34ef51277a0500210c9411748d8a28b9beb52259349a") {
+        "Unrecognized MPV motion artifact"
+    }
+    artifact
+}
+
 android {
     namespace = "com.github.avbox.osc"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -19,8 +39,8 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // Release workflow can override the packaged version.
-        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 171
-        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.4.1"
+        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 195
+        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.4.3"
         multiDexEnabled = true
         val defaultTmdbKey = providers.gradleProperty("CATTV_TMDB_DEFAULT_KEY")
             .orElse(providers.environmentVariable("CATTV_TMDB_DEFAULT_KEY")).orNull.orEmpty().trim()
@@ -29,6 +49,7 @@ android {
         }
         buildConfigField("String", "TMDB_DEFAULT_KEY", "\"" + defaultTmdbKey + "\"")
         buildConfigField("boolean", "BUNDLED_NODE", bundledNode.toString())
+        buildConfigField("boolean", "MOTION_EXPERIMENT", (motionAar != null).toString())
         ndk {
             abiFilters += setOf(providers.gradleProperty("CATTV_PLAY_ABI").orElse("arm64-v8a").get())
         }
@@ -169,7 +190,7 @@ dependencies {
     } else implementation(libs.mmkv)
     implementation(libs.danmaku.flame.master)
 
-    implementation(libs.mpv)
+    if (motionAar == null) implementation(libs.mpv) else implementation(files(motionAar))
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.dash)
     implementation(libs.media3.exoplayer.hls)

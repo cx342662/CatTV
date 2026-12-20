@@ -100,10 +100,12 @@ internal object BadgeShelf {
     }
     private val locks=List(32){Mutex()}
     private val slots=Semaphore(4)
-    private val folder get()=File(requireNotNull(AppContextHolder.context()).cacheDir,"film-badges")
-    fun bytes()=folder.listFiles()?.sumOf { it.length() } ?: 0L
-    fun clear() { folder.listFiles()?.filter { it.isFile }?.forEach { it.delete() }; indexes.evictAll(); results.evictAll(); epoch++ }
+    // A cancelled image request may finish on the IO pool after the host was detached.
+    private val folder get()=AppContextHolder.context()?.cacheDir?.let { File(it,"film-badges") }
+    fun bytes()=folder?.listFiles()?.sumOf { it.length() } ?: 0L
+    fun clear() { folder?.listFiles()?.filter { it.isFile }?.forEach { it.delete() }; indexes.evictAll(); results.evictAll(); epoch++ }
     suspend fun image(url:String,force:Boolean=false,cacheOnly:Boolean=false):File? = withContext(Dispatchers.IO) {
+        val folder = this@BadgeShelf.folder ?: return@withContext null
         val key=MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
         locks[(url.hashCode() and Int.MAX_VALUE)%locks.size].withLock {
             val file=File(folder,key)

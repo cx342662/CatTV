@@ -218,15 +218,16 @@ class PlaybackRetryDelegate(private val host: Host) {
         }
         val webUrl = host.webPlayUrl() ?: return false
         if (TextUtils.isEmpty(webUrl)) return false
+        val position = host.view()?.currentPosition() ?: 0L
         val oldDecode = cfg.optString(decodeKey, "")
         if (!host.commitPlayerCfg({ it.put(decodeKey, if (toSoftware) "软解码" else "硬解码") }, false)) { // i18n: keep
             return false
         }
-        AppLog.i(
-            (if (toSoftware) "echo-autoRetry hard->soft decode: " else "echo-autoRetry soft->hard decode: ") + webUrl,
-        )
+        if (position > 0L) host.inheritProgressFrom(host.progressKey(), position)
+        AppLog.i(if (toSoftware) "echo-autoRetry hard->soft decode" else "echo-autoRetry soft->hard decode")
         host.updateAttemptState {
-            it.copy(autoSwitchedDecodeOld = oldDecode, autoSwitchedDecodeKey = decodeKey, hasAutoSwitchedDecode = true)
+            it.copy(autoSwitchedDecodeOld = oldDecode, autoSwitchedDecodeKey = decodeKey, hasAutoSwitchedDecode = true,
+                playbackStarted = false, hasRetriedSameUrlOnBoot = true)
         }
         host.stopParse()
         host.initParseLoadFound()
@@ -257,11 +258,14 @@ class PlaybackRetryDelegate(private val host: Host) {
     fun retryAfterStartedError(): Boolean {
         if (dropRetryIfCastAborted("retryAfterStartedError")) return false
         val st = host.attemptState()
+        // Let autoRetry request a fresh URL, rather than replaying a rejected one.
+        if (st.isAddressError()) return false
         if (exoLastErrorKind() == ExoPlayer.ERROR_KIND_DECODE
             && exoLastErrorTrackKind() == ExoPlayer.ERROR_TRACK_AUDIO
         ) {
             return tryAudioTrackFallback()
         }
+        if (exoLastErrorKind() == ExoPlayer.ERROR_KIND_DECODE && tryDecodeFallback()) return true
         if (isoSessionLike(st) && exoLastErrorKind() != ExoPlayer.ERROR_KIND_DECODE) {
             val view = host.view()
             val durationMs = view?.mediaPlayer()?.duration?.takeIf { it > 0L } ?: (view?.duration() ?: 0L)
@@ -346,6 +350,20 @@ class PlaybackRetryDelegate(private val host: Host) {
     suspend fun autoRetry(): Boolean {
         if (dropRetryIfCastAborted("autoRetry")) return false
         val st = host.attemptState()
+        if (st.isAddressError() && !isoSessionLike(st)) {
+            val key = host.progressKey()
+            val refresh = st.refreshRejectedAddress(key) ?: return tryNextLineIfEnabled()
+            if (st.playbackStarted) {
+                val position = host.view()?.currentPosition() ?: 0L
+                if (position > 0L) host.inheritProgressFrom(key, position)
+            }
+            host.updateAttemptState { refresh }
+            host.stopParse()
+            host.initParseLoadFound()
+            if (!host.isCrossContentReuseAllowed()) host.view()?.releasePlayer()
+            host.play(false)
+            return true
+        }
         if (retryWithFreshResolve("autoRetry")) return true
         if (retryIsoHttpError()) return true
         if (stopsIsoBandwidthRetry(isoSessionLike(st), st.isoBandwidthSwitchTried)) {
@@ -487,6 +505,21 @@ class PlaybackRetryDelegate(private val host: Host) {
         return true
     }
 
+    private fun recoverStalledOpen(): Boolean {
+        val view = host.view() ?: return false
+        if (!view.isPageAlive()) return false
+        val next = host.attemptState().recoverStalledOpen(host.progressKey()) ?: return false
+        host.updateAttemptState { next }
+        host.cancelPlayTimeout()
+        host.cancelPlayRequest()
+        host.stopParse()
+        host.initParseLoadFound()
+        view.releasePlayer()
+        AppLog.i("echo-player: retry stalled startup once with a fresh player and source")
+        host.play(false)
+        return true
+    }
+
     suspend fun handleResolvePlayUrlTimeout() {
         if (dropRetryIfCastAborted("resolveTimeout")) {
             host.stopMusicSessionForFailedPlayback()
@@ -495,6 +528,8 @@ class PlaybackRetryDelegate(private val host: Host) {
         }
         val st = host.attemptState()
         if (abortIfCastPrepare("resolveTimeout")) return
+        // No URL yet: restarting the decoder alone would just reuse a stale result.
+        if (recoverStalledOpen()) return
         if (retryWithFreshResolve("resolveTimeout")) return
         AppLog.i("echo-resolvePlayUrl timeout, try next line")
         host.cancelPlayRequest()
@@ -597,6 +632,13 @@ class PlaybackRetryDelegate(private val host: Host) {
                 }
                 return
             }
+        }
+        if (!isoSessionLike(st) && exoLastErrorKind() != ExoPlayer.ERROR_KIND_NETWORK &&
+            !st.hasAutoSwitchedPlayer && !st.hasAutoSwitchedDecode) {
+            // Prefer a known compatible alternate decoder before leaving the selected line.
+            if (tryDecodeFallback()) return
+            // With 0 x 0 output the codec often isn't known yet. Rebuild the idle kernel once.
+            if (recoverStalledOpen()) return
         }
         AppLog.i("echo-switchLinePlay timeout, try next line")
         host.stopParse()

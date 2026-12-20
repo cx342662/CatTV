@@ -1,20 +1,13 @@
 package com.github.avbox.osc.ui.player
 
-import android.content.res.Configuration
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -24,7 +17,6 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.player.state.PlayerActions
 import com.github.avbox.osc.player.state.PlayerUiState
 import com.github.avbox.osc.ui.DetailActivity
-import com.github.avbox.osc.util.DanmuSettingsState
 
 @Composable
 internal fun cinemaPlayerLayout(state: PlayerUiState): Boolean = !state.previewMode && LocalContext.current is DetailActivity
@@ -48,9 +40,8 @@ internal fun CinemaTopActions(actions: PlayerActions, onPip: (() -> Unit)?, danm
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         CinemaButton(R.drawable.cinema_cast, stringResource(R.string.common_cast), actions::onCastClicked)
         CinemaButton(R.drawable.cinema_pip, stringResource(R.string.player_picture_in_picture), { onPip?.invoke() })
-        Box(Modifier.size(48.dp * playerControlScale()).semantics { contentDescription = danmuDescription }.clickable(onClick = actions::onDanmuSettingClicked), contentAlignment = Alignment.Center) {
-            Text("弹", color = Color.White, fontSize = 14.sp * playerControlScale(), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                modifier = Modifier.size(23.dp * playerControlScale()).border(1.8.dp, Color.White, CircleShape).wrapContentSize(Alignment.Center))
+        Box(Modifier.size(48.dp * playerControlScale()).clickable(onClick = actions::onDanmuSettingClicked), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.cinema_danmu), danmuDescription, Modifier.size(23.dp * playerControlScale()), tint = Color.White)
         }
         CinemaButton(R.drawable.cinema_subtitle, stringResource(R.string.player_menu_subtitle), actions::onSubtitleClicked)
         CinemaButton(R.drawable.cinema_music, stringResource(R.string.player_menu_audio_track), actions::onAudioTrackClicked)

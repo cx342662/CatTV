@@ -156,6 +156,7 @@ internal class BdavLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
 
 class BdavDataSource(
     private val upstreamFactory: DataSource.Factory,
+    private val allowPlainTs: Boolean = false,
 ) : DataSource {
 
     private val listeners = ArrayList<TransferListener>()
@@ -168,15 +169,11 @@ class BdavDataSource(
 
     override fun open(dataSpec: DataSpec): Long {
         releaseDelegate()
-        val target = when (val verdict = BdavProbe.verdict(upstreamFactory, dataSpec.uri)) {
-            is BdavVerdict.Hit -> verdict.target
-            BdavVerdict.Miss -> {
-                AppLog.i("echo-iso-bdav-skip")
-                throw BdavSkipException()
-            }
+        val source: DataSource = when (val verdict = BdavProbe.verdict(upstreamFactory, dataSpec.uri)) {
+            is BdavVerdict.Hit -> M2tsDataSource(upstreamFactory) { verdict.target }
+            BdavVerdict.Miss -> if (allowPlainTs) upstreamFactory.createDataSource() else throw BdavSkipException()
             BdavVerdict.Unknown -> throw IOException("bdav probe failed")
         }
-        val source: DataSource = M2tsDataSource(upstreamFactory) { target }
         if (dataSpec.position == 0L) AppLog.i("echo-iso-bdav-play")
         for (listener in listeners) source.addTransferListener(listener)
         val opened = try {
@@ -207,7 +204,7 @@ class BdavDataSource(
     override fun getResponseHeaders(): Map<String, List<String>> =
         delegate?.responseHeaders ?: emptyMap()
 
-    class Factory(private val upstream: DataSource.Factory) : DataSource.Factory {
-        override fun createDataSource(): DataSource = BdavDataSource(upstream)
+    class Factory(private val upstream: DataSource.Factory, private val allowPlainTs: Boolean = false) : DataSource.Factory {
+        override fun createDataSource(): DataSource = BdavDataSource(upstream, allowPlainTs)
     }
 }

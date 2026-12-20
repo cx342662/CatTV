@@ -9,6 +9,7 @@ import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.SourceBean
 import com.github.avbox.osc.io.FileUtils
 import com.github.avbox.osc.util.AppLog
+import com.github.avbox.osc.util.HeaderGuard
 import com.github.avbox.osc.util.MD5
 import com.github.avbox.osc.util.RegexUtils
 import com.github.avbox.osc.util.net.Http
@@ -180,35 +181,50 @@ object SourceHelper {
     @JvmStatic
     fun extractPlayHeaders(playResult: JSONObject?): HashMap<String, String>? {
         if (playResult == null) return null
+        return resolvePlayHeaders(playResult, emptyMap()).takeIf { it.isNotEmpty() }
+    }
+
+    // HTTP names are case insensitive. Explicit media headers take precedence over the
+    // response's shorthand fields and the site's defaults, including when restoring a preload.
+    internal fun resolvePlayHeaders(playResult: JSONObject, defaults: Map<String, String>): HashMap<String, String> {
         val headers = HashMap<String, String>()
+        defaults.forEach { (key, value) -> putPlayHeader(headers, key, value) }
+        for (key in playResult.keys()) {
+            val name = standardPlayHeader(key) ?: continue
+            val value = playResult.opt(key) as? String ?: continue
+            putPlayHeader(headers, name, value)
+        }
         appendJsonHeaders(headers, playResult.opt("header"))
         appendJsonHeaders(headers, playResult.opt("headers"))
-        return if (headers.isEmpty()) null else headers
+        return headers
+    }
+
+    private fun standardPlayHeader(key: String): String? = when (key.lowercase(Locale.ROOT)) {
+        "user-agent", "useragent", "ua" -> "User-Agent"
+        "referer", "referrer" -> "Referer"
+        "origin" -> "Origin"
+        "cookie" -> "Cookie"
+        else -> null
+    }
+
+    private fun putPlayHeader(headers: HashMap<String, String>, key: String, value: String) {
+        val name = standardPlayHeader(key.trim()) ?: key.trim()
+        val text = value.trim()
+        if (text.isEmpty() || ':' in name || !HeaderGuard.isSendable(name, text)) return
+        headers.keys.firstOrNull { it.equals(name, ignoreCase = true) }?.let { headers.remove(it) }
+        headers[name] = text
     }
 
     @JvmStatic
     fun appendJsonHeaders(headers: HashMap<String, String>?, rawHeaders: Any?) {
         if (headers == null || rawHeaders == null || rawHeaders === JSONObject.NULL) return
-        try {
-            var json: JSONObject? = null
-            if (rawHeaders is JSONObject) {
-                json = rawHeaders
-            } else if (rawHeaders is String) {
-                val text = (rawHeaders as String).trim { it <= ' ' }
-                if (!TextUtils.isEmpty(text)) {
-                    json = JSONObject(text)
-                }
-            }
-            if (json == null) return
-            val keys = json.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                if (!TextUtils.isEmpty(key)) {
-                    headers[key] = json.optString(key, "")
-                }
-            }
-        } catch (th: Throwable) {
-            AppLog.e("SourceHelper", "play headers parse failed", th)
+        val json = when (rawHeaders) {
+            is JSONObject -> rawHeaders
+            is String -> runCatching { JSONObject(rawHeaders.trim()) }.getOrNull() ?: return
+            else -> return
+        }
+        for (key in json.keys()) {
+            if (!json.isNull(key)) putPlayHeader(headers, key, json.optString(key, ""))
         }
     }
 

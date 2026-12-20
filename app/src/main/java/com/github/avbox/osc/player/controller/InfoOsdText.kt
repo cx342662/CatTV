@@ -19,6 +19,7 @@ import com.github.avbox.osc.player.ExoPlayer
 import com.github.avbox.osc.player.core.DecodeKindRule
 import com.github.avbox.osc.player.core.PlayerDecodeKind
 import com.github.avbox.osc.player.engine.AudioCodecChoice
+import com.github.avbox.osc.player.engine.AudioOutput
 import com.github.avbox.osc.player.core.PlayState
 import com.github.avbox.osc.player.state.PlayerUiState
 import com.github.avbox.osc.util.KVKeys
@@ -54,7 +55,7 @@ internal object InfoOsdText {
             left.add("内核" to fields("mpv-version"))
             left.add(context.getString(R.string.osd_video) to fields("video-format", "video-params/w", "video-params/h", "video-params/pixelformat", "video-params/gamma"))
             left.add(context.getString(R.string.osd_decoder) to fields("video-codec", "hwdec-current"))
-            left.add(context.getString(R.string.osd_audio) to fields("audio-codec-name", "audio-params/hr-channels"))
+            left.add(context.getString(R.string.osd_audio) to AudioOutput.describeMpv(mpv::technicalProperty))
             mpv.technicalProperty("frame-drop-count")?.let { left.add("丢帧" to it) }
         } else if (exo != null) {
             left.add("内核" to "ExoPlayer · Media3 " + androidx.media3.common.MediaLibraryInfo.VERSION)
@@ -174,12 +175,11 @@ internal object InfoOsdText {
     }
 
     private fun audioText(context: Context, exo: ExoPlayer?): String {
-        val format = exo?.selectedAudioFormat
-        if (format == null) return "-"
+        val format = exo?.selectedAudioFormat ?: return exo?.actualAudioOutput()?.let { "输出 $it" } ?: "-"
         val parts = ArrayList<String>()
         val codecs = format.codecs
         parts.add(if (!codecs.isNullOrEmpty()) codecs else format.sampleMimeType?.substringAfter('/')?.uppercase(Locale.US) ?: "-")
-        val probe = probeAudioCodec(format, exo)
+        val probe = probeAudioCodec(exo)
         if (probe != null) {
             parts.add(decodeKindText(context, DecodeKindRule.kindOf(probe.choice.name, probe.choice.hardwareAccelerated, probe.choice.softwareOnly)))
             parts.add(probe.choice.name)
@@ -190,7 +190,11 @@ internal object InfoOsdText {
             val khz = format.sampleRate / 1000f
             parts.add((if (khz % 1f == 0f) khz.toInt().toString() else String.format(Locale.US, "%.1f", khz)) + "kHz")
         }
-        logAudioCodec(format, exo)
+        exo.actualAudioOutput()?.let { output ->
+            parts.add(0, "输出 $output")
+            parts[1] = "片源 " + parts[1]
+        }
+        if (probe != null) logAudioCodec(format, exo, probe)
         return parts.joinToString(" · ")
     }
 
@@ -204,16 +208,16 @@ internal object InfoOsdText {
 
     private var lastLoggedAudioKey: String? = null
 
-    private fun probeAudioCodec(format: Format, exo: ExoPlayer?): AudioProbe? {
-        val live = exo?.audioCodecChoice()
-        if (live != null) return AudioProbe(live, "live")
-        val actual = exo?.activeAudioDecoder() ?: return null
-        if (!actual.startsWith("ffmpeg", ignoreCase = true)) return null
-        return AudioProbe(AudioCodecChoice(actual, false, true), "decoder-event")
+    private fun probeAudioCodec(exo: ExoPlayer): AudioProbe? {
+        val actual = exo.activeAudioDecoder()
+        if (actual != null && actual.startsWith("ffmpeg", ignoreCase = true)) {
+            return AudioProbe(AudioCodecChoice(actual, false, true), "decoder-event")
+        }
+        val live = exo.audioCodecChoice() ?: return null
+        return if (actual == null || actual == live.name) AudioProbe(live, "live") else null
     }
 
-    private fun logAudioCodec(format: Format, exo: ExoPlayer?) {
-        val probe = probeAudioCodec(format, exo) ?: return
+    private fun logAudioCodec(format: Format, exo: ExoPlayer?, probe: AudioProbe) {
         val choice = probe.choice
         val key = probe.source + "|" + choice.name + "|" + choice.hardwareAccelerated + "|" + choice.softwareOnly
         if (key == lastLoggedAudioKey) return

@@ -1,0 +1,4 @@
+<resources>
+    <string name="settings_auto_deinterlace">Auto deinterlace (experimental)</string>
+    <string name="settings_auto_deinterlace_hint">Reduces combing on interlaced H.264 and MPEG-2 from the next playback. SDR up to 1080 lines only. Disabled with tunneling.</string>
+</resources>

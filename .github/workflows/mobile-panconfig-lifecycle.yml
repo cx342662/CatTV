@@ -1,25 +1,33 @@
-name: Publish CatTV Android 1.4.2
+name: Publish CatTV Android 1.4.3
 
 on:
   push:
     branches:
-      - release/mobile-v1.4.2
+      - release/mobile-v1.4.3
     paths:
       - "app/**"
+      - "pyramid/**"
+      - "scripts/prepare_bundled_node.py"
       - ".github/workflows/mobile-panconfig-lifecycle.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  VERSION_NAME: "1.4.3"
+  VERSION_CODE: "195"
+
 jobs:
   test-and-build:
+    if: github.ref == 'refs/heads/release/mobile-v1.4.3'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout mobile fix branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -46,6 +54,14 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare pinned ARM64 local matching runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download node-runtime --repo "$GITHUB_REPOSITORY" --pattern node-arm64-v1.ctnode --dir "$RUNNER_TEMP"
+          python3 scripts/prepare_bundled_node.py "$RUNNER_TEMP/node-arm64-v1.ctnode" app/src/main/jniLibs/arm64-v8a/libnode.so
 
       - name: Restore existing CatTV release signing key
         env:
@@ -75,7 +91,9 @@ jobs:
           echo "Validating commit: $GITHUB_SHA"
           test -n "$CATTV_TMDB_DEFAULT_KEY" || { echo "Missing TMDB configuration"; exit 1; }
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease -PCATTV_VERSION_NAME=1.4.2 -PCATTV_VERSION_CODE=193 -PCATTV_APPLICATION_ID=com.cattv.mobile --no-daemon --stacktrace
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease \
+            "-PCATTV_VERSION_NAME=$VERSION_NAME" "-PCATTV_VERSION_CODE=$VERSION_CODE" \
+            -PCATTV_APPLICATION_ID=com.cattv.mobile -PCATTV_PLAY_ABI=arm64-v8a -PCATTV_FULL=true --no-daemon --stacktrace
 
       - name: Verify APK package and ABI
         env:
@@ -98,7 +116,7 @@ jobs:
           test -s "$RELEASE_APK"
           "$AAPT" dump badging "$RELEASE_APK" > app/build/outputs/apk/release-badging.txt
           grep -q "name='com.cattv.mobile'" app/build/outputs/apk/release-badging.txt
-          grep -F "versionCode='193' versionName='1.4.2'" app/build/outputs/apk/release-badging.txt
+          grep -F "versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" app/build/outputs/apk/release-badging.txt
           grep -F "application-label:'CatTV'" app/build/outputs/apk/release-badging.txt
           "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK" | tee app/build/outputs/apk/release-signature.txt
           KEY_CERT_SHA="$(keytool -exportcert -keystore "$RUNNER_TEMP/cattv-release.jks" -alias "$CATTV_KEY_ALIAS" -storepass "$CATTV_STORE_PASSWORD" 2>/dev/null | sha256sum | awk '{print $1}')"
@@ -109,16 +127,18 @@ jobs:
           grep -q '^lib/arm64-v8a/' "$RUNNER_TEMP/release-files.txt"
           if grep -E '^lib/(armeabi-v7a|x86|x86_64)/' "$RUNNER_TEMP/release-files.txt"; then exit 1; fi
           if grep -q '^assets/media-badges/' "$RUNNER_TEMP/release-files.txt"; then echo "Unexpected embedded badge images"; exit 1; fi
-          echo "APK=$APK" >> "$GITHUB_ENV"
+          grep -Fx 'lib/arm64-v8a/libnode.so' "$RUNNER_TEMP/release-files.txt"
+          grep -Fx 'lib/arm64-v8a/libcattv_node.so' "$RUNNER_TEMP/release-files.txt"
+          if grep -q 'libcattv_motion.so' "$RUNNER_TEMP/release-files.txt"; then exit 1; fi
+          unzip -p "$RELEASE_APK" assets/logvar.zip | cmp app/src/main/assets/logvar.zip -
+          python3 scripts/check_ffmpeg_registry.py "$RELEASE_APK"
 
-      - name: Upload test APK
+      - name: Upload mobile verification reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: CatTV-mobile-panconfig-lifecycle-debug-arm64
+          name: CatTV-mobile-1.4.3-verification-arm64
           path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/*-signature.txt
             app/build/outputs/apk/release-badging.txt
             app/build/outputs/apk/badging.txt
@@ -130,19 +150,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/$GITHUB_REF_NAME" --jq .commit.sha)" = "$GITHUB_SHA"
           mkdir -p dist
-          cp app/build/outputs/apk/release/AVBox_release.apk dist/CatTV_1.4.2_193_coexist_arm64-v8a.apk
+          cp app/build/outputs/apk/release/AVBox_release.apk "dist/CatTV_${VERSION_NAME}_${VERSION_CODE}_coexist_arm64-v8a.apk"
           python3 - <<'PY'
-          import hashlib,json,pathlib
-          p=pathlib.Path('dist/CatTV_1.4.2_193_coexist_arm64-v8a.apk')
-          data=dict(version='1.4.2',packageName='com.cattv.mobile',url='https://github.com/cx342662/CatTV/releases/download/v1.4.2/'+p.name,sha256=hashlib.sha256(p.read_bytes()).hexdigest(),size=p.stat().st_size,notes='修复首页和筛选页部分动漫海报只显示文字的问题，动漫分类只显示动漫封面。')
-          pathlib.Path('dist/mobile-update.json').write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
+          import hashlib, json, os, pathlib
+          version = os.environ['VERSION_NAME']
+          apk, = pathlib.Path('dist').glob('*.apk')
+          url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/v{version}/{apk.name}"
+          notes = pathlib.Path(f'docs/mobile-{version}.md').read_text(encoding='utf-8')
+          if url not in notes or ('https://gh-proxy.com/' + url) not in notes:
+              raise SystemExit('Release notes must match the update URL')
+          data = dict(version=version, versionCode=int(os.environ['VERSION_CODE']),
+                      packageName='com.cattv.mobile', url=url,
+                      sha256=hashlib.sha256(apk.read_bytes()).hexdigest(), size=apk.stat().st_size,
+                      notes=notes.split('[手机版加速下载]')[0].strip())
+          pathlib.Path('dist/mobile-update.json').write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
           PY
-          gh release upload v1.4.2 dist/CatTV_1.4.2_193_coexist_arm64-v8a.apk --clobber
-          gh release download v1.4.2 --pattern CatTV_1.4.2_193_coexist_arm64-v8a.apk --dir "$RUNNER_TEMP/check-apk"
-          cmp dist/CatTV_1.4.2_193_coexist_arm64-v8a.apk "$RUNNER_TEMP/check-apk/CatTV_1.4.2_193_coexist_arm64-v8a.apk"
-          gh release upload v1.4.2 dist/mobile-update.json --clobber
-          gh release edit v1.4.2 --title 'CatTV 1.4.2 手机版（修复版 193）' --notes-file docs/mobile-1.4.2.md --latest
-          if gh release view v1.4.2 --json assets --jq '.assets[].name' | grep -Fxq CatTV_1.4.2_192_coexist_arm64-v8a.apk; then
-            gh release delete-asset v1.4.2 CatTV_1.4.2_192_coexist_arm64-v8a.apk --yes
-          fi
+          gh release create "v$VERSION_NAME" dist/*.apk dist/mobile-update.json \
+            --target "$GITHUB_SHA" --title "CatTV $VERSION_NAME 手机版 · 安卓手机 / 平板" \
+            --notes-file "docs/mobile-$VERSION_NAME.md" --latest
+          gh release download "v$VERSION_NAME" --dir "$RUNNER_TEMP/check-mobile"
+          for f in dist/*; do
+            cmp "$f" "$RUNNER_TEMP/check-mobile/${f##*/}"
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "v$VERSION_NAME"

@@ -27,15 +27,9 @@ internal class PlayContainerOverlays(private val host: PlayContainer) {
     private var preloadReadyToast: Toast? = null
 
     private var tipShowing = false
-    private var previewMode = false
-
-    fun setPreviewMode(enabled: Boolean) {
-        previewMode = enabled
-        syncDanmuVisibility()
-    }
 
     private fun syncDanmuVisibility() {
-        host.danmuLoadController?.setOverlayHidden(tipShowing || previewMode)
+        host.danmuLoadController?.setOverlayHidden(tipShowing)
     }
 
     private var danmuView: DanmakuView? = null

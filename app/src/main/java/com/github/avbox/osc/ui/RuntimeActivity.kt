@@ -41,13 +41,15 @@ private fun RuntimeSettings(back: () -> Unit) {
     val status by NodeTasks.status.collectAsState()
     val busy = status.first != null
     val full = BuildConfig.BUNDLED_NODE
+    val nodeSupported = com.github.avbox.osc.runtime.node.LogVar.supported
+    val abi = if (android.os.Process.is64Bit()) "arm64-v8a" else "armeabi-v7a"
     val node by produceState<org.json.JSONObject?>(null, busy) {
-        if (!full && !busy) value = withContext(Dispatchers.IO) { runCatching { NodePackage.active(c) }.getOrNull() }
+        if (nodeSupported && !full && !busy) value = withContext(Dispatchers.IO) { runCatching { NodePackage.active(c) }.getOrNull() }
     }
     val sizes by produceState(initialValue = emptyMap<String, Long>()) {
         value = withContext(Dispatchers.IO) {
             ZipFile(c.applicationInfo.sourceDir).use { z ->
-                z.entries().asSequence().filter { it.name.startsWith("lib/arm64-v8a/") }
+                z.entries().asSequence().filter { it.name.startsWith("lib/$abi/") }
                     .associate { it.name.substringAfterLast('/') to it.size }
             }
         }
@@ -74,7 +76,7 @@ private fun RuntimeSettings(back: () -> Unit) {
         }
         val version = node?.optString("nodeVersion") ?: "24.22.1"
         val amount = if (full) size("libnode.so") else node?.let { mb(it.getLong("elfSize")) } ?: "下载约 39 MB"
-        RuntimeCard("Node.js", "$version · $amount", "用于需要本地服务的猫源，普通 JS 源无需安装。",
+        if (nodeSupported) RuntimeCard("Node.js", "$version · $amount", "用于本地弹幕匹配及依赖 Node.js 的猫源。普通 JS 源无需安装。",
             if (full) "内置" else if (node == null) "未安装" else "已安装 v${node?.optInt("version")}") {
             if (!full) {
                 if (busy) LinearProgressIndicator(progress = { (status.first ?: 0) / 100f }, modifier = Modifier.fillMaxWidth())
@@ -94,9 +96,9 @@ private fun RuntimeSettings(back: () -> Unit) {
         }
         RuntimeCard("QuickJS", "Wrapper 3.2.3 · " + size("libquickjs-android-wrapper.so"), "运行轻量 JavaScript 影视源。")
         RuntimeCard("Python", "Chaquopy 3.10 · " + size("libpython3.10.so","libchaquopy_java.so"), "运行 Python 影视源。")
-        RuntimeCard("MPV", "libmpv 1.1.0 · " + size("libmpv.so"), "提供 MPV 播放内核。", icon = R.drawable.ic_settings_play)
+        if (android.os.Build.VERSION.SDK_INT >= 26 && sizes.containsKey("libmpv.so")) RuntimeCard("MPV", "libmpv 1.1.0 · " + size("libmpv.so"), "提供 MPV 播放内核。", icon = R.drawable.ic_settings_play)
         RuntimeCard("FFmpeg", "Media3 1.9.0+1 · " + size("libffmpegJNI.so","libavcodec.so","libavformat.so","libavutil.so","libavdevice.so","libavfilter.so","libswscale.so","libswresample.so"), "音视频解码及格式支持。", icon = R.drawable.ic_settings_play)
-        Text("已安装大小按主要原生库统计，不含共享依赖和缓存。", style = MaterialTheme.typography.bodySmall)
+        Text("$abi · 已安装大小按主要原生库统计，不含共享依赖和缓存。", style = MaterialTheme.typography.bodySmall)
     }
 }
 

@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 class pyLoader : IPyLoader {
-    private var pythonLoader: PythonLoader? = null
+    @Volatile private var pythonLoader: PythonLoader? = null
     private val spiders: ConcurrentHashMap<String, Spider> = ConcurrentHashMap()
     private var lastConfig: String? = null // 记录上次的配置
     private val clearGeneration: AtomicLong = AtomicLong(0)
@@ -22,9 +22,10 @@ class pyLoader : IPyLoader {
     override fun clear() {
         clearGeneration.incrementAndGet()
         spiders.clear()
+        val loaded = pythonLoader ?: if (lastConfig != null) PythonLoader.getInstance() else null
         lastConfig = null
         recentPyKey = null
-        pythonLoader?.invalidate()
+        loaded?.invalidate()
     }
 
     override fun setConfig(jsonStr: String?) {
@@ -34,12 +35,12 @@ class pyLoader : IPyLoader {
         }
         if (jsonStr != null && jsonStr != lastConfig) {
             Log.i("PyLoader", "echo-setConfig 初始化json ")
-            getPythonLoader().setConfig(jsonStr)
+            PythonLoader.getInstance().setConfig(jsonStr)
             lastConfig = jsonStr
         }
     }
 
-    private var recentPyKey: String? = null
+    @Volatile private var recentPyKey: String? = null
 
     override fun setRecentPyKey(key: String?) {
         recentPyKey = key
@@ -55,21 +56,32 @@ class pyLoader : IPyLoader {
             Log.i("PyLoader", "echo-getSpider spider缓存: $key")
             return cached
         }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            AppLog.e("Python initialization requested on main thread")
+            return SpiderNull()
+        }
         val generation = clearGeneration.get()
         val sp: Spider
         try {
-            Log.i("PyLoader", "echo-getSpider url: $cls")
             sp = synchronized(creationLock) {
-                spiders[key] ?: getPythonLoader().getSpider(key, cls, ext)
+                if (generation != clearGeneration.get()) return SpiderNull()
+                val loader = getPythonLoader()
+                if (generation != clearGeneration.get()) return SpiderNull()
+                spiders[key] ?: loader.getSpider(key, cls, ext)
             }
         } catch (th: Throwable) {
-            AppLog.e("pyLoader", th)
+            AppLog.e("Python startup failed: " + th.javaClass.simpleName)
             return SpiderNull()
         }
         if (sp is SpiderNull) return sp
         if (generation != clearGeneration.get()) return SpiderNull()
         Log.i("PyLoader", "echo-getSpider 加载spider: $key")
-        return spiders.putIfAbsent(key, sp) ?: sp
+        val result = spiders.putIfAbsent(key, sp) ?: sp
+        if (generation != clearGeneration.get()) {
+            spiders.remove(key, sp)
+            return SpiderNull()
+        }
+        return result
     }
 
     override fun proxyInvoke(params: Map<String, String>?): Array<Any?>? {
@@ -85,8 +97,7 @@ class pyLoader : IPyLoader {
             if (spider !is PythonSpider) return null
             return SpiderReaper.track(spider) { spider.proxyLocal(params) }
         } catch (th: Throwable) {
-            AppLog.i("echo-proxyInvoke_Throwable:---" + th.message)
-            AppLog.e("pyLoader", th)
+            AppLog.e("Python proxy call failed: " + th.javaClass.simpleName)
         }
         return null
     }

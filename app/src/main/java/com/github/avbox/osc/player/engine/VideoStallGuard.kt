@@ -10,20 +10,25 @@ internal class VideoStallGuard {
     private var input = 0
     private var previous = 0L
     private var reported = false
+    private var bufferedSince = -1L
 
-    fun reset() { start = -1; reported = false }
+    fun reset() { start = -1; reported = false; bufferedSince = -1L }
 
-    fun sample(now: Long, pos: Long, rendered: Int, queued: Int): Boolean {
+    fun sample(now: Long, pos: Long, rendered: Int, queued: Int, bufferedUhd: Boolean = false): Boolean {
         if (reported) return false
         if (start < 0 || rendered != frames || queued < input || pos <= previous ||
             pos - previous > 5000 || now < start) {
+            bufferedSince = -1L
             start = now
             position = pos
             frames = rendered
             input = queued
         }
         previous = pos
-        reported = now - start >= 15000 && pos - position >= 6000 && queued - input >= 24
+        // Some hardware decoders stop accepting new buffers while audio continues normally.
+        if (!bufferedUhd) bufferedSince = -1L else if (bufferedSince < 0) bufferedSince = now
+        val wedged = bufferedSince >= 0 && now - bufferedSince >= 8000 && queued > 0
+        reported = pos - position >= 6000 && (wedged || (now - start >= 15000 && queued - input >= 24))
         return reported
     }
 }

@@ -22,8 +22,8 @@ import java.util.concurrent.atomic.AtomicInteger
 private const val DANMU_FONT_WEIGHT = 500
 private const val DANMU_MARGIN_DP = 12
 private const val DANMU_PLACEHOLDER_MAX_COUNT = 2
-private const val DANMU_PLACEHOLDER_MAX_RETRY = 2
-private const val DANMU_PLACEHOLDER_RETRY_BASE_MS = 3000L
+private const val DANMU_PLACEHOLDER_MAX_RETRY = 1
+private const val DANMU_PLACEHOLDER_RETRY_BASE_MS = 1200L
 
 class DanmuLoadController(
     private var videoView: PlayerKernelView?,
@@ -112,6 +112,9 @@ class DanmuLoadController(
     }
 
     fun check(danmu: String?, title: String?, episode: String?, callback: LoadCallback?) {
+        loadSeq.incrementAndGet()
+        startedSeq = -1
+        pendingPrepare = false
         loadCallback = callback
         temporarilyClosed = false
         placeholderRetryCount = 0
@@ -134,6 +137,7 @@ class DanmuLoadController(
     }
 
     fun startIfReady() {
+        if (temporarilyClosed) return
         if (pendingPrepare && !TextUtils.isEmpty(danmuText) && DanmuSettingsState.config.open && isVideoReady()) {
             pendingPrepare = false
             prepare(danmuText)
@@ -143,7 +147,6 @@ class DanmuLoadController(
     }
 
     fun reset() {
-        DanmakuApi.cancel()
         temporarilyClosed = false
         placeholderRetryCount = 0
         danmuText = ""
@@ -192,6 +195,10 @@ class DanmuLoadController(
     }
 
     fun toggle(): Boolean {
+        if (!DanmuSettingsState.config.open) {
+            setDisplayEnabled(true)
+            return true
+        }
         if (temporarilyClosed) {
             temporarilyClosed = false
             reloadForPlayback()
@@ -204,7 +211,7 @@ class DanmuLoadController(
     }
 
     fun reloadForPlayback() {
-        temporarilyClosed = false
+        if (temporarilyClosed || danmuText.isBlank()) return
         loadSeq.incrementAndGet()
         startedSeq = -1
         placeholderRetryCount = 0
@@ -219,6 +226,7 @@ class DanmuLoadController(
             setViewVisible(false)
         } else {
             applyVisibility()
+            if (!temporarilyClosed) startIfReady()
         }
     }
 
@@ -237,7 +245,8 @@ class DanmuLoadController(
             view.animate().cancel()
             view.alpha = 1f
         }
-        view.visibility = if (visible && !overlayHidden) View.VISIBLE else View.GONE
+        // Keep the displayer measured while the buffering overlay is covering the video.
+        view.visibility = if (visible && !overlayHidden) View.VISIBLE else View.INVISIBLE
     }
 
     fun destroy() {
@@ -257,8 +266,19 @@ class DanmuLoadController(
             worker = Executors.newSingleThreadExecutor()
             executor = worker
         }
+        val fromSite = loadCallback != null
         worker.execute {
-            val parser = DanmakuXmlParser(danmu) { seq != loadSeq.get() }
+            val parser = try {
+                DanmakuXmlParser(danmu, { seq != loadSeq.get() }, fromSite)
+            } catch (e: Exception) {
+                AppLog.d("DanmuLoadController", "Parser failed: " + e.javaClass.simpleName)
+                danmuView?.post {
+                    if (seq != loadSeq.get()) return@post
+                    setViewVisible(false)
+                    notifyLoadFailed(seq)
+                }
+                return@execute
+            }
             if (seq != loadSeq.get()) return@execute
             val danmuCount = parser.getDanmuCount()
             AppLog.i("echo-danmu parsed count: $danmuCount")
@@ -267,7 +287,6 @@ class DanmuLoadController(
                 if (seq != loadSeq.get()) return@post
                 try {
                     view.release()
-                    videoView?.setDanmuView(view)
                     if (danmuCount <= 0) {
                         AppLog.e("echo-danmu empty after parse")
                         setViewVisible(false)
@@ -276,8 +295,15 @@ class DanmuLoadController(
                     }
                     if (retryPlaceholderLoad(seq, danmu, danmuCount)) return@post
                     placeholderRetryCount = 0
+                    if (!DanmuSettingsState.config.open) {
+                        pendingPrepare = true
+                        return@post
+                    }
+                    videoView?.setDanmuView(view)
                     view.prepare(parser, danmakuContext)
-                    clearLoadCallback(seq)
+                    // A site may serve a couple of status messages while its real feed is unavailable.
+                    if (danmuCount <= DANMU_PLACEHOLDER_MAX_COUNT) notifyLoadFailed(seq)
+                    else clearLoadCallback(seq)
                     setViewVisible(DanmuSettingsState.config.open)
                     videoView?.startDanmuClock()
                     startIfReady(seq)
@@ -293,7 +319,7 @@ class DanmuLoadController(
     }
 
     private fun retryPlaceholderLoad(seq: Int, danmu: String, count: Int): Boolean {
-        if (!danmu.startsWith("http")) return false
+        if (loadCallback == null || !danmu.startsWith("http")) return false
         if (count > DANMU_PLACEHOLDER_MAX_COUNT) return false
         if (placeholderRetryCount >= DANMU_PLACEHOLDER_MAX_RETRY) return false
         val view = danmuView ?: return false
@@ -322,6 +348,7 @@ class DanmuLoadController(
         val view = videoView
         val danmu = danmuView
         if (seq != loadSeq.get()
+            || temporarilyClosed
             || seq == startedSeq
             || view == null
             || !view.isPlaying
@@ -361,7 +388,8 @@ class DanmuLoadController(
 
     private fun sourceSummary(danmu: String?): String {
         if (danmu.isNullOrEmpty()) return ""
-        if (danmu.startsWith("http") || danmu.startsWith("file")) return danmu
+        if (danmu.startsWith("http")) return "url"
+        if (danmu.startsWith("file")) return "file"
         return "inline xml length=" + danmu.length
     }
 

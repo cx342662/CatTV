@@ -1,8 +1,12 @@
 package com.github.avbox.osc.player.engine.iso
 
 import com.github.avbox.osc.util.AppLog
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 object IsoPlaylistState {
+    private val activeDisc = MutableStateFlow<IsoDiscInfo?>(null)
+    val disc = activeDisc.asStateFlow()
 
     @Volatile
     private var baseOffset = 0L
@@ -23,6 +27,7 @@ object IsoPlaylistState {
     private var primaryVideoPid = -1
 
     fun reset() {
+        activeDisc.value = null
         baseOffset = 0L
         totalDuration = 0L
         windowDurations = emptyList()
@@ -36,10 +41,10 @@ object IsoPlaylistState {
         totalDuration = selection.durationMs
         windowDurations = selection.segments.map { it.durationMs }
         fullBytes = selection.segments.sumOf { it.m2tsLength }
+        activeDisc.value = selection.disc
     }
 
     internal fun publishStreams(streams: List<IsoStream>) {
-        if (streams.isEmpty()) return
         val languages = HashMap<Int, String>()
         for (stream in streams) {
             val language = stream.language ?: continue
@@ -76,6 +81,20 @@ object IsoPlaylistState {
     }
 
     fun windowDurationMs(index: Int): Long? = windowDurations.getOrNull(index)
+
+    // The active timeline can start at a RAP part way through a title after resume.
+    internal fun windowAt(positionMs: Long): Pair<Int, Long>? {
+        val durations = windowDurations
+        val start = baseOffset
+        if (positionMs < start) return null
+        var local = positionMs - start
+        for ((index, duration) in durations.withIndex()) {
+            if (duration <= 0L) return null
+            if (local < duration) return index to local
+            local -= duration
+        }
+        return null
+    }
 
     fun windowStartMs(index: Int): Long? {
         val durations = windowDurations

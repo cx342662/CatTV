@@ -21,6 +21,7 @@ import com.github.avbox.osc.util.HomeSettings
 import com.github.avbox.osc.util.SubtitleHelper
 
 private val indexEntries = listOf(
+    0 to R.string.bdmv_folder_play,
     3 to R.string.mpv_decode,
     3 to R.string.mpv_cache,
     3 to R.string.settings_play_kernel,
@@ -223,6 +224,7 @@ internal fun ResourceControls(vm: HomeViewModel = viewModel()) {
             .clickable(enabled = remote && !testing) { configVm.ensureSourceStats(listOf(address), force = true) }
             .padding(horizontal = 16.dp, vertical = 10.dp), color = tone, style = MaterialTheme.typography.bodyMedium)
         SettingsRow("切换站点", valueText = current?.name, onClick = { filter = null; sheet = 1 })
+        BdmvFolderPicker()
         if (active != null) SettingsRow("刷新接口", onClick = {
             vm.reloadSubscription()
             if(remote) configVm.ensureSourceStats(listOf(address), force = true)

@@ -178,6 +178,16 @@ internal fun PlayControls(section: Int) {
                         onSelect = { idx -> PlaybackSettingsState.exoDecode = if (idx == 1) DecodeSoft else DecodeHard },
                     )
                 }
+                SettingsCard(SettingsCardPosition.MIDDLE) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.settings_auto_deinterlace),
+                        subtitle = stringResource(R.string.settings_auto_deinterlace_hint),
+                        leadingIconRes = R.drawable.ic_play_decode,
+                        enabled = currentPlayType == 2 && !config.playTunnel,
+                        checked = config.autoDeinterlace,
+                        onCheckedChange = { PlaybackSettingsState.autoDeinterlace = it },
+                    )
+                }
                 SettingsCard(SettingsCardPosition.LAST) {
                     val tiers = Anime4kTier.entries
                     val labels = tiers.map { stringResource(it.labelRes) }
@@ -295,6 +305,7 @@ internal fun PlayControls(section: Int) {
                 checked = config.smartBuffer, onCheckedChange = { PlaybackSettingsState.smartBuffer = it })
         }
     }
+    if (section == 3 || section == -1) AdvancedPlaybackSettings()
     if (section == 5 || section == -1) SettingsGroup(title = "音轨") {
                 SettingsCard(SettingsCardPosition.MIDDLE) {
                     SettingsSwitchRow(

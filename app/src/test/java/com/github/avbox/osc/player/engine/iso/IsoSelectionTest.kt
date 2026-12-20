@@ -68,6 +68,26 @@ class IsoSelectionTest {
     }
 
     @Test
+    fun chapterWindowsRespectResumeOffsetAndBoundaries() {
+        val segments = listOf(
+            target("00001.m2ts", 0L, 192L).copy(durationMs = 500L),
+            target("00002.m2ts", 192L, 192L).copy(durationMs = 1000L),
+        )
+        IsoPlaylistState.update(IsoSelection(segments, "00800.mpls", 2000L, 500L))
+        try {
+            assertNull(IsoPlaylistState.windowAt(499L))
+            assertEquals(0 to 0L, IsoPlaylistState.windowAt(500L))
+            assertEquals(0 to 499L, IsoPlaylistState.windowAt(999L))
+            assertEquals(1 to 0L, IsoPlaylistState.windowAt(1000L))
+            assertEquals(1 to 999L, IsoPlaylistState.windowAt(1999L))
+            assertNull(IsoPlaylistState.windowAt(2000L))
+        } finally {
+            IsoPlaylistState.reset()
+        }
+        assertNull(IsoPlaylistState.windowAt(0L))
+    }
+
+    @Test
     fun playlistStateResetClearsDuration() {
         IsoPlaylistState.update(IsoSelection(listOf(target("00016.m2ts", 0L, 1L)), "00005.mpls", 9_964_162L))
         assertEquals(9_964_162L, IsoPlaylistState.durationMs())

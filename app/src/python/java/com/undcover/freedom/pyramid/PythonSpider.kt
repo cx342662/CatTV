@@ -3,7 +3,6 @@ package com.undcover.freedom.pyramid
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
-import android.util.Log
 
 import androidx.media3.common.util.UriUtil
 
@@ -55,7 +54,6 @@ class PythonSpider : Spider {
         if (extInfo == null || extInfo.length == 0) extInfo = uri.getQueryParameter("extend")
         if (null == extInfo) extInfo = ""
         val path = retValue.toString()
-        Log.i("PyLoader", "echo-init path: " + path)
         val file = File(path)
         if (file.exists()) {
             val spider = pyApp.callAttr("loadFromDisk", path)
@@ -69,11 +67,9 @@ class PythonSpider : Spider {
             val poList = pyApp.callAttr("getDependence", spider).asList()
             for (po in poList) {
                 val api = po.toString()
-                Log.i("PyLoader", "echo-init api: " + api)
                 var depUrl = PythonLoader.getInstance().getUrlByApi(api)
                 if (depUrl.isEmpty()) depUrl = resolveDependenceUrl(url, api)
                 if (!depUrl.isEmpty()) {
-                    Log.i("PyLoader", "echo-init depUrl: " + depUrl)
                     val tmpPath = pyApp.callAttr("downloadPlugin", cachePath, depUrl).toString()
                     if (!File(tmpPath).exists()) {
                         PyToast.showCancelableToast(api + "加载失败!")
@@ -200,62 +196,38 @@ class PythonSpider : Spider {
         return content.replace("http://127.0.0.1:UndCover/proxy", PythonLoader.getInstance().localProxyUrl())
     }
 
-    override fun homeContent(filter: Boolean): String {
-        if (pySpider == null) return "{}"
-        if (PyLog.isNetworkLogEnabled()) PyLog.nw("homeContent-$name", paramLog(filter))
-        val po = requireNotNull(app).callAttr("homeContent", pySpider, filter)
-        val rsp = po.toString()
-        PyLog.nw("homeContent-$name", rsp)
-        return rsp
+    private fun invokeContent(method: String, vararg args: Any?): String {
+        try {
+            return requireNotNull(app).callAttr(method, pySpider, *args).toString()
+        } catch (error: Exception) {
+            // A Python traceback can contain the URL, headers and user queries.
+            val message = "Python $method failed: " + error.javaClass.simpleName
+            AppLog.e(message)
+            throw IllegalStateException(message)
+        }
     }
 
-    override fun homeVideoContent(): String {
-        PyLog.nw("homeVideoContent-$name", "")
-        val po = requireNotNull(app).callAttr("homeVideoContent", pySpider)
-        val rsp = po.toString()
-        PyLog.nw("homeVideoContent-$name", rsp)
-        return rsp
-    }
+    override fun homeContent(filter: Boolean): String =
+        if (pySpider == null) "{}" else invokeContent("homeContent", filter)
 
-    override fun categoryContent(tid: String?, pg: String, filter: Boolean, extend: HashMap<String, String>?): String {
-        if (PyLog.isNetworkLogEnabled()) PyLog.nw("categoryContent-$name", paramLog(tid, pg, filter, map2json(extend).toString()))
-        val po = requireNotNull(app).callAttr("categoryContent", pySpider, tid, pg, filter, map2json(extend).toString())
-        val rsp = po.toString()
-        PyLog.nw("categoryContent-$name", rsp)
-        return rsp
-    }
+    override fun homeVideoContent(): String = invokeContent("homeVideoContent")
 
-    override fun detailContent(ids: List<String>?): String {
-        if (PyLog.isNetworkLogEnabled()) PyLog.nw("detailContent-$name", paramLog(list2json(ids).toString()))
-        val po = requireNotNull(app).callAttr("detailContent", pySpider, list2json(ids).toString())
-        val rsp = po.toString()
-        PyLog.nw("detailContent-$name", rsp)
-        return rsp
-    }
+    override fun categoryContent(tid: String?, pg: String, filter: Boolean, extend: HashMap<String, String>?): String =
+        invokeContent("categoryContent", tid, pg, filter, map2json(extend).toString())
 
-    override fun searchContent(key: String?, quick: Boolean): String {
-        if (PyLog.isNetworkLogEnabled()) PyLog.nw("searchContent-$name", paramLog(key, quick))
-        val po = requireNotNull(app).callAttr("searchContent", pySpider, key, quick)
-        val rsp = po.toString()
-        PyLog.nw("searchContent-$name", rsp)
-        return rsp
-    }
+    override fun detailContent(ids: List<String>?): String =
+        invokeContent("detailContent", list2json(ids).toString())
 
-    override fun playerContent(flag: String?, id: String, vipFlags: List<String>?): String {
-        if (PyLog.isNetworkLogEnabled()) PyLog.nw("playerContent-$name", paramLog(flag, id, list2json(vipFlags).toString()))
-        val po = requireNotNull(app).callAttr("playerContent", pySpider, flag, id, list2json(vipFlags).toString())
-        val rsp = replaceLocalUrl(po.toString())
-        PyLog.nw("playerContent-$name", rsp)
-        return rsp
-    }
+    override fun searchContent(key: String?, quick: Boolean): String =
+        searchContent(key, quick, "1")
 
-    override fun liveContent(url: String?): String {
-        PyLog.nw("liveContent-$name", "")
-        val po = requireNotNull(app).callAttr("liveContent", pySpider, url)
-        val rsp = po.toString()
-        PyLog.nw("liveContent-$name", rsp)
-        return rsp
-    }
+    override fun searchContent(key: String?, quick: Boolean, pg: String?): String =
+        invokeContent("searchContent", key, quick, pg ?: "1")
+
+    override fun playerContent(flag: String?, id: String, vipFlags: List<String>?): String =
+        replaceLocalUrl(invokeContent("playerContent", flag, id, list2json(vipFlags).toString()))
+
+    override fun liveContent(url: String?): String = invokeContent("liveContent", url)
 
     override fun isVideoFormat(url: String?): Boolean {
         return false
@@ -265,12 +237,18 @@ class PythonSpider : Spider {
         return false
     }
 
+    @Synchronized
     override fun destroy() {
+        val spider = pySpider ?: return
+        pySpider = null
+        loadSuccess = false
         try {
-            val pyApp = app
-            if (pyApp != null && pySpider != null) pyApp.callAttr("destroy", pySpider)
+            app?.callAttr("destroy", spider)
         } catch (ignored: Exception) {
-            AppLog.d("PyLoader", "python spider destroy failed")
+            AppLog.e("Python spider destroy failed")
+        } finally {
+            app = null
+            spider.close()
         }
     }
 

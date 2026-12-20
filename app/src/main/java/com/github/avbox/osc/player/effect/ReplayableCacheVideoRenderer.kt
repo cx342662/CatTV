@@ -1,16 +1,29 @@
 package com.github.avbox.osc.player.effect
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.media3.common.C
+import androidx.media3.common.ColorInfo
+import androidx.media3.common.Effect
+import androidx.media3.common.Format
+import androidx.media3.common.VideoFrameProcessor
+import androidx.media3.exoplayer.FormatHolder
+import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RendererConfiguration
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
+import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId
+import androidx.media3.exoplayer.source.SampleStream
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.PlaybackVideoGraphWrapper
 import androidx.media3.exoplayer.video.VideoFrameReleaseControl
 import com.github.avbox.osc.player.core.DecodeKindRule
 import com.github.avbox.osc.player.core.VideoCodecObserver
 import com.github.avbox.osc.player.core.CodecPreferences
+import com.github.avbox.osc.player.effect.anime4k.Anime4kEffect
 import com.github.avbox.osc.util.AppLog
+import com.github.avbox.osc.util.KV
+import com.github.avbox.osc.util.KVKeys
 
 class ReplayableCacheVideoRenderer(
     builder: MediaCodecVideoRenderer.Builder,
@@ -18,6 +31,87 @@ class ReplayableCacheVideoRenderer(
     private val videoCodecObserver: VideoCodecObserver?,
     private val displayContext: Context,
 ) : MediaCodecVideoRenderer(builder) {
+
+    private val load = VideoFilterLoad()
+    private var interlace: InterlaceEffect? = null
+    private var userEffects = emptyList<Effect>()
+    private var inputReady = false
+    private var allowEffects = false
+    @Volatile internal var filtersActive = false
+        private set
+
+    // Media3 creates the graph during onEnabled, before onInputFormatChanged.
+    // Inspect the original formats here, even when Dolby Vision is adapted later.
+    internal fun withInputInspection(target: Renderer): Renderer = object : ForwardingRenderer(target) {
+        override fun enable(configuration: RendererConfiguration, formats: Array<Format>, stream: SampleStream,
+            positionUs: Long, joining: Boolean, mayRenderStartOfStream: Boolean, startPositionUs: Long,
+            offsetUs: Long, mediaPeriodId: MediaPeriodId) {
+            prepareFilters(formats, configuration.tunneling)
+            super.enable(configuration, formats, stream, positionUs, joining, mayRenderStartOfStream,
+                startPositionUs, offsetUs, mediaPeriodId)
+        }
+    }
+
+    private fun prepareFilters(formats: Array<Format>, tunnel: Boolean) {
+        load.reset()
+        inputReady = true
+        interlace?.permitted = false
+        interlace = null
+        // Keep secure video and HDR on the platform path, even if the SDR user profile is enabled.
+        allowEffects = !tunnel && formats.isNotEmpty() && formats.none {
+            it.drmInitData != null || ColorInfo.isTransferHdr(it.colorInfo) ||
+                it.sampleMimeType == "video/dolby-vision" || it.codecs?.startsWith("dv", ignoreCase = true) == true
+        }
+        if (allowEffects && formats.size <= 16 && KV.get(KVKeys.AUTO_DEINTERLACE, false)) {
+            val memory = displayContext.getSystemService(android.app.ActivityManager::class.java)
+            val candidate = InterlaceEffect(load, memory?.isLowRamDevice == true)
+            if (formats.all(candidate::accepts)) {
+                interlace = candidate
+                candidate.permitted = true
+                AppLog.i("echo-deinterlace: spatial comb filter enabled")
+            }
+        }
+        applyFilters()
+    }
+
+    override fun setVideoEffects(videoEffects: List<Effect>) {
+        if (videoEffects == VideoFrameProcessor.REDRAW) {
+            super.setVideoEffects(videoEffects)
+            return
+        }
+        userEffects = videoEffects.map { effect ->
+            if (effect is Anime4kEffect) Anime4kEffect(load).also { it.tier = effect.tier } else effect
+        }
+        // Delay opening the graph until enable() supplies the selected source metadata.
+        if (inputReady) applyFilters()
+    }
+
+    private fun applyFilters() {
+        val first = interlace
+        val effects = when {
+            !allowEffects -> emptyList()
+            first == null -> userEffects
+            else -> listOf(first) + userEffects
+        }
+        if (effects.isNotEmpty() || filtersActive) super.setVideoEffects(effects)
+        filtersActive = effects.isNotEmpty()
+    }
+
+    override fun onInputFormatChanged(formatHolder: FormatHolder): androidx.media3.exoplayer.DecoderReuseEvaluation? {
+        val format = formatHolder.format
+        interlace?.let { it.permitted = format != null && it.accepts(format) }
+        return super.onInputFormatChanged(formatHolder)
+    }
+
+    override fun setPlaybackSpeed(currentPlaybackSpeed: Float, targetPlaybackSpeed: Float) {
+        load.speed = currentPlaybackSpeed
+        super.setPlaybackSpeed(currentPlaybackSpeed, targetPlaybackSpeed)
+    }
+
+    override fun updateDroppedBufferCounters(droppedInputBufferCount: Int, droppedBufferCount: Int) {
+        super.updateDroppedBufferCounters(droppedInputBufferCount, droppedBufferCount)
+        load.dropped(droppedInputBufferCount + droppedBufferCount, SystemClock.elapsedRealtime())
+    }
 
     override fun getMediaCodecConfiguration(
         codecInfo: androidx.media3.exoplayer.mediacodec.MediaCodecInfo,
@@ -82,6 +176,8 @@ class ReplayableCacheVideoRenderer(
     }
 
     override fun onDisabled() {
+        inputReady = false
+        interlace?.permitted = false
         AppLog.i("echo-exo-renderer: disabled")
         super.onDisabled()
     }

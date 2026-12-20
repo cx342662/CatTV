@@ -20,6 +20,7 @@ class PlayContainerControlListener(private val container: PlayContainer) : VodCo
                 onVisibilityChanged = { enabled ->
                     val loader = container.danmuLoadController
                     if (loader != null) loader.setDisplayEnabled(enabled) else DanmuSettingsState.open = enabled
+                    if (enabled) container.scheduler.requestDanmuIfMissing()
                 },
                 onLegacySearch = { searchDanmuUi(false) },
                 onLegacyMatch = { searchDanmuUi(true) },
@@ -28,6 +29,7 @@ class PlayContainerControlListener(private val container: PlayContainer) : VodCo
                     DanmuSettingsState.reset()
                     container.danmuLoadController?.setDisplayEnabled(DanmuSettingsState.config.open)
                     container.applyDanmuSettings(false)
+                    container.scheduler.requestDanmuIfMissing()
                 },
                 onSettingsApplied = { forColor -> container.applyDanmuSettings(forColor) },
             ),
@@ -36,7 +38,9 @@ class PlayContainerControlListener(private val container: PlayContainer) : VodCo
 
     override fun toggleDanmu(): Boolean {
         val danmu = container.danmuLoadController ?: return false
-        return danmu.toggle()
+        val opened = danmu.toggle()
+        if (opened) container.scheduler.requestDanmuIfMissing()
+        return opened
     }
 
     override fun showEpisodes() {

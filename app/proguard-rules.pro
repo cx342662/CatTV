@@ -332,3 +332,5 @@
 -keep class androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer { public <init>(...); }
 
 -keep class tv.home.AssLayer { native <methods>; }
+
+-keepclasseswithmembernames class com.github.avbox.osc.player.motion.MotionProbe { native <methods>; }

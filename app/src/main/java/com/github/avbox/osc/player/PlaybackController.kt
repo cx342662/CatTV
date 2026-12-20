@@ -509,6 +509,7 @@ class PlaybackController {
         IsoSessionSignal.reset()
         timeouts.cancelPendingCompletionDrop()
         music.onNewPlayStarted()
+        if (!isCastPrepareOnly()) fetch.resetDanmu()
     }
 
     private fun <T> probeKernelError(fallback: T, label: String, read: (ExoPlayer) -> T): T {
@@ -621,6 +622,7 @@ class PlaybackController {
     }
 
     fun markPlaybackStarted() {
+        if (!st.playbackStarted) fetch.requestDanmuIfMissing(onStart = true)
         st = st.copy(playbackStarted = true)
         SlowOpenSignal.disarm()
         WatchProgressStore.onPlayStart(progressKey())
@@ -848,10 +850,13 @@ class PlaybackController {
             view.requireKernelRebuild()
             AppLog.i("echo-kernel-error: rebuild errored kernel on start")
         }
+        // Only Media3 resolves the selected SAF tree. Leave saved kernel preferences intact.
+        val directory = com.github.avbox.osc.player.engine.iso.BdmvDirectory.isPlaybackUri(url)
+        if (directory) view.configureKernel(2)
         val rebuildKernel = view.consumeKernelRebuildRequired()
         val kernelPresent = view.mediaPlayer != null
         val reusePlayer =
-            KernelReusePolicy.decide(kernelPresent, rebuildKernel, forceExoPlayer, view.mediaPlayer is ExoPlayer) == KernelDecision.REUSE
+            KernelReusePolicy.decide(kernelPresent, rebuildKernel, forceExoPlayer || directory, view.mediaPlayer is ExoPlayer) == KernelDecision.REUSE
         val sameContent = reusePlayer && isSameStartedContent()
         if (!reusePlayer && kernelPresent) releaseKernel()
         if (sameContent) view.saveCurrentProgress()
@@ -1211,6 +1216,10 @@ class PlaybackController {
     fun currentArtwork(): String? = music.currentArtwork()
 
     fun playDanmu(): String? = music.playDanmu()
+
+    fun requestDanmuIfMissing() = fetch.requestDanmuIfMissing()
+
+    fun rebindDanmu() = fetch.rebindDanmu()
 
     fun onDanmuChecked(danmu: String?) {
         music.setPlayDanmu(danmu)

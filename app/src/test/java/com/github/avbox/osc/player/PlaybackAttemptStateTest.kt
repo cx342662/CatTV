@@ -78,4 +78,27 @@ class PlaybackAttemptStateTest {
     fun skipEndLatch_notRearmedByBeginNewPlay() {
         assertFalse(PlaybackAttemptState(skipEndPending = false).beginNewPlay().skipEndPending)
     }
+
+    @Test fun rejectedMediaAddressRefreshesOnceAndKeepsProgress() {
+        val rejected = PlaybackAttemptState(lastHttpStatus = 403, playbackStarted = true, usedPreloadedResult = true)
+        assertTrue(rejected.isAddressError())
+        assertTrue(rejected.copy(lastHttpStatus = 410).isAddressError())
+        assertFalse(rejected.copy(lastHttpStatus = 401).isAddressError())
+        assertFalse(rejected.copy(lastHttpStatus = 500).isAddressError())
+        assertFalse(rejected.copy(isoSession = true).isAddressError())
+        val refresh = requireNotNull(rejected.refreshRejectedAddress("episode-1"))
+        assertTrue(refresh.consumeRefreshKeepsProgress().value)
+        assertFalse(refresh.usedPreloadedResult)
+        assertFalse(refresh.playbackStarted)
+        val retry = refresh.beginNewPlay()
+        assertEquals("episode-1", retry.refreshedHttpKey)
+        assertFalse(retry.canUsePreload("episode-1"))
+        assertTrue(retry.canUsePreload("episode-2"))
+        assertFalse(PlaybackAttemptState(recoveredOpenKey = "episode-2").canUsePreload("episode-2"))
+        assertFalse(retry.isAddressError())
+        assertEquals(null, retry.copy(lastHttpStatus = 403).refreshRejectedAddress("episode-1"))
+        assertEquals(null, retry.onLineSwitched().refreshedHttpKey)
+        assertEquals(null, retry.beginSession().refreshedHttpKey)
+        assertEquals(null, retry.userSelfRescue().refreshedHttpKey)
+    }
 }

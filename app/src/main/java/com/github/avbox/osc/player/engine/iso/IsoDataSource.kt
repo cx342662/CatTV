@@ -1,10 +1,12 @@
 package com.github.avbox.osc.player.engine.iso
 
+import android.content.Context
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import com.github.avbox.osc.player.core.HttpHeaders
 import com.github.avbox.osc.player.core.OkHttpDataSource
 import com.github.avbox.osc.util.AppLog
@@ -72,6 +74,7 @@ class IsoDataSource internal constructor(
         val spec = requireNotNull(requestSpec) { "missing data spec" }
         val source = upstreamFactory.createDataSource()
         val upstreamSpec = spec.buildUpon()
+            .setUri(window.streamUri?.let { Uri.parse(it) } ?: spec.uri)
             .setPosition(window.isoOffset)
             .setLength(window.length)
             .build()
@@ -167,6 +170,8 @@ class IsoDataSource internal constructor(
         private val target: IsoPlayTarget? = null,
         private val onSelection: ((IsoSelection) -> Unit)? = null,
         private val seekMs: Long = 0L,
+        playlistName: String? = null,
+        directory: (() -> IsoFileSource)? = null,
     ) : DataSource.Factory {
 
         internal val resolver = IsoResolver(logger)
@@ -177,6 +182,8 @@ class IsoDataSource internal constructor(
             seekMs,
             { selection -> notifySelection(selection) },
             target,
+            playlistName,
+            directory,
         )
 
         override fun createDataSource(): DataSource =
@@ -222,20 +229,27 @@ class IsoDataSource internal constructor(
             onSelection: ((IsoSelection) -> Unit)? = null,
             seekMs: Long = 0L,
         ): Factory {
+            return Factory(httpFactory(headers, client), { AppLog.i(it) }, target, onSelection, seekMs)
+        }
+
+        internal fun upstream(context: Context, headers: Map<String, String>?, client: OkHttpClient?): DataSource.Factory =
+            DefaultDataSource.Factory(context, httpFactory(headers, client ?: defaultClient))
+
+        private fun httpFactory(headers: Map<String, String>?, client: OkHttpClient): DataSource.Factory {
             val requestHeaders = HttpHeaders.toRequestHeaders(headers)
             var userAgent: String? = null
             val defaultHeaders = HashMap<String, String>()
             for ((key, value) in requestHeaders) {
                 if (key.equals("User-Agent", ignoreCase = true)) {
                     userAgent = value
-                } else {
+                } else if (!key.equals("Range", true) && !key.equals("Accept-Encoding", true)) {
                     defaultHeaders[key] = value
                 }
             }
-            val httpFactory = OkHttpDataSource.Factory(client)
+            val httpFactory = OkHttpDataSource.Factory(client.newBuilder().addInterceptor(IsoRangeGuard).build())
             httpFactory.setUserAgent(userAgent)
             httpFactory.setDefaultRequestProperties(defaultHeaders)
-            return Factory(httpFactory, { AppLog.i(it) }, target, onSelection, seekMs)
+            return httpFactory
         }
     }
 }
@@ -246,6 +260,8 @@ internal class IsoTargetProvider(
     private val seekMs: Long,
     private val onSelection: (IsoSelection) -> Unit,
     explicit: IsoPlayTarget? = null,
+    private val playlistName: String? = null,
+    private val directory: (() -> IsoFileSource)? = null,
 ) {
 
     private val resolved = AtomicReference<IsoPlayTarget?>(explicit)
@@ -254,12 +270,16 @@ internal class IsoTargetProvider(
 
     fun resolve(uri: Uri): IsoPlayTarget {
         resolved.get()?.let { return it }
-        val probe = resolver.probe(uri, upstreamFactory)
-        val info = resolver.resolve(
-            probe,
-            DataSourceRangeReader(upstreamFactory, uri, resolver.logger),
-            seekMs,
-        )
+        val info = if (directory == null) {
+            val probe = resolver.probe(uri, upstreamFactory)
+            resolver.resolve(probe, DataSourceRangeReader(upstreamFactory, uri, resolver.logger), seekMs, playlistName)
+        } else {
+            try {
+                resolver.resolveDirectory(directory.invoke(), seekMs, playlistName)
+            } catch (e: Exception) {
+                throw IOException("Cannot open the selected BDMV directory", e)
+            }
+        }
         IsoPlaylistState.update(info.selection)
         IsoThroughput.targetLength = info.selection.totalLength
         onSelection(info.selection)
@@ -269,7 +289,7 @@ internal class IsoTargetProvider(
     }
 }
 
-internal data class IsoReadWindow(val isoOffset: Long, val length: Long)
+internal data class IsoReadWindow(val isoOffset: Long, val length: Long, val streamUri: String? = null)
 
 internal fun isoReadWindows(
     target: IsoPlayTarget,
@@ -297,7 +317,7 @@ internal fun isoReadWindows(
         if (remaining > 0L && cursor >= runStart && cursor < runEnd) {
             val inside = cursor - runStart
             val take = minOf(remaining, run.length - inside)
-            windows.add(IsoReadWindow(run.offset + inside, take))
+            windows.add(IsoReadWindow(run.offset + inside, take, run.streamUri))
             cursor += take
             remaining -= take
         }

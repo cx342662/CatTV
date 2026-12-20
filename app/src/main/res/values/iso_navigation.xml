@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="iso_titles">蓝光片单</string>
+    <string name="iso_chapters">章节跳转</string>
+    <string name="bdmv_folder_play">播放蓝光目录</string>
+    <string name="bdmv_folder_hint">选择 BDMV 文件夹或它的上级目录，使用 Media3 播放</string>
+    <string name="bdmv_folder_invalid">未找到可读取的 BDMV/STREAM 视频，请检查目录及读取权限</string>
+</resources>

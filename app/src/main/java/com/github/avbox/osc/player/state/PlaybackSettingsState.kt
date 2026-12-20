@@ -29,6 +29,9 @@ data class PlaybackSettingsConfig(
     val nativeAss: Boolean = true,
     val persistentClock: Boolean = false,
     val assCompat: Boolean = false,
+    val pcmOnly: Boolean = false,
+    val seamlessFrameRate: Boolean = false,
+    val uhdRecovery: Boolean = true,
     val smartBuffer: Boolean = true,
     val hdrMode: Int = 0,
     val autoExitPip: Boolean = false,
@@ -37,6 +40,7 @@ data class PlaybackSettingsConfig(
     val rotateAutoFullscreen: Boolean = false,
     val detailPlayFullscreen: Boolean = true,
     val swipeDownFullscreen: Boolean = false,
+    val autoDeinterlace: Boolean = false,
 )
 
 object PlaybackSettingsState {
@@ -55,6 +59,9 @@ object PlaybackSettingsState {
         nativeAss = KV.get(KVKeys.NATIVE_ASS, true),
         persistentClock = KV.get("player.clock.persistent", false),
         assCompat = KV.get("player.ass.compat", false),
+        pcmOnly = KV.get(KVKeys.EXO_PCM_ONLY, false),
+        seamlessFrameRate = KV.get(KVKeys.EXO_SEAMLESS_FRAMERATE, false),
+        uhdRecovery = KV.get(KVKeys.EXO_UHD_RECOVERY, true),
         smartBuffer = KV.get(KVKeys.SMART_BUFFER, true),
         hdrMode = KV.get(KVKeys.HDR_MODE, 0),
         playTunnel = KV.get(KVKeys.PLAY_TUNNEL, false),
@@ -67,6 +74,7 @@ object PlaybackSettingsState {
         preloadNextEpisode = KV.get(KVKeys.PRELOAD_NEXT_EPISODE, false),
         preloadDuration = KV.get(KVKeys.PRELOAD_DURATION, KVKeys.PRELOAD_DURATION_DEFAULT),
         anime4kEnabled = KV.get(KVKeys.ANIME4K_ENABLED, false),
+        autoDeinterlace = KV.get(KVKeys.AUTO_DEINTERLACE, false),
         anime4kDeblur = KV.get(KVKeys.ANIME4K_DEBLUR, false),
         autoExitPip = KV.get(KVKeys.AUTO_EXIT_PIP, false),
         backgroundPlayback = KV.get("background_playback", false),
@@ -76,6 +84,13 @@ object PlaybackSettingsState {
         swipeDownFullscreen = KV.get("swipe_down_fullscreen", false),
         subtitleTextStyle = KV.get(KVKeys.SUBTITLE_TEXT_STYLE, 0),
     )
+
+    var autoDeinterlace: Boolean
+        get() = current.autoDeinterlace
+        set(value) {
+            check(KV.put(KVKeys.AUTO_DEINTERLACE, value))
+            current = current.copy(autoDeinterlace = value)
+        }
 
     var backgroundPlayback: Boolean
         get() = current.backgroundPlayback
@@ -179,6 +194,27 @@ object PlaybackSettingsState {
         set(value) {
             KV.put(KVKeys.NATIVE_ASS, value)
             current = current.copy(nativeAss = value)
+        }
+
+    var pcmOnly: Boolean
+        get() = current.pcmOnly
+        set(value) {
+            KV.put(KVKeys.EXO_PCM_ONLY, value)
+            current = current.copy(pcmOnly = value)
+        }
+
+    var seamlessFrameRate: Boolean
+        get() = current.seamlessFrameRate
+        set(value) {
+            KV.put(KVKeys.EXO_SEAMLESS_FRAMERATE, value)
+            current = current.copy(seamlessFrameRate = value)
+        }
+
+    var uhdRecovery: Boolean
+        get() = current.uhdRecovery
+        set(value) {
+            KV.put(KVKeys.EXO_UHD_RECOVERY, value)
+            current = current.copy(uhdRecovery = value)
         }
 
     var smartBuffer: Boolean

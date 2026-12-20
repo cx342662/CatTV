@@ -9,7 +9,6 @@ import com.github.catvod.net.OkHttp
 import com.github.avbox.osc.R
 import com.github.avbox.osc.base.App
 import com.github.avbox.osc.bean.DanmuSearchResult
-import com.github.avbox.osc.bean.SourceBean
 import com.github.avbox.osc.util.DanmuSettingsState
 import com.github.avbox.osc.util.KVKeys
 import com.github.avbox.osc.util.KV
@@ -56,16 +55,13 @@ class DanmakuApi {
         private val TAG = DanmakuApi::class.java.simpleName
         private const val BUILTIN_API = "https://logvardanmu.konfan.cn/87654321"
         private val BUILTIN_TIMEOUT = TimeUnit.SECONDS.toMillis(20)
-        private const val BUILTIN_MAX_RETRY = 2
+        private const val BUILTIN_MAX_RETRY = 1
         private const val EPISODE_QUERY_NUMBER = 0
         private const val EPISODE_QUERY_EMPTY = 1
         private val searchSeq = AtomicInteger()
 
         @JvmStatic
-        fun canSearch(sourceBean: SourceBean?): Boolean {
-            if (sourceBean != null && !sourceBean.isDanmakuEnabled()) return false
-            return DanmuSettingsState.config.open && !TextUtils.isEmpty(getApiUrl())
-        }
+        fun canSearch(): Boolean = DanmuSettingsState.config.open
 
         @JvmStatic
         fun isUseDefault(): Boolean {
@@ -73,55 +69,99 @@ class DanmakuApi {
         }
 
         @JvmStatic
-        suspend fun search(name: String?, episode: String?, pageUrl: String? = null): String? {
-            val apiUrl = getApiUrl()
-            if (TextUtils.isEmpty(apiUrl)) return null
-            val seq = nextSearch()
+        suspend fun search(name: String?, episode: String?, pageUrl: String? = null, allowRemote: Boolean = true): String? {
+            val seq = searchSeq.get()
             return withContext(Dispatchers.IO) {
+                val title = name.orEmpty().trim()
                 val page = PlatformPage.parse(pageUrl)
-                if (page != null) platformComments(page, apiUrl, seq)?.let { return@withContext it }
-                val endpoints = listOf(apiUrl, BUILTIN_API).distinctBy { normalizeBaseUrl(it) }
-                for (endpoint in endpoints) {
-                    ensureCurrent(seq)
-                    if (normalizeBaseUrl(endpoint)==normalizeBaseUrl(BUILTIN_API)) {
-                        if(page==null) try {
-                            val found=kotlinx.coroutines.withTimeoutOrNull(5500L) {
-                                VarietyDanmu.lookup(name.orEmpty(),episode.orEmpty()) { request ->
-                                    awaitResponse(refClient.newCall(request),seq).use { response ->
-                                        if(!response.isSuccessful) throw IOException("MediaRef HTTP ${response.code}")
-                                        val bytes=response.peekBody(2097153L).bytes()
-                                        require(bytes.size<=2097152)
-                                        bytes.decodeToString()
-                                    }
-                                }
+                val configured = getApiUrl()
+                if (title.isBlank() && page == null) return@withContext null
+
+                // The loopback service is independent of site APIs, proxies and remote gateway availability.
+                val local = com.github.avbox.osc.runtime.node.LogVar.endpoint()
+                if (local != null && page != null) {
+                    localPageComments(local, page, seq)?.let { return@withContext it }
+                }
+                if (allowRemote && page != null && page.video.isNotEmpty()) {
+                    platformComments(page, configured, seq, directOnly = true)?.let { return@withContext it }
+                }
+                if (local != null && title.isNotEmpty()) {
+                    val found = attempt(seq, 17000L) {
+                        val file = android.net.Uri.parse(pageUrl.orEmpty()).lastPathSegment.orEmpty()
+                        attempt(seq, 4500L) { matchFile(local, file, title, episode.orEmpty(), seq) }
+                            ?: searchLocal(local, title, episode.orEmpty(), seq)
+                    }
+                    if (!found.isNullOrBlank()) return@withContext found
+                }
+                if (!allowRemote) return@withContext null
+                if (page != null) {
+                    platformComments(page, configured, seq, remoteOnly = true)?.let { return@withContext it }
+                } else {
+                    val found = attempt(seq, 5500L) {
+                        VarietyDanmu.lookup(title, episode.orEmpty()) { request ->
+                            awaitResponse(refClient.newCall(request), seq).use { response ->
+                                if (!response.isSuccessful) throw IOException("MediaRef HTTP " + response.code)
+                                val bytes = response.peekBody(2097153L).bytes()
+                                require(bytes.size <= 2097152)
+                                bytes.decodeToString()
                             }
-                            if(found!=null) platformComments(found,apiUrl,seq)?.let { return@withContext it }
-                        } catch(e:CancellationException) { throw e } catch(_:Exception) { ensureCurrent(seq) }
-                        val local=com.github.avbox.osc.runtime.node.LogVar.endpoint()
-                        if(local!=null) {
-                            val xml=try {
-                                kotlinx.coroutines.withTimeoutOrNull(14000L) {
-                                    val file=android.net.Uri.parse(pageUrl.orEmpty()).lastPathSegment.orEmpty()
-                                    val match=try {
-                                        kotlinx.coroutines.withTimeoutOrNull(5000L){ matchFile(local,file,name.orEmpty(),episode.orEmpty(),seq) }
-                                    } catch(e:CancellationException){ throw e } catch(_:Exception){ null }
-                                    match ?: searchBuiltin(local,name,episode,seq)
-                                }
-                            } catch(e:CancellationException){ throw e } catch(_:Exception){ null }
-                            if(!xml.isNullOrBlank()) return@withContext xml
-                            ensureCurrent(seq)
                         }
                     }
-                    val result = try {
+                    if (found != null) platformComments(found, configured, seq)?.let { return@withContext it }
+                }
+                for (endpoint in listOf(configured, BUILTIN_API).distinctBy(::normalizeBaseUrl)) {
+                    val result = attempt(seq, 9500L) {
                         if (!hasPlaceholder(endpoint) && !isDanmakuSearchApi(endpoint)) {
-                            searchBuiltin(endpoint, name, episode, seq)
-                        } else searchRemote(endpoint, name, episode, seq)
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { null }
+                            searchBuiltin(endpoint, title, episode, seq)
+                        } else searchRemote(endpoint, title, episode, seq)
+                    }
                     if (!result.isNullOrBlank()) return@withContext result
                 }
                 null
             }
+        }
+
+        private suspend fun <T> attempt(seq: Int, ms: Long, block: suspend () -> T?): T? {
+            ensureCurrent(seq)
+            return try {
+                kotlinx.coroutines.withTimeoutOrNull(ms) { block() }.also { ensureCurrent(seq) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureCurrent(seq)
+                AppLog.d("DanmakuApi", "danmu source unavailable: " + e.javaClass.simpleName)
+                null
+            }
+        }
+
+        private suspend fun localPageComments(base: String, page: PlatformPage, seq: Int): String? =
+            attempt(seq, 6000L) {
+                val url = "$base/api/v2/comment?url=" + encode(page.url) + "&format=json"
+                commentJsonToXml(requestText(commentCall(url), seq, true)).ifBlank { null }
+            }
+
+        internal suspend fun searchLocal(base: String, title: String, episode: String, seq: Int = searchSeq.get()): String? {
+            val query = Trans.t2s(title) ?: title
+            val label = Trans.t2s(episode) ?: episode
+            val body = requestText(commentCall("$base/api/v2/search/episodes?anime=" + encode(query)), seq, true)
+            for (match in DanmuMatches.select(body, query, label).take(3)) {
+                val xml = attempt(seq, 8500L) {
+                    loadBuiltinComment(base, query, label, EpisodeMatch(match.id, match.label, match.number), seq)
+                }
+                if (!xml.isNullOrBlank()) return xml
+            }
+            return null
+        }
+
+        private val localClient by lazy {
+            okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
+                .followRedirects(false).followSslRedirects(false)
+                .connectTimeout(2, TimeUnit.SECONDS).readTimeout(14, TimeUnit.SECONDS).build()
+        }
+
+        private fun commentCall(url: String): Call {
+            val client = if (url.startsWith("http://127.0.0.1:")) localClient else OkHttp.client(BUILTIN_TIMEOUT)
+            return OkHttp.newCall(client, url, TAG)
         }
 
         private val refClient by lazy { okhttp3.OkHttpClient.Builder().followRedirects(false)
@@ -131,8 +171,7 @@ class DanmakuApi {
             val title=name.trim()
             if(title.length<2 || !file.startsWith(title,true) || file.length>200 ||
                 !Regex("""[\p{L}\p{N} ._()【】·-]+\.(mkv|mp4|avi|mov)""",RegexOption.IGNORE_CASE).matches(file)) return null
-            val body=requestText(OkHttp.newCall(OkHttp.client(BUILTIN_TIMEOUT),
-                "$base/api/v2/match?fileName="+encode(file),TAG),seq,true)
+            val body=requestText(commentCall("$base/api/v2/match?fileName=" + encode(file)), seq, true)
             val json=JSONObject(body)
             if(!json.optBoolean("isMatched")) return null
             val row=json.optJSONArray("matches")?.optJSONObject(0) ?: return null
@@ -144,7 +183,8 @@ class DanmakuApi {
             return loadBuiltinComment(base,title,episode,EpisodeMatch(id,label,number),seq)
         }
 
-        private suspend fun platformComments(page: PlatformPage, endpoint: String, seq: Int): String? {
+        private suspend fun platformComments(page: PlatformPage, endpoint: String, seq: Int,
+                                             directOnly: Boolean = false, remoteOnly: Boolean = false): String? {
             suspend fun get(url: String): String {
                 val call = OkHttp.newCall(OkHttp.client(6000L), url, TAG)
                 return awaitResponse(call, seq).use {
@@ -156,9 +196,10 @@ class DanmakuApi {
                 }
             }
             try {
-                PlatformDanmu.direct(page, ::get)?.let { return it }
+                if (!remoteOnly) PlatformDanmu.direct(page, ::get)?.let { return it }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { ensureCurrent(seq) }
+            if (directOnly) return null
             for (base in listOf(endpoint, BUILTIN_API).filter { !hasPlaceholder(it) && it.startsWith("https://") && !it.contains("?") }
                 .map { normalizeBaseUrl(it.trimEnd('/').removeSuffix("/danmaku")) }.distinct()) {
                 try {
@@ -173,35 +214,40 @@ class DanmakuApi {
 
         @JvmStatic
         suspend fun searchList(name: String?, episode: String?, builtin: Boolean = false): List<DanmuSearchResult> {
-            val seq = nextSearch()
+            // Browsing the list must not abort an in-flight automatic match.
+            val seq = searchSeq.get()
             return withContext(Dispatchers.IO) {
                 PlatformPage.parse(name)?.let { page ->
                     return@withContext listOf(DanmuSearchResult(page.label + " · 播放页弹幕", page.url, true))
                 }
                 val apiUrl = if (builtin) BUILTIN_API else getApiUrl()
-                if (TextUtils.isEmpty(apiUrl)) throw DanmakuException(str(R.string.danmu_search_api_empty))
-                if(normalizeBaseUrl(apiUrl)==normalizeBaseUrl(BUILTIN_API)){
-                    val local=com.github.avbox.osc.runtime.node.LogVar.endpoint()
-                    if(local!=null){
-                        val hits=try {
-                            kotlinx.coroutines.withTimeoutOrNull(10000L){ searchBuiltinList(local,name,seq) }
-                        } catch(e:CancellationException){ throw e } catch(_:Exception){ null }
-                        if(!hits.isNullOrEmpty()) return@withContext hits.onEach { it.localQuery=name.orEmpty() }
-                        ensureCurrent(seq)
-                    }
-                }
-                try {
-                    if (!hasPlaceholder(apiUrl) && !isDanmakuSearchApi(apiUrl)) {
-                        searchBuiltinList(apiUrl, name, seq)
-                    } else {
-                        parseSearchList(requestText(newCall(apiUrl, name, episode), seq, true))
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (th: Throwable) {
+                val local = com.github.avbox.osc.runtime.node.LogVar.endpoint()
+                var error: Exception? = null
+                var answered = false
+                val sources = if (builtin || apiUrl == BUILTIN_API) listOfNotNull(local, BUILTIN_API)
+                    else listOfNotNull(apiUrl, local, BUILTIN_API).distinctBy(::normalizeBaseUrl)
+                for (endpoint in sources) {
                     ensureCurrent(seq)
-                    throw DanmakuException(errorMessage(th))
+                    try {
+                        val hits = kotlinx.coroutines.withTimeoutOrNull(11000L) {
+                            if (hasPlaceholder(endpoint) || isDanmakuSearchApi(endpoint)) {
+                                parseSearchList(requestText(newCall(endpoint, name, episode), seq, true))
+                            } else searchBuiltinList(endpoint, name, seq)
+                        } ?: throw IOException("弹幕搜索超时")
+                        answered = true
+                        if (hits.isNotEmpty()) {
+                            if (endpoint == local) hits.forEach { it.localQuery = name.orEmpty() }
+                            return@withContext hits
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ensureCurrent(seq)
+                        error = e
+                    }
                 }
+                if (!answered && error != null) throw DanmakuException(errorMessage(error))
+                emptyList()
             }
         }
 
@@ -211,7 +257,10 @@ class DanmakuApi {
             if (result == null || TextUtils.isEmpty(result.url)) throw DanmakuException(str(R.string.danmu_url_empty))
             if (!result.isBuiltIn) return result.url
             PlatformPage.parse(result.url)?.let { page ->
-                return withContext(Dispatchers.IO) { platformComments(page, getApiUrl(), seq) }
+                return withContext(Dispatchers.IO) {
+                    com.github.avbox.osc.runtime.node.LogVar.endpoint()?.let { localPageComments(it, page, seq) }
+                        ?: platformComments(page, getApiUrl(), seq)
+                }
                     ?: throw DanmakuException("该播放页未返回弹幕，请尝试片名搜索")
             }
             return withContext(Dispatchers.IO) {
@@ -223,7 +272,7 @@ class DanmakuApi {
                         else searchBuiltinList(base,query,seq).singleOrNull { it.name==result.name }?.url
                             ?: throw DanmakuException("弹幕结果已过期，请重新搜索")
                     } ?: result.url
-                    requestText(OkHttp.newCall(OkHttp.client(BUILTIN_TIMEOUT), target, TAG), seq, true)
+                    requestText(commentCall(target), seq, true)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (th: Throwable) {
@@ -263,12 +312,13 @@ class DanmakuApi {
         fun cancel() {
             searchSeq.incrementAndGet()
             OkHttp.cancel(TAG)
+            OkHttp.cancel(localClient, TAG)
         }
 
         private suspend fun searchBuiltinList(apiUrl: String, name: String?, seq: Int): List<DanmuSearchResult> {
             val baseUrl = normalizeBaseUrl(apiUrl)
             val searchUrl = baseUrl + "/api/v2/search/episodes?anime=" + encode(Trans.t2s(name ?: ""))
-            val body = requestText(OkHttp.newCall(OkHttp.client(BUILTIN_TIMEOUT), searchUrl, TAG), seq, true)
+            val body = requestText(commentCall(searchUrl), seq, true)
             return parseBuiltinSearchList(body, baseUrl)
         }
 
@@ -317,7 +367,7 @@ class DanmakuApi {
                     return requestText(OkHttp.newCall(OkHttp.client(BUILTIN_TIMEOUT), url, TAG), seq)
                 } catch (e: IOException) {
                     ensureCurrent(seq)
-                    if (attempt >= BUILTIN_MAX_RETRY) throw e
+                    if (attempt >= BUILTIN_MAX_RETRY || e.message?.contains("502") == true) throw e
                     AppLog.e("echo-danmaku builtin search error: " + e.javaClass.simpleName + ", retry later")
                     delay(1500L * (attempt + 1))
                     attempt += 1
@@ -369,7 +419,7 @@ class DanmakuApi {
                     ", matched number: " + episodeMatch.number +
                     ", episodeId: " + episodeMatch.id)
             val body = try {
-                requestText(OkHttp.newCall(OkHttp.client(BUILTIN_TIMEOUT), commentUrl, TAG), seq)
+                requestText(commentCall(commentUrl), seq, true)
             } catch (e: IOException) {
                 AppLog.e("echo-danmaku builtin comment error: " + e.javaClass.simpleName)
                 return null
@@ -386,6 +436,7 @@ class DanmakuApi {
         private fun nextSearch(): Int {
             val seq = searchSeq.incrementAndGet()
             OkHttp.cancel(TAG)
+            OkHttp.cancel(localClient, TAG)
             return seq
         }
 
@@ -403,7 +454,7 @@ class DanmakuApi {
                         if (checkStatus && !it.isSuccessful) throw IOException("HTTP " + it.code)
                         return it.body.string()
                     }
-                    if (attempt >= 2 || call.request().method != "GET")
+                    if (it.code == 502 || attempt >= 1 || call.request().method != "GET")
                         throw IOException("弹幕服务暂时不可用（HTTP ${it.code}）")
                 }
                 kotlinx.coroutines.delay(500L * ++attempt)
@@ -477,7 +528,7 @@ class DanmakuApi {
         private fun normalizeBaseUrl(apiUrl: String?): String {
             var url = apiUrl?.trim { it <= ' ' } ?: ""
             if (url.endsWith("/")) url = url.substring(0, url.length - 1)
-            if (url.endsWith("/87654321")) url = url.substring(0, url.length - "/87654321".length)
+            if (url.endsWith("/api/v2")) url = url.removeSuffix("/api/v2")
             return url
         }
 
@@ -672,6 +723,7 @@ class DanmakuApi {
         }
 
         private fun commentJsonToXml(body: String): String {
+            if (body.trimStart().startsWith("<") && body.contains("<d p=") && body.contains("</i>")) return body
             val comments = com.github.avbox.osc.bean.DanmuJsonReader.read(body, dandanFormat = true)
             if (comments.isEmpty()) return ""
             val builder = StringBuilder()

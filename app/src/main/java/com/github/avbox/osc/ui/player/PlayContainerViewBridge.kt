@@ -210,7 +210,9 @@ class PlayContainerViewBridge(private val container: PlayContainer) : PlaybackVi
     }
 
     override fun checkDanmu(danmaku: String, onFailed: Runnable?) {
-        container.checkDanmu(danmaku) { onFailed?.run() }
+        container.checkDanmu(danmaku, onFailed?.let { callback ->
+            com.github.avbox.osc.player.danmu.DanmuLoadController.LoadCallback { callback.run() }
+        })
     }
 
     override fun encodeUrl(url: String): String =

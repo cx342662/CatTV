@@ -1,0 +1,4 @@
+<resources>
+    <string name="settings_auto_deinterlace">自動去交錯（實驗）</string>
+    <string name="settings_auto_deinterlace_hint">下次播放時，減少交錯式 H.264 和 MPEG-2 畫面的梳齒。僅用於 1080 線及以下的 SDR，通道播放時停用。</string>
+</resources>

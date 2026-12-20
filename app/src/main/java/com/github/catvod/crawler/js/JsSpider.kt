@@ -6,6 +6,7 @@ import android.util.Base64
 
 import com.github.catvod.crawler.Spider
 import com.github.avbox.osc.io.FileUtils
+import com.github.avbox.osc.io.JsModuleSource
 import com.github.avbox.osc.net.ProxyHeaderPolicy
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.MD5
@@ -29,7 +30,6 @@ import java.io.ByteArrayInputStream
 import java.lang.reflect.Method
 import java.nio.charset.Charset
 import java.util.HashMap
-import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -45,7 +45,7 @@ class JsSpider : Spider {
     private val dex: Class<*>?
     private var ctx: QuickJSContext? = null
     private var jsObject: JSObject? = null
-    private var global: Global? = null
+    @Volatile private var global: Global? = null
     private val key: String
     private val api: String
     private var cat: Boolean = false
@@ -61,13 +61,8 @@ class JsSpider : Spider {
         try {
             initializeJS()
         } catch (th: Throwable) {
-            destroyed.set(true)
-            try {
-                ctx?.destroy()
-            } catch (ignored: Throwable) {
-                AppLog.d("JsSpider", "cleanup ctx after init failure failed")
-            }
-            executor.shutdownNow()
+            // QuickJS contexts must always be released on their owning thread.
+            destroy()
             throw th
         }
     }
@@ -138,30 +133,26 @@ class JsSpider : Spider {
     }
 
     private fun <T> submitAndWait(task: Callable<T>): T? {
+        val pending = executor.submit(task)
         try {
-            return executor.submit(task).get(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            return pending.get(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         } catch (e: InterruptedException) {
+            pending.cancel(true)
             Thread.currentThread().interrupt()
-            AppLog.i("echo-js-submitAndWait-interrupted")
-            return null
+            throw e
+        } catch (e: TimeoutException) {
+            pending.cancel(true)
+            cancelByTag()
+            AppLog.e("QuickJS argument conversion timed out")
+            throw e
         } catch (e: Exception) {
-            AppLog.i("echo-js-submitAndWait-failed " + e)
+            AppLog.e("QuickJS argument conversion failed: " + e.javaClass.simpleName)
             return null
         }
     }
 
-    private fun call(func: String, vararg args: Any?): Any? {
-        val target = jsObject ?: return null
-        if (destroyed.get()) return null
-        try {
-            val pending = executor.submit(Callable { Async.run(target, func, args) })
-            val result = pending.get(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            return result.get(CALL_TIMEOUT_MS)
-        } catch (e: Exception) {
-            AppLog.i("Executor 提交或等待失败 " + e)
-            return null
-        }
-    }
+    private fun call(func: String, vararg args: Any?): Any? =
+        callConverted(func, { value -> if (value is JSObject) value.stringify() else value }, *args)
 
     private fun cfg(ext: String?): JSObject {
         val cfg = createObject()
@@ -180,7 +171,7 @@ class JsSpider : Spider {
                 executor, requireNotNull(ctx) { "js context not ready" }, extend, CALL_TIMEOUT_MS,
             ) else extend)
         } catch (e: Exception) {
-            AppLog.e("JsSpider", "init js spider failed", e)
+            throw IllegalStateException("QuickJS initialization failed: " + e.javaClass.simpleName)
         }
     }
 
@@ -225,6 +216,10 @@ class JsSpider : Spider {
             return null
         }
     }
+
+    override fun searchContent(key: String?, quick: Boolean, pg: String?): String? =
+        if (pg.isNullOrEmpty() || pg == "1") searchContent(key, quick)
+        else call("search", key, quick, pg) as? String
 
     override fun playerContent(flag: String?, id: String, vipFlags: List<String>?): String? {
         try {
@@ -280,27 +275,23 @@ class JsSpider : Spider {
 
     override fun destroy() {
         if (!destroyed.compareAndSet(false, true)) return
-        val globalRef = global
-        if (globalRef != null) {
-            try {
-                globalRef.destroy()
-            } catch (ignored: Throwable) {
-                AppLog.d("JsSpider", "global destroy failed")
-            }
-        }
+        runCatching { cancelByTag() }
         try {
             executor.submit(Runnable {
                 try {
-                    jsObject = null
+                    runCatching { global?.destroy() }
                     ctx?.destroy()
                 } catch (th: Throwable) {
-                    AppLog.i("echo-js-destroy-error " + th.message)
+                    AppLog.e("QuickJS context release failed: " + th.javaClass.simpleName)
                 } finally {
-                    executor.shutdown()
+                    jsObject = null
+                    ctx = null
+                    global = null
+                    emptyModuleBytecode = null
                 }
             })
-        } catch (th: Throwable) {
-            executor.shutdownNow()
+        } finally {
+            executor.shutdown()
         }
     }
 
@@ -321,25 +312,23 @@ class JsSpider : Spider {
                 val b = Base64.decode(content.replace("//bb", ""), 0)
                 try {
                     requireNotNull(ctx) { "js context not ready" }.execute(byteFF(b))
-                    requireNotNull(ctx) { "js context not ready" }.evaluateModule(String.format(SPIDER_STRING_CODE, key + ".js") + "globalThis." + key + " = globalThis.__JS_SPIDER__;", "tv_box_root.js")
+                    requireNotNull(ctx) { "js context not ready" }.evaluateModule(String.format(SPIDER_STRING_CODE, JSONObject.quote(key + ".js")) + "globalThis." + key + " = globalThis.__JS_SPIDER__;", "tv_box_root.js")
                 } catch (th: Throwable) {
-                    AppLog.i("echo-bytecode-execute-error " + api + ", msg=" + th.message)
+                    AppLog.e("QuickJS bytecode execution failed: " + th.javaClass.simpleName)
                     return@Callable null
                 }
             } else {
                 if (content.contains("__JS_SPIDER__")) {
                     content = content.replace(Regex("__JS_SPIDER__\\s*="), "export default ")
                 }
-                var moduleExtName = "default"
                 if (content.contains("__jsEvalReturn") && !content.contains("export default")) {
-                    moduleExtName = "__jsEvalReturn"
                     cat = true
                 }
                 try {
                     requireNotNull(ctx) { "js context not ready" }.evaluateModule(content, api)
-                    requireNotNull(ctx) { "js context not ready" }.evaluateModule(String.format(SPIDER_STRING_CODE, api) + "globalThis." + key + " = globalThis.__JS_SPIDER__;", "tv_box_root.js")
+                    requireNotNull(ctx) { "js context not ready" }.evaluateModule(String.format(SPIDER_STRING_CODE, JSONObject.quote(api)) + "globalThis." + key + " = globalThis.__JS_SPIDER__;", "tv_box_root.js")
                 } catch (th: Throwable) {
-                    AppLog.i("echo-evaluateModule-error " + api + ", msg=" + th.message)
+                    AppLog.e("QuickJS entry evaluation failed: " + th.javaClass.simpleName)
                     return@Callable null
                 }
             }
@@ -348,19 +337,25 @@ class JsSpider : Spider {
             return@Callable null
         })
         try {
-            init.get(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            init.get(INIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            check(jsObject != null) { "QuickJS module has no spider export" }
         } catch (e: ExecutionException) {
             val cause = e.cause
             if (cause is Exception) throw cause
             throw Exception(cause)
         } catch (e: TimeoutException) {
-            AppLog.i("echo-js-init-timeout " + api)
+            AppLog.e("QuickJS module initialization timed out")
             init.cancel(true)
+            throw e
+        } catch (e: InterruptedException) {
+            init.cancel(true)
+            Thread.currentThread().interrupt()
+            throw e
         }
     }
 
     private fun createCtx() {
-        ctx = QuickJSContext.create()
+        ctx = QuickJSContext.create().apply { setMemoryLimit(128 * 1024 * 1024) }
         set(requireNotNull(ctx) { "js context not ready" }.globalObject, "__jsSiteKey", key)
         emptyModuleBytecode = requireNotNull(ctx) { "js context not ready" }.compileModule(EMPTY_MODULE_CODE, "empty.js")
         requireNotNull(ctx) { "js context not ready" }.setModuleLoader(object : ModuleLoader() {
@@ -379,7 +374,7 @@ class JsSpider : Spider {
                         val bytes = bytecode(Base64.decode(text.replace("//DRPY", ""), Base64.URL_SAFE))
                         return bytes ?: compileEmptyModule(moduleName)
                     } catch (th: Throwable) {
-                        AppLog.i("echo-bytecode-module-error " + moduleName + ", msg=" + th.message)
+                        AppLog.e("QuickJS bytecode module failed: " + th.javaClass.simpleName)
                         return compileEmptyModule(moduleName)
                     }
                 } else if (text.startsWith("//bb")) {
@@ -387,7 +382,7 @@ class JsSpider : Spider {
                         val b = Base64.decode(text.replace("//bb", ""), 0)
                         return byteFF(b)
                     } catch (th: Throwable) {
-                        AppLog.i("echo-bytecode-module-error " + moduleName + ", msg=" + th.message)
+                        AppLog.e("QuickJS bytecode module failed: " + th.javaClass.simpleName)
                         return compileEmptyModule(moduleName)
                     }
                 } else {
@@ -440,37 +435,21 @@ class JsSpider : Spider {
     }
 
     private fun compileEmptyModule(moduleName: String?): ByteArray? {
-        AppLog.i("echo-getModuleBytecode empty :" + moduleName)
+        AppLog.i("QuickJS module unavailable, using empty export")
         return emptyModuleBytecode
     }
 
     private fun compileModule(moduleName: String?, content: String): ByteArray? {
         try {
-            if (moduleName != null && moduleName.contains("cheerio.min.js")) {
-                val bytecode = requireNotNull(ctx) { "js context not ready" }.compileModule(content, "cheerio.min.js")
-                FileUtils.setCacheByte("cheerio.min", bytecode)
-                return bytecode
-            } else if (moduleName != null && moduleName.contains("crypto-js.js")) {
-                val bytecode = requireNotNull(ctx) { "js context not ready" }.compileModule(content, "crypto-js.js")
-                FileUtils.setCacheByte("crypto-js", bytecode)
-                return bytecode
-            }
             return requireNotNull(ctx) { "js context not ready" }.compileModule(content, moduleName)
         } catch (th: Throwable) {
-            AppLog.i("echo-compileModule-error " + moduleName + ", msg=" + th.message)
+            AppLog.e("QuickJS module compilation failed: " + th.javaClass.simpleName)
             return compileEmptyModule(moduleName)
         }
     }
 
     private fun isInvalidModuleContent(content: String?): Boolean {
-        if (content.isNullOrEmpty()) return true
-        var trim = content.trim { it <= ' ' }
-        if (trim.startsWith("\uFEFF")) trim = trim.substring(1).trim { it <= ' ' }
-        val lower = trim.lowercase(Locale.getDefault())
-        return lower.startsWith("<")
-                || lower.startsWith("{\"code\":404")
-                || lower.startsWith("404")
-                || lower.startsWith("not found")
+        return !JsModuleSource.usable(content)
     }
 
     private fun preloadTemplate() {
@@ -561,12 +540,22 @@ class JsSpider : Spider {
     private fun callConverted(func: String, converter: (Any?) -> Any?, vararg args: Any?): Any? {
         val target = jsObject ?: return null
         if (destroyed.get()) return null
+        val started = System.nanoTime()
+        var pending: Future<Async.Result>? = null
         return try {
-            val pending = executor.submit(Callable { Async.run(target, func, args, converter) })
+            pending = executor.submit(Callable { Async.run(target, func, args, converter) })
             val result = pending.get(CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            result.get(CALL_TIMEOUT_MS)
+            val remaining = CALL_TIMEOUT_MS - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            if (remaining <= 0L) throw TimeoutException()
+            result.get(remaining)
         } catch (e: Exception) {
-            AppLog.i("echo-js-call-failed " + e)
+            if (e is TimeoutException || e is InterruptedException) {
+                pending?.cancel(true)
+                if (e is InterruptedException) Thread.currentThread().interrupt()
+                if (e is TimeoutException) cancelByTag()
+            }
+            AppLog.e("QuickJS $func failed: " + e.javaClass.simpleName)
+            if (func == "init") throw e
             null
         }
     }
@@ -703,8 +692,9 @@ class JsSpider : Spider {
                     "export const decrypt = empty;"
 
         private const val CALL_TIMEOUT_MS: Long = 120_000
+        private const val INIT_TIMEOUT_MS: Long = 45_000
 
-        private const val SPIDER_STRING_CODE: String = "import * as spider from '%s'\n\n" +
+        private const val SPIDER_STRING_CODE: String = "import * as spider from %s\n\n" +
                 "if (!globalThis.__JS_SPIDER__) {\n" +
                 "    if (spider.__jsEvalReturn) {\n" +
                 "        globalThis.req = http\n" +

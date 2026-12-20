@@ -50,9 +50,12 @@ internal object NodePackage {
     fun active(c: Context): JSONObject? {
         val p = pointer(c)
         if (!p.isFile) return null
+        require(p.length() in 1L..8192L) { "组件描述损坏" }
         return JSONObject(p.readText()).also {
             verify(c, it)
-            require(library(c, it).length() == it.getLong("elfSize")) { "组件不完整" }
+            val lib = library(c, it)
+            require(lib.isFile && lib.canonicalFile.parentFile == root(c).canonicalFile &&
+                lib.canonicalFile.name == lib.name && lib.length() == it.getLong("elfSize")) { "组件不完整" }
         }
     }
 
@@ -133,16 +136,23 @@ internal object NodePackage {
             JSONObject(json.toString(Charsets.UTF_8))
         }
         verify(c, m)
-        if (updateOnly && m.getInt("version") <= (runCatching { active(c)?.getInt("version") }.getOrNull() ?: 0)) {
-            checked(c)
-            return
-        }
+        if (updateOnly && !needsDownload(c, m)) return
         fetch(m.getString("url")) { install(c, it, m.getString("signature"), progress) }
+    }
+
+    // Even the current version may need repair after a truncated or damaged installation.
+    internal fun needsDownload(c: Context, candidate: JSONObject): Boolean {
+        val current = runCatching { active(c) }.getOrNull() ?: return true
+        val version = candidate.getInt("version")
+        require(version >= current.getInt("version")) { "不允许安装旧版本" }
+        if (version > current.getInt("version") || current.getString("signature") != candidate.getString("signature")) return true
+        return runCatching { checked(c) }.isFailure
     }
 
     private fun mutate(c: Context, block: () -> Unit) {
         lock(c).use { file ->
-            val held = file.channel.tryLock() ?: error("Node.js 正在运行，请重启应用并切换普通源后重试")
+            val held = try { file.channel.tryLock() } catch (_: java.nio.channels.OverlappingFileLockException) { null }
+            checkNotNull(held) { "Node.js 正在运行，请重启应用并切换普通源后重试" }
             try { block() } finally { held.release() }
         }
     }
@@ -164,8 +174,10 @@ internal object NodePackage {
         val so = File(dir, "library.part")
         val next = File(dir, "manifest.part")
         try {
-            gz.delete()
-            so.delete()
+            for (part in listOf(gz, so, next)) {
+                check(!part.exists() || part.delete()) { "无法清理组件临时文件" }
+                check(part.createNewFile()) { "无法创建组件临时文件" }
+            }
             transfer(input, gz, m.getLong("size"), m.getString("sha256"), progress)
             GZIPInputStream(gz.inputStream().buffered()).use {
                 transfer(it, so, m.getLong("elfSize"), m.getString("elfSha256"))
@@ -173,10 +185,12 @@ internal object NodePackage {
             so.inputStream().use {
                 val header = ByteArray(20)
                 DataInputStream(it).readFully(header)
-                require(header.take(6) == listOf<Byte>(127,69,76,70,2,1) && header[16].toInt() == 3 &&
+                require(header.take(7) == listOf<Byte>(127,69,76,70,2,1,1) && header[16].toInt() == 3 && header[17].toInt() == 0 &&
                     header[18].toInt() and 255 == 183 && header[19].toInt() == 0) { "ELF 架构错误" }
             }
-            next.outputStream().use { it.write(m.toString().toByteArray()); it.fd.sync() }
+            val description = m.toString().toByteArray()
+            require(description.size <= 8192) { "组件描述过长" }
+            next.outputStream().use { it.write(description); it.fd.sync() }
             mutate(c) {
                 val old = runCatching { active(c) }.getOrNull()
                 require(old == null || m.getInt("version") >= old.getInt("version")) { "不允许安装旧版本" }
@@ -197,9 +211,12 @@ internal object NodePackage {
         check(!BuildConfig.BUNDLED_NODE)
         mutate(c) {
             val p = pointer(c)
-            check(!p.exists() || p.delete())
-            root(c).listFiles()?.filter { it.name.matches(Regex("[a-f0-9]{64}[.]so")) || it.name.endsWith(".part") }
+            val current = runCatching { active(c)?.let { library(c, it) } }.getOrNull()
+            // Clean leftovers first. A failure here should leave the usable installation selected.
+            root(c).listFiles()?.filter { it != current && (it.name.matches(Regex("[a-f0-9]{64}[.]so")) || it.name.endsWith(".part")) }
                 ?.forEach { check(it.delete()) }
+            if (current != null) check(current.delete()) { "无法卸载正在使用的组件" }
+            check(!p.exists() || p.delete())
         }
     }
 }

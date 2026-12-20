@@ -15,6 +15,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.common.VideoFrameProcessor
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
@@ -67,6 +68,9 @@ data class PlayerEngineConfig(
     val preloadTargetChecker: (url: String, headers: Map<String, String>?) -> Boolean = { _, _ -> false },
     val playCacheEnabled: () -> Boolean = { false },
     val videoCodecObserver: VideoCodecObserver? = null,
+    val pcmOnly: Boolean = false,
+    val seamlessFrameRate: Boolean = false,
+    val uhdRecovery: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_BUFFER_TIMES = 3
@@ -112,6 +116,7 @@ class PlayerEngine(
 
     @Volatile
     private var isoSession = false
+    private var selectedIsoPlaylist: String? = null
 
     var useDiskCache = false
 
@@ -134,22 +139,36 @@ class PlayerEngine(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stallGuard = VideoStallGuard()
+    private val uhdRecovery = UhdRecovery()
+    private var temporaryVideoLimit: Pair<Int, Int>? = null
+    private var liveSource = false
+    private val activeOutputs = AudioOutput.Session()
+    @Volatile var audioOutputText: String? = null
+        private set
     private val firstFrameWatchdog = FirstFrameWatchdog()
     private var firstFrameHandler: Handler? = null
     private val firstFrameCheck = object : Runnable {
         override fun run() {
             val exo = internalPlayer ?: return
-            val format = exo.videoFormat ?: getSelectedVideoFormat()
+            val selectedVideo = getSelectedVideoFormat() ?: unplayableUhd(exo)
+            val format = exo.videoFormat ?: selectedVideo
+            val surfaceReady = videoSurfaceReady()
             if (!firstFrameWatchdog.awaitingFrame) {
                 val counters = exo.videoDecoderCounters
-                if (!exo.isPlaying || counters == null || !outputSurfacePresent ||
-                    videoOutputInvalid || videoRenderersDisabled || format == null) {
+                if (!exo.isPlaying || counters == null || !surfaceReady || format == null) {
                     stallGuard.reset()
                     return
                 }
                 counters.ensureUpdated()
-                if (stallGuard.sample(android.os.SystemClock.elapsedRealtime(), exo.currentPosition,
-                        counters.renderedOutputBufferCount, counters.queuedInputBufferCount)) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val uhd = !liveSource && UhdRecovery.isUhd(format.width, format.height)
+                val bufferedUhd = uhd && exo.totalBufferedDuration >= 3000 && exo.playbackParameters.speed <= 1.05f
+                if (uhdRecovery.sample(now, counters.renderedOutputBufferCount, counters.droppedBufferCount,
+                        eligible = bufferedUhd && config.uhdRecovery && temporaryVideoLimit == null) &&
+                    tryLowerRendition(exo, format)) return
+                if (stallGuard.sample(now, exo.currentPosition,
+                        counters.renderedOutputBufferCount, counters.queuedInputBufferCount, bufferedUhd)) {
+                    if (tryLowerRendition(exo, format)) return
                     AppLog.e("video-stall decoder=$videoDecoderName mime=${format.sampleMimeType} rendered=${counters.renderedOutputBufferCount} queued=${counters.queuedInputBufferCount}")
                     exo.pause()
                     handlePlayerError(PlaybackException("Video output stalled", VideoStallException(), PlaybackException.ERROR_CODE_DECODING_FAILED))
@@ -158,33 +177,91 @@ class PlayerEngine(
                 firstFrameHandler?.postDelayed(this, 1000)
                 return
             }
-            if (!exo.isPlaying ||
-                format?.sampleMimeType?.startsWith("video/") != true ||
-                !outputSurfacePresent || videoOutputInvalid || videoRenderersDisabled) {
-                firstFrameWatchdog.resetWindow()
-                if (firstFrameWatchdog.awaitingFrame && exo.isPlaying && outputSurfacePresent &&
-                    !videoOutputInvalid && !videoRenderersDisabled && exo.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }) {
-                    firstFrameHandler?.postDelayed(this, 1000)
-                }
-                return
-            }
+            val playing = exo.isPlaying
+            val bufferingForPlayback = bufferingForFirstFrame(exo)
+            val counters = exo.videoDecoderCounters
+            counters?.ensureUpdated()
+            val queued = counters?.takeIf { it.renderedOutputBufferCount == 0 }?.queuedInputBufferCount ?: 0
             if (firstFrameWatchdog.timedOut(
-                    android.os.SystemClock.elapsedRealtime(), exo.currentPosition, exo.isPlaying,
-                    format?.sampleMimeType?.startsWith("video/") == true,
-                    outputSurfacePresent && !videoOutputInvalid && !videoRenderersDisabled,
+                    android.os.SystemClock.elapsedRealtime(), exo.currentPosition, playing,
+                    hasVideo = selectedVideo != null,
+                    surfaceReady = surfaceReady,
+                    bufferingForPlayback = bufferingForPlayback,
+                    bufferedDurationMs = exo.totalBufferedDuration,
+                    queuedVideoInputs = queued,
                 )) {
-                AppLog.e("echo-player-first-frame-timeout: mime=${format?.sampleMimeType} codecs=${format?.codecs} size=${format?.width}x${format?.height} position=${exo.currentPosition}")
+                if (format != null && tryLowerRendition(exo, format, awaitingFirst = true)) return
+                AppLog.e("echo-player-first-frame-timeout: mime=${format?.sampleMimeType} codecs=${format?.codecs} size=${format?.width}x${format?.height} position=${exo.currentPosition} buffered=${exo.totalBufferedDuration} queued=$queued state=${exo.playbackState}")
                 exo.pause()
                 handlePlayerError(PlaybackException("Video first-frame timeout", FirstFrameTimeoutException(), PlaybackException.ERROR_CODE_DECODING_FAILED))
                 return
             }
-            firstFrameHandler?.postDelayed(this, 1000)
+            if ((playing || bufferingForPlayback) && surfaceReady && selectedVideo != null) {
+                firstFrameHandler?.postDelayed(this, 1000)
+            }
         }
     }
+
+    internal fun decoderFallbackFormat(): Format? = internalPlayer?.let { unplayableUhd(it) }
+
+    private fun unplayableUhd(exo: ExoPlayer): Format? {
+        if (!config.uhdRecovery || liveSource || isoSession) return null
+        val params = trackSelector.parameters
+        val enabled = C.TRACK_TYPE_VIDEO !in params.disabledTrackTypes &&
+            params.overrides.keys.none { it.type == C.TRACK_TYPE_VIDEO } &&
+            videoRendererIndices.none { params.getRendererDisabled(it) }
+        return UhdRecovery.unsupportedVideo(exo.currentTracks, enabled)
+    }
+
+    private fun tryLowerRendition(exo: ExoPlayer, format: Format, awaitingFirst: Boolean = false): Boolean {
+        if (!config.uhdRecovery || liveSource || isoSession || temporaryVideoLimit != null ||
+            !UhdRecovery.isUhd(format.width, format.height) || format.drmInitData != null) return false
+        val parameters = trackSelector.parameters
+        if (parameters.overrides.keys.any { it.type == C.TRACK_TYPE_VIDEO }) return false
+        val mapped = trackSelector.currentMappedTrackInfo ?: return false
+        if (videoRendererIndices.any { it < mapped.rendererCount &&
+                parameters.hasSelectionOverride(it, mapped.getTrackGroups(it)) }) return false
+        val lowerAvailable = exo.currentTracks.groups.any { group ->
+            group.type == C.TRACK_TYPE_VIDEO && group.isSelected && group.isAdaptiveSupported &&
+                (0 until group.length).any { i ->
+                    val candidate = group.getTrackFormat(i)
+                    group.isTrackSupported(i) && candidate.drmInitData == null &&
+                        UhdRecovery.lowerRendition(candidate.width, candidate.height)
+                }
+        }
+        if (!lowerAvailable) return false
+        temporaryVideoLimit = parameters.maxVideoWidth to parameters.maxVideoHeight
+        val landscape = format.width >= format.height
+        val width = minOf(parameters.maxVideoWidth, if (landscape) 1920 else 1080)
+        val height = minOf(parameters.maxVideoHeight, if (landscape) 1080 else 1920)
+        trackSelector.setParameters(trackSelector.buildUponParameters().setMaxVideoSize(width, height).build())
+        AppLog.i("UHD playback: temporarily limit adaptive video to $width x $height")
+        // An adaptive switch on an existing surface may not emit another first-frame event.
+        if (awaitingFirst) firstFrameWatchdog.reset()
+        scheduleFirstFrameCheck()
+        return true
+    }
+
+    private fun restoreVideoLimit() {
+        val (width, height) = temporaryVideoLimit ?: return
+        temporaryVideoLimit = null
+        trackSelector.setParameters(trackSelector.buildUponParameters().setMaxVideoSize(width, height).build())
+    }
+
+    private fun videoSurfaceReady() = outputSurfacePresent && boundSurface?.isValid == true &&
+        !videoOutputInvalid && !videoRenderersDisabled
+
+    private fun bufferingForFirstFrame(exo: ExoPlayer) = firstFrameWatchdog.awaitingFrame &&
+        exo.playbackState == Player.STATE_BUFFERING && exo.playWhenReady &&
+        exo.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+
     private fun scheduleFirstFrameCheck() {
         firstFrameHandler?.removeCallbacks(firstFrameCheck)
         stallGuard.reset()
-        if (internalPlayer?.isPlaying == true) {
+        uhdRecovery.reset()
+        val exo = internalPlayer
+        if (exo != null && (exo.isPlaying || bufferingForFirstFrame(exo)) &&
+            videoSurfaceReady() && (getSelectedVideoFormat() != null || unplayableUhd(exo) != null)) {
             firstFrameHandler?.postDelayed(firstFrameCheck, 1000)
         } else firstFrameWatchdog.resetWindow()
     }
@@ -275,6 +352,7 @@ class PlayerEngine(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             AppLog.i("echo-player-buffer-state: state=$playbackState bufferedMs=${internalPlayer?.totalBufferedDuration} positionMs=${internalPlayer?.currentPosition}")
+            if (firstFrameWatchdog.awaitingFrame) scheduleFirstFrameCheck()
             if (playbackState == Player.STATE_READY) {
                 trackSelection.markSubtitleSelectionClosed()
             }
@@ -287,10 +365,12 @@ class PlayerEngine(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (firstFrameWatchdog.awaitingFrame) scheduleFirstFrameCheck()
             kernelSignalListener?.invoke()
         }
 
         override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+            if (firstFrameWatchdog.awaitingFrame) scheduleFirstFrameCheck()
             kernelSignalListener?.invoke()
         }
 
@@ -349,6 +429,7 @@ class PlayerEngine(
         }
 
         override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+            firstFrameWatchdog.resetWindow()
             AppLog.i("echo-player-video-decoder: name=$decoderName initializationMs=$initializationDurationMs")
         }
 
@@ -358,6 +439,14 @@ class PlayerEngine(
         }
         override fun onAudioDecoderReleased(eventTime: AnalyticsListener.EventTime, decoderName: String) {
             if (activeAudioDecoder == decoderName) activeAudioDecoder = null
+        }
+
+        override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+            audioOutputText = activeOutputs.started(audioTrackConfig)
+        }
+
+        override fun onAudioTrackReleased(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+            audioOutputText = activeOutputs.released(audioTrackConfig)
         }
 
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
@@ -377,7 +466,7 @@ class PlayerEngine(
         val exo = createPlayer()
         internalPlayer = exo
         applyPlaybackParameters()
-        disableFrameRateMatching()
+        applyFrameRateMatching()
         exo.addListener(engineListener)
         exo.addAnalyticsListener(analyticsListener)
         applyFrameRateTracking()
@@ -392,6 +481,7 @@ class PlayerEngine(
             videoRendererIndices,
             config.dynamicScheduling,
             config.videoCodecObserver,
+            config.pcmOnly,
         )
         factory.setEnableDecoderFallback(true)
         factory.setExtensionRendererMode(
@@ -400,9 +490,9 @@ class PlayerEngine(
         )
         val renderersFactory = factory
         audioRenderersFactory = renderersFactory
-        // Let Media3 schedule codec buffers on recent phones for high frame rate playback.
+        // Leave asynchronous queueing available on modern hardware, including tablets.
         val useDefaultQueue = android.os.Build.VERSION.SDK_INT >= 31 &&
-            appContext.resources.configuration.smallestScreenWidthDp in 1..599 &&
+            (appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice != true &&
             config.surfaceRender && !config.tunnelingRequested &&
             !com.github.avbox.osc.player.core.CodecPreferences.preferSoftwareDecode
         if (!useDefaultQueue) renderersFactory.forceDisableMediaCodecAsynchronousQueueing()
@@ -450,6 +540,9 @@ class PlayerEngine(
     }
 
     fun setDataSource(path: String, headers: Map<String, String>?, isLive: Boolean) {
+        restoreVideoLimit()
+        uhdRecovery.reset()
+        liveSource = isLive
         streamBudget.reset(path, isLive)
         AppLog.i("echo-setDataSource: live=$isLive")
         var playPath = path
@@ -462,7 +555,9 @@ class PlayerEngine(
         }
         currentPlayPath = playPath
         currentHeaders = copyHeaders(headers)
-        isoSession = MediaSources.isoHeaders(currentHeaders)
+        if (isoSession) IsoPlaylistState.reset()
+        selectedIsoPlaylist = null
+        isoSession = MediaSources.isoHeaders(currentHeaders) || MediaSources.isIsoUri(playPath)
         isoSourceBuilt = false
         if (!isoSession && SourcePolicy.isLocalProxyUrl(playPath)) SlowOpenSignal.arm() else SlowOpenSignal.disarm()
         resetSessionFlags()
@@ -543,13 +638,13 @@ class PlayerEngine(
         if (isoSession && !retriedAsBdav && (!isoSourceBuilt || mediaSource == null)) {
             val path = currentPlayPath
             val headers = currentHeaders
-            if (path == null || headers == null) return false
+            if (path == null) return false
             val seekMs = if (ISO_SEEK_RAP_ENABLED) startPositionMs else 0L
             if (seekMs == 0L && startPositionMs > 0L) {
                 AppLog.i("echo-iso-start-zero: drop resume $startPositionMs")
             }
             val built = try {
-                mediaSources.isoMediaSource(path, copyHeaders(headers), seekMs)
+                mediaSources.isoMediaSource(path, copyHeaders(headers), seekMs, selectedIsoPlaylist)
             } catch (e: Exception) {
                 AppLog.e("echo-iso-prepare-fail:$seekMs ${e.message}")
                 return false
@@ -594,6 +689,8 @@ class PlayerEngine(
 
     fun seekTo(positionMs: Long) {
         stallGuard.reset()
+        uhdRecovery.reset()
+        firstFrameWatchdog.resetWindow()
         val exo = internalPlayer ?: return
         val action = isoSeekAction(
             isoSession,
@@ -607,6 +704,14 @@ class PlayerEngine(
             IsoSeekAction.ALLOW -> exo.seekTo(positionMs)
             IsoSeekAction.BLOCK -> AppLog.i("echo-iso-seek-blocked:$positionMs")
             IsoSeekAction.REBUILD -> {
+                // A mounted chapter already has a Media3 window, even on discs without CLPI.
+                if (activeIsoDisc()?.current?.chaptersMs?.binarySearch(positionMs)?.let { it >= 0 } == true) {
+                    val target = IsoPlaylistState.windowAt(positionMs)
+                    if (target != null && target.first < exo.currentTimeline.windowCount) {
+                        exo.seekTo(target.first, target.second)
+                        return
+                    }
+                }
                 val start = IsoPlaylistState.windowStartMs(exo.currentMediaItemIndex)
                 val duration = IsoPlaylistState.windowDurationMs(exo.currentMediaItemIndex)
                 val local = start?.let { positionMs - it }
@@ -620,13 +725,24 @@ class PlayerEngine(
         }
     }
 
-    private fun rebuildIsoMediaSource(positionMs: Long): Boolean {
+    internal fun activeIsoDisc() = if (isoSession && !retriedAsBdav && isoSourceBuilt && internalPlayer != null) {
+        IsoPlaylistState.disc.value
+    } else null
+
+    internal fun switchIsoTitle(name: String): Boolean {
+        val disc = activeIsoDisc() ?: return false
+        if (disc.current.name == name || disc.titles.none { it.name == name }) return false
+        if (!rebuildIsoMediaSource(0L, name)) return false
+        selectedIsoPlaylist = name
+        return true
+    }
+
+    private fun rebuildIsoMediaSource(positionMs: Long, playlistName: String? = selectedIsoPlaylist): Boolean {
         val exo = internalPlayer ?: return false
         if (retriedAsBdav) return false
         val path = currentPlayPath ?: return false
-        val headers = currentHeaders ?: return false
         val source = try {
-            mediaSources.isoMediaSource(path, copyHeaders(headers), positionMs)
+            mediaSources.isoMediaSource(path, copyHeaders(currentHeaders), positionMs, playlistName)
         } catch (e: Exception) {
             AppLog.e("echo-iso-seek-rebuild-fail:$positionMs ${e.message}")
             return false
@@ -655,6 +771,8 @@ class PlayerEngine(
     fun release() {
         firstFrameHandler?.removeCallbacks(firstFrameCheck)
         firstFrameHandler = null
+        activeOutputs.clear()
+        audioOutputText = null
         internalPlayer?.let {
             it.removeListener(engineListener)
             it.removeAnalyticsListener(analyticsListener)
@@ -861,9 +979,12 @@ class PlayerEngine(
 
     private fun applyPlaybackParameters() {
         if (internalPlayer == null) return
-        tunnelingEnabled = config.tunnelingRequested && config.surfaceRender
+        tunnelingEnabled = config.tunnelingRequested && config.surfaceRender && !config.pcmOnly
         val builder = trackSelector.buildUponParameters()
         builder.setTunnelingEnabled(tunnelingEnabled)
+        builder.setConstrainAudioChannelCountToDeviceCapabilities(true)
+        // Re-evaluate output capabilities when HDMI, speakers or a headset take over.
+        builder.setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
         if (config.preferAac) {
             builder.setPreferredAudioMimeTypes(MimeTypes.AUDIO_AAC)
         }
@@ -957,7 +1078,7 @@ class PlayerEngine(
     }
 
     val isPictureEffectsActive: Boolean
-        get() = videoEffectsOpen
+        get() = videoEffectsOpen || videoRenderers.any { it is ReplayableCacheVideoRenderer && it.filtersActive }
 
     val isPictureHdrSource: Boolean
         get() = pictureHdrSource
@@ -1002,7 +1123,7 @@ class PlayerEngine(
     }
 
     private fun redrawReady(): Boolean {
-        if (!videoEffectsOpen) return false
+        if (!isPictureEffectsActive) return false
         for (renderer in videoRenderers) {
             if (renderer is ReplayableCacheVideoRenderer) return true
         }
@@ -1019,7 +1140,7 @@ class PlayerEngine(
         mainHandler.post {
             redrawScheduled = false
             val exo = internalPlayer ?: return@post
-            if (!videoEffectsOpen) return@post
+            if (!isPictureEffectsActive) return@post
             try {
                 exo.setVideoEffects(VideoFrameProcessor.REDRAW)
             } catch (th: Throwable) {
@@ -1028,17 +1149,19 @@ class PlayerEngine(
         }
     }
 
-    private fun disableFrameRateMatching() {
+    private fun applyFrameRateMatching() {
         val exo = internalPlayer ?: return
+        val strategy = if (config.seamlessFrameRate && android.os.Build.VERSION.SDK_INT >= 30 && config.surfaceRender)
+            C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
         for (renderer in videoRenderers) {
             try {
                 exo.createMessage(renderer)
                     .setType(Renderer.MSG_SET_CHANGE_FRAME_RATE_STRATEGY)
-                    .setPayload(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+                    .setPayload(strategy)
                     .send()
-                AppLog.i("echo-frameRate matching OFF -> ${renderer.javaClass.simpleName}")
+                AppLog.i("echo-frameRate strategy=$strategy -> ${renderer.javaClass.simpleName}")
             } catch (th: Throwable) {
-                AppLog.i("echo-frameRate matching OFF failed: $th")
+                AppLog.i("echo-frameRate strategy=$strategy failed: $th")
             }
         }
     }
@@ -1124,7 +1247,7 @@ class PlayerEngine(
                 if (!group.isTrackSelected(i)) continue
                 val format = group.getTrackFormat(i)
                 pictureHdrSource = ColorInfo.isTransferHdr(format.colorInfo)
-                if (!videoEffectsOpen) {
+                if (!isPictureEffectsActive) {
                     if (pictureHdrSource) {
                         AppLog.i("echo-picture-hdr: source=true")
                     }
@@ -1199,7 +1322,7 @@ class PlayerEngine(
     private fun retryAsBdav(error: PlaybackException): Boolean {
         val exo = internalPlayer ?: return false
         val path = currentPlayPath ?: return false
-        if (retriedAsBdav || isoSession) {
+        if (retriedAsBdav || isoSession || MediaSources.isM2tsUri(path)) {
             return false
         }
         if (error.errorCode != PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
@@ -1251,14 +1374,14 @@ class PlayerEngine(
 
         @JvmStatic
         fun classifyTrackKind(error: PlaybackException): Int =
-            if (hasDolbyConversionFailure(error)) ERROR_TRACK_VIDEO
+            if (hasVideoDecodeFailure(error)) ERROR_TRACK_VIDEO
             else classifyTrackKind((error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType)
 
         @JvmStatic
         fun classifyPlaybackError(error: PlaybackException): Int =
-            if (hasDolbyConversionFailure(error)) ERROR_KIND_DECODE else classifyError(error.errorCodeName)
+            if (hasVideoDecodeFailure(error)) ERROR_KIND_DECODE else classifyError(error.errorCodeName)
 
-        private fun hasDolbyConversionFailure(error: Throwable): Boolean =
+        private fun hasVideoDecodeFailure(error: Throwable): Boolean =
             generateSequence(error) { it.cause }.take(8).any { it is DolbyVisionSampleException || it is FirstFrameTimeoutException || it is VideoStallException }
 
         @JvmStatic
@@ -1314,6 +1437,7 @@ class PlayerEngine(
     }
 
     fun setTrack(track: TrackInfoBean?) {
+        if (track != null && track.renderId in videoRendererIndices) restoreVideoLimit()
         trackSelection.setTrack(track)
     }
 

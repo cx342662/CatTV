@@ -31,7 +31,7 @@ internal fun mediaBadgeFormatTokens(video: Format?, audio: Format?): String {
         "audio/mp4a-latm" -> tags.add("AAC")
         "audio/ac3" -> tags.add("AC3 Dolby Digital")
         "audio/eac3" -> tags.add("EAC3 DDP")
-        "audio/eac3-joc" -> tags.add("EAC3 Atmos")
+        "audio/eac3-joc" -> tags.add("EAC3 JOC")
         "audio/true-hd" -> tags.add("TrueHD")
         "audio/vnd.dts" -> tags.add("DTS")
         "audio/vnd.dts.hd" -> tags.add("DTS-HD")
@@ -42,8 +42,8 @@ internal fun mediaBadgeFormatTokens(video: Format?, audio: Format?): String {
     when (audio?.channelCount) {
         1 -> tags.add("1.0")
         2 -> tags.add("2.0")
-        6 -> tags.add("5.1")
-        8 -> tags.add("7.1")
+        6 -> tags.add("6ch")
+        8 -> tags.add("8ch")
     }
     return tags.joinToString(" ")
 }

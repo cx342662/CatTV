@@ -31,8 +31,10 @@ data class PlaybackAttemptState(
     val localProxySession: Boolean = false,
     val slowOpenExtended: Boolean = false,
     val lastHttpStatus: Int = 0,
+    val refreshedHttpKey: String? = null,
     val castAborted: Boolean = false,
     val skipEndPending: Boolean = true,
+    val recoveredOpenKey: String? = null,
 ) {
 
     enum class SwitchIntent { NONE, REUSE, REBUILD }
@@ -40,6 +42,8 @@ data class PlaybackAttemptState(
     data class Transition<T>(val state: PlaybackAttemptState, val value: T)
 
     fun beginSession(): PlaybackAttemptState = copy(
+        refreshedHttpKey = null,
+        recoveredOpenKey = null,
         playbackStarted = false,
         switchStopPending = false,
         autoSwitchedDecodeOld = null,
@@ -51,6 +55,13 @@ data class PlaybackAttemptState(
         slowOpenExtended = false,
         lastHttpStatus = 0,
     )
+
+    // Survive play(false) and retry counters resetting during the same attempt.
+    internal fun recoverStalledOpen(key: String?): PlaybackAttemptState? {
+        if (key.isNullOrBlank() || key == recoveredOpenKey || playbackStarted || switchStopPending ||
+            castPrepareOnly || castAborted || isoSession || lastHttpStatus >= 400) return null
+        return copy(recoveredOpenKey = key, refreshKeepsProgress = true, usedPreloadedResult = false)
+    }
 
     fun beginNewPlay(): PlaybackAttemptState = copy(
         playbackStarted = false,
@@ -70,6 +81,8 @@ data class PlaybackAttemptState(
     )
 
     fun userSelfRescue(): PlaybackAttemptState = copy(
+        refreshedHttpKey = null,
+        recoveredOpenKey = null,
         hasAutoSwitchedPlayer = false,
         hasRetriedAfterStart = false,
         hasRetriedSameUrlOnBoot = false,
@@ -96,6 +109,8 @@ data class PlaybackAttemptState(
     )
 
     fun onLineSwitched(): PlaybackAttemptState = copy(
+        refreshedHttpKey = null,
+        recoveredOpenKey = null,
         allowSwitchPlayer = true,
         hasAutoSwitchedPlayer = false,
         hasRefreshedOnFormatError = false,
@@ -103,6 +118,22 @@ data class PlaybackAttemptState(
         slowOpenExtended = false,
         switchIntent = if (switchIntent == SwitchIntent.REBUILD) SwitchIntent.REBUILD else SwitchIntent.REUSE,
     )
+
+    // Keep this guard across beginNewPlay(): refreshing an address starts the same episode again.
+    internal fun isAddressError(): Boolean = !isoSession && (lastHttpStatus == 403 || lastHttpStatus == 410)
+
+    internal fun refreshRejectedAddress(key: String?): PlaybackAttemptState? {
+        if (!isAddressError() || key.isNullOrBlank() || key == refreshedHttpKey) return null
+        return copy(
+            refreshedHttpKey = key,
+            usedPreloadedResult = false,
+            refreshKeepsProgress = true,
+            playbackStarted = false,
+        )
+    }
+
+    internal fun canUsePreload(key: String?): Boolean =
+        !key.isNullOrBlank() && key != refreshedHttpKey && key != recoveredOpenKey
 
     fun consumeRefreshKeepsProgress(): Transition<Boolean> =
         Transition(copy(refreshKeepsProgress = false), refreshKeepsProgress)

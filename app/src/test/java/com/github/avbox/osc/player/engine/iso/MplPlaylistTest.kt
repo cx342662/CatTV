@@ -248,6 +248,112 @@ class MplPlaylistTest {
         assertEquals("00002.mpls", chosen.name)
     }
 
+    @Test
+    fun entryMarksRespectPerClipInTimesAndRepeatedClips() {
+        val body = mpls(item("00001", 90_000L, 180_000L), item("00001", 45_000L, 180_000L))
+        val marks = ByteArray(6 + 14 * 7)
+        putBe32(marks, 0, (marks.size - 4).toLong())
+        putBe16(marks, 4, 7)
+        fun mark(index: Int, ref: Int, time: Long, type: Int = 1) {
+            val start = 6 + index * 14
+            marks[start + 1] = type.toByte()
+            putBe16(marks, start + 2, ref)
+            putBe32(marks, start + 4, time)
+        }
+        mark(0, 1, 90_000L)
+        mark(1, 0, 90_000L)
+        mark(2, 1, 90_000L) // duplicate
+        mark(3, 0, 135_000L, type = 2) // link, not chapter
+        mark(4, 2, 100_000L) // invalid clip
+        mark(5, 0, 180_000L) // out point is exclusive
+        mark(6, 0, 10_000L)
+        val title = requireNotNull(parseMplPlaylist("00001.mpls", body + marks))
+        assertEquals(listOf(0L, 3_000L), title.chaptersMs)
+        val truncated = requireNotNull(parseMplPlaylist("00001.mpls", body + marks.copyOf(19)))
+        assertEquals(emptyList<Long>(), truncated.chaptersMs)
+        assertEquals(5_000L, truncated.durationMs)
+    }
+
+    @Test
+    fun titleSelectionSkipsMissingClipsAndPreservesLanguageRoles() {
+        val missing = requireNotNull(parseMplPlaylist("00800.mpls", mpls(item("00002", 0, TICKS_PER_MINUTE * 20))))
+        val main = requireNotNull(parseMplPlaylist("00801.mpls", mpls(
+            itemWithStn("00001", TICKS_PER_MINUTE, listOf(0x1200 to "eng")),
+        )))
+        val extra = requireNotNull(parseMplPlaylist("00030.mpls", mpls(item("00001", 0, 45_000L))))
+        val titles = playableTitles(listOf(extra, missing, main), listOf(IsoPlayTarget(4096, 8192, "00001.M2TS")))
+        assertEquals(listOf("00801.mpls", "00030.mpls"), titles.map { it.title.name })
+        assertEquals(listOf("jpn"), titles.first().title.audioLanguages)
+        assertEquals(listOf("eng"), titles.first().title.subtitleLanguages)
+    }
+
+    @Test
+    fun switchingTitlesDoesNotMutateTheCachedMainSelection() {
+        fun entry(name: String, directory: Boolean = true, size: Long = 0L): IsoEntry {
+            val extents = if (directory) emptyList() else listOf(IsoExtent(8192L, size))
+            return IsoEntry(name, directory, size, extents, EntryData.Extents(extents))
+        }
+        val titles = mapOf(
+            "00100.mpls" to mpls(item("00001", 0, 90_000L)),
+            "00101.mpls" to mpls(item("00002", 0, 45_000L)),
+        )
+        val volume = object : IsoFileSource {
+            override fun root() = entry("")
+            override fun find(directory: IsoEntry, name: String): IsoEntry = entry(name)
+            override fun list(directory: IsoEntry): List<IsoEntry> =
+                if (directory.name.equals("STREAM", true)) listOf("00001", "00002").map { entry("$it.m2ts", false, 65536L) }
+                else titles.map { (key, bytes) -> entry(key, false, bytes.size.toLong()) }
+            override fun readEntry(entry: IsoEntry): ByteArray = titles.getValue(entry.name)
+        }
+        val locator = IsoLocator(volume)
+        val main = locator.locateSelection()
+        val cache = IsoVolumeInfo(10_000_000, main, locator)
+        val switched = locator.selectTitle("00101.mpls", cache)
+        assertEquals("00002.m2ts", switched.selection.primary.name)
+        assertEquals(1_000L, switched.selection.durationMs)
+        assertEquals("00001.m2ts", cache.selection.primary.name)
+        assertEquals(2, requireNotNull(main.disc).titles.size)
+        try {
+            IsoPlaylistState.update(switched.selection)
+            assertEquals("00101.mpls", IsoPlaylistState.disc.value?.current?.name)
+        } finally {
+            IsoPlaylistState.reset()
+        }
+        assertNull(IsoPlaylistState.disc.value)
+    }
+
+    @Test
+    fun bdmvTreeResolvesTitlesAndWindowsToDifferentDocuments() {
+        val titles = mapOf(
+            "00800.mpls" to mpls(item("00001", 0L, 90_000L), item("00002", 0L, 45_000L)),
+            "00801.mpls" to mpls(item("00002", 0L, 45_000L)),
+        )
+        val tree = mapOf(
+            "disc" to listOf(DiscDocument("folder", "BDMV", true, 0)),
+            "folder" to listOf(DiscDocument("p", "playlist", true, 0), DiscDocument("s", "Stream", true, 0)),
+            "p" to titles.map { (name, bytes) -> DiscDocument(name, name, false, bytes.size.toLong()) },
+            "s" to listOf(DiscDocument("a", "00001.M2TS", false, 192), DiscDocument("b", "00002.m2ts", false, 384)),
+        )
+        for (root in listOf("disc", "folder")) {
+            val folder = BdmvDirectory(root, { tree.getValue(it) }) { titles.getValue(it).inputStream() }
+            val main = IsoLocator(folder).locateSelection()
+            assertEquals(2, main.disc?.titles?.size)
+            assertEquals("00800.mpls", main.playlistName)
+            assertEquals(3000L, main.durationMs)
+            val windows = isoReadWindows(main.withPlaylistTargets().first(), 190L, 5L)
+            assertEquals(listOf(IsoReadWindow(190, 2, "a"), IsoReadWindow(0, 3, "b")), windows)
+            val alternative = IsoResolver().resolveDirectory(folder, 0L, "00801.mpls")
+            assertEquals("b", alternative.selection.primary.runs.single().streamUri)
+            assertEquals(1000L, alternative.selection.durationMs)
+        }
+    }
+
+    @Test(expected = IsoFormatException::class)
+    fun bdmvTreeRejectsUnrelatedFolders() {
+        val tree = BdmvDirectory("disc", { listOf(DiscDocument("x", "pictures", true, 0)) }) { null }
+        IsoLocator(tree).locateSelection()
+    }
+
     private fun mpls(vararg items: ByteArray, subPaths: ByteArray = ByteArray(0)): ByteArray {
         var body = ByteArray(0)
         items.forEach { body += it }

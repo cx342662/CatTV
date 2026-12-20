@@ -12,6 +12,13 @@ import org.junit.Test
 class PlayerEngineErrorTest {
 
     @Test
+    fun firstFrameTimeoutUsesVideoDecodeFallback() {
+        val error = PlaybackException("timeout", FirstFrameTimeoutException(), PlaybackException.ERROR_CODE_DECODING_FAILED)
+        assertEquals(PlayerEngine.ERROR_KIND_DECODE, PlayerEngine.classifyPlaybackError(error))
+        assertEquals(PlayerEngine.ERROR_TRACK_VIDEO, PlayerEngine.classifyTrackKind(error))
+    }
+
+    @Test
     fun dolbyConversionFailureUsesVideoDecodeFallback() {
         val error = PlaybackException("conversion", RuntimeException(DolbyVisionSampleException("invalid RPU")), PlaybackException.ERROR_CODE_UNSPECIFIED)
         assertEquals(PlayerEngine.ERROR_KIND_DECODE, PlayerEngine.classifyPlaybackError(error))

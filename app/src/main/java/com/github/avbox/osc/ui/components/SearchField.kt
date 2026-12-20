@@ -26,10 +26,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,37 +51,59 @@ fun SearchField(
     hint: String = stringResource(R.string.search_field_hint),
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val focusManager = LocalFocusManager.current
-    var fieldFocused by remember { mutableStateOf(false) }
-    ClearFocusOnImeDismiss(focusManager, fieldFocused)
     val glass = if (LocalTopBarGlassBackdrop.current != null) {
         Modifier.glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.cardContainer, pressEffect = false)
     } else {
         Modifier.glassSurface(ContinuousCapsule, MaterialTheme.colorScheme.cardContainer, pressEffect = false)
     }
+    SearchFieldContent(query, onQueryChange, onSearch, modifier, hint, glass, trailing)
+}
+
+@Composable
+internal fun SearchFieldContent(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    modifier: Modifier,
+    hint: String,
+    surface: Modifier,
+    trailing: (@Composable () -> Unit)?,
+) {
+    val focusManager = LocalFocusManager.current
+    val focusRequester = remember { FocusRequester() }
+    val compact = LocalConfiguration.current.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.3f
+    var fieldFocused by remember { mutableStateOf(false) }
+    ClearFocusOnImeDismiss(focusManager, fieldFocused)
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .then(glass),
+                .then(surface),
         )
         Row(
             modifier = Modifier
                 .clip(ContinuousCapsule)
-                .padding(horizontal = 12.dp),
+                .padding(start = 4.dp, end = if (compact) 4.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = Icons.Filled.Search,
-                contentDescription = null,
+                contentDescription = stringResource(R.string.common_search),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(role = Role.Button) {
+                        if (query.isBlank()) focusRequester.requestFocus() else onSearch()
+                    }
+                    .padding(if (compact) 6.dp else 8.dp)
+                    .size(if (compact) 20.dp else 24.dp),
             )
-            Spacer(modifier = Modifier.width(8.dp))
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
                 modifier = Modifier
                     .weight(1f)
+                    .focusRequester(focusRequester)
                     .onFocusChanged { fieldFocused = it.isFocused },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
@@ -116,7 +143,7 @@ fun SearchField(
                 )
             }
             if (trailing != null) {
-                Spacer(modifier = Modifier.width(4.dp))
+                if (!compact) Spacer(modifier = Modifier.width(4.dp))
                 trailing()
             }
         }

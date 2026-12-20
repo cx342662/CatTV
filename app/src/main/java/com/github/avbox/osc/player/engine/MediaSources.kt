@@ -21,6 +21,7 @@ import com.github.avbox.osc.net.HttpClients
 import com.github.avbox.osc.player.core.HttpHeaders
 import com.github.avbox.osc.player.core.OkHttpDataSource
 import com.github.avbox.osc.player.engine.iso.BdavDataSource
+import com.github.avbox.osc.player.engine.iso.BdmvDirectory
 import com.github.avbox.osc.player.engine.iso.BdavLoadErrorPolicy
 import com.github.avbox.osc.player.engine.iso.IsoDataSource
 import com.github.avbox.osc.player.engine.iso.IsoExtractorsFactory
@@ -72,8 +73,11 @@ class MediaSources(
         if ("rtsp" == contentUri.scheme) {
             return RtspMediaSource.Factory().createMediaSource(MediaItem.fromUri(contentUri))
         }
-        if (isoHeaders(headers) || contentType == TYPE_ISO) {
+        if (isoHeaders(headers) || contentType == TYPE_ISO || BdmvDirectory.isPlaybackUri(uri)) {
             return createIsoMediaSource(uri, headers)
+        }
+        if (contentType == C.TYPE_OTHER && isM2tsUri(uri)) {
+            return bdavMediaSource(uri, headers, allowPlainTs = true)
         }
         val requestHeaders = toRequestHeaders(headers)
         val mediaItem = buildMediaItem(uri, headers)
@@ -90,35 +94,36 @@ class MediaSources(
         }.also { AppLog.i("echo-player-media-source: ${it.javaClass.simpleName} inferredType=$contentType cache=$isCache") }
     }
 
-    fun isoMediaSource(uri: String, headers: Map<String, String>?, seekMs: Long): MediaSource =
-        createIsoMediaSource(uri, headers, seekMs)
+    fun isoMediaSource(uri: String, headers: Map<String, String>?, seekMs: Long, playlistName: String? = null): MediaSource =
+        createIsoMediaSource(uri, headers, seekMs, playlistName)
 
     private fun createIsoMediaSource(
         uri: String,
         headers: Map<String, String>?,
         seekMs: Long = 0L,
+        playlistName: String? = null,
     ): MediaSource {
         IsoThroughput.beginSession()
         IsoPlaylistState.reset()
         val mediaItem = buildMediaItem(uri, headers)
         val concatRef = AtomicReference<ConcatenatingMediaSource>()
         val appended = AtomicBoolean(false)
-        val first = isoProgressiveSource(
-            mediaItem,
-            IsoDataSource.factory(headers, seekMs) { selection ->
-                if (!selection.multiSegment) return@factory
-                if (!appended.compareAndSet(false, true)) return@factory
-                val concat = concatRef.get() ?: return@factory
+        val upstream = IsoDataSource.upstream(appContext, headers, client)
+        val factory = IsoDataSource.Factory(
+            upstream, seekMs = seekMs, playlistName = playlistName,
+            directory = if (BdmvDirectory.isPlaybackUri(uri)) {
+                { BdmvDirectory.fromTree(appContext.contentResolver, uri) }
+            } else null,
+            onSelection = selected@{ selection ->
+                if (!selection.multiSegment || !appended.compareAndSet(false, true)) return@selected
+                val concat = concatRef.get() ?: return@selected
                 val children = selection.withPlaylistTargets().drop(1).map { segment ->
-                    isoProgressiveSource(mediaItem, IsoDataSource.factory(headers, segment))
+                    isoProgressiveSource(mediaItem, IsoDataSource.Factory(upstream, target = segment))
                 }
                 concat.addMediaSources(children)
-                AppLog.i(
-                    "echo-iso-playlist-append:${children.size}:total=${selection.segments.size}:" +
-                        "duration=${selection.durationMs}",
-                )
             },
         )
+        val first = isoProgressiveSource(mediaItem, factory)
         val concat = ConcatenatingMediaSource(false, true, ShuffleOrder.DefaultShuffleOrder(0), first)
         concatRef.set(concat)
         return concat
@@ -132,10 +137,10 @@ class MediaSources(
         IsoExtractorsFactory(),
     ).createMediaSource(mediaItem)
 
-    fun bdavMediaSource(uri: String, headers: Map<String, String>?): MediaSource {
+    fun bdavMediaSource(uri: String, headers: Map<String, String>?, allowPlainTs: Boolean = false): MediaSource {
         IsoThroughput.beginSession()
         IsoPlaylistState.reset()
-        val dataSourceFactory = BdavDataSource.Factory(createDataSourceFactory(headers))
+        val dataSourceFactory = BdavDataSource.Factory(IsoDataSource.upstream(appContext, headers, client), allowPlainTs)
         return ProgressiveMediaSource.Factory(dataSourceFactory, IsoExtractorsFactory())
             .setLoadErrorHandlingPolicy(BdavLoadErrorPolicy())
             .createMediaSource(buildMediaItem(uri, headers))
@@ -333,10 +338,13 @@ class MediaSources(
         @JvmStatic
         fun isIsoUri(uri: String?): Boolean {
             if (uri.isNullOrEmpty() || uri.startsWith("data:", ignoreCase = true)) return false
-            if (pathEndsWithIso(uri)) return true
+            if (BdmvDirectory.isPlaybackUri(uri) || pathEndsWithIso(uri)) return true
             val target = extractQueryParam(uri, "url") ?: return false
             return pathEndsWithIso(target)
         }
+
+        internal fun isM2tsUri(uri: String): Boolean =
+            uri.substringBefore('?').substringBefore('#').endsWith(".m2ts", ignoreCase = true)
 
         private fun pathEndsWithIso(url: String): Boolean =
             url.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT).endsWith(".iso")

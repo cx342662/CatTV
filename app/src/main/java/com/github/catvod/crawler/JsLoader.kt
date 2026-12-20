@@ -11,7 +11,6 @@ import com.github.avbox.osc.util.RegexUtils
 import com.github.avbox.osc.util.net.Http
 
 import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -29,11 +28,14 @@ class JsLoader {
     private val destroyExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "js-loader-destroy") }
 
     fun clear() {
-        clearGeneration.incrementAndGet()
-        val stale = ArrayList(spiders.values)
-        spiders.clear()
-        classes.clear()
-        recentKey = ""
+        val stale = synchronized(spiders) {
+            clearGeneration.incrementAndGet()
+            val previous = ArrayList(spiders.values)
+            spiders.clear()
+            classes.clear()
+            recentKey = ""
+            previous
+        }
         for (spider in stale) {
             try {
                 spider.cancelByTag()
@@ -111,22 +113,29 @@ class JsLoader {
             }
         }
         try {
-            val response = Http.getSync(jar)
-            val inputStream = response.body.byteStream()
-            val outputStream = FileOutputStream(cache)
+            val temp = File.createTempFile("jsapi-", ".part", cache.parentFile)
             try {
-                val buffer = ByteArray(2048)
-                var length = 0
-                while (inputStream.read(buffer).also { length = it } > 0) {
-                    outputStream.write(buffer, 0, length)
+                Http.getSync(jar).use { response ->
+                    check(response.code == 200) { "JS API HTTP ${response.code}" }
+                    temp.outputStream().use { out ->
+                        check(temp.setReadOnly()) { "Could not protect JS API file" }
+                        val input = response.body.byteStream()
+                        val buffer = ByteArray(32 * 1024)
+                        var size = 0
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            size += count
+                            require(size <= 32 * 1024 * 1024) { "JS API file too large" }
+                            out.write(buffer, 0, count)
+                        }
+                        require(size > 0) { "Empty JS API file" }
+                    }
                 }
+                require(md5.isEmpty() || MD5.fileMd5(temp).equals(md5, ignoreCase = true)) { "JS API checksum mismatch" }
+                check(temp.renameTo(cache)) { "Cannot install JS API file" }
             } finally {
-                try {
-                    inputStream.close()
-                    outputStream.close()
-                } catch (e: Exception) {
-                    AppLog.e("JsLoader", e)
-                }
+                temp.delete()
             }
             loadClassLoader(cache.absolutePath, key)
             return classes[key]
@@ -142,8 +151,13 @@ class JsLoader {
             Log.i("JSLoader", "echo-getSpider cached " + key)
             return it
         }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            AppLog.e("QuickJS initialization requested on main thread")
+            return SpiderNull()
+        }
         val generation = clearGeneration.get()
         synchronized(creationLock) {
+            if (generation != clearGeneration.get()) return SpiderNull()
             val cached = spiders[key]
             if (cached != null) {
                 Log.i("JSLoader", "echo-getSpider cached " + key)
@@ -153,7 +167,7 @@ class JsLoader {
             if (!jar.isNullOrEmpty()) {
                 val urls = RegexUtils.getPattern(";md5;").split(jar)
                 val jarUrl = urls[0]
-                val jarKey = requireNotNull(MD5.string2MD5(jarUrl)) { "jar md5 is null" }
+                val jarKey = requireNotNull(MD5.string2MD5(jar)) { "jar md5 is null" }
                 val jarMd5 = if (urls.size > 1) urls[1].trim { it <= ' ' } else ""
                 classLoader = loadJarInternal(jarUrl, jarMd5, jarKey)
             }
@@ -164,14 +178,16 @@ class JsLoader {
                 sp = created
                 created.siteKey = key
                 created.init(AppContextHolder.context(), ext)
-                if (generation == clearGeneration.get()) {
-                    spiders[key] = created
-                    return created
+                synchronized(spiders) {
+                    if (generation == clearGeneration.get()) {
+                        spiders[key] = created
+                        return created
+                    }
                 }
                 destroyLater(created)
                 return SpiderNull()
             } catch (th: Throwable) {
-                AppLog.i("echo-getSpider-error " + th.message)
+                AppLog.e("QuickJS initialization failed: " + th.javaClass.simpleName)
                 sp?.let { destroyLater(it) }
             }
             return SpiderNull()
@@ -208,7 +224,13 @@ class JsLoader {
 
         @JvmStatic
         fun destroy() {
-            for (spider in spiders.values) {
+            val stale = synchronized(spiders) {
+                val previous = ArrayList(spiders.values)
+                spiders.clear()
+                classes.clear()
+                previous
+            }
+            for (spider in stale) {
                 spider.cancelByTag()
                 spider.destroy()
             }

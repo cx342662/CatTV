@@ -63,6 +63,9 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
             adaptiveBuffering = KV.get(KVKeys.SMART_BUFFER, true),
             tunnelingRequested = KV.get(KVKeys.PLAY_TUNNEL, false),
             surfaceRender = KV.get(KVKeys.PLAY_RENDER, 1) == 1,
+            pcmOnly = KV.get(KVKeys.EXO_PCM_ONLY, false),
+            seamlessFrameRate = KV.get(KVKeys.EXO_SEAMLESS_FRAMERATE, false),
+            uhdRecovery = KV.get(KVKeys.EXO_UHD_RECOVERY, true),
             preferAac = KV.get(KVKeys.PLAY_PREFER_AAC, false),
             dynamicScheduling = KV.get(
                 KVKeys.EXO_VIDEO_DYNAMIC_SCHEDULING,
@@ -162,6 +165,10 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
     override fun resetTrackSelection() {
         engine?.resetTrackSelection()
     }
+
+    internal fun activeIsoDisc() = engine?.activeIsoDisc()
+
+    internal fun switchIsoTitle(name: String): Boolean = engine?.switchIsoTitle(name) == true
 
     override fun seekTo(time: Long) {
         if (stateMachine.currentState == PlayState.PAUSED) {
@@ -340,7 +347,7 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
     fun rebufferCount(): Int = engine?.rebufferCount ?: 0
 
     internal fun compatibleDecoder(software: Boolean): String? {
-        val format = selectedVideoFormat ?: return null
+        val format = selectedVideoFormat ?: engine?.decoderFallbackFormat() ?: return null
         val mime = format.sampleMimeType ?: return null
         if (format.drmInitData != null) return null
         if (software) {
@@ -363,6 +370,8 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
     fun videoDecoderName(): String = engine?.videoDecoderName ?: ""
 
     fun videoDecodeKind(): PlayerDecodeKind = engine?.videoDecodeKind ?: PlayerDecodeKind.UNKNOWN
+
+    fun actualAudioOutput(): String? = engine?.audioOutputText
 
     fun activeAudioDecoder(): String? = engine?.activeAudioDecoder
 

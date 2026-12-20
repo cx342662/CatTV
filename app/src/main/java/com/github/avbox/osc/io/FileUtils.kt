@@ -9,7 +9,6 @@ import com.github.avbox.osc.util.AppContextHolder
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.LocalAddress
 import com.github.avbox.osc.util.MD5
-import com.github.avbox.osc.util.StringUtils
 import com.github.avbox.osc.util.UserAgentPool
 import com.google.gson.Gson
 import com.google.gson.JsonObject
@@ -31,8 +30,6 @@ import java.util.Arrays
 import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.regex.Matcher
-import java.util.regex.Pattern
 
 object FileUtils {
 
@@ -389,6 +386,7 @@ object FileUtils {
     }
 
     private fun clearJsModuleCache() {
+        builtInModules.clear()
         val externalCacheDir = File(externalCachePath())
         val files = externalCacheDir.listFiles() ?: return
         for (file in files) {
@@ -462,37 +460,23 @@ object FileUtils {
         }
     }
 
-    private val URL_JOIN = Pattern.compile("^http.*\\.(js|txt|json)", Pattern.MULTILINE or Pattern.CASE_INSENSITIVE)
+    private val builtInModules = ConcurrentHashMap<String, String>()
 
     @JvmStatic
     fun loadModule(name: String): String? {
         var rel: String? = null
         try {
-            var name = name
-            if (name.contains("gbk.js")) {
-                name = "gbk.js"
-            } else if (name.contains("模板.js")) { // i18n: keep(R4:模板.js 文件名约定)
-                name = "模板.js" // i18n: keep(R4:模板.js 文件名约定)
-            } else if (name.contains("cat.js")) {
-                name = "cat.js"
-            }
-            AppLog.i("echo-loadModule " + name)
-            val m = URL_JOIN.matcher(name)
-            if (m.find()) {
+            val name = JsModuleSource.resolve(name)
+            if (name.startsWith("https://", true) || name.startsWith("http://", true)) {
                 val key = requireNotNull(MD5.encode(name)) { "md5 of module name failed" }
-                val cache = getCache(key)
-                rel = cache
-                if (StringUtils.isEmpty(cache)) {
-                    val netStr = get(name)
-                    if (!TextUtils.isEmpty(netStr)) {
-                        setCache(604800, key, netStr)
-                    }
-                    rel = netStr
-                }
+                getCache(key).takeIf(JsModuleSource::usable)?.let { return it }
+                val agent = if (name.startsWith("https://gitcode.net/")) UserAgentPool.random() else "okhttp/3.15"
+                val call = OkHttp.newCall(name, mapOf("User-Agent" to agent))
+                rel = JsModuleSource.fetch(call) { setCache(604800, key, it) }
             } else if (name.startsWith("assets://")) {
                 rel = asOpen(name.substring(9))
             } else if (isAsFile(name, "js/lib")) {
-                rel = asOpen("js/lib/" + name)
+                rel = builtInModules.computeIfAbsent(name) { asOpen("js/lib/" + it) }
             } else if (name.startsWith("file://")) {
                 rel = get(LocalAddress.get() + "file/" + name.replace("file:///", "")
                         .replace("file://", ""))
@@ -504,7 +488,7 @@ object FileUtils {
                 rel = get("http://" + substring.substring(0, indexOf) + "/file/" + substring.substring(indexOf + 1))
             }
         } catch (e: Exception) {
-            AppLog.e("FileUtils", e)
+            AppLog.e("QuickJS module load failed: " + e.javaClass.simpleName)
         }
         return rel
     }
@@ -530,10 +514,8 @@ object FileUtils {
     @JvmStatic
     fun asOpen(name: String): String {
         try {
-            val ins = requireNotNull(AppContextHolder.context()) { "app context not initialized" }.assets.open(name)
-            val data = ByteArray(ins.available())
-            ins.read(data)
-            return String(data, Charsets.UTF_8)
+            val assets = requireNotNull(AppContextHolder.context()) { "app context not initialized" }.assets
+            return assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() }
         } catch (e: Exception) {
             AppLog.e("FileUtils", e)
         }
@@ -552,8 +534,9 @@ object FileUtils {
                 return ""
             }
             val asJsonObject = (Gson().fromJson(code, JsonObject::class.java)).asJsonObject
-            if (asJsonObject.get("expires").asInt.toLong() <= System.currentTimeMillis() / 1000) {
+            if (asJsonObject.get("expires").asLong <= System.currentTimeMillis() / 1000) {
                 recursiveDelete(open(name))
+                return ""
             }
             return asJsonObject.get("data").asString
         } catch (e4: Exception) {
@@ -565,7 +548,7 @@ object FileUtils {
     fun setCache(time: Int, name: String, data: String) {
         try {
             val jSONObject = JSONObject()
-            jSONObject.put("expires", (time + (System.currentTimeMillis() / 1000)).toInt())
+            jSONObject.put("expires", time + (System.currentTimeMillis() / 1000))
             jSONObject.put("data", data)
             writeSimple(jSONObject.toString().toByteArray(Charset.defaultCharset()), open(name))
         } catch (e: Exception) {

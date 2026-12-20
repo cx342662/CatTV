@@ -23,8 +23,9 @@ import java.io.File
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
-import java.util.concurrent.Future
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -34,14 +35,24 @@ import okhttp3.Request
 
 class PythonLoader {
     private val spiders = ConcurrentHashMap<String, Spider>()
+    private val registryLock = Any()
+    // The Python module registry is shared. Keep initialization serial even after a timeout.
+    private val initializer = ThreadPoolExecutor(
+        0, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(8),
+        java.util.concurrent.ThreadFactory { task -> Thread(task, "python-spider-init") },
+    )
 
     @Volatile
     private var generation: Long = 0
 
     fun invalidate() {
-        generation++
-        val stale = ArrayList(spiders.values)
-        spiders.clear()
+        val stale = synchronized(registryLock) {
+            generation++
+            val previous = ArrayList(spiders.values)
+            spiders.clear()
+            siteMap.clear()
+            previous
+        }
         for (spider in stale) {
             SpiderReaper.retire(spider)
         }
@@ -57,16 +68,9 @@ class PythonLoader {
     var androidPlatform: Python.Platform? = null
 
     private var app: Application? = null
-    private val siteMap = HashMap<String, JSONObject>()
+    private val siteMap = ConcurrentHashMap<String, JSONObject>()
 
-    fun clear() {
-        val stale = ArrayList(spiders.values)
-        spiders.clear()
-        siteMap.clear()
-        for (spider in stale) {
-            SpiderReaper.retire(spider)
-        }
-    }
+    fun clear() = invalidate()
 
     private fun setSdk(context: Context) {
         val logLevel = if (BuildConfig.DEBUG) PyLog.LEVEL_V else PyLog.LEVEL_RELEASE
@@ -92,6 +96,7 @@ class PythonLoader {
         }
     }
 
+    @Synchronized
     fun setApplication(app: Application): PythonLoader {
         this.app = app
         setSdk(app)
@@ -103,8 +108,8 @@ class PythonLoader {
                     Python.start(platform)
                 }
                 val py = Python.getInstance()
-                pyInstance = py
                 pyApp = py.getModule("app")
+                pyInstance = py
             } catch (th: Throwable) {
                 throw RuntimeException(th)
             }
@@ -135,8 +140,7 @@ class PythonLoader {
     fun getUrlByApi(api: String): String {
         var key = ""
         var url = ""
-        if (siteMap.containsKey(api)) {
-            val jo = siteMap.getValue(api)
+        siteMap[api]?.let { jo ->
             key = jo.optString("key")
             url = jo.optString("ext")
         }
@@ -156,57 +160,50 @@ class PythonLoader {
 
     fun getSpider(key: String, url: String?, ext: String?): Spider {
         if (app == null) throw Exception("set application first")
-        if (spiders.containsKey(key)) {
-            PyLog.d("$key :缓存加载成功！")
-            return spiders.getValue(key)
-        }
-
+        spiders[key]?.let { return it }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return SpiderNull()
         val startGeneration = generation
-        val executor = Executors.newSingleThreadExecutor()
-        var future: Future<*>? = null
-        var sp: PythonSpider? = null
-        try {
-            sp = PythonSpider(key, cache)
-            val spider: PythonSpider = sp
-
-            future = executor.submit {
+        val abandoned = java.util.concurrent.atomic.AtomicBoolean()
+        val future = try {
+            initializer.submit<Spider> {
+                if (generation != startGeneration) return@submit SpiderNull()
+                spiders[key]?.let { return@submit it }
+                val spider = PythonSpider(key, cache)
+                var cached = false
                 try {
                     spider.init(app, url, ext)
-                } catch (e: Exception) {
-                    AppLog.e("PythonLoader", e)
-                }
-            }
-
-            future.get(30, TimeUnit.SECONDS)
-
-            if (startGeneration != generation) return SpiderNull()
-            if (!spider.isLoadSuccess()) return SpiderNull()
-            spiders[key] = spider
-            return spider
-        } catch (e: TimeoutException) {
-            PyLog.e("echo-init方法执行超时")
-            val pending = sp
-            val initFuture = future
-            executor.submit {
-                try {
-                    requireNotNull(initFuture).get()
-                    val done = requireNotNull(pending)
-                    if (done.isLoadSuccess() && startGeneration == generation) {
-                        spiders.putIfAbsent(key, done)
+                    synchronized(registryLock) {
+                        if (abandoned.get() || generation != startGeneration || !spider.isLoadSuccess()) {
+                            SpiderNull()
+                        } else {
+                            spiders[key] = spider
+                            cached = true
+                            spider
+                        }
                     }
-                } catch (th: Throwable) {
-                    AppLog.e("PyLoader", "python spider init failed", th)
+                } finally {
+                    if (!cached) spider.destroy()
                 }
             }
+        } catch (_: RejectedExecutionException) {
+            AppLog.e("Python spider initialization queue full")
             return SpiderNull()
+        }
+        return try {
+            future.get(30, TimeUnit.SECONDS)
+        } catch (e: TimeoutException) {
+            abandoned.set(true)
+            future.cancel(true)
+            AppLog.e("Python spider initialization timed out")
+            SpiderNull()
         } catch (e: ExecutionException) {
-            PyLog.e("echo-init:ExecutionException|InterruptedException")
-            return SpiderNull()
+            AppLog.e("Python spider initialization failed: " + e.cause?.javaClass?.simpleName)
+            SpiderNull()
         } catch (e: InterruptedException) {
-            PyLog.e("echo-init:ExecutionException|InterruptedException")
-            return SpiderNull()
-        } finally {
-            executor.shutdown()
+            abandoned.set(true)
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            SpiderNull()
         }
     }
 

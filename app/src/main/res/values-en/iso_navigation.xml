@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="iso_titles">Blu-ray playlists</string>
+    <string name="iso_chapters">Jump to chapter</string>
+    <string name="bdmv_folder_play">Play Blu-ray folder</string>
+    <string name="bdmv_folder_hint">Select BDMV or its parent folder to play with Media3</string>
+    <string name="bdmv_folder_invalid">Cannot read BDMV/STREAM videos. Check the folder and read permission.</string>
+</resources>

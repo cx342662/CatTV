@@ -19,7 +19,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.HashMap
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -334,11 +333,7 @@ class PlayLoader(
         val siteHeader = sourceBean.header ?: return
         if (siteHeader.isEmpty()) return
         try {
-            val extracted: HashMap<String, String>? = SourceHelper.extractPlayHeaders(result)
-            val merged = extracted ?: HashMap()
-            for ((key, value) in siteHeader) {
-                if (!merged.containsKey(key)) merged[key] = value
-            }
+            val merged = SourceHelper.resolvePlayHeaders(result, siteHeader)
             val header = JSONObject()
             for ((key, value) in merged) header.put(key, value)
             result.put("header", header)

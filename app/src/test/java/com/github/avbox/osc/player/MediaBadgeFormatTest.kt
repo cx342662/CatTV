@@ -17,7 +17,7 @@ class MediaBadgeFormatTest {
         val audio = Format.Builder().setSampleMimeType("audio/eac3").setChannelCount(6).build()
         val tags = mediaBadgeFormatTokens(null, audio)
         assertTrue(tags.contains("DDP"))
-        assertTrue(tags.contains("5.1"))
+        assertTrue(tags.contains("6ch"))
         assertFalse(tags.contains("Atmos"))
     }
 
@@ -30,7 +30,8 @@ class MediaBadgeFormatTest {
         val audio = Format.Builder().setSampleMimeType("audio/eac3-joc").setChannelCount(8).build()
         val tags = mediaBadgeFormatTokens(video, audio)
         assertTrue(tags.contains("HEVC"))
-        assertTrue(tags.contains("Atmos"))
-        assertTrue(tags.contains("7.1"))
+        assertFalse(tags.contains("Atmos"))
+        assertTrue(tags.contains("JOC"))
+        assertTrue(tags.contains("8ch"))
     }
 }

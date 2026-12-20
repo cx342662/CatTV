@@ -259,6 +259,7 @@ class PlayContainer(
     fun handOverToNextPage() {
         val e = engine ?: return
         handedOver = true
+        danmuLoadController?.setVideoView(null)
         e.detachForHandover(this)
     }
 
@@ -269,6 +270,7 @@ class PlayContainer(
         videoSizeReadyListener = null
         if (!handedOver) engine?.detach(this)
         overlays.cancelPreloadToast()
+        danmuLoadController?.setVideoView(null)
         danmuLoadController?.destroy()
         danmuLoadController = null
         kernelView = null
@@ -467,12 +469,16 @@ class PlayContainer(
 
     private fun rebindPlaybackOverlay() {
         subtitles.initSubtitleView()
-        overlays.checkDanmu(scheduler.playDanmu())
+        // detach() removes the overlay from the kernel. Reattach before any view.post work.
+        danmuLoadController?.setVideoView(kernelView)
+        scheduler.rebindDanmu()
     }
 
     fun clearLyricView() = subtitles.clearLyricView()
 
     fun releasePlayerKernel() {
+        // An automatic decoder retry keeps the address, so no new source callback will arrive.
+        overlays.reloadDanmuForPlayback()
         val e = engine
         val view = kernelView
         if (e != null) {
@@ -569,13 +575,12 @@ class PlayContainer(
 
     fun replayCurrentAddress() {
         clearCastAbort()
-        overlays.reloadDanmuForPlayback()
         val url = scheduler.webPlayUrl()
         if (url != null && !url.isEmpty()) {
             scheduler.stopParse()
             scheduler.initParseLoadFound()
             kernelView?.saveCurrentProgress()
-            if (!scheduler.isCrossContentReuseAllowed()) releasePlayerKernel()
+            if (!scheduler.isCrossContentReuseAllowed()) releasePlayerKernel() else overlays.reloadDanmuForPlayback()
             scheduler.goPlayUrl(url, scheduler.webHeaderMap())
         } else {
             playViaScheduler(false)
@@ -730,7 +735,6 @@ class PlayContainer(
     }
 
     override fun setPreviewMode(previewMode: Boolean) {
-        overlays.setPreviewMode(previewMode)
         if (playerController != null) {
             playerController.setPreviewMode(previewMode)
             playerController.getLyricView().setTextSize(if (previewMode) 16f else 24f)

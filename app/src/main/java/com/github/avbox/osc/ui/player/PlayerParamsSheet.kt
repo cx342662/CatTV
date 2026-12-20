@@ -109,6 +109,22 @@ private fun PlaybackParams(
     onDismiss: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
+        sheet.isoSummary?.let { summary ->
+            Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = playerTextSize(R.dimen.ts_22))
+            val dismissThen = LocalSheetDismissThen.current
+            listOf(R.string.iso_titles to sheet.onIsoTitle, R.string.iso_chapters to sheet.onIsoChapter)
+                .forEach { (label, action) ->
+                    if (action != null) {
+                        Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
+                        SheetButton(
+                            text = stringResource(label),
+                            onClick = { dismissThen { onDismiss(); action() } },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            ParamsGroupDivider()
+        }
         ParamsChoiceGroup(R.string.player_params_player, sheet.player, R.drawable.player_ic_params_player)
         ParamsGroupDivider()
         ParamsChoiceGroup(R.string.settings_play_decode, decodeChoice, R.drawable.player_ic_params_decode)

@@ -1,6 +1,8 @@
 package com.github.avbox.osc.player
 
 import android.content.Context
+import com.github.avbox.osc.BuildConfig
+import com.github.avbox.osc.player.motion.MpvMotion
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
@@ -22,6 +24,13 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
         return try { instance.getPropertyString(name)?.takeIf { it.isNotBlank() } }
         catch (_: Exception) { null }
     }
+    private var motion: MpvMotion? = null
+
+    private fun stopMotion() {
+        motion?.close()
+        motion = null
+    }
+
     private var target = ""
     private var requestHeaders: Map<String, String> = emptyMap()
     private var playbackSpeed = 1f
@@ -94,6 +103,10 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
                     when (eventId) {
                         MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
                             if (startPosition > 0) instance.command(arrayOf("seek", (startPosition / 1000.0).toString(), "absolute+exact"))
+                            if (BuildConfig.MOTION_EXPERIMENT && playbackSpeed == 1f) {
+                                stopMotion()
+                                motion = MpvMotion(context.applicationContext, instance).also { it.start(scope) }
+                            }
                             markStartPositionApplied()
                             state.onPrepared()
                             playerEventListener?.onPrepared()
@@ -114,6 +127,7 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
             override fun eventEndFile(reason: Int, error: Int) {
                 main.post {
                     if (mpv !== instance || generation != token || !activeLoad) return@post
+                    stopMotion()
                     when (reason) {
                         MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_EOF -> {
                             state.onCompletion()
@@ -164,6 +178,7 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
         state.onContentReplaced()
     }
     override fun prepareAsync() {
+        stopMotion()
         val instance = mpv ?: return
         prepareJob?.cancel()
         activeLoad = true
@@ -209,6 +224,7 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
         return true
     }
     override fun stop(): Boolean {
+        stopMotion()
         activeLoad = false
         requestedPlay = false
         prepareJob?.cancel()
@@ -221,6 +237,7 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
     override val isPlaying get() = mpv?.getPropertyBoolean("pause") == false && playState.isInPlaybackState
     override fun seekTo(time: Long) { mpv?.command(arrayOf("seek", (time.coerceAtLeast(0) / 1000.0).toString(), "absolute+exact")) }
     override fun release() {
+        stopMotion()
         activeLoad = false
         requestedPlay = false
         prepareJob?.cancel()
@@ -285,7 +302,11 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
     override fun setVolume(leftVolume: Float, rightVolume: Float) { mpv?.setPropertyDouble("volume", ((leftVolume + rightVolume) * 50).toDouble()) }
     override fun setLooping(isLooping: Boolean) { mpv?.setPropertyString("loop-file", if (isLooping) "inf" else "no") }
     override fun setOptions() = Unit
-    override fun setSpeed(speed: Float) { playbackSpeed = speed; mpv?.setPropertyDouble("speed", speed.toDouble()) }
+    override fun setSpeed(speed: Float) {
+        if (speed != 1f) stopMotion()
+        playbackSpeed = speed
+        mpv?.setPropertyDouble("speed", speed.toDouble())
+    }
     override val speed get() = playbackSpeed
     override val tcpSpeed get() = (mpv?.getPropertyDouble("demuxer-cache-state/raw-input-rate") ?: 0.0).toLong()
 }

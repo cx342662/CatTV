@@ -36,6 +36,7 @@ import com.github.avbox.osc.util.LanguageManager
 import com.github.avbox.osc.util.VideoParseRuler
 import com.github.avbox.osc.util.net.Http
 import com.github.avbox.osc.net.SuperParse
+import com.github.avbox.osc.sourcedata.SourceHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -184,19 +185,10 @@ class PlayUrlResolver(private val host: Host) {
             return null
         }
         parse = parse || playData.optInt("parse", jsonPlayData.optInt("parse", 0)) == 1
+        val outer = PlaybackController.extractHeaders(jsonPlayData)
+        val merged = if (playData === jsonPlayData) outer else SourceHelper.resolvePlayHeaders(playData, outer.orEmpty())
         val headers = JSONObject()
-        val headerMap = PlaybackController.extractHeaders(jsonPlayData)
-        val dataHeaderMap = PlaybackController.extractHeaders(playData)
-        if (headerMap != null) PlaybackController.putHeaders(headers, headerMap)
-        if (dataHeaderMap != null) PlaybackController.putHeaders(headers, dataHeaderMap)
-        val ua = playData.optString("user-agent", jsonPlayData.optString("user-agent", ""))
-        if (ua.trim { it <= ' ' }.isNotEmpty()) {
-            headers.put("User-Agent", " $ua")
-        }
-        val referer = playData.optString("referer", jsonPlayData.optString("referer", ""))
-        if (referer.trim { it <= ' ' }.isNotEmpty()) {
-            headers.put("Referer", " $referer")
-        }
+        PlaybackController.putHeaders(headers, merged)
         val taskResult = JSONObject()
         taskResult.put("header", headers)
         taskResult.put("url", url)

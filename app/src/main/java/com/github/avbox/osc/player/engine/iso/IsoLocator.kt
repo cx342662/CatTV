@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
-data class IsoPlayRun(val offset: Long, val length: Long)
+data class IsoPlayRun(val offset: Long, val length: Long, val streamUri: String? = null)
 
 data class IsoPlayTarget(
     val runs: List<IsoPlayRun>,
@@ -63,6 +63,7 @@ data class IsoSelection(
     val playlistName: String?,
     val durationMs: Long,
     val baseMs: Long = 0L,
+    val disc: IsoDiscInfo? = null,
 ) {
     val primary: IsoPlayTarget get() = segments.first()
 
@@ -165,46 +166,34 @@ class IsoLocator(private val volume: IsoFileSource) {
         if (!stream.directory) throw IsoFormatException("$STREAM is not a directory")
         val candidates = volume.list(stream).filter { !it.directory && it.name.lowercase(Locale.ROOT).endsWith(M2TS) }
         if (candidates.isEmpty()) throw IsoFormatException("no m2ts file found")
-        val largest = candidates.maxByOrNull { it.length }
-            ?: throw IsoFormatException("no m2ts file found")
-        AppLog.i(
-            "echo-iso-m2ts:count=${candidates.size}:chosen=${largest.name}:${largest.length}:" +
-                "top=${candidates.sortedByDescending { it.length }.take(TOP_N).joinToString(",") { "${it.name}:${it.length}" }}",
+        val targets = candidates.mapNotNull(::toTarget)
+        val fallback = targets.maxByOrNull { it.m2tsLength }
+            ?: throw IsoFormatException("no readable m2ts extents")
+        val titles = playableTitles(probePlaylists(bdmv), targets)
+        playable = titles
+        val main = titles.firstOrNull()
+        selectedStreams = main?.playlist?.streams.orEmpty()
+        selectedVideoPid = main?.playlist?.videoPid
+        return main?.let { selectionFor(it) } ?: IsoSelection(listOf(fallback), null, 0L)
+    }
+
+    // Read-only after the volume is cached. Switching titles must not change the default
+    // or the stream metadata for another resolver using the same volume.
+    private var playable: List<IsoPlayableTitle> = emptyList()
+
+    private fun selectionFor(item: IsoPlayableTitle): IsoSelection = IsoSelection(
+        item.targets, item.title.name, item.title.durationMs,
+        disc = IsoDiscInfo(playable.map { it.title }, item.title),
+    )
+
+    internal fun selectTitle(name: String, info: IsoVolumeInfo): IsoVolumeInfo {
+        val item = playable.firstOrNull { it.title.name == name }
+            ?: throw IsoFormatException("playlist unavailable")
+        return info.copy(
+            selection = selectionFor(item),
+            streams = item.playlist.streams,
+            videoPid = item.playlist.videoPid,
         )
-        val targets = ArrayList<IsoPlayTarget>(candidates.size)
-        for (candidate in candidates) {
-            val target = toTarget(candidate) ?: continue
-            targets.add(target)
-        }
-        val fallback = targets.firstOrNull { it.name == largest.name }
-            ?: toTarget(largest)
-            ?: throw IsoFormatException("m2ts has no extents: ${largest.name}")
-        val playlists = probePlaylists(bdmv)
-        val chosen = pickLongestPlaylist(playlists)
-        if (chosen != null) {
-            val segments = matchPlaylistSegments(chosen, targets)
-            if (segments == null) {
-                AppLog.i("echo-iso-playlist-skip:${chosen.name}:reason=segment-missing")
-            } else {
-                val selection = IsoSelection(segments, chosen.name, chosen.durationMs)
-                AppLog.i(
-                    "echo-iso-playlist:${chosen.name}:segments=${segments.size}:" +
-                        "duration=${chosen.durationMs}:unique=${uniqueDurationMs(chosen)}:" +
-                        "total=${selection.totalLength}:first=${segments.first().name}",
-                )
-                selectedStreams = chosen.streams
-                selectedVideoPid = chosen.videoPid
-                if (chosen.streams.isNotEmpty()) {
-                    AppLog.i(
-                        "echo-iso-streams:" + chosen.streams.joinToString(",") { "${it.pid}:${it.language}" },
-                    )
-                }
-                return selection
-            }
-        }
-        selectedStreams = emptyList()
-        selectedVideoPid = null
-        return IsoSelection(listOf(fallback), null, 0L)
     }
 
     fun locateSeek(selection: IsoSelection, seekMs: Long): IsoSelection? =
@@ -213,7 +202,8 @@ class IsoLocator(private val volume: IsoFileSource) {
             selection.durationMs,
             selection.playlistName,
             seekMs,
-        ) { clipId -> accessPoints(clipId) }
+            ::accessPoints,
+        )?.copy(disc = selection.disc)
 
     internal fun accessPoints(clipId: String): ClpiIndex? {
         val key = clipId.lowercase(Locale.ROOT)
@@ -326,7 +316,8 @@ class IsoLocator(private val volume: IsoFileSource) {
                     runs.joinToString(",") { "${it.offset}+${it.length}" },
             )
         }
-        return IsoPlayTarget(runs, entry.length, entry.name)
+        val uri = volume.streamUri(entry)
+        return IsoPlayTarget(if (uri == null) runs else runs.map { it.copy(streamUri = uri) }, entry.length, entry.name)
     }
 
     private fun probePlaylists(bdmv: IsoEntry): List<IsoPlaylist> {
@@ -348,33 +339,13 @@ class IsoLocator(private val volume: IsoFileSource) {
             AppLog.i("echo-iso-mpls:none emptyDir")
             return emptyList()
         }
-        val fastTargets = entries.filter { it.name.lowercase(Locale.ROOT) in MAIN_PLAYLISTS }
-        val covered = HashSet<String>()
-        if (fastTargets.isNotEmpty() && fastTargets.size < entries.size) {
-            if (prefetchPlaylists(fastTargets)) covered += fastTargets.map { it.name }
-            val fastStarted = System.currentTimeMillis()
-            val fastPayloads = IsoMplsFetch.load(fastTargets) { entry ->
-                val data = volume.readEntry(entry)
-                MplFetchResult(data, parseMplPlaylist(entry.name, data))
-            }
-            val fastParsed = fastTargets.indices.mapNotNull { fastPayloads[it]?.playlist }
-            val fastBest = pickLongestPlaylist(fastParsed)
-            if (fastBest != null && uniqueDurationMs(fastBest) >= MIN_MAIN_DURATION_MS) {
-                AppLog.i(
-                    "echo-iso-mpls-fast:${fastBest.name}:${uniqueDurationMs(fastBest)}:" +
-                        "segments=${fastBest.segments.size}:dir=$dirMs:" +
-                        "fetch=${System.currentTimeMillis() - fastStarted}",
-                )
-                return fastParsed
-            }
-        }
         val parsed = ArrayList<IsoPlaylist>(entries.size)
         val skipped = ArrayList<String>()
         var rawLogged = 0
         var skipLogged = 0
         var unreadable = 0
         val fetchStarted = System.currentTimeMillis()
-        prefetchPlaylists(mplPrefetchCandidates(entries, covered))
+        prefetchPlaylists(entries)
         val payloads = IsoMplsFetch.load(entries) { entry ->
             val data = volume.readEntry(entry)
             MplFetchResult(data, parseMplPlaylist(entry.name, data))
@@ -599,5 +570,4 @@ internal object IsoMplsFetch {
 
 private const val MAX_PLAYLISTS = 8
 private const val FULL_SCAN_LIMIT = 16
-private const val MIN_MAIN_DURATION_MS = 600_000L
 private val MAIN_PLAYLISTS = setOf("00800.mpls", "00801.mpls")
