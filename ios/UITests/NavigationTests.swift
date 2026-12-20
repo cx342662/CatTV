@@ -70,6 +70,13 @@ final class NavigationTests: XCTestCase {
         let spotlight = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spotlight-")).firstMatch
         XCTAssertTrue(spotlight.waitForExistence(timeout: 15))
         XCTAssertGreaterThan(spotlight.frame.width, app.frame.width * 0.85)
+        let initialSlide = spotlight.identifier
+        let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let current = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spotlight-")).firstMatch
+            return current.exists && current.identifier != initialSlide && current.isHittable
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 25), .completed)
+        capture(app, name: "spotlight-rotated")
         XCTAssertEqual(posterResult, .completed, "Poster state: \(String(describing: video.value))")
         app.buttons["source-picker"].tap()
         XCTAssertTrue(app.navigationBars["影视源（97）"].waitForExistence(timeout: 12))

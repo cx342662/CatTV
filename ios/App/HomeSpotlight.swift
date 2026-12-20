@@ -12,7 +12,7 @@ struct HomeSpotlight: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var index = 0
     @State private var visible = false
-    @State private var atTop = true
+    @Binding var atTop: Bool
     @GestureState private var touching = false
     @AppStorage("CatTV.heroRotate") private var rotate = true
 
@@ -42,9 +42,9 @@ struct HomeSpotlight: View {
         }
         .background {
             GeometryReader { proxy in
-                let y = proxy.frame(in: .named("catalog-scroll")).minY
-                Color.clear.onAppear { atTop = y >= -2 }
-                    .onChange(of: y >= -2) { atTop = $0 }
+                let y = proxy.frame(in: .global).minY
+                Color.clear.onAppear { atTop = y >= 28 }
+                    .onChange(of: y >= 28) { atTop = $0 }
             }
         }
         .simultaneousGesture(DragGesture(minimumDistance: 4).updating($touching) { _, state, _ in state = true })

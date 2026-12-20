@@ -92,6 +92,7 @@ struct RootView: View {
     @AppStorage("CatTV.immersivePosters") private var immersive = true
     @AppStorage("CatTV.heroCount") private var heroCount = 5
     @State private var backdrop: UIImage?
+    @State private var heroAtTop = true
     private var spotlightVideos: [Video] {
         guard immersive, library.query.category == nil, library.query.search == nil else { return [] }
         return Array(library.videos.lazy.filter { !$0.poster.isEmpty }.prefix(max(1, min(10, heroCount))))
@@ -111,7 +112,7 @@ struct RootView: View {
                 ScrollView {
                     VStack(spacing: 12) {
                         if featured {
-                            HomeSpotlight(videos: slides, source: library.site, layout: layout, height: heroHeight, backdrop: $backdrop)
+                            HomeSpotlight(videos: slides, source: library.site, layout: layout, height: heroHeight, backdrop: $backdrop, atTop: $heroAtTop)
                                 .id(slides.map(\.id))
                                 .padding(.top, -52)
                         }
@@ -158,7 +159,7 @@ struct RootView: View {
                         if library.canLoadMore { Button("加载更多") { library.loadMore() }.disabled(library.busy).padding() }
                         Color.clear.frame(height: 100)
                     }
-                }.coordinateSpace(name: "catalog-scroll").safeAreaInset(edge: .top, spacing: 0) {
+                }.safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
                         Divider()
                         HStack(spacing: 0) {
@@ -187,8 +188,9 @@ struct RootView: View {
                     }
                 }
                 .environment(\.colorScheme, featured ? .dark : systemScheme)
-                .toolbarBackground(featured ? .hidden : .automatic, for: .navigationBar)
+                .toolbarBackground(featured ? (heroAtTop ? .hidden : .visible) : .automatic, for: .navigationBar)
                 .toolbarColorScheme(featured ? .dark : nil, for: .navigationBar)
+                .tint(featured ? Color.white : Color.accentColor)
                 .onChange(of: featured) { if !$0 { backdrop = nil } }
                 .sheet(isPresented: $showFilters) {
                     NavigationStack {
