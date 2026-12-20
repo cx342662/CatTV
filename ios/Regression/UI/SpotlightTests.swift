@@ -41,6 +41,8 @@ final class SpotlightTests: XCTestCase {
         let second = app.buttons["spotlight-fixture-2"]
         let swiped = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in second.exists && second.isHittable }, object: second)
         XCTAssertEqual(XCTWaiter.wait(for: [swiped], timeout: 20), .completed)
+        let secondLoaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "海报已加载"), object: second)
+        XCTAssertEqual(XCTWaiter.wait(for: [secondLoaded], timeout: 25), .completed)
         capture(app, "dark-spotlight-swiped")
         second.tap()
         XCTAssertTrue(app.buttons["episode-0"].waitForExistence(timeout: 30))

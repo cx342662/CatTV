@@ -73,7 +73,7 @@ final class NavigationTests: XCTestCase {
         let initialSlide = spotlight.identifier
         let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let current = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spotlight-")).firstMatch
-            return current.exists && current.identifier != initialSlide && current.isHittable
+            return current.exists && current.identifier != initialSlide && current.isHittable && (current.value as? String) == "海报已加载"
         }, object: app)
         XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 25), .completed)
         capture(app, name: "spotlight-rotated")
@@ -249,12 +249,14 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 20), .completed)
         XCTAssertLessThan(tile.frame.width, app.frame.width / 4)
         XCTAssertLessThan(abs(app.buttons["nav-live"].frame.midX - app.frame.midX), 12)
+        waitForSpotlight(app)
         capture(app, name: "ipad-portrait-home")
         XCUIDevice.shared.orientation = .landscapeLeft
         let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             app.frame.width > app.frame.height && tile.frame.width < app.frame.width / 5
         }, object: app)
         XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 20), .completed)
+        waitForSpotlight(app)
         capture(app, name: "ipad-landscape-home")
         tile.tap()
         let episode = app.buttons["episode-0"]
@@ -287,6 +289,13 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(progress.waitForExistence(timeout: 15))
         XCTAssertFalse(close.exists)
         XCTAssertEqual(progress.label, "播放进度：0秒")
+    }
+    private func waitForSpotlight(_ app: XCUIApplication) {
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let current = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spotlight-")).firstMatch
+            return current.exists && current.isHittable && (current.value as? String) == "海报已加载"
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 35), .completed)
     }
     private func capture(_ app: XCUIApplication, name: String) {
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

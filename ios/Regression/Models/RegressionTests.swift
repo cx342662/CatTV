@@ -209,6 +209,44 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testEpisodeResumeAutomaticNextAndCancelPendingPlayback() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let config = #"{"sites":[{"key":"vod","name":"Test","type":1,"api":"\#(server.baseURL)/api"}]}"#
+        let source = try XCTUnwrap(SourceConfiguration.decode(Data(config.utf8)).sites.first)
+        let text = #"{"vod_id":"episodes","vod_name":"Episodes","vod_play_from":"Local","vod_play_url":"A$\#(server.baseURL)/test.mp4#B$\#(server.baseURL)/test.mp4"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(text.utf8))
+        let line = try XCTUnwrap(video.lines.first)
+        let first = try XCTUnwrap(line.episodes.first)
+        let second = try XCTUnwrap(line.episodes.last)
+        XCTAssertNotEqual(first.id, second.id)
+        let player = PlaybackModel()
+        defer { player.stop() }
+        var saved: [Int: Double] = [:]
+        player.start(video: video, source: source, line: line, episode: first,
+                     resume: { $0.id == first.id ? 30 : 0 }, progress: { saved[$0.id] = $1 })
+        try await waitUntil(seconds: 60) { player.isPlaying && !player.resolving && player.durationSeconds > 60 && player.elapsedSeconds >= 28 }
+        XCTAssertTrue(player.hasAdjacent(1))
+        player.toggle()
+        try await waitUntil { !player.isPlaying }
+        XCTAssertGreaterThanOrEqual(saved[first.id] ?? 0, 28)
+        player.setSkip(intro: 0, outro: 20)
+        player.seek(seconds: player.durationSeconds - 10)
+        player.toggle()
+        try await waitUntil(seconds: 60) { !player.resolving && player.activeEpisodeID == second.id && player.isPlaying }
+        XCTAssertTrue(player.hasAdjacent(-1))
+        XCTAssertFalse(player.hasAdjacent(1))
+        player.setSkip(intro: 0, outro: 0)
+        player.advance(-1)
+        player.stop()
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertFalse(player.resolving)
+        XCTAssertTrue(player.title.isEmpty)
+    }
+
+    @MainActor
     func testRealMinuteTimerStopsHTTPPlayback() async throws {
         let server = try FixtureServer()
         defer { server.stop() }

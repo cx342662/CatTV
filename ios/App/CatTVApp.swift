@@ -104,6 +104,7 @@ struct RootView: View {
     }
     private func tabs(_ layout: WindowLayout, height: CGFloat) -> some View {
         let slides = spotlightVideos
+        let slideIDs = [library.site?.key ?? "", library.site?.api ?? ""] + slides.flatMap { [$0.id, $0.poster] }
         let featured = !slides.isEmpty
         let heroHeight: CGFloat = layout.tablet ? min(480, height * 0.43) : min(560, max(360, height * 0.68))
         return ZStack {
@@ -113,7 +114,7 @@ struct RootView: View {
                     VStack(spacing: 12) {
                         if featured {
                             HomeSpotlight(videos: slides, source: library.site, layout: layout, height: heroHeight, backdrop: $backdrop, atTop: $heroAtTop)
-                                .id(slides.map(\.id))
+                                .id(slideIDs)
                                 .padding(.top, -52)
                         }
                         if library.site?.isDouban == true {

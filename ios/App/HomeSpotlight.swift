@@ -11,19 +11,44 @@ struct HomeSpotlight: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var index = 0
+    @State private var images: [String: UIImage] = [:]
+    @State private var failed = Set<String>()
     @State private var visible = false
     @Binding var atTop: Bool
     @GestureState private var touching = false
     @AppStorage("CatTV.heroRotate") private var rotate = true
 
     private var running: Bool {
-        rotate && visible && atTop && !touching && !reduceMotion && !voiceOver && phase == .active && videos.count > 1
+        guard rotate, visible, atTop, !touching, !reduceMotion, !voiceOver,
+              phase == .active, videos.count > 1, videos.indices.contains(index) else { return false }
+        let address = videos[index].poster
+        return images[address] != nil || failed.contains(address)
+    }
+
+    @MainActor
+    private func preparePosters(at current: Int) async {
+        guard videos.indices.contains(current) else { return }
+        let positions = [current, (current + 1) % videos.count, (current + videos.count - 1) % videos.count]
+        let addresses = positions.map { videos[$0].poster }
+        images = images.filter { addresses.contains($0.key) }
+        failed.formIntersection(addresses)
+        for address in addresses {
+            guard !Task.isCancelled, current == index else { return }
+            if images[address] == nil && !failed.contains(address) {
+                let model = PosterModel()
+                await model.load(address: address, source: source)
+                guard !Task.isCancelled, current == index else { return }
+                if let image = model.image { images[address] = image }
+                else { failed.insert(address) }
+            }
+            if address == videos[current].poster { backdrop = images[address] }
+        }
     }
 
     var body: some View {
         TabView(selection: $index) {
             ForEach(Array(videos.enumerated()), id: \.element.id) { offset, video in
-                SpotlightPage(video: video, source: source, layout: layout, selected: offset == index, backdrop: $backdrop)
+                SpotlightPage(video: video, source: source, layout: layout, image: images[video.poster], failed: failed.contains(video.poster))
                     .tag(offset)
             }
         }
@@ -50,6 +75,7 @@ struct HomeSpotlight: View {
         .simultaneousGesture(DragGesture(minimumDistance: 4).updating($touching) { _, state, _ in state = true })
         .onAppear { visible = true }
         .onDisappear { visible = false }
+        .task(id: index) { await preparePosters(at: index) }
         .task(id: running ? index : -1) {
             guard running else { return }
             do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
@@ -63,9 +89,8 @@ private struct SpotlightPage: View {
     let video: Video
     let source: SourceSite?
     let layout: WindowLayout
-    let selected: Bool
-    @Binding var backdrop: UIImage?
-    @StateObject private var poster = PosterModel()
+    let image: UIImage?
+    let failed: Bool
 
     var body: some View {
         NavigationLink { DetailView(summary: video, source: source) } label: {
@@ -73,7 +98,7 @@ private struct SpotlightPage: View {
                 let size = proxy.size
                 ZStack(alignment: layout.split ? .bottomLeading : .bottom) {
                     Color.black.opacity(0.5)
-                    if let image = poster.image {
+                    if let image {
                         Image(uiImage: image).resizable().scaledToFill()
                             .frame(width: size.width, height: size.height)
                             .clipped().blur(radius: 34).scaleEffect(1.15)
@@ -82,8 +107,11 @@ private struct SpotlightPage: View {
                             .clipped()
                             .mask(LinearGradient(colors: layout.tablet ? [.clear,.white,.white,.white,.clear] : [.white,.white], startPoint: .leading, endPoint: .trailing))
                             .frame(width: size.width, alignment: layout.split ? .trailing : .center)
-                    } else if poster.failure == nil {
+                    } else if !failed {
                         ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        Label("海报加载失败", systemImage: "photo").foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     LinearGradient(stops: [.init(color: .black.opacity(0.34), location: 0),
                                            .init(color: .clear, location: 0.26),
@@ -98,10 +126,7 @@ private struct SpotlightPage: View {
             }
         }.buttonStyle(.plain)
         .accessibilityLabel(video.name).accessibilityIdentifier("spotlight-\(video.id)")
-        .accessibilityValue(poster.image == nil ? "正在加载" : "海报已加载")
-        .task(id: video.poster) { await poster.load(address: video.poster, source: source) }
-        .onReceive(poster.$image) { image in if selected, let image { backdrop = image } }
-        .onChange(of: selected) { active in if active { backdrop = poster.image } }
+        .accessibilityValue(image != nil ? "海报已加载" : (failed ? "海报加载失败" : "正在加载"))
     }
 
     private var caption: some View {

@@ -96,6 +96,7 @@ final class FixtureServer: @unchecked Sendable {
                 let items = isDetail ? [item] : (1...36).map { index in
                     var entry = item
                     entry["vod_id"] = "fixture-\(index)"
+                    entry["vod_pic"] = baseURL + "/poster.png?slide=\(index)"
                     entry["vod_name"] = "CI Fixture Video \(index)"
                     entry["vod_remarks"] = index.isMultiple(of: 2) ? "评分：8.6" : "更新至第 12 集"
                     return entry
