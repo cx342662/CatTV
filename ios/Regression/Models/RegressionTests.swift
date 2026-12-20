@@ -23,6 +23,60 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testRulesAndT4ThroughImportSearchDetailAndPlayback() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let library = LibraryModel(storage: try directory().appendingPathComponent("subscriptions.json"))
+        library.configurationURL = server.baseURL + "/rules-subscription"
+        await library.importConfiguration()
+        try await waitUntil { !library.busy }
+        XCTAssertNil(library.error)
+        XCTAssertEqual(library.site?.key, "html")
+        XCTAssertEqual(library.categories.first?.name, "Films")
+        let card = try XCTUnwrap(library.videos.first)
+        XCTAssertEqual(card.poster, server.baseURL + "/poster.png")
+        let matches = try await library.matchingSources(card)
+        XCTAssertEqual(matches.map(\.site.key), ["html", "t4"])
+        let player = PlaybackModel()
+        defer { player.stop() }
+        for match in matches {
+            let summary = try XCTUnwrap(match.featureMatch(for: card))
+            let item = try await library.detail(summary, source: match.site)
+            XCTAssertEqual(item.name, "Test")
+            let line = try XCTUnwrap(item.lines.first)
+            if match.site.key == "html" {
+                XCTAssertEqual(item.lines.count, 2)
+                XCTAssertEqual(line.episodes.map(\.name), ["Part A","Part B"])
+            }
+            let episode = try XCTUnwrap(line.episodes.first)
+            player.start(video: item, source: match.site, line: line, episode: episode, resume: { _ in 0 }, progress: { _, _ in })
+            try await waitUntil(seconds: 45) { player.elapsedSeconds > 0 || player.failure != nil }
+            XCTAssertNil(player.failure)
+            XCTAssertGreaterThan(player.durationSeconds, 20)
+            player.stop()
+            XCTAssertNil(player.player.currentItem)
+            XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        }
+    }
+
+    @MainActor
+    func testRestrictedEpisodeUsesInlinePlayerAndCanBeClosed() async throws {
+        let config = try SourceConfiguration.decode(Data(#"{"sites":[{"key":"b","type":3,"api":"csp_BiliYsGuard"}]}"#.utf8))
+        let source = try XCTUnwrap(config.sites.first)
+        let video = try JSONDecoder().decode(Video.self, from: Data(#"{"vod_id":"123","vod_name":"Test","vod_play_from":"Bili","vod_play_url":"会员$456"}"#.utf8))
+        let line = try XCTUnwrap(video.lines.first)
+        let episode = try XCTUnwrap(line.episodes.first)
+        let player = PlaybackModel()
+        player.start(video: video, source: source, line: line, episode: episode, resume: { _ in 0 }, progress: { _, _ in })
+        try await waitUntil { !player.resolving }
+        XCTAssertEqual(player.embeddedURL?.host, "player.bilibili.com")
+        XCTAssertNil(player.player.currentItem)
+        player.stop()
+        XCTAssertNil(player.embeddedURL)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+
+    @MainActor
     func testPersonalLibraryRequestsWidgetImportAndPlaybackStop() async throws {
         let server = try FixtureServer()
         defer { server.stop() }

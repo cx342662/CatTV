@@ -5,6 +5,27 @@ public struct SearchSourceResult: Identifiable, Sendable {
     public let videos: [Video]
     public let failure: String?
     public var id: String { site.key }
+
+    public func featureMatch(for item: Video) -> Video? {
+        func normalized(_ value: String) -> String {
+            HTMLSummary.plainText(value).folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))
+                .filter { !$0.isWhitespace }
+        }
+        func year(_ text: String) -> Int? {
+            guard let value = Int(text.prefix(4)), (1800...2200).contains(value) else { return nil }
+            return value
+        }
+        let title = normalized(item.name)
+        guard !title.isEmpty, !site.isDouban, !site.isWidgetFeed else { return nil }
+        let matches = videos.filter { result in
+            guard normalized(result.name) == title else { return false }
+            if let a = year(result.year), let b = year(item.year), a != b { return false }
+            let episodes = result.lines.flatMap(\.episodes)
+            return episodes.isEmpty || episodes.contains(where: { !$0.name.contains("预告") })
+        }
+        if let target = year(item.year), let exact = matches.first(where: { year($0.year) == target }) { return exact }
+        return matches.count == 1 ? matches.first : nil
+    }
 }
 public actor CatalogSearch {
     private let repository: CatalogRepository

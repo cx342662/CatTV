@@ -8,6 +8,7 @@ private struct OfficialBiliPlayer: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
         config.websiteDataStore = .nonPersistent()
         let web = WKWebView(frame: .zero, configuration: config)
         web.load(URLRequest(url: url))
@@ -17,6 +18,7 @@ private struct OfficialBiliPlayer: UIViewRepresentable {
     static func dismantleUIView(_ view: WKWebView, coordinator: ()) {
         view.stopLoading()
         view.pauseAllMediaPlayback(completionHandler: nil)
+        view.loadHTMLString("", baseURL: nil)
     }
 }
 
@@ -53,6 +55,7 @@ private struct SourcePicker: View {
         if let platform = site.platform { return platform.rawValue }
         if let action = site.localAction { return action.rawValue }
         if site.isWidgetFeed { return "模块片单" }
+        if site.htmlRuleSource && site.canLoadCatalog { return "网页规则" }
         if site.isDouban { return "榜单与预告" }
         if site.biliCategories != nil { return "哔哩分类" }
         return site.canLoadCatalog ? "直连" : "待适配"
@@ -141,7 +144,7 @@ struct RootView: View {
                             Text("豆瓣榜单 · 在详情页查找正片或播放预告").font(.footnote).foregroundStyle(.secondary)
                         }
                         if let platform = library.site?.platform {
-                            Text(platform.rawValue + " · 官方页面播放").font(.footnote).foregroundStyle(.secondary)
+                            Text(platform == .series ? "哔哩影视 · 支持应用内选集" : platform.rawValue + " · 官方页面播放").font(.footnote).foregroundStyle(.secondary)
                         }
                         if library.site?.biliCategories != nil, !library.busy, library.videos.isEmpty,
                            let word = library.query.category ?? library.categories.first?.id,
@@ -420,7 +423,10 @@ struct ConfigurationView: View {
     }
 }
 private struct FilmSources: View {
-    let title: String
+    let item: Video
+    private var title: String { item.name }
+    @State private var suggestions: [SearchSourceResult] = []
+    @State private var searching = false
     @EnvironmentObject var library: LibraryModel
     @EnvironmentObject var playback: PlaybackModel
     @State private var showSearch = false
@@ -433,6 +439,17 @@ private struct FilmSources: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("正片").font(.headline)
+            if searching { ProgressView("正在匹配当前配置中的同名影片") }
+            ForEach(suggestions) { result in
+                if let match = result.featureMatch(for: item) {
+                    NavigationLink {
+                        DetailView(summary: match, source: result.site)
+                    } label: {
+                        Label([match.name, match.year, result.site.platform?.rawValue ?? result.site.name]
+                            .filter { !$0.isEmpty }.joined(separator: " · "), systemImage: "play.rectangle")
+                    }.accessibilityIdentifier("matched-source-\(result.id)")
+                }
+            }
             if library.configuration?.sites.contains(where: { $0.platform == .series }) == true,
                let url = PlatformCatalog.searchPage(title) {
                 PlatformButton(url: url) { Label("在哔哩哔哩搜索《\(title)》", systemImage: "magnifyingglass") }
@@ -454,6 +471,13 @@ private struct FilmSources: View {
             if let problem { Text(problem).foregroundStyle(.secondary).font(.footnote) }
         }
         .sheet(isPresented: $showSearch) { GlobalSearchView(initialQuery: title, sites: sources) }
+        .task(id: item.id) {
+            guard suggestions.isEmpty else { return }
+            searching = true
+            defer { searching = false }
+            let result = try? await library.matchingSources(item)
+            if !Task.isCancelled { suggestions = result ?? [] }
+        }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.movie, .video]) { result in
             do {
                 let file = try result.get()
@@ -483,6 +507,7 @@ struct DetailView: View {
     @EnvironmentObject var library: LibraryModel
     @EnvironmentObject var playback: PlaybackModel
     @StateObject private var widgetArtwork = PosterModel()
+    @State private var biliDetailFailed = false
     @State private var video: Video?
     @State private var lineIndex = 0
     @State private var selectedParser: ParserEndpoint?
@@ -503,10 +528,33 @@ struct DetailView: View {
                     }
                 }.clipShape(RoundedRectangle(cornerRadius: 16))
                 .task(id: summary.poster) { await widgetArtwork.load(address: summary.poster, source: source) }
+        } else if let source, source.hasBiliPlayer {
+            if let inline = playback.embeddedURL {
+                OfficialBiliPlayer(url: inline).id(inline).frame(height: height)
+                    .overlay(alignment: .topLeading) {
+                        Button { playback.stop() } label: {
+                            Image(systemName: "xmark").foregroundStyle(.white).frame(width: 44, height: 44)
+                                .background(.black.opacity(0.6), in: Circle())
+                        }.accessibilityLabel("关闭播放").accessibilityIdentifier("close-embedded").padding(6)
+                    }
+                Text("正在使用平台播放器，可看范围由平台决定。").font(.footnote).foregroundStyle(.secondary)
+            } else if playback.activeLineID != nil && !playback.isLive {
+                nativePlayer(height: height)
+            } else if let video, let line = video.lines.first,
+                      let episode = line.episodes.first(where: { video.publicDurations?[$0.address] != nil })
+                        ?? line.episodes.first(where: { !$0.name.contains("预告") }) {
+                BiliStartCover(item: video, source: source, height: height) {
+                    play(video, source: source, line: line, episode: episode)
+                }
+            } else if video == nil && !biliDetailFailed {
+                ProgressView("正在加载选集").frame(maxWidth: .infinity).frame(height: height)
+            } else if let url = BiliCatalog.player(summary.id) {
+                BiliStartCover(item: summary, source: source, height: height) { playback.openPlatformPlayer(url) }
+            } else {
+                PlatformCover(item: summary, site: source, platform: .series, height: height)
+            }
         } else if let source, let platform = source.platform {
             PlatformCover(item: video ?? summary, site: source, platform: platform, height: height)
-        } else if source?.biliCategories != nil, let url = BiliCatalog.player(summary.id) {
-            OfficialBiliPlayer(url: url).id(url).frame(height: height).onAppear { playback.stop() }
         } else {
             nativePlayer(height: height)
         }
@@ -539,8 +587,16 @@ struct DetailView: View {
         if playback.resolving { ProgressView("正在解析播放地址") }
         Text("播放进度：\(Int(playback.elapsedSeconds))秒").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("playback-progress")
     }
+    private func play(_ video: Video, source: SourceSite, line: PlaybackLine, episode: Episode) {
+        playback.start(video: video, source: source, line: line, episode: episode, parser: selectedParser) { item in
+            userLibrary.resumePosition(source: source, video: video, episode: item)
+        } progress: { item, position in
+            userLibrary.record(source: source, video: video, episode: item, position: position)
+        }
+    }
     @ViewBuilder private var details: some View {
-        if source?.isDouban == true || (source?.isWidgetFeed == true && summary.lines.isEmpty) { FilmSources(title: summary.name) }
+        if biliDetailFailed { Text("暂时无法加载选集，可以尝试平台播放器。").font(.footnote).foregroundStyle(.secondary) }
+        if source?.isDouban == true || (source?.isWidgetFeed == true && summary.lines.isEmpty) { FilmSources(item: video ?? summary) }
         VStack(alignment: .leading, spacing: 8) {
             Text((video ?? summary).name).font(.title3.bold())
             let item = video ?? summary
@@ -558,12 +614,12 @@ struct DetailView: View {
             }
             if source?.isWidgetFeed == true && video.lines.isEmpty {
                 Text("这条片单只提供资料，没有附带播放地址。").foregroundStyle(.secondary)
-            } else if let platform = source?.platform {
-                PlatformEpisodes(platform: platform, video: video)
-            } else if source?.biliCategories != nil {
-                if BiliCatalog.player(video.id) != nil, let page = URL(string: "https://www.bilibili.com/video/\(video.id)") {
-                    Link("在哔哩哔哩打开", destination: page)
+            } else if let source, source.hasBiliPlayer {
+                BiliEpisodeList(source: source, video: video) { line, episode in
+                    play(video, source: source, line: line, episode: episode)
                 }
+            } else if source?.platform != nil {
+                Text("点击封面进入官方直播间。").font(.footnote).foregroundStyle(.secondary)
             } else {
             if source?.isDouban == true {
                 if video.lines.isEmpty { Text("暂无预告片").foregroundStyle(.secondary) }
@@ -590,11 +646,7 @@ struct DetailView: View {
                 ForEach(video.lines.first(where: { $0.id == lineIndex })?.episodes ?? []) { episode in
                     Button(episode.name) {
                         if let source, let line = video.lines.first(where: { $0.id == lineIndex }) {
-                            playback.start(video: video, source: source, line: line, episode: episode, parser: selectedParser) { item in
-                                userLibrary.resumePosition(source: source, video: video, episode: item)
-                            } progress: { item, position in
-                                userLibrary.record(source: source, video: video, episode: item, position: position)
-                            }
+                            play(video, source: source, line: line, episode: episode)
                         }
                     }.buttonStyle(.bordered).accessibilityIdentifier("episode-\(episode.id)")
                 }
@@ -637,13 +689,16 @@ struct DetailView: View {
             .onAppear { chrome.enter(navigationID) }
             .onDisappear {
                 chrome.leave(navigationID)
-                if !expanded && !showMediaTracks && !playback.isLive && playback.activeLineID != nil {
+                if !expanded && !showMediaTracks && !playback.isLive && (playback.activeLineID != nil || playback.embeddedURL != nil) {
                     playback.stop()
                 }
             }
             .task {
                 do { video = try await library.detail(summary, source: source) }
-                catch is CancellationError {} catch { library.error = error.localizedDescription }
+                catch is CancellationError {} catch {
+                    if source?.hasBiliPlayer == true { biliDetailFailed = true }
+                    else { library.error = error.localizedDescription }
+                }
             }
 
     }

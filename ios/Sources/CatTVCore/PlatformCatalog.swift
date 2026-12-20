@@ -127,6 +127,7 @@ public enum PlatformCatalog: String, Sendable {
         let invalid = SourceError.invalidConfiguration(rawValue + " 暂未返回可用的目录。")
         guard data.count <= 8_000_000, let root = try JSONSerialization.jsonObject(with: data) as? Row else { throw invalid }
         var items = [[String: String]]()
+        var durations = [String: Int]()
         let page = max(1, min(1000, Int(parameters["pg"] ?? "") ?? 1))
         var pages = page
         var categories = [[String: String]]()
@@ -139,7 +140,13 @@ public enum PlatformCatalog: String, Sendable {
                 guard Self.numeric(ep), seen.insert(ep).inserted else { return nil }
                 let text = ["show_title", "long_title", "title"].map { Self.string(row, $0) }.first { !$0.isEmpty } ?? "第\(seen.count)集"
                 let badge = Self.string(row, "badge")
-                let prefix = Self.string(row, "pv") == "1" ? "预告" : badge
+                let preview = Self.string(row, "pv") == "1" || badge.contains("预告") || text.contains("预告")
+                let prefix = preview ? "预告" : badge
+                if !preview && Self.string(row, "status") == "2",
+                   ["", "限免", "免费", "限时免费"].contains(badge),
+                   let length = Int(Self.string(row, "duration")), length > 0 {
+                    durations[ep] = length
+                }
                 let label = [prefix, text].filter { !$0.isEmpty }.joined(separator: " · ")
                 return label.replacingOccurrences(of: "#", with: "＃").replacingOccurrences(of: "$", with: "＄") + "$" + ep
             }
@@ -168,7 +175,12 @@ public enum PlatformCatalog: String, Sendable {
             if !rows.isEmpty && items.isEmpty { throw invalid }
             if items.isEmpty { pages = page }
         }
-        let output: Row = ["list": items, "class": categories, "page": page, "pagecount": min(1000, max(page, pages))]
+        var output: Row = ["list": items, "class": categories, "page": page, "pagecount": min(1000, max(page, pages))]
+        if parameters["ids"] != nil, let first = items.first {
+            var detail: Row = first
+            detail["cattv_public_durations"] = durations
+            output["list"] = [detail]
+        }
         return try JSONDecoder().decode(CatalogResponse.self, from: JSONSerialization.data(withJSONObject: output))
     }
 }

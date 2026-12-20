@@ -114,6 +114,7 @@ final class PlaybackModel: ObservableObject {
     let player = AVPlayer()
     let sniffer = WebMediaSniffer()
     @Published private(set) var failure: String?
+    @Published private(set) var embeddedURL: URL?
     @Published private(set) var title = ""
     @Published private(set) var episodeName = ""
     @Published private(set) var isPlaying = false
@@ -155,7 +156,7 @@ final class PlaybackModel: ObservableObject {
     private var video: Video?
     private var source: SourceSite?
     @Published private(set) var selectedParser: ParserEndpoint?
-    var parserChoices: [ParserEndpoint] { source?.parsers ?? [] }
+    var parserChoices: [ParserEndpoint] { source?.hasBiliPlayer == true ? [] : source?.parsers ?? [] }
     func switchParser(_ parser: ParserEndpoint?) {
         guard !resolving, !isLive, let currentEpisode, parser != selectedParser else { return }
         selectedParser = parser
@@ -202,6 +203,7 @@ final class PlaybackModel: ObservableObject {
         installRemoteCommands()
     }
     func start(video: Video, source: SourceSite, line: PlaybackLine, episode: Episode, parser: ParserEndpoint? = nil, isLive: Bool = false, resume: @escaping (Episode) -> Double, progress: @escaping (Episode, Double) -> Void, inheritedPosition: Double? = nil) {
+        embeddedURL = nil
         if scopedFile != nil { stop() }
         saveProgress()
         player.pause()
@@ -228,13 +230,18 @@ final class PlaybackModel: ObservableObject {
         let expected = token
         resolving = true
         failure = nil
-        guard let source, let line else { resolving = false; return }
+        guard let source, let line, let video else { resolving = false; return }
         saveProgress()
         player.pause()
         let useLANProxy = allowLANProxy
         task = Task {
             do {
-                var resource = try await resolver.resolveResource(site: source, episode: episode, line: line.name, parser: selectedParser)
+                var resource: ResolvedPlayback
+                if source.hasBiliPlayer {
+                    resource = try await BiliPlayback.resolve(video: video, episode: episode, series: source.platform == .series)
+                } else {
+                    resource = try await resolver.resolveResource(site: source, episode: episode, line: line.name, parser: selectedParser)
+                }
                 if resource.requiresWebParsing { resource = try await sniffer.sniff(resource, timeout: source.timeout ?? 30) }
                 guard !Task.isCancelled, token == expected else { return }
                 let nextProxy: MediaHTTPProxy?
@@ -259,11 +266,25 @@ final class PlaybackModel: ObservableObject {
                 proxy = nextProxy
                 await previous?.stop()
             } catch is CancellationError {} catch {
-                if !Task.isCancelled, token == expected { failure = error.localizedDescription }
+                if !Task.isCancelled, token == expected, !useEmbeddedPlayer(episode) { failure = error.localizedDescription }
             }
             if token == expected { resolving = false }
         }
     }
+    private func useEmbeddedPlayer(_ episode: Episode) -> Bool {
+        guard let source, source.hasBiliPlayer, let video,
+              let url = BiliPlayback.embedded(videoID: video.id, episode: episode.address, series: source.platform == .series)
+        else { return false }
+        openPlatformPlayer(url)
+        return true
+    }
+
+    func openPlatformPlayer(_ url: URL) {
+        guard url.scheme == "https", url.host == "player.bilibili.com", url.user == nil, url.password == nil else { return }
+        stop()
+        embeddedURL = url
+    }
+
     private func play(url: URL, episode: Episode, position: Double) throws {
         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try AVAudioSession.sharedInstance().setActive(true)
@@ -275,6 +296,7 @@ final class PlaybackModel: ObservableObject {
                 let message = item.error?.localizedDescription ?? "播放失败"
                 Task { @MainActor [weak self] in
                     guard let self, self.player.currentItem === item else { return }
+                    if self.useEmbeddedPlayer(episode) { return }
                     self.stop()
                     self.failure = message
                 }
@@ -421,6 +443,7 @@ final class PlaybackModel: ObservableObject {
     }
 
     func stop() {
+        embeddedURL = nil
         resetComments()
         clearSubtitles()
         usingLANProxy = false

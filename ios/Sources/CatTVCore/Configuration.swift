@@ -86,6 +86,13 @@ public struct SourceConfiguration: Codable, Equatable, Sendable {
             }
         }
         for index in configuration.sites.indices {
+            if configuration.sites[index].htmlRuleSource, let baseURL,
+               case .string(let raw) = configuration.sites[index].ext,
+               !ConfigurationImport.clean(raw).hasPrefix("{"),
+               let address = try? ConfigurationImport.address(raw, relativeTo: baseURL),
+               ["json", "txt"].contains(address.pathExtension.lowercased()) {
+                configuration.sites[index].ext = .string(address.absoluteString)
+            }
             if let direct = configuration.sites[index].directCatalog(baseURL: baseURL) {
                 configuration.sites[index] = direct
             }
@@ -129,6 +136,7 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
     }
     public var canLoadCatalog: Bool {
         if isCompanion { return companionProfile != nil && companionProfile == CompanionLink.shared.profile }
+        if htmlRuleSource { return htmlRuleURL != nil || inlineHTMLRules != nil }
         guard [0, 1, 4].contains(type), let url = URL(string: api), url.host != nil else { return false }
         return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
     }

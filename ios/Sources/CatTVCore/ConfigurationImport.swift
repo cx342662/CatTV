@@ -14,7 +14,7 @@ public enum ConfigurationImport {
         func link(_ s: String) -> Bool {
             s.lowercased().hasPrefix("https://") || s.lowercased().hasPrefix("http://")
         }
-        if content.isEmpty && source.hasPrefix("{") { content = source; source = "" }
+        if content.isEmpty && (source.hasPrefix("{") || source.hasPrefix("[")) { content = source; source = "" }
         if link(content) { source = content; content = "" }
         if content.isEmpty && source.isEmpty && link(title) { source = title; title = "" }
         guard !content.isEmpty || !source.isEmpty else {
@@ -60,7 +60,8 @@ public enum ConfigurationImport {
         }
         func direct(_ type: Int, widget: Bool = false) throws -> Data {
             guard let origin else { throw SourceError.invalidConfiguration("这是采集接口返回的数据，请在配置地址中填写原接口网址") }
-            var site: [String: Any] = ["key": "direct", "name": origin.host ?? "采集接口", "api": origin.absoluteString, "type": type]
+            let effective = type == 1 && !widget && SourceSite.inferredType(origin) == 4 ? 4 : type
+            var site: [String: Any] = ["key": "direct", "name": origin.host ?? "采集接口", "api": origin.absoluteString, "type": effective]
             if widget { site["ext"] = ["format": "widget-items"] }
             return try JSONSerialization.data(withJSONObject: ["sites": [site]])
         }
@@ -77,7 +78,17 @@ public enum ConfigurationImport {
         decoder.allowsJSON5 = true
         let parsed = try? JSONSerialization.jsonObject(with: bytes)
         if let entries = parsed as? [Any], WidgetFeed.recognizes(entries) { return (try direct(1, widget: true), []) }
-        let strict = parsed as? [String: Any]
+        func vodList(_ rows: [Any]) -> Bool {
+            rows.contains {
+                guard let row = $0 as? [String: Any] else { return false }
+                return row["vod_id"] != nil && row["vod_name"] is String
+            }
+        }
+        var strict = parsed as? [String: Any]
+        if let entries = parsed as? [Any] {
+            if vodList(entries) { return (try direct(1), []) }
+            if entries.contains(where: { ($0 as? [String: Any])?["api"] is String }) { strict = ["sites": entries] }
+        }
         var fallback: [String: Any]?
         if strict == nil, let json = try? decoder.decode(JSONValue.self, from: bytes) {
             fallback = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(json)) as? [String: Any]
@@ -102,15 +113,37 @@ public enum ConfigurationImport {
                 return (data, choices)
             }
             let body = root["data"] as? [String: Any] ?? root
-            if let items = (body["list"] ?? body["vod_list"] ?? root["data"]) as? [Any],
-               body["class"] is [Any] || (items.first as? [String: Any])?["vod_id"] != nil {
+            let items = (body["list"] ?? body["vod_list"] ?? body["items"] ?? root["data"]) as? [Any] ?? []
+            let categories = body["class"] as? [[String: Any]] ?? []
+            if vodList(items) || (body["vod_id"] != nil && body["vod_name"] is String) ||
+                (body["class"] is [Any] && (body["list"] is [Any] || body["vod_list"] is [Any])) ||
+                categories.contains(where: { $0["type_id"] != nil && $0["type_name"] != nil }) {
                 return (try direct(1), [])
             }
-            if root["api"] is String, root["type"] != nil {
+            if root["api"] is String {
                 if root["key"] == nil { root["key"] = root["name"] as? String ?? "direct" }
                 root = ["sites": [root]]
             } else if WidgetFeed.recognizes(root) {
                 return (try direct(1, widget: true), [])
+            }
+        }
+        if let sites = root["sites"] as? [Any] {
+            root["sites"] = sites.enumerated().map { index, value -> Any in
+                guard var site = value as? [String: Any], let raw = site["api"] as? String else { return value }
+                let api = clean(raw)
+                if site["type"] == nil {
+                    let path = URLComponents(string: api)?.path.lowercased() ?? ""
+                    if api.lowercased().hasPrefix("csp_") || [".js",".mjs",".py"].contains(where: { path.hasSuffix($0) }) {
+                        site["type"] = 3
+                    } else if let url = try? address(api, relativeTo: origin), url.user == nil, url.password == nil,
+                              api.hasPrefix("/") || api.hasPrefix("./") || api.hasPrefix("../") || api.contains("://") {
+                        site["type"] = SourceSite.inferredType(url) ?? 1
+                    }
+                }
+                if site["key"] == nil, let name = site["name"] as? String, !name.isEmpty {
+                    site["key"] = "site-\(index + 1)-" + name
+                }
+                return site
             }
         }
         return (try JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes]), [])

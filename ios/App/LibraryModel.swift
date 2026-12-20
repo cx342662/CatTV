@@ -36,7 +36,7 @@ final class LibraryModel: ObservableObject {
         var seen = Set<String>()
         for document in collection.documents {
             guard let config = document.id == collection.activeID ? configuration : (try? document.configuration()) else { continue }
-            for var site in config.sites where site.canLoadCatalog && !site.isWidgetFeed {
+            for var site in config.sites where (site.canLoadCatalog && !site.isWidgetFeed) || site.platform == .series {
                 guard !["0", "false"].contains(site.searchable?.text?.lowercased() ?? ""),
                       seen.insert(site.api + "\n" + site.key).inserted else { continue }
                 site.key = document.id.uuidString + "/" + site.key
@@ -45,6 +45,17 @@ final class LibraryModel: ObservableObject {
             }
         }
         return result
+    }
+    func matchingSources(_ video: Video) async throws -> [SearchSourceResult] {
+        let sources = configuration?.sites.filter { ($0.canLoadCatalog && !$0.isWidgetFeed) || $0.platform == .series } ?? []
+        let enabled = sources.filter { !["0", "false"].contains($0.searchable?.text?.lowercased() ?? "") }
+        let limited = enabled.prefix(6).map { original -> SourceSite in
+            var copy = original
+            copy.timeout = min(8, original.timeout ?? 8)
+            return copy
+        }
+        let results = try await CatalogSearch(repository: catalog).search(sites: limited, keyword: video.name)
+        return results.filter { $0.featureMatch(for: video) != nil }
     }
     var searchSites: [SourceSite] {
         var result = configuration?.sites.filter(\.canLoadCatalog) ?? []
@@ -93,7 +104,7 @@ final class LibraryModel: ObservableObject {
                 let offer = try await CompanionLink.shared.prepare(input)
                 try Task.checkCancellation()
                 try installCompanion(offer)
-            } else if input.hasPrefix("{") {
+            } else if input.hasPrefix("{") || input.hasPrefix("[") {
                 try accept(Data(input.utf8), origin: nil, name: "粘贴的配置")
             } else {
                 let url = try ConfigurationImport.address(input)
@@ -235,7 +246,7 @@ final class LibraryModel: ObservableObject {
             resetAndLoad()
             return
         }
-        if selected.type == 3 && !selected.nativePlugin {
+        if selected.type == 3 && !selected.nativePlugin && !selected.canLoadCatalog {
             pluginToInspect = selected
             return
         }
@@ -372,9 +383,18 @@ final class LibraryModel: ObservableObject {
     }
     func detail(_ video: Video, source: SourceSite?) async throws -> Video {
         guard let site = source ?? site else { throw SourceError.invalidConfiguration("请先选择影视源") }
-        if site.isWidgetFeed || site.biliCategories != nil || site.platform == .douyu || site.platform == .huya { return video }
-        let response = try await catalog.request(site: site, query: CatalogQuery(ids: video.id))
-        guard let detail = response.videos.first else { throw SourceError.invalidConfiguration("影视源未返回详情") }
-        return detail
+        if site.isWidgetFeed || site.platform == .douyu || site.platform == .huya { return video }
+        do {
+            let response = try await catalog.request(site: site, query: CatalogQuery(ids: video.id))
+            let match = response.videos.first(where: { $0.id == video.id })
+                ?? (response.videos.count == 1 ? response.videos.first(where: { $0.name == video.name }) : nil)
+            guard let match else { throw SourceError.invalidConfiguration("接口没有返回所选影片的详情。") }
+            if site.canLoadCatalog && match.lines.isEmpty && !video.lines.isEmpty { return video }
+            return try match.withMetadata(from: video)
+        } catch {
+            try Task.checkCancellation()
+            if site.canLoadCatalog && !video.lines.isEmpty { return video }
+            throw error
+        }
     }
 }

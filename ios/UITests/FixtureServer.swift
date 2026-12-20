@@ -71,6 +71,24 @@ final class FixtureServer: @unchecked Sendable {
         }
         do {
             switch path {
+            case "/rules-subscription":
+                let source = #"{"sites":[{"key":"html","type":3,"api":"csp_XBPQ","ext":"./html-source.json"},{"key":"t4","type":3,"api":"csp_T4","ext":{"api":"./t4"}}]}"#
+                send(connection, data: Data(source.utf8), mime: "application/json", headOnly: false)
+            case "/html-source.json":
+                let rules = #"{"主页url":"\#(baseURL)/films","数组":"<card>&&</card>","标题":"title='&&'","链接":"href='&&'","图片":"src='&&'","搜索url":"/films?q={wd}","分类":"Films$1","分类url":"/films?category={cateId}&pg={catePg}","播放数组":"<row>&&</row>","播放列表":"<a&&</a>","播放标题":">&&<","播放链接":"href='&&'"}"#
+                send(connection, data: Data(rules.utf8), mime: "application/json", headOnly: false)
+            case "/films":
+                let page = "<card><a title='Test' href='/film/12'><img src='/poster.png'></a></card>"
+                send(connection, data: Data(page.utf8), mime: "text/html", headOnly: false)
+            case "/film/12":
+                let page = "<row><a href='/test.mp4'>Part A</a><a href='/test.mp4'>Part B</a></row><row><a href='/test.mp4'>Backup</a></row>"
+                send(connection, data: Data(page.utf8), mime: "text/html", headOnly: false)
+            case "/t4":
+                let query = URLComponents(string: String(parts[1]))?.queryItems ?? []
+                let playback = query.contains { $0.name == "play" && $0.value == "video-12" }
+                let body = playback ? #"{"data":{"parse":0,"url":"/test.mp4","header":"{\"Referer\":\"https://example.invalid/\"}"}}"# :
+                    #"{"data":{"vod_list":[{"vod_id":"12","vod_name":"Test","vod_play_list":{"Native":[{"name":"Episode","play_url":"video-12"}]}}]}}"#
+                send(connection, data: Data(body.utf8), mime: "application/json", headOnly: false)
             case "/widget-feed":
                 let feed = #"{"items":[{"id":"a","mediaType":"movie","title":"Info","posterUrl":"/poster.png"},{"id":"b","mediaType":"movie","title":"Clip","videoUrl":"/test.mp4"}]}"#
                 send(connection, data: Data(feed.utf8), mime: "application/json", headOnly: false)

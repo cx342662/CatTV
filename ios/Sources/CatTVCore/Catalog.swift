@@ -14,7 +14,9 @@ public struct Video: Codable, Identifiable, Equatable, Sendable {
     public let genre: String
     public let actors: String
     public let director: String
+    public let publicDurations: [String: Int]?
     enum CodingKeys: String, CodingKey {
+        case publicDurations = "cattv_public_durations"
         case id = "vod_id", name = "vod_name", poster = "vod_pic", remarks = "vod_remarks"
         case content = "vod_content", playFrom = "vod_play_from", playURL = "vod_play_url"
         case year = "vod_year", area = "vod_area", language = "vod_lang", genre = "type_name", actors = "vod_actor", director = "vod_director"
@@ -24,6 +26,7 @@ public struct Video: Codable, Identifiable, Equatable, Sendable {
         if let text = try? c.decode(String.self, forKey: .id) { id = text }
         else { id = String(try c.decode(Int.self, forKey: .id)) }
         name = try c.decode(String.self, forKey: .name)
+        publicDurations = try? c.decode([String: Int].self, forKey: .publicDurations)
         poster = try c.decodeIfPresent(String.self, forKey: .poster) ?? ""
         remarks = try c.decodeIfPresent(String.self, forKey: .remarks) ?? ""
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
@@ -44,6 +47,17 @@ public struct Video: Codable, Identifiable, Equatable, Sendable {
             }
             return PlaybackLine(id: index, name: index < names.count ? names[index] : "线路\(index + 1)", episodes: episodes)
         }
+    }
+    public func withMetadata(from summary: Video) throws -> Video {
+        guard id == summary.id else { return self }
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let original = try decoder.decode([String: JSONValue].self, from: encoder.encode(summary))
+        var fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(self))
+        for key in ["vod_name", "vod_pic", "vod_year", "vod_remarks", "vod_content", "vod_actor", "vod_director", "type_name", "vod_area"] {
+            if fields[key]?.text?.isEmpty != false { fields[key] = original[key] }
+        }
+        return try decoder.decode(Video.self, from: encoder.encode(fields))
     }
 }
 public struct PlaybackLine: Identifiable, Sendable {
@@ -104,6 +118,7 @@ public struct CatalogResponse: Decodable, Sendable {
 public actor CatalogRepository {
     private let session: URLSession
     private var extensionCache: [String: String] = [:]
+    private var ruleCache: [URL: HTMLRuleCatalog] = [:]
     private var chartLimits: [String: Int] = [:]
 
     private func doubanHome(page: Int) async throws -> CatalogResponse {
@@ -128,6 +143,24 @@ public actor CatalogRepository {
     }
     public init(session: URLSession = .shared) { self.session = session }
     public func request(site: SourceSite, parameters: [String: String] = [:]) async throws -> CatalogResponse {
+        if site.htmlRuleSource {
+            let rules: HTMLRuleCatalog
+            if let inline = site.inlineHTMLRules { rules = inline }
+            else if let url = site.htmlRuleURL {
+                if let cached = ruleCache[url] { rules = cached }
+                else {
+                    let bytes = try await FileLibrary.fetch(URLRequest(url: url, timeoutInterval: 12))
+                    rules = try HTMLRuleCatalog(data: bytes)
+                    if ruleCache.count >= 24 { ruleCache.removeAll() }
+                    ruleCache[url] = rules
+                }
+            } else { throw SourceError.invalidConfiguration("无法读取网页规则。") }
+            let request = try rules.request(parameters)
+            guard let page = request.url else { throw SourceError.invalidURL }
+            let bytes = try await FileLibrary.fetch(request)
+            try Task.checkCancellation()
+            return try rules.decode(bytes, page: page, parameters: parameters)
+        }
         if site.isWidgetFeed, let url = URL(string: site.api) {
             let data = try await requestData(site: site, parameters: [:])
             return try WidgetFeed.decode(data, base: url, parameters: parameters)
@@ -138,6 +171,10 @@ public actor CatalogRepository {
             return try platform.decode(data, parameters: parameters)
         }
         if let url = site.biliCategories {
+            if let id = parameters["ids"] {
+                let request = try BiliPlayback.detailRequest(id: id)
+                return try BiliPlayback.detail(await transfer(request), id: id)
+            }
             var classes: [[String: String]] = []
             if parameters["wd"] == nil && parameters["t"] == nil {
                 let data = try await transfer(URLRequest(url: url, timeoutInterval: 12))

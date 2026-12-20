@@ -80,26 +80,45 @@ public extension SourceSite {
         }
     }
 
+    static func inferredType(_ url: URL) -> Int? {
+        let path = url.path.lowercased()
+        let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if path.range(of: #"/at/xml(?:/|$)"#, options: .regularExpression) != nil ||
+            params.contains(where: { $0.name.lowercased() == "at" && $0.value?.lowercased() == "xml" }) { return 0 }
+        if path.range(of: #"(?:^|/)(?:t4|catvod)(?:\.php)?(?:/|$)"#, options: .regularExpression) != nil { return 4 }
+        if path.range(of: #"(?:^|/)(?:api\.php/)?provide/vod(?:/|$)"#, options: .regularExpression) != nil { return 1 }
+        return nil
+    }
+
     func directCatalog(baseURL: URL?) -> SourceSite? {
+        guard !htmlRuleSource else { return nil }
+        let key = api.lowercased()
+        let known = ["csp_t4", "csp_t4guard", "csp_catvod", "csp_caiji", "csp_diyvod", "csp_diyvodguard"].contains(key)
+        var options = ext
+        if case .string(let text) = ext, text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+            options = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+        }
         for candidate in endpointCandidates(baseURL: baseURL) {
-            let path = candidate.path.lowercased()
-            if ["csp_t4", "csp_t4guard", "csp_caiji", "csp_diyvod", "csp_diyvodguard"].contains(api.lowercased()),
-               case .object(let fields) = ext, let raw = fields["api"]?.text,
-               let url = try? ConfigurationImport.address(raw, relativeTo: baseURL), url == candidate {
-                var native = self
-                native.api = candidate.absoluteString
-                native.type = api.lowercased().hasPrefix("csp_t4") ? 4 : (fields["type"]?.text == "0" ? 0 : 1)
-                native.header = nil
-                native.ext = nil
-                return native
+            var raw: String?
+            var declared: Int?
+            if case .object(let fields) = options {
+                raw = fields["api"]?.text ?? (known ? fields["url"]?.text : nil)
+                declared = fields["type"]?.text.flatMap(Int.init)
+            } else if case .string(let text) = options, known { raw = text }
+            let explicit = raw.flatMap { try? ConfigurationImport.address($0, relativeTo: baseURL) } == candidate
+            let inferred = Self.inferredType(candidate)
+            let type: Int
+            let supportedType = declared.flatMap { [0, 1, 4].contains($0) ? $0 : nil }
+            if explicit && (known || supportedType != nil) {
+                type = key.hasPrefix("csp_t4") || key == "csp_catvod" ? 4 : (supportedType ?? inferred ?? 1)
+            } else if let inferred, inferred != 4 || api == candidate.absoluteString {
+                type = inferred
+            } else {
+                continue
             }
-            guard path.range(of: #"(?:^|/)api\.php/provide/vod(?:/|$)"#, options: .regularExpression) != nil else { continue }
-            let params = URLComponents(url: candidate, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            let xml = path.range(of: #"/at/xml(?:/|$)"#, options: .regularExpression) != nil ||
-                params.contains { $0.name.lowercased() == "at" && $0.value?.lowercased() == "xml" }
             var native = self
-            native.type = xml ? 0 : 1
-            if api != candidate.absoluteString { native.header = nil }
+            native.type = type
+            if api != candidate.absoluteString { native.header = nil; native.ext = nil }
             native.api = candidate.absoluteString
             return native
         }

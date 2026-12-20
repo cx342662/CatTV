@@ -2,10 +2,44 @@ import Foundation
 
 public struct PlaybackDescriptor: Decodable, Sendable {
     public let url: String
+    public let playUrl: String?
     public let parse: JSONValue?
     public let jx: JSONValue?
     public let header: [String: JSONValue]?
     public let headers: [String: JSONValue]?
+    public init(from decoder: Decoder) throws {
+        guard case .object(let root) = try JSONValue(from: decoder) else { throw SourceError.invalidConfiguration("播放接口未返回有效对象。") }
+        var record = root
+        if case .object(let nested) = root["data"] { record.merge(nested) { _, new in new } }
+        if case .object(let nested) = record["url"] { record.merge(nested) { _, new in new } }
+        let raw = record["url"] ?? record["play_url"] ?? record["videoUrl"] ?? record["data"]
+        let value: String?
+        if case .array(let list) = raw {
+            value = list.lazy.compactMap { entry -> String? in
+                if case .object(let item) = entry { return item["url"]?.text }
+                guard case .string(let text) = entry,
+                      text.hasPrefix("/") || text.lowercased().hasPrefix("https://") || text.lowercased().hasPrefix("http://")
+                else { return nil }
+                return text
+            }.first
+        } else { value = raw?.text }
+        guard let value, !ConfigurationImport.clean(value).isEmpty else { throw SourceError.invalidConfiguration("播放接口没有返回视频地址。") }
+        url = ConfigurationImport.clean(value)
+        playUrl = record["playUrl"]?.text
+        parse = record["parse"]
+        jx = record["jx"]
+        func fields(_ candidate: JSONValue?) -> [String: JSONValue]? {
+            if case .object(let values) = candidate { return values }
+            if case .string(let text) = candidate {
+                return try? JSONDecoder().decode([String: JSONValue].self, from: Data(text.utf8))
+            }
+            return nil
+        }
+        header = fields(record["header"])
+        var extra = fields(record["headers"]) ?? [:]
+        for key in ["User-Agent", "user-agent", "Referer", "referer"] where record[key] != nil { extra[key] = record[key] }
+        headers = extra
+    }
     public var requiresParser: Bool {
         [parse, jx].contains { value in
             guard let text = value?.text else { return false }
@@ -35,7 +69,9 @@ public actor PlaybackResolver {
         }
         var requiresWeb = false
         var headers = site.headers
-        var address = episode.address
+        var address = ConfigurationImport.clean(episode.address)
+        var prefix = site.playUrl
+        var declared = [String: String]()
         if site.type == 4 {
             let data = try await repository.requestData(site: site, parameters: ["play": address, "flag": line])
             let descriptor = try JSONDecoder().decode(PlaybackDescriptor.self, from: data)
@@ -47,18 +83,48 @@ public actor PlaybackResolver {
             requiresWeb = descriptor.requiresParser
             let extraHeaders = (descriptor.header ?? [:]).merging(descriptor.headers ?? [:]) { _, new in new }
             for (key, value) in extraHeaders {
-                if let text = value.text, HeaderPolicy.isSendable(name: key, value: text) { headers[key] = text }
+                if let text = value.text, HeaderPolicy.isSendable(name: key, value: text) { declared[key] = text }
             }
             address = descriptor.url
+            if let custom = descriptor.playUrl, !custom.isEmpty { prefix = custom }
+        } else if site.htmlRuleSource, let url = URL(string: address), HTMLRuleCatalog.valid(url) {
+            headers = [:]
+            requiresWeb = !["mp4","mov","m3u8","m4v","mp3","m4a","aac"].contains(url.pathExtension.lowercased())
         } else if [0, 1].contains(site.type) {
-            if let prefix = site.playUrl, !prefix.isEmpty, parser == nil { address = prefix + address; requiresWeb = true }
-
+            requiresWeb = prefix?.isEmpty == false
         } else { throw SourceError.unsupportedSource(site.type) }
+        if let divider = address.firstIndex(of: "|") {
+            let options = String(address[address.index(after: divider)...])
+            if options.contains("=") {
+                address = String(address[..<divider])
+                for field in options.split(separator: "&") {
+                    let pair = field.split(separator: "=", maxSplits: 1)
+                    guard pair.count == 2, let value = String(pair[1]).removingPercentEncoding else { continue }
+                    let name = String(pair[0])
+                    if ["referer", "user-agent", "origin", "accept"].contains(name.lowercased()),
+                       HeaderPolicy.isSendable(name: name, value: value) { declared[name] = value }
+                }
+            }
+        }
+        if requiresWeb, parser == nil, let prefix, !prefix.isEmpty { address = prefix + address }
+        if let base = URL(string: site.api), let dest = URL(string: address, relativeTo: base)?.absoluteURL {
+            if !SourceConfiguration.sameServer(dest, as: base) {
+                headers = headers.filter { !["authorization", "cookie", "x-emby-token", "x-api-key"].contains($0.key.lowercased()) }
+            }
+            if address.hasPrefix("/") || address.hasPrefix("./") || address.hasPrefix("../") ||
+                (!requiresWeb && parser == nil && dest.scheme != nil && ["mp4","mov","m3u8","m4v","mp3","m4a"].contains(dest.pathExtension.lowercased())) {
+                address = dest.absoluteString
+            }
+        }
+        for (key, value) in declared where !["host","connection","content-length","transfer-encoding"].contains(key.lowercased()) {
+            headers = headers.filter { $0.key.lowercased() != key.lowercased() }
+            headers[key] = value
+        }
         if let parser { return try await parserRepository.resolve(endpoint: parser, input: address, headers: headers) }
-        if requiresWeb, site.playUrl?.isEmpty != false, let parsers = site.parsers, !parsers.isEmpty {
+        if requiresWeb, !site.htmlRuleSource, prefix?.isEmpty != false, let parsers = site.parsers, !parsers.isEmpty {
             return try await parserRepository.resolve(endpoints: parsers, input: address, headers: headers)
         }
-        guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { throw SourceError.invalidURL }
-        return ResolvedPlayback(url: url, headers: headers, requiresWebParsing: requiresWeb)
+        guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, url.user == nil, url.password == nil else { throw SourceError.invalidURL }
+        return ResolvedPlayback(url: url, headers: headers, requiresWebParsing: requiresWeb || ["html", "htm"].contains(url.pathExtension.lowercased()))
     }
 }
