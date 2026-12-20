@@ -98,7 +98,9 @@ public enum ConfigurationImport {
                 guard !choices.isEmpty else { throw SourceError.invalidConfiguration("多仓配置没有有效的 HTTP 子地址") }
                 return (data, choices)
             }
-            if let items = root["list"] as? [Any], root["class"] is [Any] || (items.first as? [String: Any])?["vod_id"] != nil {
+            let body = root["data"] as? [String: Any] ?? root
+            if let items = (body["list"] ?? body["vod_list"] ?? root["data"]) as? [Any],
+               body["class"] is [Any] || (items.first as? [String: Any])?["vod_id"] != nil {
                 return (try direct(1), [])
             }
             if root["api"] is String, root["type"] != nil {

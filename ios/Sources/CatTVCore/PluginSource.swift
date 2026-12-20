@@ -83,6 +83,16 @@ public extension SourceSite {
     func directCatalog(baseURL: URL?) -> SourceSite? {
         for candidate in endpointCandidates(baseURL: baseURL) {
             let path = candidate.path.lowercased()
+            if ["csp_t4", "csp_t4guard", "csp_caiji", "csp_diyvod", "csp_diyvodguard"].contains(api.lowercased()),
+               case .object(let fields) = ext, let raw = fields["api"]?.text,
+               let url = try? ConfigurationImport.address(raw, relativeTo: baseURL), url == candidate {
+                var native = self
+                native.api = candidate.absoluteString
+                native.type = api.lowercased().hasPrefix("csp_t4") ? 4 : (fields["type"]?.text == "0" ? 0 : 1)
+                native.header = nil
+                native.ext = nil
+                return native
+            }
             guard path.range(of: #"(?:^|/)api\.php/provide/vod(?:/|$)"#, options: .regularExpression) != nil else { continue }
             let params = URLComponents(url: candidate, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let xml = path.range(of: #"/at/xml(?:/|$)"#, options: .regularExpression) != nil ||

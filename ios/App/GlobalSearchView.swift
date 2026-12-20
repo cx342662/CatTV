@@ -80,6 +80,10 @@ struct GlobalSearchView: View {
                     Section(result.site.name) {
                         if let failure = result.failure { Text(failure).font(.caption).foregroundStyle(.secondary) }
                         else if result.videos.isEmpty { Text("无搜索结果").foregroundStyle(.secondary) }
+                        if result.videos.isEmpty, result.site.platform == .series || result.site.biliCategories != nil,
+                           let term = model.lastQuery, let url = PlatformCatalog.searchPage(term) {
+                            PlatformButton(url: url) { Label("查看哔哩哔哩官方搜索", systemImage: "magnifyingglass") }
+                        }
                         ForEach(result.videos) { video in
                             NavigationLink { DetailView(summary: video, source: result.site) } label: {
                                 HStack(spacing: 12) {

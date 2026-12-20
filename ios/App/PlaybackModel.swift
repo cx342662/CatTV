@@ -381,6 +381,23 @@ final class PlaybackModel: ObservableObject {
         if !enabled && usingLANProxy { stop() }
     }
     private var scopedFile: URL?
+    func playLibraryMedia(_ resource: ResolvedPlayback, title: String) async throws {
+        guard !resource.headers.isEmpty else {
+            try playPersonalMedia(resource.url, title: title)
+            return
+        }
+        let local = MediaHTTPProxy(origin: resource.url, headers: resource.headers, session: FileLibrary.session())
+        do {
+            let url = try await local.start()
+            try Task.checkCancellation()
+            try playPersonalMedia(url, title: title)
+            proxy = local
+            player.allowsExternalPlayback = false
+        } catch {
+            await local.stop()
+            throw error
+        }
+    }
     func playPersonalMedia(_ url: URL, title: String) throws {
         guard url.isFileURL || (["https", "http"].contains(url.scheme?.lowercased() ?? "") && url.host != nil) else {
             throw SourceError.invalidURL
@@ -398,6 +415,7 @@ final class PlaybackModel: ObservableObject {
         self.title = title
         activeLineID = 0
         skipSettings = PlaybackSkipSettings()
+        player.allowsExternalPlayback = !url.isFileURL
         do { try play(url: url, episode: episode, position: 0) }
         catch { stop(); throw error }
     }

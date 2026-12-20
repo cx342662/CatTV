@@ -46,9 +46,12 @@ private struct SourcePicker: View {
     let select: (SourceSite) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var localOnly = false
 
     private func status(_ site: SourceSite) -> String {
         if site.isCompanion { return site.canLoadCatalog ? "安卓助手" : "待配对" }
+        if let platform = site.platform { return platform.rawValue }
+        if let action = site.localAction { return action.rawValue }
         if site.isDouban { return "榜单与预告" }
         if site.biliCategories != nil { return "哔哩分类" }
         return site.canLoadCatalog ? "直连" : "待适配"
@@ -56,14 +59,23 @@ private struct SourcePicker: View {
 
     private var matches: [SourceSite] {
         let word = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return word.isEmpty ? sites : sites.filter {
-            $0.name.localizedCaseInsensitiveContains(word) || $0.key.localizedCaseInsensitiveContains(word)
+        return sites.filter { site in
+            let local = !site.isCompanion && (site.canLoadCatalog || site.nativePlugin || site.localAction != nil)
+            guard !localOnly || local else { return false }
+            return word.isEmpty || site.name.localizedCaseInsensitiveContains(word)
+                || site.key.localizedCaseInsensitiveContains(word) || status(site).localizedCaseInsensitiveContains(word)
         }
     }
 
     var body: some View {
         NavigationStack {
             List {
+                if sites.contains(where: { $0.nativePlugin || $0.localAction != nil }) {
+                    Picker("显示范围", selection: $localOnly) {
+                        Text("全部站点").tag(false)
+                        Text("无需助手").tag(true)
+                    }.pickerStyle(.segmented)
+                }
                 if matches.isEmpty { Text("没有匹配的影视源").foregroundStyle(.secondary) }
                 ForEach(matches) { site in
                     Button { select(site); dismiss() } label: {
@@ -126,6 +138,9 @@ struct RootView: View {
                         }
                         if library.site?.isDouban == true {
                             Text("豆瓣榜单 · 在详情页查找正片或播放预告").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if let platform = library.site?.platform {
+                            Text(platform.rawValue + " · 官方页面播放").font(.footnote).foregroundStyle(.secondary)
                         }
                         if library.site?.biliCategories != nil, !library.busy, library.videos.isEmpty,
                            let word = library.query.category ?? library.categories.first?.id,
@@ -239,7 +254,11 @@ struct RootView: View {
             SourcePicker(sites: library.configuration?.sites ?? [], current: library.site?.key) { pendingSite = $0 }
         }
         .sheet(item: $library.pluginToInspect) { site in
-            PluginSourceView(site: site) { selectedTab = 3 }
+            if let action = site.localAction {
+                LocalSourceView(site: site, action: action)
+            } else {
+                PluginSourceView(site: site) { selectedTab = 3 }
+            }
         }
     }
     @Environment(\.colorScheme) private var systemScheme
@@ -413,6 +432,10 @@ private struct FilmSources: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("正片").font(.headline)
+            if library.configuration?.sites.contains(where: { $0.platform == .series }) == true,
+               let url = PlatformCatalog.searchPage(title) {
+                PlatformButton(url: url) { Label("在哔哩哔哩搜索《\(title)》", systemImage: "magnifyingglass") }
+            }
             Button("在已保存的点播源中搜索《\(title)》") {
                 sources = library.featureSources()
                 guard !sources.isEmpty else {
@@ -467,7 +490,9 @@ struct DetailView: View {
     @State private var navigationID = UUID()
     @AppStorage("CatTV.layout") private var mode = "auto"
     @ViewBuilder private func playerPane(height: CGFloat) -> some View {
-        if source?.biliCategories != nil, let url = BiliCatalog.player(summary.id) {
+        if let source, let platform = source.platform {
+            PlatformCover(item: video ?? summary, site: source, platform: platform, height: height)
+        } else if source?.biliCategories != nil, let url = BiliCatalog.player(summary.id) {
             OfficialBiliPlayer(url: url).id(url).frame(height: height).onAppear { playback.stop() }
         } else {
             nativePlayer(height: height)
@@ -518,7 +543,9 @@ struct DetailView: View {
             if let source {
                 Button(userLibrary.isFollowing(source: source, video: video) ? "取消追剧" : "追剧") { userLibrary.toggleFollowing(source: source, video: video) }
             }
-            if source?.biliCategories != nil {
+            if let platform = source?.platform {
+                PlatformEpisodes(platform: platform, video: video)
+            } else if source?.biliCategories != nil {
                 if BiliCatalog.player(video.id) != nil, let page = URL(string: "https://www.bilibili.com/video/\(video.id)") {
                     Link("在哔哩哔哩打开", destination: page)
                 }

@@ -13,6 +13,10 @@ public actor PosterRepository {
         request.timeoutInterval = 20
         // Native catalogs use provider-owned artwork, not the plugin's credentials.
         if site?.nativePlugin == true {
+            if site?.platform == .series || site?.biliCategories != nil,
+               url.scheme == "https", url.host?.lowercased().hasSuffix(".hdslb.com") == true {
+                request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+            }
             if site?.isDouban == true, url.scheme?.lowercased() == "https",
                url.host?.lowercased().hasSuffix(".doubanio.com") == true {
                 request.setValue("https://m.douban.com/movie/", forHTTPHeaderField: "Referer")

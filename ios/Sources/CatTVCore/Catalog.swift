@@ -128,6 +128,11 @@ public actor CatalogRepository {
     }
     public init(session: URLSession = .shared) { self.session = session }
     public func request(site: SourceSite, parameters: [String: String] = [:]) async throws -> CatalogResponse {
+        if let platform = site.platform {
+            let request = try platform.request(parameters)
+            let data = try await transfer(request)
+            return try platform.decode(data, parameters: parameters)
+        }
         if let url = site.biliCategories {
             var classes: [[String: String]] = []
             if parameters["wd"] == nil && parameters["t"] == nil {
@@ -161,7 +166,7 @@ public actor CatalogRepository {
     }
     public func decode(_ data: Data, type: Int) throws -> CatalogResponse {
         if type == 0 { return try XMLCatalogDecoder.decode(data) }
-        return try JSONDecoder().decode(CatalogResponse.self, from: data)
+        return try JSONDecoder().decode(CatalogResponse.self, from: VODResponse.normalize(data))
     }
     public func requestData(site: SourceSite, parameters: [String: String]) async throws -> Data {
         if site.isCompanion { return try await CompanionLink.shared.query(site, parameters: parameters) }

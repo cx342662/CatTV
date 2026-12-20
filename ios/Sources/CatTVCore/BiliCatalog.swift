@@ -8,7 +8,7 @@ public extension SourceSite {
               url.user == nil, url.password == nil else { return nil }
         return url
     }
-    var nativePlugin: Bool { isDouban || biliCategories != nil }
+    var nativePlugin: Bool { isDouban || biliCategories != nil || platform != nil }
 }
 
 public enum BiliCatalog {
