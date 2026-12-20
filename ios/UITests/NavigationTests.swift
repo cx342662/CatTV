@@ -67,6 +67,9 @@ final class NavigationTests: XCTestCase {
         let posterLoaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "海报已加载"), object: video)
         let posterResult = XCTWaiter.wait(for: [posterLoaded], timeout: 15)
         capture(app, name: "catalog-from-ci-fixture-server")
+        let spotlight = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spotlight-")).firstMatch
+        XCTAssertTrue(spotlight.waitForExistence(timeout: 15))
+        XCTAssertGreaterThan(spotlight.frame.width, app.frame.width * 0.85)
         XCTAssertEqual(posterResult, .completed, "Poster state: \(String(describing: video.value))")
         app.buttons["source-picker"].tap()
         XCTAssertTrue(app.navigationBars["影视源（97）"].waitForExistence(timeout: 12))

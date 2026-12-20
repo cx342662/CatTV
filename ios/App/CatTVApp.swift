@@ -89,17 +89,32 @@ struct RootView: View {
     @State private var showLive = false
     @State private var showSources = false
     @State private var pendingSite: SourceSite?
+    @AppStorage("CatTV.immersivePosters") private var immersive = true
+    @AppStorage("CatTV.heroCount") private var heroCount = 5
+    @State private var backdrop: UIImage?
+    private var spotlightVideos: [Video] {
+        guard immersive, library.query.category == nil, library.query.search == nil else { return [] }
+        return Array(library.videos.lazy.filter { !$0.poster.isEmpty }.prefix(max(1, min(10, heroCount))))
+    }
     var body: some View {
         GeometryReader { proxy in
-            tabs(WindowLayout(width: proxy.size.width, height: proxy.size.height, mode: mode, posters: posters))
+            tabs(WindowLayout(width: proxy.size.width, height: proxy.size.height, mode: mode, posters: posters), height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
         }
     }
-    private func tabs(_ layout: WindowLayout) -> some View {
-        ZStack {
+    private func tabs(_ layout: WindowLayout, height: CGFloat) -> some View {
+        let slides = spotlightVideos
+        let featured = !slides.isEmpty
+        let heroHeight: CGFloat = layout.tablet ? min(480, height * 0.43) : min(560, max(360, height * 0.68))
+        return ZStack {
             if selectedTab == 0 {
             NavigationStack {
                 ScrollView {
                     VStack(spacing: 12) {
+                        if featured {
+                            HomeSpotlight(videos: slides, source: library.site, layout: layout, height: heroHeight, backdrop: $backdrop)
+                                .id(slides.map(\.id))
+                                .padding(.top, -52)
+                        }
                         if library.site?.isDouban == true {
                             Text("豆瓣榜单 · 在详情页查找正片或播放预告").font(.footnote).foregroundStyle(.secondary)
                         }
@@ -143,7 +158,7 @@ struct RootView: View {
                         if library.canLoadMore { Button("加载更多") { library.loadMore() }.disabled(library.busy).padding() }
                         Color.clear.frame(height: 100)
                     }
-                }.safeAreaInset(edge: .top, spacing: 0) {
+                }.coordinateSpace(name: "catalog-scroll").safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
                         Divider()
                         HStack(spacing: 0) {
@@ -155,8 +170,27 @@ struct RootView: View {
                             }
                         }
                         Divider()
-                    }.background(Color(uiColor: .systemBackground))
-                }.sheet(isPresented: $showFilters) {
+                    }.background {
+                        if featured { Rectangle().fill(.ultraThinMaterial) }
+                        else { Color(uiColor: .systemBackground) }
+                    }
+                }.background {
+                    if featured { Color.black.ignoresSafeArea() }
+                    if featured, let backdrop {
+                        GeometryReader { geo in
+                            Image(uiImage: backdrop).resizable().scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .clipped().blur(radius: 55).scaleEffect(1.2)
+                                .overlay(Color.black.opacity(0.52))
+                                .mask(LinearGradient(colors: [.white, .white, .clear], startPoint: .top, endPoint: .bottom))
+                        }.ignoresSafeArea().allowsHitTesting(false)
+                    }
+                }
+                .environment(\.colorScheme, featured ? .dark : systemScheme)
+                .toolbarBackground(featured ? .hidden : .automatic, for: .navigationBar)
+                .toolbarColorScheme(featured ? .dark : nil, for: .navigationBar)
+                .onChange(of: featured) { if !$0 { backdrop = nil } }
+                .sheet(isPresented: $showFilters) {
                     NavigationStack {
                         ScrollView { filterOptions.padding(.vertical) }
                             .navigationTitle("筛选").navigationBarTitleDisplayMode(.inline)
@@ -195,6 +229,7 @@ struct RootView: View {
             PluginSourceView(site: site) { selectedTab = 3 }
         }
     }
+    @Environment(\.colorScheme) private var systemScheme
     private var categoryTabs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
                             HStack {
@@ -238,6 +273,9 @@ struct RootView: View {
     }
 }
 struct ConfigurationView: View {
+    @AppStorage("CatTV.immersivePosters") private var immersive = true
+    @AppStorage("CatTV.heroCount") private var heroCount = 5
+    @AppStorage("CatTV.heroRotate") private var heroRotate = true
     @AppStorage("CatTV.layout") private var mode = "auto"
     @AppStorage("CatTV.homeColumns") private var posters = 0
     @AppStorage("CatTV.epgURL") private var epgURL = ""
@@ -294,6 +332,13 @@ struct ConfigurationView: View {
                     Text("自动适配").tag("auto")
                     Text("手机模式").tag("phone")
                     Text("平板模式").tag("tablet")
+                }
+                Toggle("沉浸式海报", isOn: $immersive)
+                if immersive {
+                    Toggle("自动轮播", isOn: $heroRotate)
+                    Picker("轮播张数", selection: $heroCount) {
+                        ForEach([5, 7, 10], id: \.self) { count in Text("\(count) 张").tag(count) }
+                    }
                 }
                 Picker("首页海报列数", selection: $posters) {
                     Text("自动适配").tag(0)
