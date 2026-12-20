@@ -36,7 +36,7 @@ final class LibraryModel: ObservableObject {
         var seen = Set<String>()
         for document in collection.documents {
             guard let config = document.id == collection.activeID ? configuration : (try? document.configuration()) else { continue }
-            for var site in config.sites where site.canLoadCatalog {
+            for var site in config.sites where site.canLoadCatalog && !site.isWidgetFeed {
                 guard !["0", "false"].contains(site.searchable?.text?.lowercased() ?? ""),
                       seen.insert(site.api + "\n" + site.key).inserted else { continue }
                 site.key = document.id.uuidString + "/" + site.key
@@ -155,7 +155,9 @@ final class LibraryModel: ObservableObject {
         let total = configuration?.sites.count ?? 0
         let usable = configuration?.sites.filter(\.canLoadCatalog).count ?? 0
         let live = configuration?.lives?.count ?? 0
-        if usable == 0 && site?.nativePlugin == true {
+        if site?.isWidgetFeed == true && total == 1 {
+            importMessage = "已保存模块片单。只有明确提供视频直链的条目可直接播放。"
+        } else if usable == 0 && site?.nativePlugin == true {
             let charts = configuration?.sites.filter(\.isDouban).count ?? 0
             let bili = configuration?.sites.filter { $0.biliCategories != nil }.count ?? 0
             let platforms = configuration?.sites.filter { $0.platform != nil }.count ?? 0
@@ -370,7 +372,7 @@ final class LibraryModel: ObservableObject {
     }
     func detail(_ video: Video, source: SourceSite?) async throws -> Video {
         guard let site = source ?? site else { throw SourceError.invalidConfiguration("请先选择影视源") }
-        if site.biliCategories != nil || site.platform == .douyu || site.platform == .huya { return video }
+        if site.isWidgetFeed || site.biliCategories != nil || site.platform == .douyu || site.platform == .huya { return video }
         let response = try await catalog.request(site: site, query: CatalogQuery(ids: video.id))
         guard let detail = response.videos.first else { throw SourceError.invalidConfiguration("影视源未返回详情") }
         return detail

@@ -107,7 +107,7 @@ public actor MediaHTTPProxy {
             var request = relay?.1 ?? URLRequest(url: url)
             request.httpMethod = String(first[0])
             for (name, value) in headers {
-                if ["authorization", "cookie"].contains(name.lowercased()), !SourceConfiguration.sameServer(url, as: origin) { continue }
+                if ["authorization", "cookie", "x-emby-token", "x-emby-authorization"].contains(name.lowercased()), !SourceConfiguration.sameServer(url, as: origin) { continue }
                 if HeaderPolicy.isSendable(name: name, value: value) { request.setValue(value, forHTTPHeaderField: name) }
             }
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")

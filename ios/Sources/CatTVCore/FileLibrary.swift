@@ -2,6 +2,7 @@ import Foundation
 
 public enum LocalSourceAction: String, Sendable {
     case alist = "AList"
+    case emby = "Emby"
     case webdav = "WebDAV"
     case personal = "本机播放"
     case catalog = "添加采集接口"
@@ -12,6 +13,7 @@ public extension SourceSite {
         guard type == 3 else { return nil }
         switch api.lowercased() {
         case "csp_alistguard", "csp_alist": return .alist
+        case "csp_embyguard", "csp_embydiyguard", "csp_emby", "csp_embydiy": return .emby
         case "csp_webdavguard", "csp_webdav": return .webdav
         case "csp_pushguard", "csp_push": return .personal
         case "csp_diyvodguard", "csp_diyvod": return .catalog
@@ -20,7 +22,7 @@ public extension SourceSite {
     }
 
     var libraryAddress: String? {
-        guard localAction == .alist || localAction == .webdav else { return nil }
+        guard localAction == .alist || localAction == .webdav || localAction == .emby else { return nil }
         var candidate: String?
         if case .object(let values) = ext {
             candidate = values["url"]?.text ?? values["server"]?.text ?? values["host"]?.text
@@ -41,18 +43,29 @@ public struct FileLibrary: Sendable {
     public let root: URL
     private let action: LocalSourceAction
     private let authorization: String
+    private let account: EmbyAccount?
 
     static func validEndpoint(_ url: URL) -> Bool {
         ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host?.isEmpty == false &&
         url.user == nil && url.password == nil && url.fragment == nil && url.query == nil
     }
 
+    static func directoryURL(_ address: String) throws -> URL {
+        guard let base = URL(string: ConfigurationImport.clean(address)), Self.validEndpoint(base) else { throw SourceError.invalidURL }
+        guard var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { throw SourceError.invalidURL }
+        var path = parts.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        parts.percentEncodedPath = path + "/"
+        guard let directory = parts.url else { throw SourceError.invalidURL }
+        return directory
+    }
+
     public init(action: LocalSourceAction, address: String, user: String = "", secret: String = "") throws {
-        guard action == .alist || action == .webdav,
-              let base = URL(string: ConfigurationImport.clean(address)), Self.validEndpoint(base) else { throw SourceError.invalidURL }
+        guard action == .alist || action == .webdav else { throw SourceError.invalidURL }
         self.action = action
-        root = base.hasDirectoryPath ? base : base.appendingPathComponent("", isDirectory: true)
-        guard (user.isEmpty && secret.isEmpty) || base.scheme?.lowercased() == "https" else {
+        account = nil
+        root = try Self.directoryURL(address)
+        guard (user.isEmpty && secret.isEmpty) || root.scheme?.lowercased() == "https" else {
             throw SourceError.invalidConfiguration("输入凭据时请使用 HTTPS 地址。")
         }
         if action == .webdav && (!user.isEmpty || !secret.isEmpty) {
@@ -60,6 +73,23 @@ public struct FileLibrary: Sendable {
             authorization = "Basic " + Data((user + ":" + secret).utf8).base64EncodedString()
         } else { authorization = secret }
         guard HeaderPolicy.isSendable(name: "Authorization", value: authorization) else { throw SourceError.invalidURL }
+    }
+
+    init(account: EmbyAccount) {
+        self.account = account
+        action = .emby
+        root = account.root
+        authorization = ""
+    }
+
+    public static func connectEmby(address: String, user: String, password: String) async throws -> FileLibrary {
+        let server = try EmbyServer(address: address)
+        let data = try await fetch(server.login(user: user, password: password))
+        return FileLibrary(account: try server.authenticated(data))
+    }
+
+    public func disconnect() async {
+        if let account { _ = try? await Self.fetch(account.logout()) }
     }
 
     private static func safe(_ name: String) -> Bool {
@@ -89,6 +119,7 @@ public struct FileLibrary: Sendable {
     }
 
     func request(_ path: String, page: Int = 1, get: Bool = false) throws -> URLRequest {
+        if let account { return try account.list(path, page: page) }
         let target = try resource(path, folder: !get)
         var result = URLRequest(url: target, timeoutInterval: 18)
         result.httpShouldHandleCookies = false
@@ -109,7 +140,7 @@ public struct FileLibrary: Sendable {
         return result
     }
 
-    private func fetch(_ request: URLRequest) async throws -> Data {
+    private static func fetch(_ request: URLRequest) async throws -> Data {
         let session = Self.session()
         defer { session.invalidateAndCancel() }
         let (stream, response) = try await session.bytes(for: request)
@@ -140,6 +171,7 @@ public struct FileLibrary: Sendable {
     }
 
     func parse(_ data: Data, path: String, page: Int) throws -> (files: [LibraryFile], more: Bool) {
+        if let account { return try account.parse(data, path: path, page: page) }
         var files = [LibraryFile]()
         var more = false
         if action == .alist {
@@ -181,17 +213,18 @@ public struct FileLibrary: Sendable {
     }
 
     public func list(_ path: String = "/", page: Int = 1) async throws -> (files: [LibraryFile], more: Bool) {
-        let data = try await fetch(request(path, page: page))
+        let data = try await Self.fetch(request(path, page: page))
         return try parse(data, path: path, page: page)
     }
 
     public func play(_ file: LibraryFile) async throws -> ResolvedPlayback {
         guard !file.directory else { throw SourceError.invalidURL }
+        if let account { return try account.play(file) }
         if action == .webdav {
             let url = try resource(file.path, folder: false)
             return ResolvedPlayback(url: url, headers: authorization.isEmpty ? [:] : ["Authorization": authorization])
         }
-        let response = try await fetch(request(file.path, get: true))
+        let response = try await Self.fetch(request(file.path, get: true))
         return try stream(response)
     }
 

@@ -52,6 +52,7 @@ private struct SourcePicker: View {
         if site.isCompanion { return site.canLoadCatalog ? "安卓助手" : "待配对" }
         if let platform = site.platform { return platform.rawValue }
         if let action = site.localAction { return action.rawValue }
+        if site.isWidgetFeed { return "模块片单" }
         if site.isDouban { return "榜单与预告" }
         if site.biliCategories != nil { return "哔哩分类" }
         return site.canLoadCatalog ? "直连" : "待适配"
@@ -481,6 +482,7 @@ struct DetailView: View {
     @EnvironmentObject var userLibrary: UserLibrary
     @EnvironmentObject var library: LibraryModel
     @EnvironmentObject var playback: PlaybackModel
+    @StateObject private var widgetArtwork = PosterModel()
     @State private var video: Video?
     @State private var lineIndex = 0
     @State private var selectedParser: ParserEndpoint?
@@ -490,7 +492,18 @@ struct DetailView: View {
     @State private var navigationID = UUID()
     @AppStorage("CatTV.layout") private var mode = "auto"
     @ViewBuilder private func playerPane(height: CGFloat) -> some View {
-        if let source, let platform = source.platform {
+        if source?.isWidgetFeed == true && summary.lines.isEmpty && playback.activeLineID == nil {
+            Color.black.frame(height: height)
+                .overlay {
+                    if let image = widgetArtwork.image {
+                        Image(uiImage: image).resizable().scaledToFill().blur(radius: 20).opacity(0.55)
+                        Image(uiImage: image).resizable().scaledToFit()
+                    } else {
+                        Image(systemName: "film").font(.largeTitle).foregroundStyle(.white)
+                    }
+                }.clipShape(RoundedRectangle(cornerRadius: 16))
+                .task(id: summary.poster) { await widgetArtwork.load(address: summary.poster, source: source) }
+        } else if let source, let platform = source.platform {
             PlatformCover(item: video ?? summary, site: source, platform: platform, height: height)
         } else if source?.biliCategories != nil, let url = BiliCatalog.player(summary.id) {
             OfficialBiliPlayer(url: url).id(url).frame(height: height).onAppear { playback.stop() }
@@ -527,7 +540,7 @@ struct DetailView: View {
         Text("播放进度：\(Int(playback.elapsedSeconds))秒").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("playback-progress")
     }
     @ViewBuilder private var details: some View {
-        if source?.isDouban == true { FilmSources(title: summary.name) }
+        if source?.isDouban == true || (source?.isWidgetFeed == true && summary.lines.isEmpty) { FilmSources(title: summary.name) }
         VStack(alignment: .leading, spacing: 8) {
             Text((video ?? summary).name).font(.title3.bold())
             let item = video ?? summary
@@ -543,7 +556,9 @@ struct DetailView: View {
             if let source {
                 Button(userLibrary.isFollowing(source: source, video: video) ? "取消追剧" : "追剧") { userLibrary.toggleFollowing(source: source, video: video) }
             }
-            if let platform = source?.platform {
+            if source?.isWidgetFeed == true && video.lines.isEmpty {
+                Text("这条片单只提供资料，没有附带播放地址。").foregroundStyle(.secondary)
+            } else if let platform = source?.platform {
                 PlatformEpisodes(platform: platform, video: video)
             } else if source?.biliCategories != nil {
                 if BiliCatalog.player(video.id) != nil, let page = URL(string: "https://www.bilibili.com/video/\(video.id)") {

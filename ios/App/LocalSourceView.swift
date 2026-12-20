@@ -14,6 +14,7 @@ struct LocalSourceView: View {
     @State private var secret = ""
     @State private var connection: FileLibrary?
     @State private var path = "/"
+    @State private var folderNames: [String: String] = [:]
     @State private var files = [LibraryFile]()
     @State private var more = false
     @State private var page = 1
@@ -34,19 +35,10 @@ struct LocalSourceView: View {
             .navigationTitle(site.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { job?.cancel(); dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { disconnect(); dismiss() } }
                 if connection != nil {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("断开") {
-                            job?.cancel()
-                            connection = nil
-                            files = []
-                            path = "/"
-                            problem = nil
-                            secret = ""
-                            filter = ""
-                            working = false
-                        }
+                        Button("断开") { disconnect() }
                     }
                 }
             }
@@ -56,7 +48,7 @@ struct LocalSourceView: View {
                 catch { problem = error.localizedDescription }
             }
             .fullScreenCover(isPresented: $playerOpen, onDismiss: { playback.stop() }) { ExpandedPlayer() }
-            .onDisappear { if !playerOpen { job?.cancel() } }
+            .onDisappear { if !playerOpen { disconnect() } }
         }
     }
 
@@ -67,11 +59,16 @@ struct LocalSourceView: View {
             }
             TextField(action == .personal ? "视频或音频直链" : "服务地址", text: $address)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            if action == .alist || action == .webdav {
-                if action == .webdav {
-                    TextField("用户名（可选）", text: $user).textInputAutocapitalization(.never).autocorrectionDisabled()
+            if action == .alist || action == .webdav || action == .emby {
+                if action == .emby {
+                    Text("请输入自己的 Emby 服务器 HTTPS 地址。支持浏览媒体库、选集和原文件直放，格式需与系统播放器兼容。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                SecureField(action == .webdav ? "密码（可选）" : "访问令牌（可选）", text: $secret)
+                if action != .alist {
+                    TextField(action == .emby ? "用户名" : "用户名（可选）", text: $user)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                SecureField(action == .alist ? "访问令牌（可选）" : "密码（可选）", text: $secret)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Text("凭据仅在本次连接中使用。请确认服务器地址，登录需使用 HTTPS。")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -82,7 +79,7 @@ struct LocalSourceView: View {
     }
 
     @ViewBuilder private var listing: some View {
-        Section(path) {
+        Section(folderNames[path] ?? (action == .emby ? "媒体库" : path)) {
             if path != "/" {
                 Button("返回上一级") {
                     let parent = (path as NSString).deletingLastPathComponent
@@ -92,7 +89,10 @@ struct LocalSourceView: View {
             TextField("筛选当前目录已加载的文件", text: $filter)
             ForEach(files.filter { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) }) { file in
                 Button {
-                    if file.directory { browse(file.path) } else { open(file) }
+                    if file.directory {
+                        if action == .emby { folderNames[file.path] = file.name }
+                        browse(file.path)
+                    } else { open(file) }
                 } label: {
                     Label(file.name, systemImage: file.directory ? "folder" : "play.circle")
                 }
@@ -122,8 +122,46 @@ struct LocalSourceView: View {
             case .webdav, .alist:
                 let server = try FileLibrary(action: action, address: address, user: user, secret: secret)
                 browse("/", using: server)
+            case .emby:
+                let target = address
+                let name = user
+                let password = secret
+                secret = ""
+                perform {
+                    let server = try await FileLibrary.connectEmby(address: target, user: name, password: password)
+                    guard !Task.isCancelled else {
+                        Task { await server.disconnect() }
+                        return
+                    }
+                    connection = server
+                    do {
+                        let result = try await server.list()
+                        try Task.checkCancellation()
+                        files = result.files
+                        more = result.more
+                    } catch {
+                        if !Task.isCancelled {
+                            connection = nil
+                            Task { await server.disconnect() }
+                        }
+                        throw error
+                    }
+                }
             }
         } catch { problem = error.localizedDescription }
+    }
+
+    private func disconnect() {
+        job?.cancel()
+        if let previous = connection { Task { await previous.disconnect() } }
+        connection = nil
+        files = []
+        path = "/"
+        folderNames = [:]
+        problem = nil
+        secret = ""
+        filter = ""
+        working = false
     }
 
     private func start(_ url: URL) throws {
@@ -164,6 +202,12 @@ struct LocalSourceView: View {
         job = Task { @MainActor in
             defer { if !Task.isCancelled { working = false } }
             do { try await action() }
+            catch SourceError.httpStatus(401) where self.action == .emby {
+                if !Task.isCancelled {
+                    disconnect()
+                    problem = "Emby 登录失败或登录已过期，请检查账号后重新连接。"
+                }
+            }
             catch { if !Task.isCancelled { problem = ConfigurationImport.errorMessage(error) } }
         }
     }

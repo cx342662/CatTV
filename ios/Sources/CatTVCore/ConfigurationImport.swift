@@ -58,9 +58,10 @@ public enum ConfigurationImport {
                 text = clean(decoded)
             }
         }
-        func direct(_ type: Int) throws -> Data {
+        func direct(_ type: Int, widget: Bool = false) throws -> Data {
             guard let origin else { throw SourceError.invalidConfiguration("这是采集接口返回的数据，请在配置地址中填写原接口网址") }
-            let site: [String: Any] = ["key": "direct", "name": origin.host ?? "采集接口", "api": origin.absoluteString, "type": type]
+            var site: [String: Any] = ["key": "direct", "name": origin.host ?? "采集接口", "api": origin.absoluteString, "type": type]
+            if widget { site["ext"] = ["format": "widget-items"] }
             return try JSONSerialization.data(withJSONObject: ["sites": [site]])
         }
         if text.hasPrefix("<") {
@@ -74,7 +75,9 @@ public enum ConfigurationImport {
         let bytes = Data(text.utf8)
         let decoder = JSONDecoder()
         decoder.allowsJSON5 = true
-        let strict = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+        let parsed = try? JSONSerialization.jsonObject(with: bytes)
+        if let entries = parsed as? [Any], WidgetFeed.recognizes(entries) { return (try direct(1, widget: true), []) }
+        let strict = parsed as? [String: Any]
         var fallback: [String: Any]?
         if strict == nil, let json = try? decoder.decode(JSONValue.self, from: bytes) {
             fallback = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(json)) as? [String: Any]
@@ -106,6 +109,8 @@ public enum ConfigurationImport {
             if root["api"] is String, root["type"] != nil {
                 if root["key"] == nil { root["key"] = root["name"] as? String ?? "direct" }
                 root = ["sites": [root]]
+            } else if WidgetFeed.recognizes(root) {
+                return (try direct(1, widget: true), [])
             }
         }
         return (try JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes]), [])

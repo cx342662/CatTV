@@ -23,6 +23,37 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testPersonalLibraryRequestsWidgetImportAndPlaybackStop() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let library = LibraryModel(storage: try directory().appendingPathComponent("configurations.json"))
+        library.configurationURL = server.baseURL + "/widget-feed"
+        await library.importConfiguration()
+        try await waitUntil { !library.busy }
+        XCTAssertNil(library.error)
+        XCTAssertEqual(library.videos.map(\.name), ["Info", "Clip"])
+        XCTAssertTrue(library.featureSources().isEmpty)
+        let selected = try XCTUnwrap(library.videos.last)
+        let detail = try await library.detail(selected, source: library.site)
+        XCTAssertEqual(detail.lines.first?.episodes.first?.address, server.baseURL + "/test.mp4")
+        let dav = try FileLibrary(action: .webdav, address: server.baseURL + "/dav")
+        let listing = try await dav.list()
+        XCTAssertEqual(listing.files.map(\.name), ["test.mp4"])
+        let alist = try FileLibrary(action: .alist, address: server.baseURL + "/files")
+        let page = try await alist.list()
+        let file = try XCTUnwrap(page.files.first)
+        let resource = try await alist.play(file)
+        XCTAssertEqual(resource.url.absoluteString, server.baseURL + "/test.mp4")
+        let player = PlaybackModel()
+        defer { player.stop() }
+        try await player.playLibraryMedia(resource, title: file.name)
+        try await waitUntil(seconds: 45) { player.elapsedSeconds > 0 && player.durationSeconds > 20 }
+        player.stop()
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+
+    @MainActor
     func testFileImportNextPageAndCategory() async throws {
         let server = try FixtureServer()
         defer { server.stop() }

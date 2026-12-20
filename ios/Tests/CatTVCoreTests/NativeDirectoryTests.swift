@@ -79,6 +79,19 @@ final class NativeDirectoryTests: XCTestCase {
         XCTAssertThrowsError(try server.stream(Data(#"{"code":200,"data":{"raw_url":"file:///tmp/a"}}"#.utf8)))
     }
 
+    func testLibraryDirectoryURLWithOrWithoutTrailingSlash() throws {
+        for path in ["", "/", "//", "/storage", "/storage/", "/storage///", "/media%20box/"] {
+            let base = "https://example.invalid" + path
+            let folder = "https://example.invalid/" + path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let expected = folder.hasSuffix("/") ? folder : folder + "/"
+            let list = try FileLibrary(action: .alist, address: base)
+            XCTAssertEqual(try list.request("/").url?.absoluteString, expected + "api/fs/list")
+            XCTAssertEqual(try list.request("/file.mp4", get: true).url?.absoluteString, expected + "api/fs/get")
+            let dav = try FileLibrary(action: .webdav, address: base)
+            XCTAssertEqual(try dav.request("/Movies").url?.absoluteString, expected + "Movies/")
+        }
+    }
+
     func testWebDAVLimitsListingToDirectChildrenAndProtectedPlayback() async throws {
         let server = try FileLibrary(action: .webdav, address: "https://example.invalid/dav/", user: "me", secret: "test")
         let request = try server.request("/")

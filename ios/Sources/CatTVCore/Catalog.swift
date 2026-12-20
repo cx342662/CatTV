@@ -128,6 +128,10 @@ public actor CatalogRepository {
     }
     public init(session: URLSession = .shared) { self.session = session }
     public func request(site: SourceSite, parameters: [String: String] = [:]) async throws -> CatalogResponse {
+        if site.isWidgetFeed, let url = URL(string: site.api) {
+            let data = try await requestData(site: site, parameters: [:])
+            return try WidgetFeed.decode(data, base: url, parameters: parameters)
+        }
         if let platform = site.platform {
             let request = try platform.request(parameters)
             let data = try await transfer(request)

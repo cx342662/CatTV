@@ -71,6 +71,18 @@ final class FixtureServer: @unchecked Sendable {
         }
         do {
             switch path {
+            case "/widget-feed":
+                let feed = #"{"items":[{"id":"a","mediaType":"movie","title":"Info","posterUrl":"/poster.png"},{"id":"b","mediaType":"movie","title":"Clip","videoUrl":"/test.mp4"}]}"#
+                send(connection, data: Data(feed.utf8), mime: "application/json", headOnly: false)
+            case "/files/api/fs/list" where method == "POST":
+                let listing = #"{"code":200,"data":{"total":1,"content":[{"name":"test.mp4","is_dir":false}]}}"#
+                send(connection, data: Data(listing.utf8), mime: "application/json", headOnly: false)
+            case "/files/api/fs/get" where method == "POST":
+                let item = #"{"code":200,"data":{"raw_url":"/test.mp4"}}"#
+                send(connection, data: Data(item.utf8), mime: "application/json", headOnly: false)
+            case "/dav/" where method == "PROPFIND" && headers["depth"] == "1":
+                let dav = #"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/test.mp4</D:href></D:response></D:multistatus>"#
+                send(connection, data: Data(dav.utf8), mime: "application/xml", headOnly: false)
             case "/warehouse.json":
                 let warehouse = #"{"urls":[{"name":"CI Subscription","url":"./mixed.json"}]}"#
                 send(connection, data: Data(warehouse.utf8), mime: "application/json", headOnly: method == "HEAD")
