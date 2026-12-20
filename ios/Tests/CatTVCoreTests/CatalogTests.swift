@@ -2,6 +2,17 @@ import XCTest
 @testable import CatTVCore
 
 final class CatalogTests: XCTestCase {
+    func testHomePaginationPreservesInitialRequestAndDoesNotSelectDetail() throws {
+        for type in [0, 1, 3, 4] {
+            let initial = try CatalogQuery().parameters(type: type)
+            XCTAssertNil(initial["pg"])
+            XCTAssertNil(initial["ac"])
+            var next = initial
+            next["pg"] = "2"
+            XCTAssertEqual(try CatalogQuery(page: 2).parameters(type: type), next)
+        }
+    }
+
     func testNumericIDsAndSeparatedEpisodes() throws {
         let data = Data(#"{"class":[{"type_id":2,"type_name":"剧集"}],"list":[{"vod_id":123,"vod_name":"测试","vod_year":2026,"vod_area":"中国","vod_actor":"演员甲","vod_director":"导演乙","vod_play_from":"一线$$$二线","vod_play_url":"第一集$https://example.invalid/1.m3u8#第二集$https://example.invalid/2.m3u8$$$https://example.invalid/3.mp4"}]}"#.utf8)
         let response = try JSONDecoder().decode(CatalogResponse.self, from: data)

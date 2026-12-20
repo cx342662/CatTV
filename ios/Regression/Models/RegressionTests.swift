@@ -1,0 +1,231 @@
+import XCTest
+import AVFoundation
+import MediaPlayer
+import CoreImage
+import CatTVCore
+@testable import CatTV
+
+final class RegressionTests: XCTestCase {
+    private func directory() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    @MainActor
+    private func waitUntil(seconds: Int = 25, _ predicate: () -> Bool) async throws {
+        let limit = ContinuousClock.now.advanced(by: .seconds(seconds))
+        while !predicate() {
+            if ContinuousClock.now >= limit { throw URLError(.timedOut) }
+            try await Task.sleep(nanoseconds: 150_000_000)
+        }
+    }
+
+    @MainActor
+    func testFileImportNextPageAndCategory() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let root = try directory()
+        let file = root.appendingPathComponent("input.json")
+        let text = #"{"sites":[{"key":"pages","type":1,"name":"Pages","api":"\#(server.baseURL)/pages"}]}"#
+        try Data(text.utf8).write(to: file)
+        let library = LibraryModel(storage: root.appendingPathComponent("configurations.json"))
+        await library.importFile(file)
+        try await waitUntil { !library.busy }
+        XCTAssertNil(library.error)
+        XCTAssertEqual(library.videos.map(\.id), ["first", "second"])
+        XCTAssertTrue(library.canLoadMore)
+        library.prefetchIfNeeded(visibleID: "unrelated")
+        XCTAssertEqual(library.query.page, 1)
+        library.prefetchIfNeeded(visibleID: "second")
+        library.loadMore()
+        try await waitUntil { !library.busy }
+        XCTAssertEqual(library.videos.map(\.id), ["first", "second", "third"])
+        XCTAssertFalse(library.canLoadMore)
+        XCTAssertEqual(library.query.page, 2)
+        XCTAssertEqual(library.categories.first?.id, "film")
+        XCTAssertEqual(library.filters["film"]?.first?.key, "year")
+        library.load(category: "film")
+        try await waitUntil { !library.busy }
+        XCTAssertEqual(library.videos.map(\.id), ["movie"])
+        XCTAssertEqual(library.query.page, 1)
+        XCTAssertFalse(library.canLoadMore)
+        XCTAssertEqual(library.categories.first?.id, "film")
+    }
+
+    @MainActor
+    func testEditFailureSwitchAndRemovalAcrossRestarts() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let storage = try directory().appendingPathComponent("configurations.json")
+        let library = LibraryModel(storage: storage)
+        library.configurationURL = server.baseURL + "/config.json"
+        await library.importConfiguration()
+        try await waitUntil { !library.busy }
+        let first = try XCTUnwrap(library.collection.activeID)
+        XCTAssertEqual(library.videos.count, 36)
+        try await library.saveEditor(id: first, name: "Renamed", origin: library.configurationURL, text: "")
+        try await waitUntil { !library.busy }
+        XCTAssertEqual(library.collection.active?.name, "Renamed")
+        library.configurationURL = "{invalid"
+        await library.importConfiguration()
+        XCTAssertNotNil(library.error)
+        XCTAssertEqual(library.collection.activeID, first)
+        XCTAssertEqual(library.videos.count, 36)
+        let source = #"{"sites":[{"key":"other","name":"Other","type":1,"api":"\#(server.baseURL)/pages"}]}"#
+        try await library.saveEditor(id: nil, name: "Other", origin: "", text: source)
+        try await waitUntil { !library.busy }
+        let second = try XCTUnwrap(library.collection.activeID)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(library.featureSources().count, 2)
+        let results = try await CatalogSearch().search(sites: library.featureSources(), keyword: "CI")
+        XCTAssertEqual(results.count, 2)
+        XCTAssertTrue(results.allSatisfy { !$0.videos.isEmpty && $0.failure == nil })
+        library.activate(first)
+        try await waitUntil { !library.busy }
+        let reopened = LibraryModel(storage: storage)
+        XCTAssertEqual(reopened.collection.activeID, first)
+        XCTAssertEqual(reopened.site?.key, "fixture")
+        reopened.removeConfiguration(first)
+        try await waitUntil { !reopened.busy }
+        XCTAssertEqual(reopened.collection.activeID, second)
+        reopened.removeConfiguration(second)
+        XCTAssertTrue(LibraryModel(storage: storage).collection.documents.isEmpty)
+    }
+
+    @MainActor
+    func testUnavailableSourceAndRecovery() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let storage = try directory().appendingPathComponent("configurations.json")
+        let library = LibraryModel(storage: storage)
+        library.configurationURL = #"{"sites":[{"key":"broken","name":"Broken","type":1,"api":"\#(server.baseURL)/missing"},{"key":"ok","name":"OK","type":1,"api":"\#(server.baseURL)/api"}]}"#
+        await library.importConfiguration()
+        try await waitUntil { !library.busy }
+        XCTAssertNotNil(library.catalogFailure)
+        XCTAssertTrue(library.videos.isEmpty)
+        library.select(try XCTUnwrap(library.configuration?.sites.last))
+        try await waitUntil { !library.busy }
+        XCTAssertNil(library.catalogFailure)
+        XCTAssertEqual(library.videos.count, 36)
+        XCTAssertEqual(LibraryModel(storage: storage).site?.key, "ok")
+    }
+
+    @MainActor
+    func testHistoryResumeAndFollowingOnDisk() async throws {
+        let file = try directory().appendingPathComponent("history.json")
+        let config = try SourceConfiguration.decode(Data(#"{"sites":[{"key":"sample","type":1,"name":"Sample","api":"https://example.invalid/api"}]}"#.utf8))
+        let source = try XCTUnwrap(config.sites.first)
+        let data = Data(#"{"vod_id":"same","vod_name":"Sample","vod_play_url":"A$one#B$two"}"#.utf8)
+        let video = try JSONDecoder().decode(Video.self, from: data)
+        let episodes = try XCTUnwrap(video.lines.first?.episodes)
+        let a = try XCTUnwrap(episodes.first)
+        let b = try XCTUnwrap(episodes.last)
+        let library = UserLibrary(file: file)
+        library.toggleFollowing(source: source, video: video)
+        for position in [1, 42.5, -1, Double.nan] {
+            library.record(source: source, video: video, episode: a, position: position)
+        }
+        XCTAssertNil(library.failure)
+        let reopened = UserLibrary(file: file)
+        XCTAssertTrue(reopened.isFollowing(source: source, video: video))
+        XCTAssertEqual(reopened.history.count, 1)
+        XCTAssertEqual(reopened.resumePosition(source: source, video: video, episode: a), 42.5)
+        XCTAssertEqual(reopened.resumePosition(source: source, video: video, episode: b), 0)
+        reopened.toggleFollowing(source: source, video: video)
+        reopened.removeHistory(at: IndexSet(integer: 0))
+        let empty = UserLibrary(file: file)
+        XCTAssertTrue(empty.history.isEmpty)
+        XCTAssertTrue(empty.following.isEmpty)
+    }
+
+    @MainActor
+    func testBadgePreferencesPackAndRollback() async throws {
+        let file = try directory().appendingPathComponent("badges.json")
+        let badges = BadgeStore(file: file)
+        XCTAssertTrue(badges.matches("2160p HDR10+").contains { $0.label == "4K" })
+        badges.update {
+            $0.cards = false
+            $0.packs["custom"] = Data(#"{"filters":[{"name":"Ultra","pattern":"uhd","groupId":"resolution"}]}"#.utf8)
+            $0.selected = "custom"
+        }
+        XCTAssertNil(badges.failure)
+        badges.update { $0.selected = "missing" }
+        XCTAssertNotNil(badges.failure)
+        let reopened = BadgeStore(file: file)
+        XCTAssertTrue(reopened.matches("UHD").isEmpty)
+        XCTAssertEqual(reopened.matches("UHD", player: true).first?.label, "Ultra")
+        reopened.update { $0.selected = ""; $0.cards = true }
+        XCTAssertTrue(BadgeStore(file: file).matches("HDR10+").contains { $0.label == "HDR10+" })
+    }
+
+    @MainActor
+    func testQRAddressRoundTrip() async throws {
+        let text = "https://example.invalid/sub/config.json?one=1&two=2"
+        let image = try XCTUnwrap(ConfigurationQRCode(text: text).image?.cgImage)
+        let detector = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
+        let features = detector.features(in: CIImage(cgImage: image))
+        XCTAssertEqual((features.first as? CIQRCodeFeature)?.messageString, text)
+    }
+
+    @MainActor
+    func testLocalPlaybackSeekingTextTracksAndStop() async throws {
+        let media = try XCTUnwrap(Bundle(for: FixtureServer.self).resourceURL).appendingPathComponent("fixtures/test.mp4")
+        let player = PlaybackModel()
+        defer { player.stop() }
+        let invalid = try XCTUnwrap(URL(string: "unknown://invalid"))
+        XCTAssertThrowsError(try player.playPersonalMedia(invalid, title: "Invalid"))
+        try player.playPersonalMedia(media, title: "Local")
+        try await waitUntil(seconds: 45) { player.elapsedSeconds > 0 && player.durationSeconds > 20 }
+        player.selectScale(.crop)
+        player.selectSpeed(1.5)
+        XCTAssertEqual(player.selectedSpeed, 1.5)
+        XCTAssertEqual(player.screenScale, .crop)
+        player.seek(seconds: 15)
+        try await waitUntil { player.elapsedSeconds > 12 }
+        let root = try directory()
+        let subtitle = root.appendingPathComponent("local.srt")
+        try Data("1\n00:00:01,000 --> 00:00:08,000\nTest\n".utf8).write(to: subtitle)
+        try await player.importSubtitles(from: subtitle)
+        XCTAssertEqual(player.subtitleCues.count, 1)
+        let comments = root.appendingPathComponent("comments.json")
+        try Data(#"{"comments":[{"progress":1000,"text":"Local"}]}"#.utf8).write(to: comments)
+        try await player.loadText(comments, comments: true, local: true)
+        XCTAssertEqual(player.comments.count, 1)
+        player.setStopTimer(minutes: 1)
+        XCTAssertNotNil(player.stopDeadline)
+        player.stop()
+        try await Task.sleep(nanoseconds: 750_000_000)
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertNil(player.stopDeadline)
+        XCTAssertTrue(player.comments.isEmpty)
+        XCTAssertTrue(player.subtitleCues.isEmpty)
+        XCTAssertNil(player.activeLineID)
+        XCTAssertTrue(player.title.isEmpty)
+        XCTAssertEqual(player.elapsedSeconds, 0)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+
+    @MainActor
+    func testRealMinuteTimerStopsHTTPPlayback() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let player = PlaybackModel()
+        defer { player.stop() }
+        try player.playPersonalMedia(try XCTUnwrap(URL(string: server.baseURL + "/test.mp4")), title: "Timer")
+        try await waitUntil(seconds: 45) { player.elapsedSeconds > 0 }
+        player.setStopTimer(minutes: 5)
+        player.setStopTimer(minutes: nil)
+        XCTAssertNil(player.stopDeadline)
+        player.setStopTimer(minutes: 1)
+        let deadline = try XCTUnwrap(player.stopDeadline)
+        try await waitUntil(seconds: 80) { player.player.currentItem == nil }
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now, deadline.end)
+        XCTAssertNil(player.stopDeadline)
+        XCTAssertTrue(player.title.isEmpty)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+}

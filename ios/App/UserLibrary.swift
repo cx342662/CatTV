@@ -14,9 +14,10 @@ final class UserLibrary: ObservableObject {
     @Published private(set) var history: [LibraryEntry] = []
     @Published private(set) var following: [LibraryEntry] = []
     @Published var failure: String?
-    private let file = URL.applicationSupportDirectory.appendingPathComponent("CatTV/library.json")
+    private let file: URL
     private struct Snapshot: Codable { var history: [LibraryEntry]; var following: [LibraryEntry] }
-    init() {
+    init(file: URL = URL.applicationSupportDirectory.appendingPathComponent("CatTV/library.json")) {
+        self.file = file
         do {
             if FileManager.default.fileExists(atPath: file.path) {
                 let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: file))

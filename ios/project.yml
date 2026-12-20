@@ -9,7 +9,7 @@ settings:
   base:
     SWIFT_VERSION: '5.0'
     MARKETING_VERSION: '0.1.0'
-    CURRENT_PROJECT_VERSION: '6'
+    CURRENT_PROJECT_VERSION: '7'
 targets:
   CatTV:
     type: application
@@ -62,7 +62,44 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.cattv.ios.uitests
         TARGETED_DEVICE_FAMILY: '1,2'
         GENERATE_INFOPLIST_FILE: YES
+  CatTVModelTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Regression/Models
+      - path: UITests/FixtureServer.swift
+      - path: build/fixtures
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: CatTV
+      - package: CatTVCore
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.cattv.ios.modeltests
+  CatTVSpotlightTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Regression/UI
+      - path: UITests/FixtureServer.swift
+      - path: build/fixtures
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: CatTV
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.cattv.ios.spotlighttests
 schemes:
+  CatTVRegression:
+    build:
+      targets:
+        CatTV: all
+    test:
+      targets: [CatTVModelTests, CatTVSpotlightTests]
   CatTV:
     build:
       targets:

@@ -102,6 +102,18 @@ final class FixtureServer: @unchecked Sendable {
                 }
                 let response: [String: Any] = ["class": [["type_id": 1, "type_name": "Fixture"]], "list": items, "page": 1, "pagecount": 1]
                 send(connection, data: try JSONSerialization.data(withJSONObject: response), mime: "application/json", headOnly: method == "HEAD")
+            case "/pages":
+                let query = URLComponents(string: String(parts[1]))?.queryItems ?? []
+                let next = query.contains { $0.name == "pg" && $0.value == "2" }
+                let filtered = query.contains { $0.name == "t" && $0.value == "film" }
+                let ids = filtered ? ["movie"] : (next ? ["second", "third"] : ["first", "second"])
+                let items = ids.map { ["vod_id": $0, "vod_name": $0, "vod_play_url": "Main$" + baseURL + "/test.mp4"] }
+                var page: [String: Any] = ["pagecount": filtered ? 1 : 2, "page": next ? 2 : 1, "list": items]
+                if !next && !filtered {
+                    page["class"] = [["type_id": "film", "type_name": "Films"]]
+                    page["filters"] = ["film": [["key": "year", "name": "年份", "value": [["n": "2025", "v": "2025"]]]]]
+                }
+                send(connection, data: try JSONSerialization.data(withJSONObject: page), mime: "application/json", headOnly: method == "HEAD")
             case "/comments.json":
                 let comments = #"{"comments":[{"p":"0,5,16777215","m":"CI comment"},{"progress":1000,"text":"CI scroll"}]}"#
                 send(connection, data: Data(comments.utf8), mime: "application/json", headOnly: method == "HEAD")

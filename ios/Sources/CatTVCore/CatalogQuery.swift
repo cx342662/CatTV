@@ -30,7 +30,7 @@ public struct CatalogQuery: Equatable, Sendable {
             result["ac"] = type == 0 ? "videolist" : "detail"
             result["pg"] = String(max(1, page))
         }
-        if type == 3 && page > 1 { result["pg"] = String(page) }
+        if page > 1 { result["pg"] = String(page) }
         if type == 4 {
             result["filter"] = "true"
             let data = try JSONSerialization.data(withJSONObject: filters, options: [.sortedKeys])

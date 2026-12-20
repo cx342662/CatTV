@@ -76,9 +76,9 @@ final class PlaybackModel: ObservableObject {
         return "CatTV.scale." + LibraryIdentity.video(source: source, videoID: video.id)
     }
     func selectScale(_ scale: ScreenScale) {
-        guard let scaleKey else { return }
+        guard !isLive else { return }
         screenScale = scale
-        UserDefaults.standard.set(scale.rawValue, forKey: scaleKey)
+        if let scaleKey { UserDefaults.standard.set(scale.rawValue, forKey: scaleKey) }
     }
     static let speeds: [Float] = [0.75, 1, 1.25, 1.5, 1.75, 2, 3]
     @Published private(set) var selectedSpeed: Float = 1
@@ -99,12 +99,12 @@ final class PlaybackModel: ObservableObject {
         }
     }
     func selectSpeed(_ speed: Float) {
-        guard let speedKey, Self.speeds.contains(speed) else { return }
+        guard !isLive, Self.speeds.contains(speed) else { return }
         let playing = player.timeControlStatus != .paused
         selectedSpeed = speed
         player.defaultRate = speed
         if playing { player.rate = speed }
-        UserDefaults.standard.set(speed, forKey: speedKey)
+        if let speedKey { UserDefaults.standard.set(speed, forKey: speedKey) }
     }
     private func restoreSpeed() {
         let saved = speedKey.map { UserDefaults.standard.float(forKey: $0) } ?? 1
@@ -392,6 +392,9 @@ final class PlaybackModel: ObservableObject {
         guard let episode = item.lines.first?.episodes.first else { throw SourceError.invalidURL }
         stop()
         if url.isFileURL && url.startAccessingSecurityScopedResource() { scopedFile = url }
+        failure = nil
+        screenScale = .fit
+        restoreSpeed()
         self.title = title
         activeLineID = 0
         skipSettings = PlaybackSkipSettings()

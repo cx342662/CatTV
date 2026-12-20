@@ -76,7 +76,7 @@ private final class ScannerHost: UIViewController, DataScannerViewControllerDele
 struct ConfigurationQRCode: View {
     let text: String
     @Environment(\.dismiss) private var dismiss
-    private var image: UIImage? {
+    var image: UIImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"

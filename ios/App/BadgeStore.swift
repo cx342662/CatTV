@@ -15,8 +15,9 @@ final class BadgeStore: ObservableObject {
     @Published private(set) var loading = false
     @Published var failure: String?
     private var matcher: MediaBadgeMatcher?
-    private let file = URL.applicationSupportDirectory.appendingPathComponent("CatTV/badges.json")
-    init() {
+    private let file: URL
+    init(file: URL = URL.applicationSupportDirectory.appendingPathComponent("CatTV/badges.json")) {
+        self.file = file
         do {
             if FileManager.default.fileExists(atPath: file.path) { state = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: file)) }
             matcher = try Self.matcher(for: state)

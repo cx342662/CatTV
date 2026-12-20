@@ -57,8 +57,9 @@ final class LibraryModel: ObservableObject {
     }
     private var requestTask: Task<Void, Never>?
     private var requestID = UUID()
-    private let storage = URL.applicationSupportDirectory.appendingPathComponent("CatTV/configurations.json")
-    init() {
+    private let storage: URL
+    init(storage: URL = URL.applicationSupportDirectory.appendingPathComponent("CatTV/configurations.json")) {
+        self.storage = storage
         do {
             if FileManager.default.fileExists(atPath: storage.path) {
                 collection = try JSONDecoder().decode(ConfigurationCollection.self, from: Data(contentsOf: storage))
@@ -299,7 +300,7 @@ final class LibraryModel: ObservableObject {
                 let unique = response.videos.filter { seen.insert($0.id).inserted }
                 if append { videos += unique } else { videos = unique }
                 canLoadMore = response.pageCount.map { requested.page < $0 } ?? (!unique.isEmpty && requested.category != nil)
-                if requested.category == nil && requested.search == nil {
+                if !append && requested.category == nil && requested.search == nil {
                     categories = response.categories
                     filters = response.filters
                 }
