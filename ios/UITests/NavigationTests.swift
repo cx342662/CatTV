@@ -142,21 +142,6 @@ final class NavigationTests: XCTestCase {
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Episode 2"), object: title)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 110), .completed)
         capture(app, name: "expanded-backup-episode")
-        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.50))
-        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-        func awaitEpisode(_ label: String, adjacentID: String) {
-            let button = app.buttons[adjacentID]
-            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                title.exists && title.label.contains(label) && button.exists && button.isEnabled
-            }, object: app)
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 45), .completed)
-        }
-        awaitEpisode("Episode 2", adjacentID: "expanded-previous")
-        center.press(forDuration: 0.08, thenDragTo: lower)
-        awaitEpisode("Episode 1", adjacentID: "expanded-next")
-        lower.press(forDuration: 0.08, thenDragTo: center)
-        awaitEpisode("Episode 2", adjacentID: "expanded-previous")
-        capture(app, name: "expanded-swipe-episode")
         let exitPlayer = app.buttons["退出全屏"]
         if !exitPlayer.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
         let audio = app.buttons["音轨"]

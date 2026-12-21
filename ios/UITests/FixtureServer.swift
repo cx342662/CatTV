@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 final class FixtureServer: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.cattv.uitests.fixture")
+    private let queue = DispatchQueue(label: "com.cattv.uitests.fixture", qos: .userInitiated)
     private let ready = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var listener: NWListener?
@@ -153,6 +153,7 @@ final class FixtureServer: @unchecked Sendable {
                 let dav = #"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/test.mp4</D:href></D:response></D:multistatus>"#
                 send(connection, data: Data(dav.utf8), mime: "application/xml", headOnly: false)
             case "/warehouse.json":
+                print("Serving local subscription index")
                 let warehouse = #"{"urls":[{"name":"CI Subscription","url":"./mixed.json"}]}"#
                 send(connection, data: Data(warehouse.utf8), mime: "application/json", headOnly: method == "HEAD")
             case "/plugin-only.json":

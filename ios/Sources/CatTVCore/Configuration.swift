@@ -177,13 +177,40 @@ public enum SourceError: LocalizedError {
 
 public actor ConfigurationRepository {
     private let session: URLSession
-    public init(session: URLSession = .shared) { self.session = session }
+    private let retryTransientErrors: Bool
+    public init(session: URLSession = .shared, retryTransientErrors: Bool = false) {
+        self.session = session
+        self.retryTransientErrors = retryTransientErrors
+    }
+
+    public static func subscriptions() -> ConfigurationRepository {
+        let settings = URLSessionConfiguration.default
+        settings.timeoutIntervalForRequest = 15
+        settings.timeoutIntervalForResource = 22
+        settings.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return ConfigurationRepository(session: URLSession(configuration: settings), retryTransientErrors: true)
+    }
+
     public func load(from url: URL) async throws -> SourceConfiguration {
         try SourceConfiguration.decode(await loadData(from: url), baseURL: url)
     }
     public func loadData(from url: URL) async throws -> Data {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw SourceError.invalidURL }
-        let (data, response) = try await session.data(from: url)
+        do { return try await download(url) }
+        catch let error as URLError {
+            guard retryTransientErrors, [.timedOut, .networkConnectionLost, .cannotConnectToHost].contains(error.code) else { throw error }
+            try Task.checkCancellation()
+            try await Task.sleep(nanoseconds: 400_000_000)
+            return try await download(url)
+        }
+    }
+
+    private func download(_ url: URL) async throws -> Data {
+        try Task.checkCancellation()
+        var request = URLRequest(url: url)
+        request.timeoutInterval = session.configuration.timeoutIntervalForRequest
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse else { throw SourceError.invalidURL }
         guard (200..<300).contains(response.statusCode) else { throw SourceError.httpStatus(response.statusCode) }
         return data

@@ -57,12 +57,48 @@ final class SpotlightTests: XCTestCase {
         XCTAssertTrue(hero.waitForExistence(timeout: 15))
     }
 
+    private func verifyEpisodeGestures(_ app: XCUIApplication) {
+        app.buttons["episode-0"].tap()
+        let progress = app.staticTexts["playback-progress"]
+        let advanced = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label MATCHES %@", "播放进度：[1-9][0-9]*秒"), object: progress)
+        XCTAssertEqual(XCTWaiter.wait(for: [advanced], timeout: 110), .completed)
+        app.buttons["全屏播放"].tap()
+        let select = app.buttons["全屏选集"]
+        XCTAssertTrue(select.waitForExistence(timeout: 20))
+        select.tap()
+        let line = app.buttons["expanded-line-1"]
+        XCTAssertTrue(line.waitForExistence(timeout: 20))
+        line.tap()
+        let target = app.buttons["expanded-episode-1"]
+        XCTAssertTrue(target.waitForExistence(timeout: 15))
+        target.tap()
+        let title = app.staticTexts["expanded-title"]
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.50))
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        func awaitEpisode(_ label: String, adjacentID: String) {
+            let button = app.buttons[adjacentID]
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                title.exists && title.label.contains(label) && button.exists && button.isEnabled
+            }, object: app)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 45), .completed)
+        }
+        awaitEpisode("Episode 2", adjacentID: "expanded-previous")
+        center.press(forDuration: 0.08, thenDragTo: lower)
+        awaitEpisode("Episode 1", adjacentID: "expanded-next")
+        lower.press(forDuration: 0.08, thenDragTo: center)
+        awaitEpisode("Episode 2", adjacentID: "expanded-previous")
+        capture(app, "expanded-swipe-episode")
+        app.buttons["关闭播放"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["episode-0"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["close-playback"].exists)
+    }
+
     func testImportQRManualSwipeAndRelaunchWithoutSpotlight() throws {
         continueAfterFailure = false
         let server = try FixtureServer()
         defer { server.stop() }
         let app = XCUIApplication()
-        app.launchArguments = ["-CatTV.heroRotate", "NO", "-CatTV.heroCount", "7"]
+        app.launchArguments = ["-CatTV.heroRotate", "NO", "-CatTV.heroCount", "7", "-CatTV.keepPlayerControls", "YES"]
         app.launch()
         XCTAssertTrue(app.buttons["nav-settings"].waitForExistence(timeout: 30))
         app.buttons["nav-settings"].tap()
@@ -95,6 +131,7 @@ final class SpotlightTests: XCTestCase {
         capture(app, "dark-spotlight-swiped")
         second.tap()
         XCTAssertTrue(app.buttons["episode-0"].waitForExistence(timeout: 30))
+        verifyEpisodeGestures(app)
         let follow = app.buttons["追剧"]
         XCTAssertTrue(follow.waitForExistence(timeout: 15))
         follow.tap()

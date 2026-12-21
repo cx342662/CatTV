@@ -40,7 +40,7 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var importMessage: String?
     @Published private(set) var catalogFailure: String?
     @Published var pluginToInspect: SourceSite?
-    private let configurations = ConfigurationRepository()
+    private let configurations = ConfigurationRepository.subscriptions()
     private let catalog: CatalogRepository
     func featureSources() -> [SourceSite] {
         var result: [SourceSite] = []
