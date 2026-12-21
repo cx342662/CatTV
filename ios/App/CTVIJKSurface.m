@@ -1,4 +1,4 @@
-#import <AVFoundation/AVFoundation.h>
+#import <CoreImage/CoreImage.h>
 #import <stdatomic.h>
 #import "CTVIJKSurface.h"
 
@@ -49,66 +49,72 @@ static CVPixelBufferRef CTVCopyFrame(const IJKOverlay *frame) CF_RETURNS_RETAINE
 @implementation CTVIJKSurface {
     atomic_bool _busy;
     BOOL _invalid;
-    NSInteger _frameCount;
+    NSUInteger _frameCount;
     CFTimeInterval _lastUpdate;
     CGFloat _fps;
+    CIContext *_context;
+    UIImageView *_imageView;
+    dispatch_queue_t _queue;
+    BOOL _received;
 }
 @synthesize isThirdGLView = _isThirdGLView;
 @synthesize scaleFactor = _scaleFactor;
 @synthesize fps = _fps;
-
-+ (Class)layerClass { return AVSampleBufferDisplayLayer.class; }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         atomic_init(&_busy, false);
         _scaleFactor = 1;
         self.backgroundColor = UIColor.blackColor;
+        _imageView = [[UIImageView alloc] initWithFrame:self.bounds];
+        _imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _imageView.clipsToBounds = YES;
+        [self addSubview:_imageView];
         self.contentMode = UIViewContentModeScaleAspectFit;
+        _context = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO}];
+        _queue = dispatch_queue_create("com.cattv.ios.ijk.present", DISPATCH_QUEUE_SERIAL);
     }
     return self;
 }
 
 - (void)setContentMode:(UIViewContentMode)mode {
     [super setContentMode:mode];
-    AVSampleBufferDisplayLayer *layer = (AVSampleBufferDisplayLayer *)self.layer;
-    layer.videoGravity = mode == UIViewContentModeScaleAspectFill ? AVLayerVideoGravityResizeAspectFill :
-        (mode == UIViewContentModeScaleToFill ? AVLayerVideoGravityResize : AVLayerVideoGravityResizeAspect);
+    _imageView.contentMode = mode;
 }
 
-- (UIImage *)snapshot { return nil; }
+- (UIImage *)snapshot { return _imageView.image; }
 
 - (void)display_pixels:(IJKOverlay *)overlay {
-    if (atomic_exchange(&_busy, true)) return;
+    if (!overlay || atomic_exchange(&_busy, true)) return;
     @autoreleasepool {
         CVPixelBufferRef pixels = CTVCopyFrame(overlay);
+#if DEBUG
+        if (!_received) {
+            NSLog(@"CatTV IJK video %dx%d, format=0x%08x, planes=%d, buffer=%d",
+                  overlay->w, overlay->h, overlay->format, overlay->planes, pixels != NULL);
+            _received = YES;
+        }
+#endif
         if (!pixels) { atomic_store(&_busy, false); return; }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!self->_invalid) [self displayBuffer:pixels];
-            CVPixelBufferRelease(pixels);
-            atomic_store(&self->_busy, false);
+        dispatch_async(_queue, ^{
+            @autoreleasepool {
+                CIImage *image = [CIImage imageWithCVPixelBuffer:pixels];
+                CGImageRef rendered = [self->_context createCGImage:image fromRect:image.extent];
+                CVPixelBufferRelease(pixels);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (rendered) {
+                        if (!self->_invalid) [self displayImage:rendered];
+                        CGImageRelease(rendered);
+                    }
+                    atomic_store(&self->_busy, false);
+                });
+            }
         });
     }
 }
 
-- (void)displayBuffer:(CVPixelBufferRef)pixels {
-    AVSampleBufferDisplayLayer *layer = (AVSampleBufferDisplayLayer *)self.layer;
-    if (layer.status == AVQueuedSampleBufferRenderingStatusFailed || layer.requiresFlushToResumeDecoding) [layer flush];
-    if (![layer isReadyForMoreMediaData]) return;
-    CMVideoFormatDescriptionRef format = NULL;
-    if (CMVideoFormatDescriptionCreateForImageBuffer(NULL, pixels, &format) != noErr) return;
-    CMSampleTimingInfo timing = { kCMTimeInvalid, CMTimeMakeWithSeconds(CACurrentMediaTime(), 60000), kCMTimeInvalid };
-    CMSampleBufferRef sample = NULL;
-    OSStatus status = CMSampleBufferCreateReadyWithImageBuffer(NULL, pixels, format, &timing, &sample);
-    CFRelease(format);
-    if (status != noErr) return;
-    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample, true);
-    if (attachments && CFArrayGetCount(attachments)) {
-        CFMutableDictionaryRef first = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
-        CFDictionarySetValue(first, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
-    }
-    [layer enqueueSampleBuffer:sample];
-    CFRelease(sample);
+- (void)displayImage:(CGImageRef)image {
+    _imageView.image = [UIImage imageWithCGImage:image];
     _frameCount++;
     CFTimeInterval now = CACurrentMediaTime();
     if (!_lastUpdate) _lastUpdate = now;
@@ -120,14 +126,13 @@ static CVPixelBufferRef CTVCopyFrame(const IJKOverlay *frame) CF_RETURNS_RETAINE
 }
 
 - (BOOL)displayedVideo {
-    AVSampleBufferDisplayLayer *layer = (AVSampleBufferDisplayLayer *)self.layer;
-    if (_invalid) return NO;
-    if (@available(iOS 17.4, *)) return [layer isReadyForDisplay];
-    return layer.status == AVQueuedSampleBufferRenderingStatusRendering;
+    CGImageRef image = _imageView.image.CGImage;
+    return !_invalid && image && CGImageGetWidth(image) > 0 && CGImageGetHeight(image) > 0 &&
+        _imageView.window != nil && !CGRectIsEmpty(_imageView.bounds);
 }
 
 - (void)invalidate {
     _invalid = YES;
-    [(AVSampleBufferDisplayLayer *)self.layer flushAndRemoveImage];
+    _imageView.image = nil;
 }
 @end

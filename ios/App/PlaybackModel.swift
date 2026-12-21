@@ -125,6 +125,7 @@ final class PlaybackModel: ObservableObject {
     @Published private(set) var kernel = Kernel(rawValue: UserDefaults.standard.string(forKey: "CatTV.kernel") ?? "") ?? .system
     @Published private(set) var engine: CTVEngine?
     var engineSurface: UIView? { engine?.surface }
+    var displayedFrame: UIImage? { engine?.displayedFrame }
     var hasVideoOutput: Bool { engine?.videoOutput ?? ((player.currentItem?.presentationSize.width ?? 0) > 0) }
     private var polling: Task<Void, Never>?
     private var mediaURL: URL?

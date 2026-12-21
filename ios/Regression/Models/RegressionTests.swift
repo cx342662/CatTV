@@ -50,6 +50,15 @@ final class RegressionTests: XCTestCase {
         XCTAssertNil(model.failure)
         XCTAssertGreaterThanOrEqual(model.elapsedSeconds, 1)
         XCTAssertTrue(model.hasVideoOutput)
+        if kernel == .ijk {
+            let frame = try XCTUnwrap(model.displayedFrame)
+            XCTAssertEqual(frame.size.width, 320)
+            XCTAssertEqual(frame.size.height, 180)
+            let evidence = XCTAttachment(image: frame)
+            evidence.name = "ijk-decoded-frame"
+            evidence.lifetime = .keepAlways
+            add(evidence)
+        }
         XCTAssertEqual(model.kernel, kernel)
         XCTAssertNil(model.player.currentItem)
         model.toggle()

@@ -14,6 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL failed;
 @property(nonatomic, readonly) BOOL ended;
 @property(nonatomic, readonly) BOOL videoOutput;
+@property(nonatomic, readonly, nullable) UIImage *displayedFrame;
 @property(nonatomic, readonly) double position;
 @property(nonatomic, readonly) double duration;
 @property(nonatomic) float speed;

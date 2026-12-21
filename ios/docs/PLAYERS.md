@@ -5,7 +5,7 @@
 进入「我的 → 偏好设置 → 播放内核」，也可在全屏「播放参数」中选择。应用记住上次选择。切换时重新打开同一个媒体地址。点播有可用时长且支持定位时，会尝试恢复进度。直播从当前直播位置开始。平台网页仍使用平台自己的播放器。更换内核无法获得仅存在于第三方安卓插件内的片源或访问权限。
 
 - AVPlayer 由 iOS 提供。系统画中画、AirPlay 视频、手动切换内嵌音轨和向前缓冲设置使用此内核。
-- IJK 使用 IJKFFMoviePlayerController，开启 VideoToolbox 选项。通过 IJKSDLGLViewProtocol 接收视频帧，在主线程交给 AVSampleBufferDisplayLayer 显示。硬解帧保留原始像素缓冲区，软件解码的 I420 帧转换为 NV12。
+- IJK 使用 IJKFFMoviePlayerController，开启 VideoToolbox 选项。通过 IJKSDLGLViewProtocol 接收视频帧，由 Core Image 在独立队列完成色彩转换，主线程显示画面。硬解帧保留原始像素缓冲区，软件解码的 I420 帧转换为 NV12。
 - VLC 使用 MobileVLCKit。
 - mpv 使用 libmpv，优先尝试 VideoToolbox 复制模式。使用软件渲染输出，限制输出画面长边 1920、短边 1080。高分辨率或高帧率可能增加耗电或掉帧。
 

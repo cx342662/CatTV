@@ -242,6 +242,10 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
     }
 }
 
+- (UIImage *)displayedFrame {
+    return [_ijkSurface snapshot];
+}
+
 - (void)resume {
     _paused = NO;
     [_ijk play];
