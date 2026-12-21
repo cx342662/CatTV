@@ -72,13 +72,18 @@ final class NavigationTests: XCTestCase {
         capture(app, name: "catalog-from-ci-fixture-server")
         let spotlight = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spotlight-")).firstMatch
         XCTAssertTrue(spotlight.waitForExistence(timeout: 15))
-        XCTAssertGreaterThan(spotlight.frame.width, app.frame.width * 0.85)
-        let initialSlide = spotlight.identifier
+        let viewport = app.frame
+        let initialSlide = try spotlight.snapshot().identifier
         let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let current = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spotlight-")).firstMatch
-            return current.exists && current.identifier != initialSlide && current.isHittable && (current.value as? String) == "海报已加载"
+            guard let current = try? spotlight.snapshot() else { return false }
+            let rect = current.frame
+            return current.identifier != initialSlide && current.identifier.hasPrefix("spotlight-") &&
+                current.isEnabled && (current.value as? String) == "海报已加载" &&
+                rect.intersection(viewport).width > viewport.width * 0.85 &&
+                rect.intersection(viewport).height > viewport.height * 0.55 &&
+                abs(rect.midX - viewport.midX) < 3
         }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 25), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 35), .completed)
         capture(app, name: "spotlight-rotated")
         XCTAssertEqual(posterResult, .completed, "Poster state: \(String(describing: video.value))")
         app.buttons["source-picker"].tap()

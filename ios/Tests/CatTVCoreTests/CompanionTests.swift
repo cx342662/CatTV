@@ -101,9 +101,14 @@ final class CompanionTests: XCTestCase {
             let page = try await catalog.request(site: site, query: query)
             XCTAssertEqual(page.videos.first?.name, expected)
         }
-        let detail = try await catalog.request(site: site, query: CatalogQuery(ids: "abc"))
-        let episode = try XCTUnwrap(detail.videos.first?.lines.first?.episodes.first)
-        let resource = try await PlaybackResolver().resolveResource(site: site, episode: episode, line: "Main")
+        let bytesFromChart = Data(#"{"subject_collection_items":[{"type":"movie","id":"5","title":"abc","year":2026}]}"#.utf8)
+        let item = try XCTUnwrap(DoubanCatalog.decode(bytesFromChart, detail: nil).videos.first)
+        let providersToSearch = bound.configuration.sites.filter { $0.isCompanion && $0.permitsSearch }
+        let matches = try await CatalogSearch(repository: catalog).search(sites: providersToSearch, keyword: item.name, verifying: item)
+        XCTAssertEqual(matches.map(\.site.key), ["source-0"])
+        let detail = try XCTUnwrap(matches.first?.featureMatch(for: item))
+        let choice = try XCTUnwrap(detail.firstFeature)
+        let resource = try await PlaybackResolver().resolveResource(site: site, episode: choice.episode, line: choice.line.name)
         XCTAssertEqual(resource.url.scheme, "cattv-media")
         let proxy = MediaHTTPProxy(origin: resource.url, headers: [:])
         let local = try await proxy.start()
