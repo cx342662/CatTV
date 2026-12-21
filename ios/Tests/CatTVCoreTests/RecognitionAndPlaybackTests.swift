@@ -97,6 +97,13 @@ final class RecognitionAndPlaybackTests: XCTestCase {
         XCTAssertTrue(webMedia.requiresWebParsing)
     }
 
+    func testOfficialPagePreservesPartAndSelectedEpisode() {
+        XCTAssertEqual(BiliPlayback.watch(videoID: "2", episode: "42", series: true, part: 3)?.path, "/bangumi/play/ep42")
+        XCTAssertEqual(BiliPlayback.watch(videoID: "BV1234567890", episode: "87", series: false, part: 3)?.query, "p=3")
+        XCTAssertNil(BiliPlayback.watch(videoID: "bad", episode: "87", series: false, part: 3))
+        XCTAssertNil(BiliPlayback.watch(videoID: "2", episode: "42&ep=1", series: true, part: 3))
+    }
+
     func testPublicEpisodesAndRestrictedContentUseDifferentPlayers() throws {
         let bytes = Data(#"{"code":0,"result":{"season_id":1,"title":"Film","episodes":[{"id":21,"status":2,"duration":120000,"title":"1"},{"id":22,"status":2,"duration":120000,"pv":1},{"id":23,"status":13,"duration":120000,"badge":"会员"}]}}"#.utf8)
         let page = try PlatformCatalog.series.decode(bytes, parameters: ["ids":"1"])

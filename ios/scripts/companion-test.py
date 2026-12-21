@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 profile = secrets.token_hex(32)
 token = secrets.token_hex(32)
-site = secrets.token_hex(32)
+site = hashlib.sha256(b"source-0").hexdigest()
 playlist = secrets.token_hex(32)
 segment = secrets.token_hex(32)
 media = f"cattv-media://{profile}/"
@@ -38,7 +38,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         if self.path == "/v1/sites":
-            sites = [dict(id=site if n == 0 else secrets.token_hex(32), name=f"test-{n}", searchable=1, timeout=20) for n in range(97)]
+            sites = [dict(id=hashlib.sha256(f"source-{n}".encode()).hexdigest(), name=f"test-{n}", searchable=1, timeout=20) for n in range(98)]
             self.output(dict(profile=profile, sites=sites, version=1))
         elif self.path == "/v1/media/" + playlist:
             self.output(("#EXTM3U\n#EXTINF:5,\n" + media + segment + "\n#EXT-X-ENDLIST\n").encode(), "application/vnd.apple.mpegurl")

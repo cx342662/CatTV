@@ -25,6 +25,7 @@ private struct SearchPoster: View {
 final class GlobalSearchModel: ObservableObject {
     @Published private(set) var results: [SearchSourceResult] = []
     @Published private(set) var busy = false
+    @Published private(set) var total = 0
     @Published private(set) var history: [String] = UserDefaults.standard.stringArray(forKey: "CatTV.searchHistory") ?? []
     @Published private(set) var failure: String?
     @Published private(set) var lastQuery: String?
@@ -44,11 +45,15 @@ final class GlobalSearchModel: ObservableObject {
         history.insert(query, at: 0)
         history = Array(history.prefix(30))
         UserDefaults.standard.set(history, forKey: "CatTV.searchHistory")
+        total = sites.filter(\.permitsSearch).count
+        guard total > 0 else { busy = false; failure = "此配置没有可搜索的站点"; return }
         busy = true
         task = Task {
             do {
-                let response = try await search.search(sites: sites, keyword: query)
-                if !Task.isCancelled && generation == expected { results = response }
+                _ = try await search.search(sites: sites, keyword: query) { [weak self] result in
+                    guard let self, !Task.isCancelled, self.generation == expected else { return }
+                    self.results.append(result)
+                }
             } catch is CancellationError {} catch {
                 if generation == expected { failure = error.localizedDescription }
             }
@@ -67,7 +72,14 @@ struct GlobalSearchView: View {
     var body: some View {
         NavigationStack {
             List {
-                if model.busy { ProgressView("正在搜索影视源") }
+                if model.busy {
+                    HStack {
+                        ProgressView()
+                        Text("正在搜索 \(model.results.count)/\(model.total)").font(.footnote)
+                        Spacer()
+                        Button("停止") { model.cancel() }.buttonStyle(.borderless)
+                    }
+                }
                 if let failure = model.failure { Text(failure).foregroundStyle(.secondary) }
                 if sites.isEmpty { Text("请先导入影视源配置") }
                 if query.isEmpty && !model.history.isEmpty {
@@ -76,7 +88,7 @@ struct GlobalSearchView: View {
                         Button("清空搜索历史", role: .destructive) { model.clearHistory() }
                     }
                 }
-                ForEach(model.results) { result in
+                ForEach(model.results.filter { !$0.videos.isEmpty } + model.results.filter { $0.videos.isEmpty }) { result in
                     Section(result.site.name) {
                         if let failure = result.failure { Text(failure).font(.caption).foregroundStyle(.secondary) }
                         else if result.videos.isEmpty { Text("无搜索结果").foregroundStyle(.secondary) }

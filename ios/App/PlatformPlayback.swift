@@ -96,6 +96,7 @@ struct BiliEpisodeList: View {
     @State private var settings = false
 
     private var page: URL? {
+        if let selected = playback.officialEpisodePage { return selected }
         if source.platform == .series { return PlatformCatalog.series.watch(video.id) }
         guard BiliCatalog.player(video.id) != nil else { return nil }
         return URL(string: "https://www.bilibili.com/video/" + video.id)
@@ -106,7 +107,7 @@ struct BiliEpisodeList: View {
             HStack {
                 Text("选集").font(.headline)
                 Spacer()
-                if let page { PlatformButton(url: page) { Text("查看官方页面").font(.footnote) } }
+                if let page { PlatformButton(url: page) { Text(playback.officialEpisodePage == nil ? "查看官方页面" : "在官网打开本集").font(.footnote) } }
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))]) {
                 ForEach(line.episodes) { episode in

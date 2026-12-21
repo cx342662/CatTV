@@ -30,10 +30,11 @@ public struct SearchSourceResult: Identifiable, Sendable {
 public actor CatalogSearch {
     private let repository: CatalogRepository
     public init(repository: CatalogRepository = CatalogRepository()) { self.repository = repository }
-    public func search(sites: [SourceSite], keyword: String, concurrency: Int = 3) async throws -> [SearchSourceResult] {
+    public func search(sites: [SourceSite], keyword: String, concurrency: Int = 3,
+                       onResult: (@MainActor @Sendable (SearchSourceResult) -> Void)? = nil) async throws -> [SearchSourceResult] {
         let keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return [] }
-        let sources = sites.filter { $0.searchable?.text != "0" && $0.searchable?.text != "false" }
+        let sources = sites.filter(\.permitsSearch)
         let repository = repository
         let limit = min(max(1, concurrency), sources.count)
         let results = await withTaskGroup(of: SearchSourceResult.self, returning: [SearchSourceResult].self) { group in
@@ -45,6 +46,7 @@ public actor CatalogSearch {
             for await result in group {
                 if Task.isCancelled { group.cancelAll(); break }
                 results.append(result)
+                if let onResult { await onResult(result) }
                 if next < sources.count {
                     let site = sources[next]; next += 1
                     group.addTask { await Self.fetch(site: site, keyword: keyword, repository: repository) }

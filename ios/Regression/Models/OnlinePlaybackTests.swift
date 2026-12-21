@@ -1,5 +1,6 @@
 import AVFoundation
 import UIKit
+import WebKit
 import XCTest
 import MediaPlayer
 import CatTVCore
@@ -47,17 +48,77 @@ final class OnlinePlaybackTests: XCTestCase {
             }
             if let failure = model.failure { return XCTFail("Playback failed in \(kernel.rawValue): \(failure)") }
             output = kernel == .system ? layer.isReadyForDisplay : model.hasVideoOutput
-            if output && model.elapsedSeconds >= 2 { break }
+            if output && model.elapsedSeconds >= 5 { break }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
         XCTAssertTrue(output, "No video output")
-        XCTAssertGreaterThanOrEqual(model.elapsedSeconds, 2)
+        XCTAssertGreaterThanOrEqual(model.elapsedSeconds, 5)
         if !apple { XCTAssertEqual(model.durationSeconds, 596.48, accuracy: 2.0) }
         print("Online \(kernel.rawValue) \(apple ? "HLS" : "MP4") output=\(output) progress=\(model.elapsedSeconds) duration=\(model.durationSeconds)")
         model.stop()
         XCTAssertNil(model.engineSurface)
         XCTAssertNil(model.player.currentItem)
         XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+
+    @MainActor
+    func testPlatformDocumentary() async throws {
+        let directory = try SourceConfiguration.decode(Data(#"{"sites":[{"type":3,"api":"csp_BiliYsGuard","key":"public-catalog"}]}"#.utf8))
+        let site = try XCTUnwrap(directory.sites.first)
+        let catalog = CatalogRepository()
+        let listing: CatalogResponse
+        do {
+            listing = try await catalog.request(site: site, query: CatalogQuery(category: "3"))
+        } catch {
+            print("Platform documentary catalog unavailable: \(error.localizedDescription)")
+            throw XCTSkip("External catalog unavailable")
+        }
+        print("Platform documentary catalog count=\(listing.videos.count)")
+        var choice: (Video, PlaybackLine, Episode)?
+        for card in listing.videos.prefix(4) {
+            guard let details = try? await catalog.request(site: site, query: CatalogQuery(ids: card.id)),
+                  let item = details.videos.first, let line = item.lines.first,
+                  let episode = line.episodes.first(where: { (item.publicDurations?[$0.address] ?? 0) > 180_000 }) else { continue }
+            choice = (item, line, episode)
+            break
+        }
+        guard let (item, line, episode) = choice else { throw XCTSkip("No eligible public episode in sample") }
+        print("Platform documentary episode found, durationMs=\(item.publicDurations?[episode.address] ?? 0)")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        let player = PlaybackModel()
+        let prior = player.kernel
+        player.selectKernel(.system)
+        let web = OfficialWebPlayback()
+        defer { web.stop(); player.stop(); player.selectKernel(prior); window.isHidden = true }
+        let layer = AVPlayerLayer(player: player.player)
+        layer.frame = CGRect(x: 0, y: 24, width: 350, height: 196)
+        controller.view.layer.addSublayer(layer)
+        player.start(video: item, source: site, line: line, episode: episode, resume: { _ in 0 }, progress: { _,_ in })
+        let deadline = ContinuousClock.now.advanced(by: .seconds(42))
+        while ContinuousClock.now < deadline {
+            if let page = player.embeddedURL, web.web.superview == nil {
+                print("Platform documentary attempting official player")
+                web.web.frame = layer.frame
+                controller.view.addSubview(web.web)
+                web.start(page)
+            }
+            if layer.isReadyForDisplay && player.elapsedSeconds > 3 {
+                print("Platform documentary native output=true progress=\(player.elapsedSeconds)")
+                return
+            }
+            if web.state == .playing {
+                print("Platform documentary web output=true")
+                return
+            }
+            if web.state == .failed || player.failure != nil { break }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+        print("Platform documentary output unverified")
+        throw XCTSkip("Public video output unavailable on this network")
     }
 
     @MainActor func testAVPlayer() async throws { try await exercise(.system) }

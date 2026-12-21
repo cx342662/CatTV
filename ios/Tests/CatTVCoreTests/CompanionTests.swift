@@ -62,8 +62,37 @@ final class CompanionTests: XCTestCase {
         XCTAssertFalse(serialized.contains(parsed.fingerprint))
         XCTAssertFalse(serialized.contains(String(code.suffix(64))))
         let config = try SourceConfiguration.decode(offer.configuration)
-        XCTAssertEqual(config.sites.count, 97)
-        let site = try XCTUnwrap(config.sites.first)
+        XCTAssertEqual(config.sites.count, 98)
+        let providers = Array(repeating: "csp_SampleGuard", count: 80)
+            + Array(repeating: "csp_NewDouBanGuard", count: 2)
+            + Array(repeating: "csp_BiliGuard", count: 7)
+            + ["csp_BiliYsGuard", "csp_LiveAiDouYuGuard", "csp_LiveAiHuYaGuard",
+               "csp_AListGuard", "csp_EmbyGuard", "csp_EmbyDiyGuard", "csp_PushGuard", "csp_DiyVodGuard", "csp_WebDAVGuard"]
+        let sources: [[String: Any]] = providers.enumerated().map { index, api in
+            ["key": "source-\(index)", "name": "test-\(index)", "type": 3, "api": api,
+             "ext": ["json": "https://example.invalid/categories"], "searchable": index > 0 ? 0 : 1]
+        }
+        let bytes = try JSONSerialization.data(withJSONObject: ["sites": sources, "lives": [["name":"Local"]]])
+        let document = try ConfigurationDocument(name: "Original", origin: nil, data: bytes)
+        let bound = try XCTUnwrap(PairedCatalog(document: document, directory: config, profile: offer.profile))
+        XCTAssertEqual(bound.linkedKeys.count, 80)
+        XCTAssertEqual(bound.configuration.sites.filter(\.nativePlugin).count, 12)
+        XCTAssertEqual(bound.configuration.sites.filter { $0.localAction != nil }.count, 6)
+        XCTAssertEqual(bound.configuration.lives?.count, 1)
+        XCTAssertEqual(bound.configuration.sites.map(\.key), try document.configuration().sites.map(\.key))
+        XCTAssertEqual(bound.document.data, bytes)
+        XCTAssertFalse(bound.configuration.sites[1].permitsSearch)
+        XCTAssertNil(try PairedCatalog(document: document, directory: config, profile: digest))
+        var other = config
+        other.sites[15].name = "Different"
+        XCTAssertNil(try PairedCatalog(document: document, directory: other, profile: offer.profile))
+        other = config
+        other.sites.removeLast()
+        XCTAssertNil(try PairedCatalog(document: document, directory: other, profile: offer.profile))
+        let site = try XCTUnwrap(bound.configuration.sites.first)
+        XCTAssertTrue(site.isCompanion)
+        XCTAssertFalse(site.canLoadCatalog)
+        XCTAssertNil(site.ext)
         link.install(offer)
         XCTAssertTrue(site.canLoadCatalog)
         let catalog = CatalogRepository()

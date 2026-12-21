@@ -71,6 +71,11 @@ final class FixtureServer: @unchecked Sendable {
         }
         do {
             switch path {
+            case "/category-only":
+                let data = parts[1].contains("t=101")
+                    ? #"{"pagecount":1,"list":[{"vod_id":"1","vod_name":"Category entry","vod_play_url":"Movie$\#(baseURL)/test.mp4"}]}"#
+                    : #"{"class":[{"type_id":101,"type_name":"Films"}],"list":[]}"#
+                send(connection, data: Data(data.utf8), mime: "application/json", headOnly: false)
             case "/rules-subscription":
                 let source = #"{"sites":[{"key":"html","type":3,"api":"csp_XBPQ","ext":"./html-source.json"},{"key":"t4","type":3,"api":"csp_T4","ext":{"api":"./t4"}}]}"#
                 send(connection, data: Data(source.utf8), mime: "application/json", headOnly: false)

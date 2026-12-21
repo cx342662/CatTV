@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import WebKit
 import AVFoundation
 import MediaPlayer
 import CoreImage
@@ -124,6 +125,67 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testCatalogChecksAndAutomaticCategoryPlayback() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let library = LibraryModel(storage: try directory().appendingPathComponent("catalog.json"))
+        library.configurationURL = #"{"sites":[{"key":"direct","type":1,"api":"\#(server.baseURL)/category-only"},{"key":"broken","type":3,"api":"csp_Unavailable"},{"key":"second","type":4,"api":"\#(server.baseURL)/t4"}]}"#
+        await library.importConfiguration()
+        try await waitUntil { !library.busy }
+        XCTAssertNil(library.error)
+        XCTAssertEqual(library.categories.first?.id, "101")
+        XCTAssertEqual(library.query.category, "101")
+        let video = try XCTUnwrap(library.videos.first)
+        XCTAssertEqual(video.name, "Category entry")
+        let config = try XCTUnwrap(library.configuration)
+        let check = SourceCheck()
+        check.start(config.sites)
+        try await waitUntil { !check.busy }
+        XCTAssertEqual(check.total, 2)
+        XCTAssertEqual(check.results["direct"], .categories(1))
+        XCTAssertNil(check.results["broken"])
+        XCTAssertEqual(check.results["second"], .videos(1))
+        check.start(config.sites)
+        check.cancel()
+        XCTAssertFalse(check.busy)
+        XCTAssertTrue(check.results.isEmpty)
+        let line = try XCTUnwrap(video.lines.first)
+        let player = PlaybackModel()
+        defer { player.stop() }
+        player.start(video: video, source: try XCTUnwrap(library.site), line: line, episode: try XCTUnwrap(line.episodes.first), resume: { _ in 0 }, progress: { _, _ in })
+        try await waitUntil { player.elapsedSeconds > 0 || player.failure != nil }
+        XCTAssertNil(player.failure)
+        XCTAssertGreaterThan(player.elapsedSeconds, 0)
+    }
+
+    @MainActor
+    func testWebVideoOutputAndDismissal() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        let session = OfficialWebPlayback()
+        defer { session.stop(); window.isHidden = true }
+        session.web.frame = CGRect(x: 0, y: 24, width: 340, height: 200)
+        controller.view.addSubview(session.web)
+        session.start(try XCTUnwrap(URL(string: "https://example.invalid/player.html")))
+        XCTAssertEqual(session.state, .failed)
+        session.observe()
+        let page = try XCTUnwrap(URL(string: server.baseURL + "/parser"))
+        session.web.load(URLRequest(url: page))
+        try await waitUntil { session.state == .playing || session.state == .failed }
+        XCTAssertEqual(session.state, .playing)
+        session.stop()
+        try await waitUntil { !session.web.isLoading }
+        let count = try await session.web.evaluateJavaScript("document.querySelectorAll('video').length")
+        XCTAssertEqual(count as? Int, 0)
+        XCTAssertNil(session.web.navigationDelegate)
+    }
+
+    @MainActor
     func testRestrictedEpisodeUsesInlinePlayerAndCanBeClosed() async throws {
         let config = try SourceConfiguration.decode(Data(#"{"sites":[{"key":"b","type":3,"api":"csp_BiliYsGuard"}]}"#.utf8))
         let source = try XCTUnwrap(config.sites.first)
@@ -134,9 +196,11 @@ final class RegressionTests: XCTestCase {
         player.start(video: video, source: source, line: line, episode: episode, resume: { _ in 0 }, progress: { _, _ in })
         try await waitUntil { !player.resolving }
         XCTAssertEqual(player.embeddedURL?.host, "player.bilibili.com")
+        XCTAssertEqual(player.officialEpisodePage?.path, "/bangumi/play/ep456")
         XCTAssertNil(player.player.currentItem)
         player.stop()
         XCTAssertNil(player.embeddedURL)
+        XCTAssertNil(player.officialEpisodePage)
         XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
     }
 

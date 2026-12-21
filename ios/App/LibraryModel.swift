@@ -25,6 +25,15 @@ final class LibraryModel: ObservableObject {
     @Published var error: String?
     @Published var configurationURL = ""
     @Published private(set) var companionProfile: String?
+    private var paired: PairedCatalog?
+    var pairedCount: Int {
+        guard let paired, paired.document == collection.active else { return 0 }
+        return paired.linkedKeys.count
+    }
+    private func activeSources(_ document: ConfigurationDocument?) throws -> SourceConfiguration? {
+        if let paired, document == paired.document { return paired.configuration }
+        return try document?.configuration()
+    }
     @Published private(set) var subscriptionChoices: [SubscriptionChoice] = []
     @Published private(set) var importMessage: String?
     @Published private(set) var catalogFailure: String?
@@ -37,7 +46,8 @@ final class LibraryModel: ObservableObject {
         for document in collection.documents {
             guard let config = document.id == collection.activeID ? configuration : (try? document.configuration()) else { continue }
             for var site in config.sites where (site.canLoadCatalog && !site.isWidgetFeed) || site.platform == .series {
-                guard !["0", "false"].contains(site.searchable?.text?.lowercased() ?? ""),
+                if site.platform == .series { site.searchable = .number(1) }
+                guard site.permitsSearch,
                       seen.insert(site.api + "\n" + site.key).inserted else { continue }
                 site.key = document.id.uuidString + "/" + site.key
                 site.name = document.name + " · " + site.name
@@ -48,9 +58,10 @@ final class LibraryModel: ObservableObject {
     }
     func matchingSources(_ video: Video) async throws -> [SearchSourceResult] {
         let sources = configuration?.sites.filter { ($0.canLoadCatalog && !$0.isWidgetFeed) || $0.platform == .series } ?? []
-        let enabled = sources.filter { !["0", "false"].contains($0.searchable?.text?.lowercased() ?? "") }
+        let enabled = sources.filter { $0.permitsSearch || $0.platform == .series }
         let limited = enabled.prefix(6).map { original -> SourceSite in
             var copy = original
+            if copy.platform == .series { copy.searchable = .number(1) }
             copy.timeout = min(8, original.timeout ?? 8)
             return copy
         }
@@ -63,7 +74,7 @@ final class LibraryModel: ObservableObject {
             series.searchable = .number(1)
             result.append(series)
         }
-        if let bili = configuration?.sites.first(where: { $0.biliCategories != nil }) { result.append(bili) }
+        if let bili = configuration?.sites.first(where: { $0.biliCategories != nil && $0.permitsSearch }) { result.append(bili) }
         if var chart = configuration?.sites.first(where: \.isDouban) {
             chart.searchable = .number(1)
             chart.name = "豆瓣榜单（资料与预告片）"
@@ -101,8 +112,10 @@ final class LibraryModel: ObservableObject {
         do {
             if input.hasPrefix("cattv-pair://") {
                 configurationURL = ""
+                let original = collection.active
                 let offer = try await CompanionLink.shared.prepare(input)
                 try Task.checkCancellation()
+                guard original == collection.active else { throw SourceError.invalidConfiguration("配置已切换，请重新扫码。") }
                 try installCompanion(offer)
             } else if input.hasPrefix("{") || input.hasPrefix("[") {
                 try accept(Data(input.utf8), origin: nil, name: "粘贴的配置")
@@ -113,7 +126,19 @@ final class LibraryModel: ObservableObject {
             }
         } catch is CancellationError {} catch { reportImportFailure(error) }
     }
-    private func installCompanion(_ offer: CompanionLink.Offer) throws {
+    func installCompanion(_ offer: CompanionLink.Offer) throws {
+        let directory = try SourceConfiguration.decode(offer.configuration)
+        if let document = collection.active,
+           let routes = try PairedCatalog(document: document, directory: directory, profile: offer.profile) {
+            paired = routes
+            CompanionLink.shared.install(offer)
+            companionProfile = offer.profile
+            configuration = routes.configuration
+            restoreSource()
+            resetAndLoad()
+            importMessage = "已匹配原配置 · \(pairedCount) 个站点通过助手连接，其他入口和直播保持不变。可在影视源列表检查返回内容。"
+            return
+        }
         let existing = collection.documents.first { document in
             (try? document.configuration().sites.first?.companionProfile) == offer.profile
         }
@@ -125,6 +150,7 @@ final class LibraryModel: ObservableObject {
             try next.selectSource(site.key)
         }
         try persist(next)
+        paired = nil
         CompanionLink.shared.install(offer)
         companionProfile = offer.profile
         restoreSource()
@@ -132,11 +158,15 @@ final class LibraryModel: ObservableObject {
         importMessage = "已连接 · 助手列出 \(offer.count) 个站点。实际内容取决于插件和登录状态，退出应用后需重新扫码。"
     }
     func disconnectCompanion() {
+        let affected = pairedCount > 0 || configuration?.sites.first?.isCompanion == true
         CompanionLink.shared.install(nil)
         companionProfile = nil
-        if configuration?.sites.first?.isCompanion == true {
-            restoreSource()
-            resetAndLoad()
+        paired = nil
+        if affected {
+            do {
+                try restoreActive()
+                resetAndLoad()
+            } catch { self.error = error.localizedDescription }
         }
         importMessage = "助手已断开，重新扫码可恢复连接。"
     }
@@ -216,10 +246,15 @@ final class LibraryModel: ObservableObject {
         catch { self.error = error.localizedDescription }
     }
     private func persist(_ next: ConfigurationCollection) throws {
-        let parsed = try next.active?.configuration()
+        let parsed = try activeSources(next.active)
         let data = try JSONEncoder().encode(next)
         try FileManager.default.createDirectory(at: storage.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: storage, options: .atomic)
+        if let paired, !next.documents.contains(paired.document) {
+            self.paired = nil
+            CompanionLink.shared.install(nil)
+            companionProfile = nil
+        }
         collection = next
         importMessage = nil
         subscriptionChoices = []
@@ -227,13 +262,16 @@ final class LibraryModel: ObservableObject {
         restoreSource()
     }
     private func restoreActive() throws {
-        configuration = try collection.active?.configuration()
+        configuration = try activeSources(collection.active)
         restoreSource()
     }
     private func restoreSource() {
         pluginToInspect = nil
         let key = collection.active.flatMap { collection.sourceKeys[$0.id.uuidString] }?.trimmingCharacters(in: .whitespacesAndNewlines)
-        site = configuration?.sites.first(where: { $0.key == key && ($0.canLoadCatalog || $0.nativePlugin) }) ?? configuration?.sites.first(where: \.canLoadCatalog)
+        let available = configuration?.sites ?? []
+        site = available.first { $0.key == key && ($0.canLoadCatalog || $0.nativePlugin) }
+            ?? available.first { $0.canLoadCatalog && (!$0.isCompanion || $0.permitsSearch) }
+            ?? available.first(where: \.canLoadCatalog)
     }
     private func resetAndLoad() { categories = []; filters = [:]; query = CatalogQuery(); load() }
     func select(_ selected: SourceSite?) {
@@ -359,22 +397,27 @@ final class LibraryModel: ObservableObject {
         busy = true
         requestTask = Task {
             do {
-                let response = try await catalog.request(site: site, query: requested)
+                var response = try await catalog.request(site: site, query: requested)
                 guard !Task.isCancelled, requestID == token else { return }
-                var seen = Set(append ? videos.map(\.id) : [])
-                let unique = response.videos.filter { seen.insert($0.id).inserted }
-                if append { videos += unique } else { videos = unique }
-                canLoadMore = response.pageCount.map { requested.page < $0 } ?? (!unique.isEmpty && requested.category != nil)
                 if !append && requested.category == nil && requested.search == nil {
                     categories = response.categories
                     filters = response.filters
+                    if site.canLoadCatalog, response.videos.isEmpty, let first = categories.first(where: { !$0.id.isEmpty }) {
+                        query = CatalogQuery(category: first.id)
+                        response = try await catalog.request(site: site, query: query)
+                        guard !Task.isCancelled, requestID == token else { return }
+                    }
                 }
+                var seen = Set(append ? videos.map(\.id) : [])
+                let unique = response.videos.filter { seen.insert($0.id).inserted }
+                if append { videos += unique } else { videos = unique }
+                canLoadMore = response.pageCount.map { requested.page < $0 } ?? (!unique.isEmpty && query.category != nil)
             } catch is CancellationError {} catch {
                 if !Task.isCancelled && requestID == token {
                     let reason = error is DecodingError ? "接口返回格式不匹配" : error.localizedDescription
                     let message = "配置已保存，站点「\(site.name)」加载失败：\(reason)"
                     self.catalogFailure = message
-                    self.error = message
+                    if site.biliCategories == nil { self.error = message }
                     if append { query.page = max(1, requested.page - 1) }
                 }
             }

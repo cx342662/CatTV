@@ -68,6 +68,13 @@ public enum BiliPlayback {
         return URL(string: "https://player.bilibili.com/player.html?" + query + "&autoplay=1&muted=0")
     }
 
+    public static func watch(videoID: String, episode: String, series: Bool, part: Int) -> URL? {
+        guard numeric(episode) else { return nil }
+        if series { return PlatformCatalog.series.watch(videoID, episode: episode) }
+        guard BiliCatalog.player(videoID) != nil, (1...10000).contains(part) else { return nil }
+        return URL(string: "https://www.bilibili.com/video/\(videoID)/?p=\(part)")
+    }
+
     static func streamRequest(videoID: String, episode: String, series: Bool) throws -> URLRequest {
         guard embedded(videoID: videoID, episode: episode, series: series) != nil else { throw SourceError.invalidURL }
         let endpoint = series ? "pgc/player/web/playurl?ep_id=\(episode)" : "x/player/playurl?bvid=\(videoID)&cid=\(episode)"

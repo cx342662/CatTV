@@ -15,7 +15,11 @@ struct PluginSourceView: View {
             List {
                 Section("站点依赖") {
                     Text(site.pluginKind)
-                    Text("当前 iOS 版不能运行此插件。若站点同时提供公开的采集接口或配置文件，可以单独导入。")
+                    if site.needsPlugin {
+                        Text("此站点依赖安卓插件。可在同一 Wi-Fi 下用 CatTV 连接助手打开相同的可信配置，回到配置中心扫描配对码。")
+                    } else {
+                        Text("当前版本无法执行此插件。可导入站点提供的兼容接口或配置文件。")
+                    }
                     Text(site.pluginDiagnostic).font(.footnote).textSelection(.enabled)
                     ShareLink(item: site.pluginDiagnostic) { Label("分享格式信息（不含地址）", systemImage: "square.and.arrow.up") }
                 }

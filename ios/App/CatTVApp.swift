@@ -1,27 +1,6 @@
 import SwiftUI
 import CatTVCore
 import UniformTypeIdentifiers
-import WebKit
-
-private struct OfficialBiliPlayer: UIViewRepresentable {
-    let url: URL
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.allowsInlineMediaPlayback = true
-        config.mediaTypesRequiringUserActionForPlayback = []
-        config.websiteDataStore = .nonPersistent()
-        let web = WKWebView(frame: .zero, configuration: config)
-        web.load(URLRequest(url: url))
-        return web
-    }
-    func updateUIView(_ view: WKWebView, context: Context) {}
-    static func dismantleUIView(_ view: WKWebView, coordinator: ()) {
-        view.stopLoading()
-        view.pauseAllMediaPlayback(completionHandler: nil)
-        view.loadHTMLString("", baseURL: nil)
-    }
-}
-
 @main
 struct CatTVApp: App {
     @StateObject private var library = LibraryModel()
@@ -49,6 +28,8 @@ private struct SourcePicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var localOnly = false
+    @State private var onlyReturned = false
+    @StateObject private var check = SourceCheck()
 
     private func status(_ site: SourceSite) -> String {
         if site.isCompanion { return site.canLoadCatalog ? "安卓助手" : "待配对" }
@@ -66,6 +47,7 @@ private struct SourcePicker: View {
         return sites.filter { site in
             let local = !site.isCompanion && (site.canLoadCatalog || site.nativePlugin || site.localAction != nil)
             guard !localOnly || local else { return false }
+            if onlyReturned && check.results[site.key]?.returnedItems != true { return false }
             return word.isEmpty || site.name.localizedCaseInsensitiveContains(word)
                 || site.key.localizedCaseInsensitiveContains(word) || status(site).localizedCaseInsensitiveContains(word)
         }
@@ -80,14 +62,22 @@ private struct SourcePicker: View {
                         Text("无需助手").tag(true)
                     }.pickerStyle(.segmented)
                 }
+                if sites.contains(where: { $0.canLoadCatalog || $0.nativePlugin }) {
+                    SourceCheckBar(sites: sites, check: check, onlyReturned: $onlyReturned)
+                }
                 if matches.isEmpty { Text("没有匹配的影视源").foregroundStyle(.secondary) }
                 ForEach(matches) { site in
                     Button { select(site); dismiss() } label: {
                         HStack {
                             Text(site.name).foregroundStyle(.primary)
                             Spacer()
-                            Text(status(site))
-                                .font(.caption).foregroundStyle(.secondary)
+                            VStack(alignment: .trailing, spacing: 3) {
+                                Text(status(site)).font(.caption).foregroundStyle(.secondary)
+                                if let result = check.results[site.key] {
+                                    Text(result.label).font(.caption2)
+                                        .foregroundStyle(result.returnedItems ? Color.accentColor : Color.secondary)
+                                }
+                            }
                             if site.key == current { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("source-row-\(site.key)")
@@ -96,6 +86,7 @@ private struct SourcePicker: View {
             .navigationTitle("影视源（\(sites.count)）").navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索全部影视源")
             .toolbar { Button("关闭") { dismiss() }.accessibilityIdentifier("source-close") }
+            .onDisappear { check.cancel() }
         }
     }
 }
@@ -149,7 +140,7 @@ struct RootView: View {
                         if library.site?.biliCategories != nil, !library.busy, library.videos.isEmpty,
                            let word = library.query.category ?? library.categories.first?.id,
                            let url = BiliCatalog.search(word, web: true) {
-                            Link("未获取视频列表，前往哔哩哔哩查看", destination: url)
+                            PlatformButton(url: url) { Label("应用内查看官方搜索结果", systemImage: "magnifyingglass") }
                         }
                         if library.busy { ProgressView().padding() }
                         if library.configuration == nil {
@@ -176,7 +167,7 @@ struct RootView: View {
                             Button("打开配置中心") { selectedTab = 3 }
                         } else if let message = library.catalogFailure {
                             Text(message).foregroundStyle(.secondary).padding(.horizontal)
-                            Button("重新加载") { library.load() }
+                            Button("重新加载") { library.load(category: library.query.category, search: library.query.search) }
                         } else if !library.busy && library.videos.isEmpty {
                             Text("暂无内容，请切换分类或影视源").foregroundStyle(.secondary).padding(24)
                         }
@@ -364,9 +355,12 @@ struct ConfigurationView: View {
             Section("安卓插件助手") {
                 Button("扫描配对码") { addressFocused = false; showScanner = true }.disabled(library.importing)
                 if library.companionProfile != nil {
+                    if library.pairedCount > 0 {
+                        Text("已在原配置中连接 \(library.pairedCount) 个插件站点").font(.footnote)
+                    }
                     Button("断开助手", role: .destructive) { playback.stop(); library.disconnectCompanion() }
                 }
-                Text("在自己的安卓设备上用连接助手打开可信配置，保持同一 Wi-Fi。扫码或在配置地址栏粘贴配对码。不要分享配对码。")
+                Text("在同一 Wi-Fi 下，用 CatTV 连接助手打开相同的可信配置，再扫码。站点标识和名称全部一致时，保留原配置并接入缺少的插件。退出应用后需重新配对。请勿分享配对码。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("AirPlay") {
@@ -531,14 +525,13 @@ struct DetailView: View {
                 .task(id: summary.poster) { await widgetArtwork.load(address: summary.poster, source: source) }
         } else if let source, source.hasBiliPlayer {
             if let inline = playback.embeddedURL {
-                OfficialBiliPlayer(url: inline).id(inline).frame(height: height)
+                OfficialBiliPlayer(url: inline, height: height).id(inline)
                     .overlay(alignment: .topLeading) {
                         Button { playback.stop() } label: {
                             Image(systemName: "xmark").foregroundStyle(.white).frame(width: 44, height: 44)
                                 .background(.black.opacity(0.6), in: Circle())
                         }.accessibilityLabel("关闭播放").accessibilityIdentifier("close-embedded").padding(6)
                     }
-                Text("正在使用平台播放器，可看范围由平台决定。").font(.footnote).foregroundStyle(.secondary)
             } else if playback.activeLineID != nil && !playback.isLive {
                 nativePlayer(height: height)
             } else if let video, let line = video.lines.first,

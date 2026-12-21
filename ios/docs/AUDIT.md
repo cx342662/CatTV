@@ -4,7 +4,7 @@
 
 ## 已核实
 
-- 默认 main 的 app/build.gradle.kts 仍为 1.3.0 / com.github.avbox.osc。
+- 早期 1.3.0 工程使用的旧包名已停用。iOS 项目使用 com.cattv.ios，应用名为 CatTV。
 - origin/fix/mobile-panconfig-lifecycle 的默认版本为 1.3.6 / com.cattv.mobile，本隔离分支以它为起点。已核实 v1.3.6 Release 的 target_commitish 正是 f2cb3cb021429460d9f8c2f3a1a13b64bbbd221a，与该起点一致；APK 运行画面的对照尚未完成。
 - app 为 Kotlin/Compose Android 应用；quickjs、pyramid、libs/backdrop 为独立模块。
 - SpiderLoader 依赖 Android Handler/Looper、JarLoader、JsLoader 和 Python loader。JAR 不能由 iOS 原生直接执行；需要独立适配或用户控制的兼容服务，不可声称与 Android 全兼容。

@@ -234,6 +234,7 @@ final class PlaybackModel: ObservableObject {
     let sniffer = WebMediaSniffer()
     @Published private(set) var failure: String?
     @Published private(set) var embeddedURL: URL?
+    @Published private(set) var officialEpisodePage: URL?
     @Published private(set) var title = ""
     @Published private(set) var episodeName = ""
     @Published private(set) var isPlaying = false
@@ -323,6 +324,7 @@ final class PlaybackModel: ObservableObject {
     }
     func start(video: Video, source: SourceSite, line: PlaybackLine, episode: Episode, parser: ParserEndpoint? = nil, isLive: Bool = false, resume: @escaping (Episode) -> Double, progress: @escaping (Episode, Double) -> Void, inheritedPosition: Double? = nil) {
         embeddedURL = nil
+        officialEpisodePage = nil
         if scopedFile != nil { stop() }
         saveProgress()
         releaseEngine()
@@ -395,7 +397,10 @@ final class PlaybackModel: ObservableObject {
         guard let source, source.hasBiliPlayer, let video,
               let url = BiliPlayback.embedded(videoID: video.id, episode: episode.address, series: source.platform == .series)
         else { return false }
+        let part = line?.episodes.firstIndex { $0.address == episode.address }.map { $0 + 1 } ?? 1
+        let page = BiliPlayback.watch(videoID: video.id, episode: episode.address, series: source.platform == .series, part: part)
         openPlatformPlayer(url)
+        officialEpisodePage = page
         return true
     }
 
@@ -565,6 +570,7 @@ final class PlaybackModel: ObservableObject {
 
     func stop() {
         embeddedURL = nil
+        officialEpisodePage = nil
         resetComments()
         clearSubtitles()
         usingLANProxy = false
