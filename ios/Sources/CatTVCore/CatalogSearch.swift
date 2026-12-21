@@ -10,6 +10,7 @@ public extension Video {
             for episode in line.episodes where !clip(episode.name) {
                 let address = episode.address.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !address.isEmpty, !["null", "undefined", "about:blank"].contains(address.lowercased()) else { continue }
+                if CloudShare(address) != nil { continue }
                 if let publicDurations, (publicDurations[address] ?? 0) <= 0 { continue }
                 return (line, episode)
             }
@@ -38,7 +39,7 @@ public struct SearchSourceResult: Identifiable, Sendable {
         let matches = videos.filter { result in
             guard normalized(result.name) == title else { return false }
             if let a = year(result.year), let b = year(item.year), a != b { return false }
-            return result.lines.isEmpty || result.firstFeature != nil
+            return result.lines.isEmpty || result.firstFeature != nil || !result.cloudShares.isEmpty
         }
         if let target = year(item.year) {
             let exact = matches.filter { year($0.year) == target }
@@ -99,7 +100,10 @@ public actor CatalogSearch {
             try Task.checkCancellation()
             let detail = try await repository.detail(summary, site: querySite)
             let verified = SearchSourceResult(site: site, videos: [detail], failure: nil)
-            guard verified.featureMatch(for: item) != nil, let choice = detail.firstFeature else { return empty }
+            guard verified.featureMatch(for: item) != nil else { return empty }
+            guard let choice = detail.firstFeature else {
+                return detail.cloudShares.isEmpty ? empty : verified
+            }
             if site.type != 4 && !site.hasBiliPlayer && (site.playUrl ?? "").isEmpty && (site.parsers ?? []).isEmpty {
                 guard let base = URL(string: site.api), let address = URL(string: choice.episode.address, relativeTo: base),
                       ["http", "https"].contains(address.scheme?.lowercased() ?? "") else { return empty }

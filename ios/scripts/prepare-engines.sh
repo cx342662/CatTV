@@ -27,6 +27,7 @@ done
 cp "$work/LICENSE" build/PlayerLicenses/IJK-LGPL-3.0.txt
 cp "$work/MobileVLCKit-binary/COPYING.txt" build/PlayerLicenses/VLC-LGPL-2.1.txt
 cp ../LICENSE build/PlayerLicenses/GPL-3.0.txt
+cp docs/SwiftSoup-LICENSE.txt build/PlayerLicenses/SwiftSoup-LICENSE.txt
 cp docs/PLAYERS.md build/PlayerLicenses/Players.txt
 cp docs/PLAYER-NOTICES.txt build/PlayerLicenses/ThirdPartyNotices.txt
 if test -d build/engines; then mv build/engines "$work/previous"; fi

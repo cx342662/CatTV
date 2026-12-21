@@ -71,6 +71,20 @@ final class FixtureServer: @unchecked Sendable {
         }
         do {
             switch path {
+            case "/", "/index.php/vod/search/page/1/wd/Series.html":
+                let body = """
+                <title>虎斑</title>
+                <div class="module-search-item"><a title="Series" href="/index.php/vod/detail/id/52.html"><img data-src="/poster.png"></a></div>
+                """
+                send(connection, data: Data(body.utf8), mime: "text/html", headOnly: false)
+            case "/index.php/vod/detail/id/52.html":
+                let body = """
+                <h1>Series</h1>
+                <div class="module-row-info"><p>https://pan.quark.cn/s/fixtureX</p></div>
+                <span data-clipboard-text="https://115.com/s/fixtureY"></span>
+                <a href="https://www.alipan.com/s/fixtureZ">folder</a>
+                """
+                send(connection, data: Data(body.utf8), mime: "text/html", headOnly: false)
             case "/chart-test.json":
                 var sites: [[String: Any]] = [
                     ["key": "list", "name": "CI Chart", "api": baseURL + "/chart-list", "type": 1, "ext": ["format": "widget-items"]],

@@ -4,7 +4,7 @@
 
 ## iOS 当前边界
 
-- `ios/Package.swift` 没有外部 Swift Package；CatTVCore 是仓库内本地包。
+- CatTVCore 依赖 [SwiftSoup 2.8.8](https://github.com/scinfu/SwiftSoup/tree/aa85ee96017a730031bafe411cde24a08a17a9c9)，固定提交 `aa85ee96017a730031bafe411cde24a08a17a9c9`。用于读取虎斑网页，按 MIT 许可分发，随包保留 [许可原文](SwiftSoup-LICENSE.txt)。
 - App 使用 Apple 的 SwiftUI、AVKit/AVFoundation、WebKit、Network、MediaPlayer、VisionKit、CoreImage、Foundation、UniformTypeIdentifiers；按 Apple SDK 条件构建。
 - 新增代码、复用 Android 矢量路径及猫咪图案遵循仓库根 AGPL-3.0；原始许可证原样收入 App 的关于页面。
 - XcodeGen 仅生成工程，不打包到 App。[上游许可证](https://github.com/yonaskolb/XcodeGen/blob/master/LICENSE)为 MIT。Homebrew 安装版本由每次 Actions 日志记录，当前没有固定工具版本，构建重现性仍有改进空间。

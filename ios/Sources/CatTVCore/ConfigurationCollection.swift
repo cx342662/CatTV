@@ -5,11 +5,48 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
     public var name: String
     public var origin: URL?
     public var data: Data
+    private var huBanHomes: [String: URL]?
     public init(id: UUID = UUID(), name: String, origin: URL?, data: Data) throws {
         _ = try SourceConfiguration.decode(data, baseURL: origin)
         self.id = id; self.name = name; self.origin = origin; self.data = data
     }
-    public func configuration() throws -> SourceConfiguration { try SourceConfiguration.decode(data, baseURL: origin) }
+    public func configuration() throws -> SourceConfiguration {
+        var config = try SourceConfiguration.decode(data, baseURL: origin)
+        if let huBanHomes {
+            for i in config.sites.indices where config.sites[i].isHuBan {
+                if let home = huBanHomes[config.sites[i].key] {
+                    config.sites[i] = try config.sites[i].withHuBanHome(home)
+                }
+            }
+        }
+        return config
+    }
+
+    public mutating func retainHomeBindings(from previous: ConfigurationDocument) throws {
+        guard previous.id == id, previous.origin == origin, let homes = previous.huBanHomes else { return }
+        let old = try SourceConfiguration.decode(previous.data, baseURL: origin)
+        let fresh = try SourceConfiguration.decode(data, baseURL: origin)
+        var valid: [String: URL] = [:]
+        for site in fresh.sites where site.isHuBan {
+            if let home = homes[site.key], old.sites.contains(where: {
+                $0.key == site.key && $0.isHuBan && $0.api == site.api && $0.huBanHome == site.huBanHome
+            }) {
+                valid[site.key] = home
+            }
+        }
+        huBanHomes = valid.isEmpty ? nil : valid
+    }
+
+    public mutating func bindHuBan(_ home: URL?, key: String) throws {
+        let config = try SourceConfiguration.decode(data, baseURL: origin)
+        guard let site = config.sites.first(where: { $0.key == key }), site.isHuBan else {
+            throw SourceError.invalidConfiguration("请先选择对应的虎斑站点。")
+        }
+        var bindings = huBanHomes ?? [:]
+        if let home { bindings[key] = try site.withHuBanHome(home).huBanHome }
+        else { bindings.removeValue(forKey: key) }
+        huBanHomes = bindings.isEmpty ? nil : bindings
+    }
 }
 public struct ConfigurationCollection: Codable, Equatable, Sendable {
     public private(set) var documents: [ConfigurationDocument] = []

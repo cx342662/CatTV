@@ -184,6 +184,13 @@ public actor CatalogRepository {
     }
     public init(session: URLSession = .shared) { self.session = session }
     public func request(site: SourceSite, parameters: [String: String] = [:]) async throws -> CatalogResponse {
+        if let home = site.huBanHome {
+            let catalog = HuBanCatalog(home: home)
+            let request = try catalog.request(parameters)
+            let data = try await FileLibrary.fetch(request)
+            try Task.checkCancellation()
+            return try catalog.decode(data, parameters: parameters)
+        }
         if site.htmlRuleSource {
             let rules: HTMLRuleCatalog
             if let inline = site.inlineHTMLRules { rules = inline }

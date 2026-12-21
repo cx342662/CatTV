@@ -43,12 +43,18 @@ final class FeatureRoutes: ObservableObject {
                 if result.failure != nil { self.failures += 1 }
                 guard !result.videos.isEmpty, !self.choices.contains(where: { $0.id == result.id }) else { return }
                 self.choices.append(result)
-                if self.selected == nil && !self.manual && playback.activeLineID == nil && playback.embeddedURL == nil {
+                if result.videos.first?.firstFeature != nil && self.selected == nil && !self.manual &&
+                    playback.activeLineID == nil && playback.embeddedURL == nil {
                     self.selected = result
                 }
             }
             try Task.checkCancellation()
-            if attempt == token { completed = token }
+            if attempt == token {
+                if selected == nil && !manual && playback.activeLineID == nil && playback.embeddedURL == nil {
+                    selected = choices.first { $0.videos.first?.cloudShares.isEmpty == false }
+                }
+                completed = token
+            }
         } catch { return }
     }
 
@@ -148,7 +154,8 @@ struct FilmSources: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
                         ForEach(routes.choices) { result in
-                            chip(result.site.platform?.rawValue ?? result.site.name, choice: result)
+                            let isFolder = result.videos.first?.firstFeature == nil && result.videos.first?.cloudShares.isEmpty == false
+                            chip((result.site.platform?.rawValue ?? result.site.name) + (isFolder ? " · 网盘" : ""), choice: result)
                         }
                         chip("资料与预告", choice: nil)
                     }.padding(.vertical, 3)
@@ -157,7 +164,7 @@ struct FilmSources: View {
                 Text("正在核对《\(title)》的片名、年份和选集…").foregroundStyle(.secondary).font(.subheadline)
             } else {
                 Text(routes.total == 0 ? "当前配置没有可搜索的点播站点。" :
-                     "没找到同名且有正片选集的站点。" + (routes.failures > 0 ? "有 \(routes.failures) 个站点请求失败。" : ""))
+                     "没找到同名且有选集或网盘分享的站点。" + (routes.failures > 0 ? "有 \(routes.failures) 个站点请求失败。" : ""))
                     .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("no-feature")
                 if routes.total > 0 { Button("重新查找") { routes.retry() } }
             }

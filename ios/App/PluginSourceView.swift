@@ -7,6 +7,8 @@ struct PluginSourceView: View {
     @EnvironmentObject private var library: LibraryModel
     @Environment(\.dismiss) private var dismiss
     @State private var scan = false
+    @State private var home = ""
+    @State private var sharing = ""
     @State private var checking = false
     @State private var problem: String?
     @State private var job: Task<Void, Never>?
@@ -14,6 +16,29 @@ struct PluginSourceView: View {
     var body: some View {
         NavigationStack {
             List {
+                if site.isHuBan {
+                    Section("虎斑网页入口") {
+                        TextField("站点主页地址", text: $home)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                            .accessibilityIdentifier("huban-home")
+                        Button("验证主页并打开") { bind(home) }
+                            .disabled(checking || ConfigurationImport.clean(home).isEmpty)
+                        if site.huBanHome != nil {
+                            Button("恢复订阅中的地址") { bind(nil) }.disabled(checking)
+                        }
+                        if checking { ProgressView("正在检查首页和影片目录") }
+                        if let problem { Text(problem).foregroundStyle(.red).font(.footnote) }
+                        Text("使用站点提供的主页地址，仅保存在此配置。请勿填写账号、密码或订阅密钥。")
+                            .foregroundStyle(.secondary).font(.footnote)
+                    }
+                    Section("网盘分享") {
+                        TextField("粘贴夸克、115 或阿里网盘分享", text: $sharing, axis: .vertical)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(1...3)
+                        let links = CloudShare.extract(sharing)
+                        if !links.isEmpty { DriveOptions(links: links) }
+                        else if !sharing.isEmpty { Text("没有识别到这三种网盘的分享地址。").font(.footnote) }
+                    }
+                }
                 Section("站点依赖") {
                     Text(site.pluginKind)
                     if site.needsPlugin {
@@ -21,8 +46,8 @@ struct PluginSourceView: View {
                         Button { scan = true } label: { Label("连接并打开站点", systemImage: "qrcode.viewfinder") }
                             .disabled(library.importing).accessibilityIdentifier("pair-plugin")
                         if library.importing { ProgressView("正在核对站点") }
-                        if let problem { Text(problem).foregroundStyle(.red) }
-                    } else {
+                        if !site.isHuBan, let problem { Text(problem).foregroundStyle(.red) }
+                    } else if !site.isHuBan {
                         Text("当前版本无法执行此插件。可导入站点提供的兼容接口或配置文件。")
                     }
                     Text(site.pluginDiagnostic).font(.footnote).textSelection(.enabled)
@@ -58,7 +83,22 @@ struct PluginSourceView: View {
                         }
                     }
                 }
+                .onAppear { if home.isEmpty { home = site.huBanHome?.absoluteString ?? "" } }
                 .onDisappear { if !scan { job?.cancel() } }
+        }
+    }
+
+    private func bind(_ value: String?) {
+        checking = true
+        problem = nil
+        job = Task { @MainActor in
+            defer { checking = false }
+            do {
+                try await library.setHuBanHome(value, for: site)
+                dismiss()
+            } catch is CancellationError {} catch {
+                problem = ConfigurationImport.errorMessage(error)
+            }
         }
     }
 

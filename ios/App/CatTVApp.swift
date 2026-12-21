@@ -24,6 +24,7 @@ struct CatTVApp: App {
 private struct SourcePicker: View {
     let sites: [SourceSite]
     let current: String?
+    let inspect: (SourceSite) -> Void
     let select: (SourceSite) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -35,6 +36,7 @@ private struct SourcePicker: View {
         if site.isCompanion { return site.canLoadCatalog ? "安卓助手" : "待配对" }
         if let platform = site.platform { return platform.rawValue }
         if let action = site.localAction { return action.rawValue }
+        if site.isHuBan { return site.huBanHome == nil ? "需主页地址" : "网盘目录" }
         if site.isWidgetFeed { return "模块片单" }
         if site.htmlRuleSource && site.canLoadCatalog { return "网页规则" }
         if site.isDouban { return "豆瓣榜单" }
@@ -81,6 +83,11 @@ private struct SourcePicker: View {
                             if site.key == current { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("source-row-\(site.key)")
+                        .contextMenu {
+                            if site.isHuBan {
+                                Button("虎斑网页入口") { inspect(site); dismiss() }
+                            }
+                        }
                 }
             }
             .navigationTitle("影视源（\(sites.count)）").navigationBarTitleDisplayMode(.inline)
@@ -103,6 +110,7 @@ struct RootView: View {
     @State private var showLive = false
     @State private var showSources = false
     @State private var pendingSite: SourceSite?
+    @State private var configureSite: SourceSite?
     @AppStorage("CatTV.immersivePosters") private var immersive = true
     @AppStorage("CatTV.heroCount") private var heroCount = 7
     @State private var backdrop: UIImage?
@@ -249,9 +257,11 @@ struct RootView: View {
             }
         }.sheet(isPresented: $showLive) { LiveView() }
         .sheet(isPresented: $showSources, onDismiss: {
-            if let selected = pendingSite { pendingSite = nil; library.select(selected) }
+            if let inspected = configureSite { configureSite = nil; library.pluginToInspect = inspected }
+            else if let selected = pendingSite { pendingSite = nil; library.select(selected) }
         }) {
-            SourcePicker(sites: library.configuration?.sites ?? [], current: library.site?.key) { pendingSite = $0 }
+            SourcePicker(sites: library.configuration?.sites ?? [], current: library.site?.key,
+                         inspect: { configureSite = $0 }) { pendingSite = $0 }
         }
         .sheet(item: $library.pluginToInspect) { site in
             if let action = site.localAction {
@@ -472,7 +482,8 @@ struct VideoDetails: View {
     @State private var navigationID = UUID()
     @AppStorage("CatTV.layout") private var mode = "auto"
     @ViewBuilder private func playerPane(height: CGFloat) -> some View {
-        if chooser != nil && playback.activeLineID == nil && playback.embeddedURL == nil {
+        let folders = (video ?? summary).cloudShares
+        if (chooser != nil || !folders.isEmpty || source?.isHuBan == true) && playback.activeLineID == nil && playback.embeddedURL == nil {
             Color.black.frame(height: height)
                 .overlay {
                     if let image = widgetArtwork.image {
@@ -489,6 +500,11 @@ struct VideoDetails: View {
                                 .padding(.horizontal, 18).padding(.vertical, 12)
                                 .background(.black.opacity(0.68), in: Capsule()).foregroundStyle(.white)
                         }.accessibilityIdentifier("play-feature")
+                    } else if !folders.isEmpty {
+                        Label("选择网盘线路", systemImage: "icloud")
+                            .font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                            .padding(.horizontal, 16).padding(.vertical, 9)
+                            .background(.black.opacity(0.56), in: Capsule())
                     }
                 }
                 .task(id: summary.poster) { await widgetArtwork.load(address: summary.poster, source: source) }
@@ -559,6 +575,9 @@ struct VideoDetails: View {
     @ViewBuilder private var details: some View {
         if biliDetailFailed { Text("暂时无法加载选集，可以尝试平台播放器。").font(.footnote).foregroundStyle(.secondary) }
         if let chooser { chooser }
+        if let video, !video.cloudShares.isEmpty {
+            DriveOptions(links: video.cloudShares)
+        }
         VStack(alignment: .leading, spacing: 8) {
             Text((video ?? summary).name).font(.title3.bold())
             let item = video ?? summary
@@ -574,7 +593,9 @@ struct VideoDetails: View {
             if let source {
                 Button(userLibrary.isFollowing(source: source, video: video) ? "取消追剧" : "追剧") { userLibrary.toggleFollowing(source: source, video: video) }
             }
-            if source?.isWidgetFeed == true && video.lines.isEmpty {
+            if !video.cloudShares.isEmpty && video.firstFeature == nil {
+                EmptyView()
+            } else if source?.isWidgetFeed == true && video.lines.isEmpty {
                 Text("这条片单只提供资料，没有附带播放地址。").foregroundStyle(.secondary)
             } else if let source, source.hasBiliPlayer {
                 BiliEpisodeList(source: source, video: video) { line, episode in
@@ -598,14 +619,14 @@ struct VideoDetails: View {
             Text(source?.isDouban == true ? "预告片" : "线路").font(.headline)
             ScrollView(.horizontal) {
                 HStack {
-                    ForEach(video.lines) { line in
+                    ForEach(video.lines.filter { line in line.episodes.contains { CloudShare($0.address) == nil } }) { line in
                         Button(line.name) { lineIndex = line.id }.buttonStyle(.bordered)
                     }
                 }
             }
             Text("选集").font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 85))]) {
-                ForEach(video.lines.first(where: { $0.id == lineIndex })?.episodes ?? []) { episode in
+                ForEach(video.lines.first(where: { $0.id == lineIndex })?.episodes.filter { CloudShare($0.address) == nil } ?? []) { episode in
                     Button(episode.name) {
                         if let source, let line = video.lines.first(where: { $0.id == lineIndex }) {
                             play(video, source: source, line: line, episode: episode)
@@ -667,7 +688,7 @@ struct VideoDetails: View {
                     let result = try await library.detail(summary, source: source)
                     try Task.checkCancellation()
                     loadedVideo = result
-                    lineIndex = result.lines.first?.id ?? 0
+                    lineIndex = result.firstFeature?.line.id ?? result.lines.first?.id ?? 0
                 } catch is CancellationError {} catch {
                     guard !Task.isCancelled else { return }
                     if source?.isDouban == true { loadedVideo = summary }

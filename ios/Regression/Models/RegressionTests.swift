@@ -88,6 +88,43 @@ final class RegressionTests: XCTestCase {
     func testMPVPlayback() async throws { try await verifyPlayer(.mpv) }
 
     @MainActor
+    func testHuBanBindingSearchSharesAndRestore() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let path = try directory().appendingPathComponent("sites.json")
+        let library = LibraryModel(storage: path)
+        let raw = #"{"sites":[{"key":"hb","name":"虎斑","type":3,"api":"csp_AiNewHuBanGuard","searchable":1}]}"#
+        try await library.saveEditor(id: nil, name: "Local", origin: "", text: raw)
+        let original = try XCTUnwrap(library.configuration?.sites.first)
+        let initialData = library.collection.active?.data
+        XCTAssertFalse(original.canLoadCatalog)
+        do {
+            try await library.setHuBanHome(server.baseURL + "/films", for: original)
+            XCTFail("Invalid site must not be saved")
+        } catch { XCTAssertEqual(library.configuration?.sites.first, original) }
+        try await library.setHuBanHome(server.baseURL, for: original)
+        try await waitUntil { !library.busy }
+        XCTAssertEqual(library.collection.active?.data, initialData)
+        let card = try XCTUnwrap(library.videos.first)
+        XCTAssertEqual(card.name, "Series")
+        let player = PlaybackModel()
+        defer { player.stop() }
+        let routes = FeatureRoutes()
+        await routes.find(card, library: library, playback: player)
+        let item = try XCTUnwrap(routes.selected?.videos.first)
+        XCTAssertNil(item.firstFeature)
+        XCTAssertEqual(item.cloudShares.map(\.provider), [.quark, .drive115, .ali])
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertEqual(routes.selected?.site.key, "hb")
+        try await library.saveEditor(id: library.collection.active?.id, name: "Refresh", origin: "", text: raw)
+        let restored = LibraryModel(storage: path)
+        let active = try XCTUnwrap(restored.site)
+        XCTAssertTrue(active.canLoadCatalog)
+        try await restored.setHuBanHome(nil, for: active)
+        XCTAssertEqual(restored.configuration?.sites.first, original)
+    }
+
+    @MainActor
     func testChartMatchesPlatformIDWhenKeywordSearchIsUnavailable() async throws {
         let settings = URLSessionConfiguration.ephemeral
         settings.protocolClasses = [LinkedSeriesTestProtocol.self]
@@ -227,6 +264,30 @@ final class RegressionTests: XCTestCase {
         try await waitUntil { player.elapsedSeconds > 0 || player.failure != nil }
         XCTAssertNil(player.failure)
         XCTAssertGreaterThan(player.elapsedSeconds, 0)
+    }
+
+    @MainActor
+    func testShareBrowserIsolationAndDismissal() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        let browser = ShareBrowser()
+        defer { browser.stop(); window.isHidden = true }
+        XCTAssertFalse(browser.web.configuration.websiteDataStore.isPersistent)
+        browser.web.frame = CGRect(x: 0, y: 24, width: 340, height: 200)
+        controller.view.addSubview(browser.web)
+        browser.web.loadHTMLString("<title>Folder</title><body><video controls playsinline></video></body>", baseURL: nil)
+        try await waitUntil { browser.web.title == "Folder" && !browser.web.isLoading }
+        let count = "document.querySelectorAll('video').length"
+        let before = try await browser.web.evaluateJavaScript(count)
+        XCTAssertEqual(before as? Int, 1)
+        browser.stop()
+        try await waitUntil { browser.web.title != "Folder" && !browser.web.isLoading }
+        let after = try await browser.web.evaluateJavaScript(count)
+        XCTAssertEqual(after as? Int, 0)
+        XCTAssertNil(browser.web.navigationDelegate)
     }
 
     @MainActor

@@ -63,6 +63,9 @@ public actor PlaybackResolver {
         try await resolveResource(site: site, episode: episode, line: line).url
     }
     public func resolveResource(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil) async throws -> ResolvedPlayback {
+        guard CloudShare(episode.address) == nil, !site.isHuBan else {
+            throw SourceError.invalidConfiguration("请在网盘线路里打开对应的分享文件夹。")
+        }
         if site.isDouban {
             guard let url = DoubanCatalog.trailer(episode.address) else { throw SourceError.invalidURL }
             return ResolvedPlayback(url: url, headers: [:])
@@ -93,6 +96,9 @@ public actor PlaybackResolver {
         } else if [0, 1].contains(site.type) {
             requiresWeb = prefix?.isEmpty == false
         } else { throw SourceError.unsupportedSource(site.type) }
+        guard CloudShare(address) == nil else {
+            throw SourceError.invalidConfiguration("接口返回了网盘分享，请使用网盘线路。")
+        }
         if let divider = address.firstIndex(of: "|") {
             let options = String(address[address.index(after: divider)...])
             if options.contains("=") {

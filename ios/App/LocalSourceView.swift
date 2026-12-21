@@ -57,7 +57,7 @@ struct LocalSourceView: View {
             if action == .personal {
                 Button("选择本地视频或音频") { pickerOpen = true }
             }
-            TextField(action == .personal ? "视频或音频直链" : "服务地址", text: $address)
+            TextField(action == .personal ? "视频、音频或网盘分享" : "服务地址", text: $address)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
             if action == .alist || action == .webdav || action == .emby {
                 if action == .emby {
@@ -73,8 +73,13 @@ struct LocalSourceView: View {
                 Text("凭据仅在本次连接中使用。请确认服务器地址，登录需使用 HTTPS。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            Button(action == .personal ? "播放" : action == .catalog ? "导入接口" : "连接") { submit() }
-                .disabled(working || ConfigurationImport.clean(address).isEmpty)
+            let links = action == .personal ? CloudShare.extract(address) : []
+            if !links.isEmpty {
+                DriveOptions(links: links)
+            } else {
+                Button(action == .personal ? "播放" : action == .catalog ? "导入接口" : "连接") { submit() }
+                    .disabled(working || ConfigurationImport.clean(address).isEmpty)
+            }
         }
     }
 

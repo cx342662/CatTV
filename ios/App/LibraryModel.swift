@@ -84,7 +84,7 @@ final class LibraryModel: ObservableObject {
         if let bili = configuration?.sites.first(where: { $0.biliCategories != nil && $0.permitsSearch }) { result.append(bili) }
         if var chart = configuration?.sites.first(where: \.isDouban) {
             chart.searchable = .number(1)
-            chart.name = "豆瓣榜单（资料与预告片）"
+            chart.name = "豆瓣榜单（匹配播放站点）"
             result.append(chart)
         }
         return result
@@ -220,7 +220,11 @@ final class LibraryModel: ObservableObject {
             return
         }
         let existing = origin.flatMap { url in collection.documents.first { $0.origin == url } }
-        try save(ConfigurationDocument(id: editing ?? existing?.id ?? UUID(), name: manual ? name : (existing?.name ?? name), origin: origin, data: result.data))
+        var document = try ConfigurationDocument(id: editing ?? existing?.id ?? UUID(), name: manual ? name : (existing?.name ?? name), origin: origin, data: result.data)
+        if let previous = collection.documents.first(where: { $0.id == document.id }) {
+            try document.retainHomeBindings(from: previous)
+        }
+        try save(document)
         let total = configuration?.sites.count ?? 0
         let usable = configuration?.sites.filter(\.canLoadCatalog).count ?? 0
         let live = configuration?.lives?.count ?? 0
@@ -302,6 +306,32 @@ final class LibraryModel: ObservableObject {
             ?? available.first(where: \.canLoadCatalog)
     }
     private func resetAndLoad() { categories = []; filters = [:]; query = CatalogQuery(); load() }
+    func setHuBanHome(_ raw: String?, for site: SourceSite) async throws {
+        guard var document = collection.active, site.isHuBan, !importing, paired == nil,
+              configuration?.sites.contains(site) == true else {
+            throw SourceError.invalidConfiguration("请先切回当前订阅的未配对站点。")
+        }
+        let snapshot = document
+        let url = try raw.map { try ConfigurationImport.address($0) }
+        try document.bindHuBan(url, key: site.key)
+        if let url {
+            let candidate = try site.withHuBanHome(url)
+            let result = try await catalog.request(site: candidate, parameters: [:])
+            guard !result.videos.isEmpty else {
+                throw SourceError.invalidConfiguration("虎斑首页没有返回影片，请核对站点地址。")
+            }
+        }
+        try Task.checkCancellation()
+        guard collection.active == snapshot, !importing, paired == nil else {
+            throw SourceError.invalidConfiguration("订阅已切换，未修改站点。")
+        }
+        var next = collection
+        try next.upsert(document)
+        try next.selectSource(site.key)
+        try persist(next)
+        resetAndLoad()
+    }
+
     func select(_ selected: SourceSite?) {
         guard let selected else { return }
         if selected.isCompanion && !selected.canLoadCatalog {

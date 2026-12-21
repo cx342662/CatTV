@@ -96,7 +96,11 @@ public struct SourceConfiguration: Codable, Equatable, Sendable {
             if let direct = configuration.sites[index].directCatalog(baseURL: baseURL) {
                 configuration.sites[index] = direct
             }
-            if let parsers = configuration.parses { configuration.sites[index].parsers = parsers }
+            if configuration.sites[index].isHuBan {
+                if let home = configuration.sites[index].huBanHome {
+                    configuration.sites[index] = try configuration.sites[index].withHuBanHome(home)
+                }
+            } else if let parsers = configuration.parses { configuration.sites[index].parsers = parsers }
         }
         return configuration
     }
@@ -135,6 +139,7 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
         parsers = try? c.decode([ParserEndpoint].self, forKey: .parsers)
     }
     public var canLoadCatalog: Bool {
+        if isHuBan { return huBanHome != nil }
         if isCompanion { return companionProfile != nil && companionProfile == CompanionLink.shared.profile }
         if htmlRuleSource { return htmlRuleURL != nil || inlineHTMLRules != nil }
         guard [0, 1, 4].contains(type), let url = URL(string: api), url.host != nil else { return false }
