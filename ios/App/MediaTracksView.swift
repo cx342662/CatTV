@@ -62,6 +62,7 @@ struct MediaTracksView: View {
                 if model.loading { ProgressView("正在读取媒体轨道") }
                 if let failure = model.failure { Text(failure).foregroundStyle(.secondary) }
                 if panel == .all {
+                    KernelPicker()
                     if !playback.isLive {
                         Picker("画面比例", selection: Binding(get: { playback.screenScale }, set: playback.selectScale)) {
                             ForEach(PlaybackModel.ScreenScale.allCases, id: \.self) { mode in
@@ -82,7 +83,11 @@ struct MediaTracksView: View {
                 if panel != .audio {
                     ExternalSubtitleSettings()
                 }
-                if panel != .subtitles {
+                if playback.kernel != .system {
+                    Text("系统画中画、AirPlay 视频和手动选择内嵌音轨或字幕请使用 AVPlayer。").foregroundStyle(.secondary)
+                    if panel != .all { KernelPicker() }
+                }
+                if panel != .subtitles && playback.kernel == .system {
                     Section("音轨") {
                         if model.audio.isEmpty && !model.loading { Text("当前媒体没有可选音轨").foregroundStyle(.secondary) }
                         if !model.audio.isEmpty { Button("自动选择音轨") { model.automatic(subtitle: false) } }
@@ -91,7 +96,7 @@ struct MediaTracksView: View {
                         }
                     }
                 }
-                if panel != .audio {
+                if panel != .audio && playback.kernel == .system {
                     Section("内嵌字幕") {
                         if model.subtitles.isEmpty && !model.loading { Text("当前媒体没有可选内嵌字幕").foregroundStyle(.secondary) }
                         if !model.subtitles.isEmpty { Button("自动选择字幕") { model.automatic(subtitle: true) } }

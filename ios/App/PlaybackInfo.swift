@@ -6,15 +6,15 @@ struct PlaybackInfo: View {
     @AppStorage("CatTV.forwardBuffer") private var forward = 0.0
     var body: some View {
         Form {
-            if !playback.isLive {
+            if !playback.isLive && playback.kernel == .system {
                 Picker("优先向前缓冲", selection: $forward) {
                     Text("系统自动").tag(0.0)
                     ForEach([5, 15, 30, 60, 120], id: \.self) { Text("\($0) 秒").tag(Double($0)) }
                 }.onChange(of: forward) { playback.player.currentItem?.preferredForwardBufferDuration = $0 }
             }
             Section("当前播放") {
-                LabeledContent("播放内核", value: "AVPlayer")
-                LabeledContent("倍速", value: String(format: "%g×", Double(playback.player.rate)))
+                KernelPicker()
+                LabeledContent("倍速", value: String(format: "%g×", Double(playback.currentRate)))
                 if let item = playback.player.currentItem {
                     let size = item.presentationSize
                     if size.width > 0 && size.height > 0 {

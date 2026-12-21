@@ -9,7 +9,7 @@ final class PlaybackModel: ObservableObject {
     @Published var commentOffset = 0.0
     func resetComments() { comments = []; commentOffset = 0 }
     func loadText(_ url: URL, comments: Bool, local: Bool) async throws {
-        guard !resolving, let item = player.currentItem else { throw SourceError.invalidConfiguration("请先开始播放") }
+        guard !resolving, hasItem else { throw SourceError.invalidConfiguration("请先开始播放") }
         let expected = token
         let data = try await Task.detached { () throws -> Data in
             let limit = 4194304
@@ -37,7 +37,7 @@ final class PlaybackModel: ObservableObject {
             if comments { return (try TimedComment.decode(data), []) }
             return ([], try SubtitleDocument.decode(data))
         }.value
-        guard expected == token, item === player.currentItem else { throw SourceError.invalidConfiguration("播放内容已切换，请重新加载") }
+        guard expected == token, hasItem else { throw SourceError.invalidConfiguration("播放内容已切换，请重新加载") }
         if comments { self.comments = decoded.0; commentOffset = 0 }
         else { setSubtitles(decoded.1, name: url.lastPathComponent.isEmpty ? "网络字幕" : url.lastPathComponent) }
     }
@@ -48,13 +48,13 @@ final class PlaybackModel: ObservableObject {
     func clearSubtitles() { subtitleCues = []; subtitleName = nil; subtitleOffset = 0 }
     func importSubtitles(from url: URL) async throws {
         let expected = token
-        guard player.currentItem != nil else { throw SourceError.invalidConfiguration("请先开始播放") }
+        guard hasItem else { throw SourceError.invalidConfiguration("请先开始播放") }
         let cues = try await Task.detached {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             return try SubtitleDocument.decode(Data(contentsOf: url))
         }.value
-        guard expected == token, player.currentItem != nil else { throw SourceError.invalidConfiguration("播放内容已经切换，请重新导入字幕") }
+        guard expected == token, hasItem else { throw SourceError.invalidConfiguration("播放内容已经切换，请重新导入字幕") }
         setSubtitles(cues, name: url.lastPathComponent)
     }
     enum ScreenScale: String, CaseIterable {
@@ -78,6 +78,7 @@ final class PlaybackModel: ObservableObject {
     func selectScale(_ scale: ScreenScale) {
         guard !isLive else { return }
         screenScale = scale
+        engine?.sizing = engineSizing
         if let scaleKey { UserDefaults.standard.set(scale.rawValue, forKey: scaleKey) }
     }
     static let speeds: [Float] = [0.75, 1, 1.25, 1.5, 1.75, 2, 3]
@@ -88,6 +89,10 @@ final class PlaybackModel: ObservableObject {
     }
     private weak var acceleratedItem: AVPlayerItem?
     func setTemporarySpeed(_ active: Bool) {
+        if let engine {
+            if !isLive { engine.speed = active && isPlaying ? max(2, selectedSpeed) : selectedSpeed }
+            return
+        }
         if active {
             guard !isLive, player.rate > 0, let item = player.currentItem else { return }
             acceleratedItem = item
@@ -103,13 +108,126 @@ final class PlaybackModel: ObservableObject {
         let playing = player.timeControlStatus != .paused
         selectedSpeed = speed
         player.defaultRate = speed
-        if playing { player.rate = speed }
+        if let engine { engine.speed = speed } else if playing { player.rate = speed }
         if let speedKey { UserDefaults.standard.set(speed, forKey: speedKey) }
     }
     private func restoreSpeed() {
         let saved = speedKey.map { UserDefaults.standard.float(forKey: $0) } ?? 1
         selectedSpeed = Self.speeds.contains(saved) ? saved : 1
         player.defaultRate = selectedSpeed
+    }
+    enum Kernel: String, CaseIterable {
+        case system = "AVPlayer"
+        case ijk = "IJK"
+        case vlc = "VLC"
+        case mpv = "mpv"
+    }
+    @Published private(set) var kernel = Kernel(rawValue: UserDefaults.standard.string(forKey: "CatTV.kernel") ?? "") ?? .system
+    @Published private(set) var engine: CTVEngine?
+    var engineSurface: UIView? { engine?.surface }
+    var hasVideoOutput: Bool { engine?.videoOutput ?? ((player.currentItem?.presentationSize.width ?? 0) > 0) }
+    private var polling: Task<Void, Never>?
+    private var mediaURL: URL?
+    private var wantedPosition: Double?
+    private var pausedByUser = false
+    private var hasItem: Bool { engine != nil || player.currentItem != nil }
+    var currentSeconds: Double { engine?.position ?? player.currentTime().seconds }
+    var volume: Float {
+        get { player.volume }
+        set { player.volume = newValue; engine?.volume = newValue }
+    }
+    var currentRate: Float { engine.map { $0.playing ? $0.speed : 0 } ?? player.rate }
+    private var engineSizing: Int { screenScale == .fit ? 0 : (screenScale == .stretch ? 1 : 2) }
+    func selectKernel(_ next: Kernel) {
+        guard next != kernel, !resolving else { return }
+        kernel = next
+        UserDefaults.standard.set(next.rawValue, forKey: "CatTV.kernel")
+        guard let url = mediaURL, let episode = currentEpisode else { return }
+        let seconds = isLive ? 0 : (wantedPosition ?? currentSeconds)
+        let paused = pausedByUser
+        let external = player.allowsExternalPlayback
+        saveProgress()
+        token = UUID()
+        do {
+            try play(url: url, episode: episode, position: seconds)
+            player.allowsExternalPlayback = external
+            if paused { pauseMedia() }
+        } catch { stop(); failure = error.localizedDescription }
+    }
+    private func pauseMedia() {
+        pausedByUser = true
+        if let engine { engine.pause(); isPlaying = false; updateNowPlaying() }
+        else { player.pause() }
+    }
+    private func resumeMedia() {
+        guard hasItem else { return }
+        pausedByUser = false
+        if let engine { engine.resume() } else { player.play() }
+    }
+    private func releaseEngine() {
+        polling?.cancel()
+        polling = nil
+        engine?.close()
+        engine = nil
+        mediaURL = nil
+        wantedPosition = nil
+        pausedByUser = false
+    }
+    private func watchEngine(_ current: CTVEngine, episode: Episode, position: Double) {
+        wantedPosition = position.isFinite && position > 0 && !isLive ? position : nil
+        current.speed = selectedSpeed
+        current.volume = volume
+        current.sizing = engineSizing
+        polling = Task { @MainActor [weak self, weak current] in
+            let start = Date()
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+                guard let self, let current, current === self.engine else { return }
+                current.poll()
+                if current.failed || (!self.pausedByUser && !current.playing && current.position == 0 && Date().timeIntervalSince(start) > 45) {
+                    if self.useEmbeddedPlayer(episode) { return }
+                    self.stop()
+                    self.failure = self.kernel.rawValue + " 无法播放该媒体，请更换内核或线路。"
+                    return
+                }
+                if current.ended {
+                    if !self.skipEndApplied {
+                        self.skipEndApplied = true
+                        if self.hasAdjacent(1) { self.advance(1) } else { self.stop() }
+                    }
+                    return
+                }
+                self.isPlaying = current.playing && !self.pausedByUser
+                if let target = self.wantedPosition, current.duration > 0 {
+                    current.seek(min(target, max(0, current.duration - 0.25)))
+                    self.wantedPosition = nil
+                    continue
+                }
+                if self.wantedPosition != nil && Date().timeIntervalSince(start) < 6 { continue }
+                self.wantedPosition = nil
+                self.track(seconds: current.position, duration: current.duration, episode: episode, running: self.isPlaying)
+            }
+        }
+    }
+    private func track(seconds: Double, duration: Double, episode: Episode, running: Bool) {
+        guard seconds.isFinite else { return }
+        elapsedSeconds = seconds
+        if !isLive, !resolving, !resumeSeekPending, running {
+            if !skipIntroApplied, duration.isFinite, duration > 0 {
+                skipIntroApplied = true
+                if let target = skipSettings.introTarget(position: seconds, duration: duration) { seek(seconds: target) }
+            }
+            if !skipEndApplied, skipSettings.shouldAdvance(position: seconds, duration: duration) {
+                skipEndApplied = true
+                if hasAdjacent(1) { advance(1) } else { stop() }
+                return
+            }
+        }
+        if abs(seconds - lastProgressSave) >= 5 {
+            onProgress?(episode, seconds)
+            lastProgressSave = seconds
+        }
+        updateNowPlaying()
     }
     let player = AVPlayer()
     let sniffer = WebMediaSniffer()
@@ -160,7 +278,7 @@ final class PlaybackModel: ObservableObject {
     func switchParser(_ parser: ParserEndpoint?) {
         guard !resolving, !isLive, let currentEpisode, parser != selectedParser else { return }
         selectedParser = parser
-        open(currentEpisode, inheritedPosition: player.currentTime().seconds)
+        open(currentEpisode, inheritedPosition: currentSeconds)
     }
     private var line: PlaybackLine?
     private var task: Task<Void, Never>?
@@ -193,12 +311,12 @@ final class PlaybackModel: ObservableObject {
         notifications.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] notification in
             let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             Task { @MainActor [weak self] in
-                if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self?.player.pause() }
+                if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { self?.pauseMedia() }
             }
         })
         rateObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             let playing = player.timeControlStatus == .playing
-            Task { @MainActor [weak self] in self?.isPlaying = playing; self?.updateNowPlaying() }
+            Task { @MainActor [weak self] in guard let self, self.engine == nil else { return }; self.isPlaying = playing; self.updateNowPlaying() }
         }
         installRemoteCommands()
     }
@@ -206,6 +324,7 @@ final class PlaybackModel: ObservableObject {
         embeddedURL = nil
         if scopedFile != nil { stop() }
         saveProgress()
+        releaseEngine()
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver); self.timeObserver = nil }
         player.replaceCurrentItem(with: nil)
@@ -232,7 +351,7 @@ final class PlaybackModel: ObservableObject {
         failure = nil
         guard let source, let line, let video else { resolving = false; return }
         saveProgress()
-        player.pause()
+        pauseMedia()
         let useLANProxy = allowLANProxy
         task = Task {
             do {
@@ -289,6 +408,30 @@ final class PlaybackModel: ObservableObject {
         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try AVAudioSession.sharedInstance().setActive(true)
         if let timeObserver { player.removeTimeObserver(timeObserver); self.timeObserver = nil }
+        releaseEngine()
+        observation = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        mediaURL = url
+        pausedByUser = false
+        isPlaying = false
+        skipIntroApplied = false; skipEndApplied = false
+        elapsedSeconds = 0; lastProgressSave = 0
+        currentEpisode = episode
+        activeEpisodeID = episode.id
+        episodeName = episode.name
+        resumeSeekPending = false
+        if kernel != .system {
+            let current = CTVEngine(name: kernel.rawValue)
+            guard current.open(url) else {
+                stop()
+                throw SourceError.invalidConfiguration(kernel.rawValue + " 初始化失败，请更换播放内核。")
+            }
+            engine = current
+            watchEngine(current, episode: episode, position: position)
+            updateNowPlaying()
+            return
+        }
         let item = AVPlayerItem(url: url)
         if !isLive { item.preferredForwardBufferDuration = UserDefaults.standard.double(forKey: "CatTV.forwardBuffer") }
         observation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
@@ -302,11 +445,6 @@ final class PlaybackModel: ObservableObject {
                 }
             }
         }
-        skipIntroApplied = false; skipEndApplied = false
-        elapsedSeconds = 0; lastProgressSave = 0
-        currentEpisode = episode
-        activeEpisodeID = episode.id
-        episodeName = episode.name
         player.allowsExternalPlayback = true
         player.replaceCurrentItem(with: item)
         resumeSeekPending = position.isFinite && position > 0
@@ -321,27 +459,7 @@ final class PlaybackModel: ObservableObject {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
                 guard let self, self.player.currentItem === item else { return }
-                if time.seconds.isFinite {
-                    self.elapsedSeconds = time.seconds
-                    if !self.isLive, !self.resolving, !self.resumeSeekPending, self.player.timeControlStatus == .playing {
-                        let duration = item.duration.seconds
-                        if !self.skipIntroApplied, duration.isFinite, duration > 0 {
-                            self.skipIntroApplied = true
-                            if let target = self.skipSettings.introTarget(position: time.seconds, duration: duration) {
-                                self.player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
-                            }
-                        }
-                        if !self.skipEndApplied, self.skipSettings.shouldAdvance(position: time.seconds, duration: duration) {
-                            self.skipEndApplied = true
-                            if self.hasAdjacent(1) { self.advance(1) } else { self.stop() }
-                            return
-                        }
-                    }
-                    if abs(time.seconds - self.lastProgressSave) >= 5 {
-                        self.onProgress?(episode, time.seconds); self.lastProgressSave = time.seconds
-                    }
-                }
-                self.updateNowPlaying()
+                self.track(seconds: time.seconds, duration: item.duration.seconds, episode: episode, running: self.player.timeControlStatus == .playing)
             }
         }
         player.play()
@@ -349,18 +467,20 @@ final class PlaybackModel: ObservableObject {
     }
     var playbackLines: [PlaybackLine] { video?.lines ?? [] }
     var durationSeconds: Double {
+        if let engine { return engine.duration }
         guard let duration = player.currentItem?.duration.seconds, duration.isFinite, duration > 0 else { return 0 }
         return duration
     }
     func seek(seconds: Double) {
         guard !isLive, !resolving, seconds.isFinite, durationSeconds > 0 else { return }
         let target = min(durationSeconds, max(0, seconds))
+        if let engine { wantedPosition = nil; engine.seek(target); return }
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
     }
     func choose(line: PlaybackLine, episode: Episode) {
         guard !isLive, let source, let video, let resume, let onProgress else { return }
         let switching = activeLineID != line.id && currentEpisode?.name == episode.name
-        let position = player.currentTime().seconds
+        let position = currentSeconds
         start(video: video, source: source, line: line, episode: episode, parser: selectedParser,
               resume: resume, progress: onProgress, inheritedPosition: switching && position.isFinite ? position : nil)
     }
@@ -373,12 +493,12 @@ final class PlaybackModel: ObservableObject {
         guard !isLive else { return }
         guard let line, let currentEpisode, let index = line.episodes.firstIndex(where: { $0.id == currentEpisode.id }) else { return }
         let next = index + direction
-        guard line.episodes.indices.contains(next) else { player.pause(); saveProgress(); return }
+        guard line.episodes.indices.contains(next) else { pauseMedia(); saveProgress(); return }
         open(line.episodes[next])
     }
     func toggle() {
-        guard player.currentItem != nil else { return }
-        if player.rate == 0 { player.play() } else { player.pause(); saveProgress() }
+        guard hasItem else { return }
+        if pausedByUser || (engine == nil && player.rate == 0) { resumeMedia() } else { pauseMedia(); saveProgress() }
     }
     func setStopTimer(minutes: Int?) {
         let deadline = minutes.flatMap { PlaybackDeadline(minutes: $0) }
@@ -394,8 +514,8 @@ final class PlaybackModel: ObservableObject {
         }
     }
     private func saveProgress() {
-        let seconds = player.currentTime().seconds
-        if let currentEpisode, player.currentItem != nil, seconds.isFinite { onProgress?(currentEpisode, seconds) }
+        let seconds = wantedPosition ?? currentSeconds
+        if let currentEpisode, hasItem, seconds.isFinite { onProgress?(currentEpisode, seconds) }
     }
     func setLANProxy(_ enabled: Bool) {
         allowLANProxy = enabled
@@ -454,6 +574,7 @@ final class PlaybackModel: ObservableObject {
         Task { await previousProxy?.stop() }
         if let timeObserver { player.removeTimeObserver(timeObserver); self.timeObserver = nil }
         setStopTimer(minutes: nil)
+        releaseEngine()
         player.pause(); player.replaceCurrentItem(with: nil)
         scopedFile?.stopAccessingSecurityScopedResource()
         scopedFile = nil
@@ -474,11 +595,11 @@ final class PlaybackModel: ObservableObject {
         catch { failure = error.localizedDescription }
     }
     private func updateNowPlaying() {
-        guard player.currentItem != nil else { return }
-        var info: [String: Any] = [MPMediaItemPropertyTitle: title, MPMediaItemPropertyAlbumTitle: episodeName, MPNowPlayingInfoPropertyPlaybackRate: player.rate]
+        guard hasItem else { return }
+        var info: [String: Any] = [MPMediaItemPropertyTitle: title, MPMediaItemPropertyAlbumTitle: episodeName, MPNowPlayingInfoPropertyPlaybackRate: currentRate]
         if #available(iOS 18.0, *) { info[MPNowPlayingInfoPropertyExcludeFromSuggestions] = true }
-        let elapsed = player.currentTime().seconds
-        let duration = player.currentItem?.duration.seconds ?? .nan
+        let elapsed = currentSeconds
+        let duration = durationSeconds > 0 ? durationSeconds : Double.nan
         if elapsed.isFinite { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
         if duration.isFinite { info[MPMediaItemPropertyPlaybackDuration] = duration }
         info[MPNowPlayingInfoPropertyIsLiveStream] = isLive
@@ -491,10 +612,10 @@ final class PlaybackModel: ObservableObject {
     }
     private func interruption(type: UInt?, options: UInt) {
         if type == AVAudioSession.InterruptionType.began.rawValue {
-            interruptedPlaying = player.rate != 0
-            player.pause(); saveProgress()
+            interruptedPlaying = currentRate != 0
+            pauseMedia(); saveProgress()
         } else if type == AVAudioSession.InterruptionType.ended.rawValue, interruptedPlaying, AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
-            do { try AVAudioSession.sharedInstance().setActive(true); player.play() }
+            do { try AVAudioSession.sharedInstance().setActive(true); resumeMedia() }
             catch { failure = error.localizedDescription }
             interruptedPlaying = false
         }
@@ -509,8 +630,8 @@ final class PlaybackModel: ObservableObject {
             }
             remoteTargets.append((command, target))
         }
-        register(center.playCommand) { $0.player.play() }
-        register(center.pauseCommand) { $0.player.pause(); $0.saveProgress() }
+        register(center.playCommand) { $0.resumeMedia() }
+        register(center.pauseCommand) { $0.pauseMedia(); $0.saveProgress() }
         register(center.togglePlayPauseCommand) { $0.toggle() }
         register(center.stopCommand) { $0.stop() }
         register(center.nextTrackCommand) { $0.advance(1) }
@@ -518,13 +639,13 @@ final class PlaybackModel: ObservableObject {
         let target = center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let self, let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let position = event.positionTime
-            Task { @MainActor in self.player.seek(to: CMTime(seconds: position, preferredTimescale: 600)); self.updateNowPlaying() }
+            Task { @MainActor in self.seek(seconds: position); self.updateNowPlaying() }
             return .success
         }
         remoteTargets.append((center.changePlaybackPositionCommand, target))
     }
     deinit {
-        task?.cancel(); timer?.cancel()
+        task?.cancel(); timer?.cancel(); polling?.cancel()
         for notification in notifications { NotificationCenter.default.removeObserver(notification) }
         for (command, target) in remoteTargets { command.removeTarget(target) }
     }

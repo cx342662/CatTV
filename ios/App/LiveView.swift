@@ -100,11 +100,12 @@ private struct LivePlayerView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                PlayerHost(player: playback.player).frame(height: 240).background(.black)
+                PlaybackSurface().frame(height: 240).background(.black)
                 Text(channel.name).font(.title3.bold())
                 HStack(spacing: 20) {
                     Button("节目单") { showEPG = true }
                     StopTimerButton()
+                    KernelPicker().pickerStyle(.menu)
                 }
                 Text("播放进度：\(Int(playback.elapsedSeconds))秒").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("live-playback-progress")
                 Menu("线路 \(stream + 1)") {

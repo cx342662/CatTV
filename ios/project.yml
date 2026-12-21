@@ -9,19 +9,64 @@ settings:
   base:
     SWIFT_VERSION: '5.0'
     MARKETING_VERSION: '0.1.0'
-    CURRENT_PROJECT_VERSION: '11'
+    CURRENT_PROJECT_VERSION: '12'
 targets:
   CatTV:
     type: application
     platform: iOS
     sources:
       - path: App
+      - path: build/PlayerLicenses
+        type: folder
+        buildPhase: resources
       - path: ../app/src/main/res/drawable/cattv_logo_clear.webp
         buildPhase: resources
     dependencies:
       - package: CatTVCore
+      - framework: build/engines/IJKMediaFramework.xcframework
+        embed: true
+      - framework: build/engines/MobileVLCKit.xcframework
+        embed: true
+      - framework: build/engines/Mpv.xcframework
+        embed: true
+      - framework: build/engines/Ass.xcframework
+        embed: true
+      - framework: build/engines/Avcodec.xcframework
+        embed: true
+      - framework: build/engines/Avfilter.xcframework
+        embed: true
+      - framework: build/engines/Avformat.xcframework
+        embed: true
+      - framework: build/engines/Avutil.xcframework
+        embed: true
+      - framework: build/engines/Dav1d.xcframework
+        embed: true
+      - framework: build/engines/Freetype.xcframework
+        embed: true
+      - framework: build/engines/Fribidi.xcframework
+        embed: true
+      - framework: build/engines/Harfbuzz.xcframework
+        embed: true
+      - framework: build/engines/Mbedcrypto.xcframework
+        embed: true
+      - framework: build/engines/Mbedtls.xcframework
+        embed: true
+      - framework: build/engines/Mbedx509.xcframework
+        embed: true
+      - framework: build/engines/Png16.xcframework
+        embed: true
+      - framework: build/engines/Swresample.xcframework
+        embed: true
+      - framework: build/engines/Swscale.xcframework
+        embed: true
+      - framework: build/engines/Uchardet.xcframework
+        embed: true
+      - framework: build/engines/Xml2.xcframework
+        embed: true
     settings:
       base:
+        SWIFT_OBJC_BRIDGING_HEADER: App/CTVEngine.h
+        CLANG_ENABLE_OBJC_ARC: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.cattv.ios
         TARGETED_DEVICE_FAMILY: '1,2'
         GENERATE_INFOPLIST_FILE: NO

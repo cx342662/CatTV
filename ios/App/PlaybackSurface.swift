@@ -1,0 +1,70 @@
+import SwiftUI
+import CatTVCore
+
+struct KernelPicker: View {
+    @EnvironmentObject private var playback: PlaybackModel
+    var body: some View {
+        Picker("播放内核", selection: Binding(get: { playback.kernel }, set: playback.selectKernel)) {
+            ForEach(PlaybackModel.Kernel.allCases, id: \.self) { item in
+                Text(item.rawValue).tag(item)
+            }
+        }
+        .accessibilityIdentifier("playback-kernel")
+        .disabled(playback.resolving)
+    }
+}
+
+private struct EngineSurface: UIViewRepresentable {
+    let surface: UIView
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        container.backgroundColor = .black
+        surface.frame = container.bounds
+        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(surface)
+        return container
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
+struct PlaybackSurface: View {
+    @EnvironmentObject private var playback: PlaybackModel
+    var inlineControls = true
+    var body: some View {
+        if let engine = playback.engine {
+            ZStack {
+                EngineSurface(surface: engine.surface)
+                    .id(ObjectIdentifier(engine)).allowsHitTesting(false)
+                let subtitle = SubtitleDocument.text(at: playback.elapsedSeconds, offset: playback.subtitleOffset, cues: playback.subtitleCues)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.headline).multilineTextAlignment(.center)
+                        .foregroundStyle(.white).shadow(color: .black, radius: 2)
+                        .padding(6).background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                        .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 55)
+                        .allowsHitTesting(false)
+                }
+                if inlineControls {
+                    HStack(spacing: 12) {
+                        Button(action: playback.toggle) {
+                            Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
+                                .frame(width: 44, height: 44)
+                        }.accessibilityLabel(playback.isPlaying ? "暂停" : "播放")
+                        if !playback.isLive {
+                            Slider(value: Binding(get: { min(playback.elapsedSeconds, playback.durationSeconds) },
+                                                  set: { playback.seek(seconds: $0) }),
+                                   in: 0...max(1, playback.durationSeconds))
+                                .disabled(playback.durationSeconds <= 0).accessibilityLabel("播放进度")
+                        } else { Spacer() }
+                        Text(playback.kernel.rawValue).font(.caption.bold())
+                    }
+                    .padding(.trailing, 12).foregroundStyle(.white).background(.black.opacity(0.5))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+            }
+        } else {
+            PlayerHost(player: playback.player, subtitles: playback.subtitleCues,
+                       subtitleOffset: playback.subtitleOffset, videoGravity: playback.screenScale.gravity,
+                       systemControls: inlineControls)
+        }
+    }
+}

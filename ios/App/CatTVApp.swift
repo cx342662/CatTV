@@ -374,6 +374,7 @@ struct ConfigurationView: View {
                 Text("用于让同一网络的 AirPlay 设备访问需请求头的媒体。开启后重新播放生效；关闭会停止当前局域网代理播放。").font(.caption).foregroundStyle(.secondary)
             }
             Section("偏好设置") {
+                KernelPicker()
                 Picker("界面布局", selection: $mode) {
                     Text("自动适配").tag("auto")
                     Text("手机模式").tag("phone")
@@ -563,8 +564,7 @@ struct DetailView: View {
         ZStack(alignment: .topTrailing) {
             Color.black
             if !expanded {
-                PlayerHost(player: playback.player, subtitles: playback.subtitleCues,
-                           subtitleOffset: playback.subtitleOffset, videoGravity: playback.screenScale.gravity)
+                PlaybackSurface()
                 CommentDisplay()
             }
             if playback.activeLineID != nil && !playback.isLive {

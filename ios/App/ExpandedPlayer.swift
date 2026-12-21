@@ -24,9 +24,7 @@ struct ExpandedPlayer: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            PlayerHost(player: playback.player, subtitles: playback.subtitleCues,
-                       subtitleOffset: playback.subtitleOffset, videoGravity: playback.screenScale.gravity,
-                       systemControls: false)
+            PlaybackSurface(inlineControls: false)
                 .ignoresSafeArea().allowsHitTesting(false)
             CommentDisplay()
             GeometryReader { geometry in
@@ -119,14 +117,14 @@ struct ExpandedPlayer: View {
                                                     dx: gesture.translation.width, dy: gesture.translation.height)
                 direction = mode
                 if mode != .seek {
-                    let origin = dragOrigin ?? (mode == .brightness ? Double(UIScreen.main.brightness) : Double(playback.player.volume))
+                    let origin = dragOrigin ?? (mode == .brightness ? Double(UIScreen.main.brightness) : Double(playback.volume))
                     dragOrigin = origin
                     let value = mode.level(initial: origin, dy: gesture.translation.height, height: size.height)
                     level = value
                     if mode == .brightness {
                         if originalBrightness == nil { originalBrightness = UIScreen.main.brightness }
                         UIScreen.main.brightness = CGFloat(value)
-                    } else { playback.player.volume = Float(value) }
+                    } else { playback.volume = Float(value) }
                     return
                 }
                 guard playback.durationSeconds > 0 else { return }

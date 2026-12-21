@@ -7,6 +7,9 @@ final class NavigationTests: XCTestCase {
         defer { server.stop() }
         let app = XCUIApplication()
         app.launchArguments += ["-CatTV.keepPlayerControls", "YES"]
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            app.launchArguments += ["-CatTV.heroRotate", "NO"]
+        }
         continueAfterFailure = false
         app.launch()
         XCTAssertEqual(app.tabBars.count, 0)
@@ -293,7 +296,9 @@ final class NavigationTests: XCTestCase {
     private func waitForSpotlight(_ app: XCUIApplication) {
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let current = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spotlight-")).firstMatch
-            return current.exists && current.isHittable && (current.value as? String) == "海报已加载"
+            guard current.exists, (current.value as? String) == "海报已加载" else { return false }
+            let frame = current.frame
+            return !frame.isEmpty && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) && current.isHittable
         }, object: app)
         XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 35), .completed)
     }

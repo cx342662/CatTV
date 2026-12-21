@@ -14,7 +14,7 @@ struct CommentDisplay: View {
     var body: some View {
         if visible && !playback.comments.isEmpty {
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playback.isPlaying)) { _ in
-                let time = playback.player.currentTime().seconds - playback.commentOffset
+                let time = playback.currentSeconds - playback.commentOffset
                 Canvas { context, bounds in
                     guard time.isFinite, duration > 0 else { return }
                     let events = playback.comments

@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import AVFoundation
 import MediaPlayer
 import CoreImage
@@ -21,6 +22,55 @@ final class RegressionTests: XCTestCase {
             try await Task.sleep(nanoseconds: 150_000_000)
         }
     }
+
+    @MainActor
+    private func verifyPlayer(_ kernel: PlaybackModel.Kernel) async throws {
+        let media = try XCTUnwrap(Bundle(for: FixtureServer.self).resourceURL).appendingPathComponent("fixtures/test.mp4")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        let model = PlaybackModel()
+        let original = model.kernel
+        defer { model.stop(); model.selectKernel(original); window.isHidden = true }
+        model.selectKernel(kernel)
+        try model.playPersonalMedia(media, title: "Kernel test")
+        let surface = try XCTUnwrap(model.engineSurface)
+        surface.frame = CGRect(x: 0, y: 20, width: 320, height: 180)
+        controller.view.addSubview(surface)
+        try await waitUntil(seconds: 30) {
+            model.failure != nil || (model.hasVideoOutput && model.elapsedSeconds >= 1 && model.durationSeconds > 20)
+        }
+        XCTAssertNil(model.failure)
+        XCTAssertGreaterThanOrEqual(model.elapsedSeconds, 1)
+        XCTAssertTrue(model.hasVideoOutput)
+        XCTAssertEqual(model.kernel, kernel)
+        XCTAssertNil(model.player.currentItem)
+        model.toggle()
+        try await waitUntil { !model.isPlaying }
+        model.toggle()
+        try await waitUntil { model.isPlaying }
+        model.seek(seconds: 12)
+        try await waitUntil { model.elapsedSeconds >= 10 && model.elapsedSeconds < 19 }
+        model.selectKernel(.system)
+        try await waitUntil { model.player.currentItem != nil && model.elapsedSeconds >= 10 && model.isPlaying }
+        XCTAssertNil(model.engineSurface)
+        XCTAssertNil(surface.superview)
+        model.stop()
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        XCTAssertFalse(model.isPlaying)
+        XCTAssertNil(model.player.currentItem)
+    }
+
+    @MainActor
+    func testIJKPlayback() async throws { try await verifyPlayer(.ijk) }
+
+    @MainActor
+    func testVLCPlayback() async throws { try await verifyPlayer(.vlc) }
+
+    @MainActor
+    func testMPVPlayback() async throws { try await verifyPlayer(.mpv) }
 
     @MainActor
     func testRulesAndT4ThroughImportSearchDetailAndPlayback() async throws {
