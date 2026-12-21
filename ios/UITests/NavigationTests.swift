@@ -73,15 +73,16 @@ final class NavigationTests: XCTestCase {
         let spotlight = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spotlight-")).firstMatch
         XCTAssertTrue(spotlight.waitForExistence(timeout: 15))
         let viewport = app.frame
-        let initialSlide = try spotlight.snapshot().identifier
+        var initialSlide: String?
         let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard let current = try? spotlight.snapshot() else { return false }
+            guard let current = try? spotlight.snapshot(), current.identifier.hasPrefix("spotlight-") else { return false }
             let rect = current.frame
-            return current.identifier != initialSlide && current.identifier.hasPrefix("spotlight-") &&
-                current.isEnabled && (current.value as? String) == "海报已加载" &&
-                rect.intersection(viewport).width > viewport.width * 0.85 &&
-                rect.intersection(viewport).height > viewport.height * 0.55 &&
-                abs(rect.midX - viewport.midX) < 3
+            guard current.isEnabled, (current.value as? String) == "海报已加载",
+                  rect.intersection(viewport).width > viewport.width * 0.85,
+                  rect.intersection(viewport).height > viewport.height * 0.55,
+                  abs(rect.midX - viewport.midX) < 3 else { return false }
+            guard let first = initialSlide else { initialSlide = current.identifier; return false }
+            return current.identifier != first
         }, object: app)
         XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 35), .completed)
         capture(app, name: "spotlight-rotated")

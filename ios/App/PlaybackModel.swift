@@ -689,7 +689,7 @@ final class PlaybackModel: ObservableObject {
                     recoverRoute(episode, position: position, message: error.localizedDescription)
                 }
             }
-            if token == expected { resolving = false }
+            if token == expected { resolving = false; updateNowPlaying() }
         }
     }
     private func useEmbeddedPlayer(_ episode: Episode) -> Bool {
@@ -780,8 +780,8 @@ final class PlaybackModel: ObservableObject {
         return video?.lines.compactMap(\.mediaOnly) ?? []
     }
     var durationSeconds: Double {
-        if let engine { return engine.duration }
-        guard let duration = player.currentItem?.duration.seconds, duration.isFinite, duration > 0 else { return 0 }
+        guard let duration = engine?.duration ?? player.currentItem?.duration.seconds,
+              duration.isFinite, duration > 0 else { return 0 }
         return duration
     }
     func seek(seconds: Double) {
@@ -978,9 +978,9 @@ final class PlaybackModel: ObservableObject {
         info[MPNowPlayingInfoPropertyIsLiveStream] = isLive
         let commands = MPRemoteCommandCenter.shared()
         for (command, _) in remoteTargets { command.isEnabled = true }
-        commands.nextTrackCommand.isEnabled = !isLive
-        commands.previousTrackCommand.isEnabled = !isLive
-        commands.changePlaybackPositionCommand.isEnabled = !isLive && duration.isFinite
+        commands.nextTrackCommand.isEnabled = hasAdjacent(1)
+        commands.previousTrackCommand.isEnabled = hasAdjacent(-1)
+        commands.changePlaybackPositionCommand.isEnabled = !isLive && duration.isFinite && duration > 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
     private func interruption(type: UInt?, options: UInt) {

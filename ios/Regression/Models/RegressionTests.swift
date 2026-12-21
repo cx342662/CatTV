@@ -79,6 +79,8 @@ final class RegressionTests: XCTestCase {
         XCTAssertEqual(player.activeEpisodeID, 1)
         XCTAssertEqual(player.episodeName, "EP02")
         XCTAssertNil(player.failure)
+        XCTAssertTrue(MPRemoteCommandCenter.shared().previousTrackCommand.isEnabled)
+        XCTAssertFalse(MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled)
         player.stop()
         player.start(video: video, source: source, line: first.line, episode: first.episode,
                      resume: { _ in 0 }, progress: { _,_ in })

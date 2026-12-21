@@ -662,9 +662,9 @@ struct VideoDetails: View {
                 }
             }
             HStack {
-                Button("上一集") { playback.advance(-1) }
-                Button("下一集") { playback.advance(1) }
-                Button("停止播放") { playback.stop() }
+                Button("上一集") { playback.advance(-1) }.disabled(!playback.hasAdjacent(-1))
+                Button("下一集") { playback.advance(1) }.disabled(!playback.hasAdjacent(1))
+                Button("停止播放") { playback.stop() }.disabled(playback.activeLineID == nil)
             }.buttonStyle(.bordered)
             Button("播放设置") { showMediaTracks = true }
             StopTimerButton()
