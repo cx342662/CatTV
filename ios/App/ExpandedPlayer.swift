@@ -8,6 +8,12 @@ struct ExpandedPlayer: View {
     @State private var controls = true
     @AppStorage("CatTV.keepPlayerControls") private var keepControls = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @AppStorage("CatTV.swipeEpisodes") private var swipe = true
+    @AppStorage("CatTV.mirrorControls") private var mirror = false
+    @AppStorage("CatTV.rememberBrightness") private var rememberBrightness = true
+    @AppStorage("CatTV.miniProgress") private var showMini = true
+    @AppStorage("CatTV.doubleTapSeek") private var quickSeek = false
+    @State private var episodeStep = 0
     @GestureState private var holding = false
     @State private var locked = false
     @State private var settings: MediaTracksView.Panel?
@@ -29,8 +35,13 @@ struct ExpandedPlayer: View {
             CommentDisplay()
             GeometryReader { geometry in
                 Color.clear.contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        if !locked { playback.toggle(); reveal() }
+                    .onTapGesture(count: 2) { point in
+                        guard !locked else { return }
+                        let fraction = point.x / max(1, geometry.size.width)
+                        if quickSeek && !playback.isLive && (fraction < 0.33 || fraction > 0.67) {
+                            playback.seek(seconds: playback.elapsedSeconds + (fraction < 0.33 ? -10 : 10))
+                        } else { playback.toggle() }
+                        reveal()
                     }
                     .onTapGesture { if controls { controls = false } else { reveal() } }
                     .gesture(playerGesture(size: geometry.size))
@@ -41,10 +52,30 @@ struct ExpandedPlayer: View {
                         })
             }
             if holding && !locked && playback.isPlaying {
-                Text(String(format: "%g×", Double(max(2, playback.selectedSpeed))))
+                Text(String(format: "%g×", Double(playback.temporarySpeed)))
                     .padding().background(.black.opacity(0.65), in: Capsule())
             }
-            if playback.resolving { ProgressView().tint(.white) }
+            if let notice = playback.recoveryNotice {
+                HStack {
+                    ProgressView().tint(.white)
+                    Text(notice).lineLimit(2)
+                }.padding().background(.ultraThinMaterial, in: Capsule())
+                    .environment(\.colorScheme, .dark).allowsHitTesting(false)
+            } else if playback.resolving { ProgressView().tint(.white) }
+            if episodeStep != 0 {
+                let available = playback.hasAdjacent(episodeStep)
+                Label(available ? (episodeStep > 0 ? "松开切换下一集" : "松开切换上一集") :
+                      (episodeStep > 0 ? "已是最后一集" : "已是第一集"),
+                      systemImage: episodeStep > 0 ? "forward.end.fill" : "backward.end.fill")
+                    .padding().background(.ultraThinMaterial, in: Capsule())
+                    .environment(\.colorScheme, .dark).allowsHitTesting(false)
+            }
+            if !controls && showMini && playback.durationSeconds > 0 && !playback.isLive {
+                VStack(spacing: 0) {
+                    Spacer()
+                    MiniProgress().frame(height: 3)
+                }.ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
+            }
             if let failure = playback.failure {
                 Text(failure).lineLimit(3).padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                     .environment(\.colorScheme, .dark).allowsHitTesting(false)
@@ -56,7 +87,12 @@ struct ExpandedPlayer: View {
                     .environment(\.colorScheme, .dark).allowsHitTesting(false)
             }
             if let preview {
-                Text(clock(preview)).monospacedDigit().padding().background(.black.opacity(0.65), in: Capsule())
+                VStack(spacing: 4) {
+                    Text(clock(preview) + " / " + clock(playback.durationSeconds)).monospacedDigit()
+                    if let dragOrigin {
+                        Text(String(format: "%+.0f 秒", preview - dragOrigin)).font(.caption.monospacedDigit())
+                    }
+                }.padding().background(.ultraThinMaterial, in: Capsule()).environment(\.colorScheme, .dark).allowsHitTesting(false)
             }
             if controls {
                 if locked {
@@ -78,8 +114,14 @@ struct ExpandedPlayer: View {
         .onChange(of: holding) { active in
             playback.setTemporarySpeed(active && !locked)
         }
+        .onAppear { applyBrightness() }
         .onDisappear { playback.setTemporarySpeed(false); resetDisplay() }
-        .onChange(of: scenePhase) { if $0 != .active { resetDisplay() } }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { applyBrightness() }
+            else { playback.setTemporarySpeed(false); resetDisplay() }
+        }
+        .onChange(of: playback.brightnessKey) { _ in resetDisplay(); applyBrightness() }
+        .onChange(of: rememberBrightness) { _ in resetDisplay(); applyBrightness() }
         .onChange(of: playback.activeLineID) { if $0 == nil { dismiss() } }
         .onChange(of: playback.isPlaying) { _ in reveal() }
         .onChange(of: episodes) { _ in reveal() }
@@ -96,6 +138,13 @@ struct ExpandedPlayer: View {
 
     private func reveal() { controls = true; interaction = UUID() }
 
+    private func applyBrightness() {
+        guard scenePhase == .active, rememberBrightness, let key = playback.brightnessKey,
+              let value = UserDefaults.standard.object(forKey: key) as? Double, (0.01...1).contains(value) else { return }
+        if originalBrightness == nil { originalBrightness = UIScreen.main.brightness }
+        UIScreen.main.brightness = CGFloat(value)
+    }
+
     private func resetDisplay() {
         if let originalBrightness { UIScreen.main.brightness = originalBrightness }
         originalBrightness = nil
@@ -104,6 +153,7 @@ struct ExpandedPlayer: View {
 
     private func clearDrag() {
         direction = nil
+        episodeStep = 0
         level = nil
         dragOrigin = nil
         preview = nil
@@ -114,8 +164,13 @@ struct ExpandedPlayer: View {
             .onChanged { gesture in
                 guard !locked, !holding, scenePhase == .active else { return }
                 let mode = direction ?? PlayerDrag(startX: gesture.startLocation.x, width: size.width,
-                                                    dx: gesture.translation.width, dy: gesture.translation.height)
+                                                    dx: gesture.translation.width, dy: gesture.translation.height,
+                                                    mirrored: mirror, switchEpisodes: swipe && (playback.hasAdjacent(1) || playback.hasAdjacent(-1)))
                 direction = mode
+                if mode == .episode {
+                    episodeStep = mode.step(dy: gesture.translation.height, height: size.height)
+                    return
+                }
                 if mode != .seek {
                     let origin = dragOrigin ?? (mode == .brightness ? Double(UIScreen.main.brightness) : Double(playback.volume))
                     dragOrigin = origin
@@ -127,15 +182,24 @@ struct ExpandedPlayer: View {
                     } else { playback.volume = Float(value) }
                     return
                 }
-                guard playback.durationSeconds > 0 else { return }
+                guard !playback.isLive, playback.durationSeconds > 0 else { return }
                 let origin = dragOrigin ?? playback.elapsedSeconds
                 dragOrigin = origin
                 let delta = Double(gesture.translation.width / max(1, size.width)) * min(180, playback.durationSeconds)
                 preview = min(playback.durationSeconds, max(0, origin + delta))
             }
             .onEnded { _ in
-                if let preview { playback.seek(seconds: preview); reveal() }
-                clearDrag()
+                defer { clearDrag() }
+                guard !locked, !holding, scenePhase == .active else { return }
+                if episodeStep != 0, playback.hasAdjacent(episodeStep) {
+                    playback.advance(episodeStep)
+                    reveal()
+                } else if let preview {
+                    playback.seek(seconds: preview)
+                    reveal()
+                } else if direction == .brightness, rememberBrightness, let level, let key = playback.brightnessKey {
+                    UserDefaults.standard.set(level, forKey: key)
+                }
             }
     }
 
@@ -144,8 +208,13 @@ struct ExpandedPlayer: View {
             HStack {
                 icon("chevron.left", "退出全屏") { dismiss() }
                 icon("xmark.circle", "关闭播放") { playback.stop(); dismiss() }
-                Text(playback.title + "  " + playback.episodeName).lineLimit(1)
-                    .accessibilityIdentifier("expanded-title")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(playback.title + "  " + playback.episodeName).lineLimit(1)
+                        .accessibilityIdentifier("expanded-title")
+                    Text([playback.currentFeature?.site.name, playback.playbackLines.first(where: { $0.id == playback.activeLineID })?.name, playback.kernel.rawValue]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                }
                 Spacer()
                 icon(playback.stopDeadline == nil ? "timer" : "timer.circle.fill",
                      playback.stopDeadline == nil ? "定时退出" : "定时已开启") { timerPanel = true }
@@ -218,6 +287,7 @@ private struct EpisodeChooser: View {
     @EnvironmentObject private var playback: PlaybackModel
     @Environment(\.dismiss) private var dismiss
     @State private var selected: Int?
+    @AppStorage("CatTV.episodeDescending") private var descending = false
     var body: some View {
         NavigationStack {
             let lines = playback.playbackLines
@@ -245,8 +315,22 @@ private struct EpisodeChooser: View {
                     }
                 }
                 if let line = lines.first(where: { $0.id == current }) {
+                    HStack {
+                        Text("共 \(line.episodes.count) 集").font(.subheadline).foregroundStyle(.secondary)
+                        Spacer()
+                        EpisodeOrderButton(descending: $descending)
+                    }.padding(.vertical, 8)
+                    if line.id != playback.activeLineID, let same = playback.sameEpisode(on: line) {
+                        Button {
+                            playback.choose(line: line, episode: same)
+                            dismiss()
+                        } label: {
+                            Label("切换线路并续播 " + same.name, systemImage: "play.fill")
+                                .frame(maxWidth: .infinity)
+                        }.buttonStyle(.borderedProminent).accessibilityIdentifier("continue-same-episode")
+                    }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 85))]) {
-                        ForEach(line.episodes) { episode in
+                        ForEach(line.displayedEpisodes(descending: descending)) { episode in
                             Button(episode.name) {
                                 playback.choose(line: line, episode: episode)
                                 dismiss()
@@ -257,6 +341,23 @@ private struct EpisodeChooser: View {
                 }
             }.padding().navigationTitle("选集").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("关闭") { dismiss() } }
+        }
+    }
+}
+
+private struct MiniProgress: View {
+    @EnvironmentObject private var playback: PlaybackModel
+
+    var body: some View {
+        GeometryReader { proxy in
+            let total = max(1, playback.durationSeconds)
+            let played = max(0, min(1, playback.elapsedSeconds / total))
+            let buffered = max(0, min(1, playback.bufferedSeconds / total))
+            ZStack(alignment: .leading) {
+                Color.white.opacity(0.17)
+                Color.white.opacity(0.45).frame(width: proxy.size.width * CGFloat(buffered))
+                Color.accentColor.frame(width: proxy.size.width * CGFloat(played))
+            }
         }
     }
 }

@@ -55,6 +55,12 @@ public struct ResolvedPlayback: Sendable {
         self.url = url; self.headers = headers; self.requiresWebParsing = requiresWebParsing
     }
 }
+public struct DrivePlaybackRequest: LocalizedError, Sendable {
+    public let share: CloudShare
+    public init(share: CloudShare) { self.share = share }
+    public var errorDescription: String? { "接口返回了网盘分享，请使用网盘线路。" }
+}
+
 public actor PlaybackResolver {
     private let repository: CatalogRepository
     private let parserRepository = ParserRepository()
@@ -96,9 +102,7 @@ public actor PlaybackResolver {
         } else if [0, 1].contains(site.type) {
             requiresWeb = prefix?.isEmpty == false
         } else { throw SourceError.unsupportedSource(site.type) }
-        guard CloudShare(address) == nil else {
-            throw SourceError.invalidConfiguration("接口返回了网盘分享，请使用网盘线路。")
-        }
+        if let share = CloudShare(String(address.prefix { $0 != "|" })) { throw DrivePlaybackRequest(share: share) }
         if let divider = address.firstIndex(of: "|") {
             let options = String(address[address.index(after: divider)...])
             if options.contains("=") {

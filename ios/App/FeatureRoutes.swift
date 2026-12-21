@@ -108,7 +108,7 @@ struct FilmSources: View {
     }
 
     private func select(_ choice: SearchSourceResult?) {
-        if choice?.id != routes.selected?.id && !playback.isLive { playback.stop() }
+        if (choice?.id != routes.selected?.id || playback.currentFeature?.site.key != choice?.id) && !playback.isLive { playback.stop() }
         routes.choose(choice)
     }
 
@@ -125,7 +125,7 @@ struct FilmSources: View {
     }
 
     private func chip(_ label: String, choice: SearchSourceResult?) -> some View {
-        let current = routes.selected?.id == choice?.id
+        let current = (playback.currentFeature?.site.key ?? routes.selected?.id) == choice?.id
         return Button { select(choice) } label: {
             HStack(spacing: 4) {
                 if current { Image(systemName: "checkmark") }

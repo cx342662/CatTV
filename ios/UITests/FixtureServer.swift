@@ -131,6 +131,9 @@ final class FixtureServer: @unchecked Sendable {
             case "/film/12":
                 let page = "<row><a href='/test.mp4'>Part A</a><a href='/test.mp4'>Part B</a></row><row><a href='/test.mp4'>Backup</a></row>"
                 send(connection, data: Data(page.utf8), mime: "text/html", headOnly: false)
+            case "/share-play":
+                let body = #"{"data":{"parse":1,"url":"https://pan.quark.cn/s/testShare?from=test","header":{"Authorization":"fixture"}}}"#
+                send(connection, data: Data(body.utf8), mime: "application/json", headOnly: false)
             case "/t4":
                 let query = URLComponents(string: String(parts[1]))?.queryItems ?? []
                 let playback = query.contains { $0.name == "play" && $0.value == "video-12" }

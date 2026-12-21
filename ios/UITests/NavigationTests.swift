@@ -123,7 +123,20 @@ final class NavigationTests: XCTestCase {
         let backup = app.buttons["expanded-line-1"]
         XCTAssertTrue(backup.waitForExistence(timeout: 25))
         backup.tap()
-        app.buttons["expanded-episode-1"].tap()
+        let order = app.buttons["episode-order"]
+        XCTAssertTrue(order.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["continue-same-episode"].waitForExistence(timeout: 10))
+        order.tap()
+        let episodeOne = app.buttons["expanded-episode-0"]
+        let episodeTwo = app.buttons["expanded-episode-1"]
+        XCTAssertTrue(episodeTwo.waitForExistence(timeout: 5))
+        let reversed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            episodeTwo.frame.midX < episodeOne.frame.midX || episodeTwo.frame.midY < episodeOne.frame.midY
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [reversed], timeout: 6), .completed)
+        capture(app, name: "episode-descending-and-continue")
+        order.tap()
+        episodeTwo.tap()
         let title = app.staticTexts["expanded-title"]
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Episode 2"), object: title)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 110), .completed)

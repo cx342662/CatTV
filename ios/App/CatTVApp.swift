@@ -403,6 +403,7 @@ struct ConfigurationView: View {
             }
             Section("偏好设置") {
                 KernelPicker()
+                NavigationLink("播放与手势") { PlayerPreferences() }
                 Picker("界面布局", selection: $mode) {
                     Text("自动适配").tag("auto")
                     Text("手机模式").tag("phone")
@@ -469,8 +470,18 @@ struct VideoDetails: View {
     @EnvironmentObject var playback: PlaybackModel
     @StateObject private var widgetArtwork = PosterModel()
     @State private var biliDetailFailed = false
+    @State private var resolvedShare: CloudShare?
+    private func presentResolvedShare() {
+        if !expanded, let share = playback.takeDrive(for: navigationID) { resolvedShare = share }
+    }
     @State private var loadedVideo: Video?
+    @AppStorage("CatTV.episodeDescending") private var descending = false
+    private var detailSource: SourceSite? {
+        if let active = playback.currentFeature, active.owner == navigationID { return active.site }
+        return source
+    }
     private var video: Video? {
+        if let active = playback.currentFeature, active.owner == navigationID { return active.video }
         if chooser != nil && !matched && source?.isDouban == true { return chooser?.routes.metadata }
         return loadedVideo
     }
@@ -482,6 +493,7 @@ struct VideoDetails: View {
     @State private var navigationID = UUID()
     @AppStorage("CatTV.layout") private var mode = "auto"
     @ViewBuilder private func playerPane(height: CGFloat) -> some View {
+        let source = detailSource
         let folders = (video ?? summary).cloudShares
         if (chooser != nil || !folders.isEmpty || source?.isHuBan == true) && playback.activeLineID == nil && playback.embeddedURL == nil {
             Color.black.frame(height: height)
@@ -562,17 +574,24 @@ struct VideoDetails: View {
         .onChange(of: playback.activeLineID) { id in
             if let id, !playback.isLive { lineIndex = id }
         }
-        if playback.resolving { ProgressView("正在解析播放地址") }
+        if let notice = playback.recoveryNotice {
+            Text(notice).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)
+        } else if playback.resolving { ProgressView("正在解析播放地址") }
         Text("播放进度：\(Int(playback.elapsedSeconds))秒").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("playback-progress")
     }
     private func play(_ video: Video, source: SourceSite, line: PlaybackLine, episode: Episode) {
-        playback.start(video: video, source: source, line: line, episode: episode, parser: selectedParser) { item in
-            userLibrary.resumePosition(source: source, video: video, episode: item)
-        } progress: { item, position in
-            userLibrary.record(source: source, video: video, episode: item, position: position)
-        }
+        let history = userLibrary
+        let alternatives = PlaybackAlternatives(owner: navigationID, history: history, library: library, routes: chooser?.routes)
+        let changingLine = playback.currentFeature?.owner == navigationID && playback.activeLineID != line.id
+        let sameEpisode = playback.sameEpisode(on: line)?.address == episode.address
+        let position = changingLine && sameEpisode ? playback.elapsedSeconds : nil
+        playback.start(video: video, source: source, line: line, episode: episode, parser: selectedParser, alternatives: alternatives,
+                       resume: { history.resumePosition(source: source, video: video, episode: $0) },
+                       progress: { history.record(source: source, video: video, episode: $0, position: $1) },
+                       inheritedPosition: position)
     }
     @ViewBuilder private var details: some View {
+        let source = detailSource
         if biliDetailFailed { Text("暂时无法加载选集，可以尝试平台播放器。").font(.footnote).foregroundStyle(.secondary) }
         if let chooser { chooser }
         if let video, !video.cloudShares.isEmpty {
@@ -620,18 +639,23 @@ struct VideoDetails: View {
             ScrollView(.horizontal) {
                 HStack {
                     ForEach(video.lines.compactMap(\.mediaOnly)) { line in
-                        Button(line.name) { lineIndex = line.id }.buttonStyle(.bordered)
+                        Button(line.name) { lineIndex = line.id }.buttonStyle(CatalogChipStyle(selected: lineIndex == line.id))
                     }
                 }
             }
-            Text("选集").font(.headline)
+            HStack {
+                Text("选集").font(.headline)
+                Spacer()
+                EpisodeOrderButton(descending: $descending)
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 85))]) {
-                ForEach(video.lines.first(where: { $0.id == lineIndex })?.mediaOnly?.episodes ?? []) { episode in
+                ForEach(video.lines.first(where: { $0.id == lineIndex })?.mediaOnly?.displayedEpisodes(descending: descending) ?? []) { episode in
                     Button(episode.name) {
                         if let source, let line = video.lines.first(where: { $0.id == lineIndex }) {
                             play(video, source: source, line: line, episode: episode)
                         }
-                    }.buttonStyle(.bordered).accessibilityIdentifier("episode-\(episode.id)")
+                    }.buttonStyle(CatalogChipStyle(selected: playback.activeLineID == lineIndex && playback.activeEpisodeID == episode.id))
+                        .accessibilityIdentifier("episode-\(episode.id)")
                 }
             }
             HStack {
@@ -666,11 +690,17 @@ struct VideoDetails: View {
                     }.padding(6)
                 }
             }
-        }.fullScreenCover(isPresented: $expanded) { ExpandedPlayer() }
+        }.fullScreenCover(isPresented: $expanded, onDismiss: presentResolvedShare) { ExpandedPlayer() }
+        .fullScreenCover(item: $resolvedShare) { share in DriveSheet(share: share) }
+        .onChange(of: playback.pendingDrive?.share) { _ in presentResolvedShare() }
         .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
             .sheet(isPresented: $showMediaTracks) { MediaTracksView() }
             .onAppear { chrome.enter(navigationID) }
+            .onChange(of: playback.currentFeature?.site.key) { _ in
+                selectedParser = nil
+                lineIndex = playback.activeLineID ?? video?.firstFeature?.line.id ?? 0
+            }
             .onDisappear {
                 chrome.leave(navigationID)
                 if !expanded && !showMediaTracks && !playback.isLive && (playback.activeLineID != nil || playback.embeddedURL != nil) {

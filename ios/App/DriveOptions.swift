@@ -68,6 +68,42 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var files: [ShareFileRow] = []
     @Published private(set) var listingHint: String?
     @Published private(set) var inFolder = false
+    @Published private(set) var status: ShareVideoStatus?
+    private var monitor: Task<Void, Never>?
+    private var command: Task<Void, Never>?
+
+    private func watchVideo() {
+        monitor?.cancel()
+        monitor = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 800_000_000) } catch { return }
+                guard let self, let share = self.current, let page = self.web.url else { return }
+                guard !self.web.isLoading, ShareDirectory.sameFolder(page, share: share) else {
+                    self.status = nil
+                    continue
+                }
+                let result = try? await ShareVideoControl.send(.inspect, web: self.web, page: page)
+                guard !Task.isCancelled, self.current == share else { return }
+                if self.web.url == page && self.status != result { self.status = result }
+            }
+        }
+    }
+
+    func control(_ action: ShareVideoControl.Action, value: Double = 0) {
+        guard let share = current, let page = web.url, ShareDirectory.sameFolder(page, share: share) else { return }
+        command?.cancel()
+        command = Task { @MainActor [weak self] in
+            guard let self, self.current == share, self.web.url == page, !Task.isCancelled else { return }
+            do {
+                let result = try await ShareVideoControl.send(action, value: value, web: self.web, page: page)
+                guard !Task.isCancelled, self.web.url == page, self.current == share else { return }
+                self.status = result
+                self.failure = nil
+            } catch {
+                if !Task.isCancelled { self.failure = "请使用网盘页面的播放控件。" }
+            }
+        }
+    }
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -79,6 +115,11 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     private func resetFolder() {
+        monitor?.cancel()
+        monitor = nil
+        command?.cancel()
+        command = nil
+        status = nil
         refreshTask?.cancel()
         refreshTask = nil
         files = []
@@ -127,6 +168,7 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         readFiles(automatic: true)
+        watchVideo()
     }
 
     func open(_ share: CloudShare) {
@@ -199,6 +241,9 @@ struct DriveSheet: View {
             VStack(spacing: 0) {
                 if let failure = browser.failure { Text(failure).font(.footnote).padding(10) }
                 ShareWebSurface(browser: browser)
+                if let status = browser.status {
+                    ShareVideoBar(browser: browser, status: status)
+                }
                 if browser.inFolder {
                     Divider()
                     HStack {

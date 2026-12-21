@@ -30,6 +30,119 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testKernelRecoveryKeepsPreferenceAndClosesOldSession() async throws {
+        let media = try XCTUnwrap(Bundle(for: FixtureServer.self).resourceURL).appendingPathComponent("fixtures/test.mp4")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        let player = PlaybackModel()
+        defer { player.stop(); window.isHidden = true }
+        try player.playPersonalMedia(media, title: "Fallback")
+        try await waitUntil { player.isPlaying && player.elapsedSeconds >= 1 }
+        let item = try XCTUnwrap(player.player.currentItem)
+        NotificationCenter.default.post(name: .AVPlayerItemFailedToPlayToEndTime, object: item)
+        try await waitUntil { player.engineSurface != nil }
+        XCTAssertEqual(player.kernel, .mpv)
+        let surface = try XCTUnwrap(player.engineSurface)
+        surface.frame = CGRect(x: 0, y: 20, width: 320, height: 180)
+        controller.view.addSubview(surface)
+        try await waitUntil { player.hasVideoOutput && player.isPlaying && player.elapsedSeconds >= 1 }
+        XCTAssertNil(UserDefaults.standard.string(forKey: "CatTV.kernel"))
+        player.stop()
+        NotificationCenter.default.post(name: .AVPlayerItemFailedToPlayToEndTime, object: item)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertNil(player.engineSurface)
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertNil(player.recoveryNotice)
+        XCTAssertEqual(player.kernel, .system)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+
+    @MainActor
+    func testRetryLineSkipsTrailerAndResumesSameEpisode() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let config = #"{"sites":[{"key":"vod","name":"Test","type":1,"api":"\#(server.baseURL)/api"}]}"#
+        let source = try XCTUnwrap(SourceConfiguration.decode(Data(config.utf8)).sites.first)
+        let text = #"{"vod_id":"line-test","vod_name":"Feature","vod_play_from":"A$$$预告$$$B","vod_play_url":"第2集$noscheme:bad$$$EP2$\#(server.baseURL)/test.mp4$$$EP1$\#(server.baseURL)/missing#EP02$\#(server.baseURL)/test.mp4"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(text.utf8))
+        let first = try XCTUnwrap(video.firstFeature)
+        let player = PlaybackModel()
+        defer { player.stop() }
+        player.start(video: video, source: source, line: first.line, episode: first.episode,
+                     resume: { _ in 12 }, progress: { _,_ in })
+        try await waitUntil(seconds: 45) { player.isPlaying && player.elapsedSeconds >= 11 }
+        XCTAssertEqual(player.activeLineID, 2)
+        XCTAssertEqual(player.activeEpisodeID, 1)
+        XCTAssertEqual(player.episodeName, "EP02")
+        XCTAssertNil(player.failure)
+        player.stop()
+        player.start(video: video, source: source, line: first.line, episode: first.episode,
+                     resume: { _ in 0 }, progress: { _,_ in })
+        player.stop()
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertNil(player.activeLineID)
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertFalse(player.resolving)
+    }
+
+    @MainActor
+    func testSearchAfterFailureRecordsOnlyReplacement() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let library = LibraryModel(storage: try directory().appendingPathComponent("sources.json"))
+        library.configurationURL = server.baseURL + "/chart-test.json"
+        await library.importConfiguration()
+        let history = UserLibrary(file: try directory().appendingPathComponent("history.json"))
+        let source = try XCTUnwrap(library.configuration?.sites.first(where: { $0.key == "route1" }))
+        let original = #"{"vod_id":"failed","vod_name":"CI Route","vod_year":2026,"vod_play_url":"第01集$noscheme:bad"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(original.utf8))
+        let first = try XCTUnwrap(video.firstFeature)
+        let player = PlaybackModel()
+        defer { player.stop() }
+        let options = PlaybackAlternatives(owner: UUID(), history: history, library: library, routes: nil)
+        player.start(video: video, source: source, line: first.line, episode: first.episode, alternatives: options,
+                     resume: { _ in 8 }, progress: { _,_ in XCTFail("Original did not play") })
+        try await waitUntil(seconds: 45) { player.isPlaying && player.elapsedSeconds >= 7 }
+        let key = try XCTUnwrap(player.currentFeature?.site.key)
+        XCTAssertTrue(["route7", "route8"].contains(key))
+        XCTAssertEqual(player.episodeName, "Episode 1")
+        player.stop()
+        XCTAssertEqual(history.history.first?.source.key, key)
+        XCTAssertEqual(history.history.count, 1)
+    }
+
+    @MainActor
+    func testDriveReturnedByPlaybackEndpointNotSentToDecoder() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let config = #"{"sites":[{"key":"api","type":4,"name":"Test","api":"\#(server.baseURL)/share-play"}]}"#
+        let source = try XCTUnwrap(SourceConfiguration.decode(Data(config.utf8)).sites.first)
+        let text = #"{"vod_id":"share","vod_name":"Share","vod_play_url":"Part 1$file-id"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(text.utf8))
+        let first = try XCTUnwrap(video.firstFeature)
+        let library = LibraryModel(storage: try directory().appendingPathComponent("config.json"))
+        let history = UserLibrary(file: try directory().appendingPathComponent("history.json"))
+        let owner = UUID()
+        let player = PlaybackModel()
+        defer { player.stop() }
+        player.start(video: video, source: source, line: first.line, episode: first.episode,
+                     alternatives: PlaybackAlternatives(owner: owner, history: history, library: library, routes: nil),
+                     resume: { _ in 0 }, progress: { _,_ in })
+        try await waitUntil { player.pendingDrive != nil || player.failure != nil }
+        XCTAssertNil(player.failure)
+        XCTAssertNil(player.takeDrive(for: UUID()))
+        XCTAssertEqual(player.takeDrive(for: owner)?.url.absoluteString, "https://pan.quark.cn/s/testShare")
+        XCTAssertNil(player.takeDrive(for: owner))
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertNil(player.engine)
+        XCTAssertNil(player.activeLineID)
+    }
+
+    @MainActor
     private func verifyPlayer(_ kernel: PlaybackModel.Kernel) async throws {
         let media = try XCTUnwrap(Bundle(for: FixtureServer.self).resourceURL).appendingPathComponent("fixtures/test.mp4")
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -364,6 +477,14 @@ final class RegressionTests: XCTestCase {
         session.web.load(URLRequest(url: page))
         try await waitUntil { session.state == .playing || session.state == .failed }
         XCTAssertEqual(session.state, .playing)
+        let pause = try await ShareVideoControl.send(.toggle, web: session.web, page: page)
+        XCTAssertEqual(pause?.paused, true)
+        let speed = try await ShareVideoControl.send(.speed, value: 1.5, web: session.web, page: page)
+        XCTAssertEqual(speed?.speed, 1.5)
+        let seek = try await ShareVideoControl.send(.seek, value: 10, web: session.web, page: page)
+        XCTAssertEqual(try XCTUnwrap(seek?.elapsed), 10, accuracy: 1)
+        let incorrectPage = try await ShareVideoControl.send(.inspect, web: session.web, page: page.appendingPathComponent("other"))
+        XCTAssertNil(incorrectPage)
         session.stop()
         try await waitUntil { !session.web.isLoading }
         let count = try await session.web.evaluateJavaScript("document.querySelectorAll('video').length")

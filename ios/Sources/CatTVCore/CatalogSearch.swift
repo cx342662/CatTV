@@ -2,12 +2,8 @@ import Foundation
 
 public extension Video {
     var firstFeature: (line: PlaybackLine, episode: Episode)? {
-        func clip(_ name: String) -> Bool {
-            let value = name.lowercased()
-            return ["预告", "預告", "先导片", "花絮", "片花", "试看", "片段", "trailer", "teaser", "preview"].contains { value.contains($0) }
-        }
-        for line in lines where !clip(line.name) {
-            for episode in line.episodes where !clip(episode.name) {
+        for line in lines where !PlaybackLine.isPreview(line.name) {
+            for episode in line.episodes where !PlaybackLine.isPreview(episode.name) {
                 let address = episode.address.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !address.isEmpty, !["null", "undefined", "about:blank"].contains(address.lowercased()) else { continue }
                 if CloudShare(address) != nil { continue }
