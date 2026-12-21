@@ -68,3 +68,20 @@ struct PlaybackSurface: View {
         }
     }
 }
+
+struct PlaybackRetry: View {
+    @EnvironmentObject private var playback: PlaybackModel
+    let message: String
+    var body: some View {
+        VStack(spacing: 10) {
+            Text(message).font(.callout).multilineTextAlignment(.center).lineLimit(3)
+            HStack(spacing: 12) {
+                Button { playback.retry() } label: { Label("重试", systemImage: "arrow.clockwise") }
+                    .buttonStyle(.borderedProminent).accessibilityIdentifier("retry-playback")
+                Button("关闭") { playback.stop() }.buttonStyle(.bordered)
+            }
+        }.foregroundStyle(.white).padding(12)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .environment(\.colorScheme, .dark).padding(.horizontal, 20)
+    }
+}

@@ -556,6 +556,9 @@ struct VideoDetails: View {
             if !expanded {
                 PlaybackSurface()
                 CommentDisplay()
+                if let message = playback.retryMessage {
+                    PlaybackRetry(message: message).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
             if playback.activeLineID != nil && !playback.isLive {
                 Button { playback.stop() } label: {

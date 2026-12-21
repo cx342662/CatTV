@@ -110,9 +110,98 @@ final class RegressionTests: XCTestCase {
         let key = try XCTUnwrap(player.currentFeature?.site.key)
         XCTAssertTrue(["route7", "route8"].contains(key))
         XCTAssertEqual(player.episodeName, "Episode 1")
+        let candidates = await player.matchingEpisodes()
+        let backup = try XCTUnwrap(candidates.first)
+        XCTAssertNotEqual(backup.site.key, key)
+        XCTAssertTrue(player.switchSource(backup))
+        XCTAssertFalse(player.switchSource(backup))
+        try await waitUntil(seconds: 45) { player.isPlaying && player.elapsedSeconds >= 7 }
+        XCTAssertEqual(player.currentFeature?.site.key, backup.site.key)
         player.stop()
-        XCTAssertEqual(history.history.first?.source.key, key)
-        XCTAssertEqual(history.history.count, 1)
+        XCTAssertFalse(player.switchSource(backup))
+        XCTAssertEqual(history.history.first?.source.key, backup.site.key)
+        XCTAssertEqual(Set(history.history.map { $0.source.key }), Set([key, backup.site.key]))
+    }
+
+    @MainActor
+    func testUserRetryRestoresPositionWhenAutomaticSwitchWasOff() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let config = #"{"sites":[{"key":"retry","name":"Test","type":1,"api":"\#(server.baseURL)/api"}]}"#
+        let site = try XCTUnwrap(SourceConfiguration.decode(Data(config.utf8)).sites.first)
+        let text = #"{"vod_id":"retry","vod_name":"Retry","vod_play_from":"A$$$B","vod_play_url":"EP1$noscheme:bad$$$EP01$\#(server.baseURL)/test.mp4"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(text.utf8))
+        let first = try XCTUnwrap(video.firstFeature)
+        let player = PlaybackModel()
+        let settings = UserDefaults.standard
+        settings.set(false, forKey: "CatTV.autoLine")
+        settings.set(false, forKey: "CatTV.autoSource")
+        defer {
+            player.stop()
+            settings.removeObject(forKey: "CatTV.autoLine")
+            settings.removeObject(forKey: "CatTV.autoSource")
+        }
+        let library = LibraryModel(storage: try directory().appendingPathComponent("sources.json"))
+        let history = UserLibrary(file: try directory().appendingPathComponent("history.json"))
+        player.start(video: video, source: site, line: first.line, episode: first.episode,
+                     alternatives: PlaybackAlternatives(owner: UUID(), history: history, library: library, routes: nil),
+                     resume: { _ in 16 }, progress: { _,_ in })
+        try await waitUntil { player.retryMessage != nil }
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        XCTAssertEqual(player.activeLineID, first.line.id)
+        XCTAssertEqual(player.elapsedSeconds, 16)
+        settings.set(true, forKey: "CatTV.autoLine")
+        player.retry()
+        try await waitUntil(seconds: 45) { player.isPlaying && player.elapsedSeconds >= 15 }
+        XCTAssertEqual(player.activeLineID, 1)
+        XCTAssertNil(player.retryMessage)
+        player.stop()
+        player.retry()
+        XCTAssertNil(player.activeLineID)
+    }
+
+    @MainActor
+    func testNextAssetIsPreparedAndClearedOnStop() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let settings = UserDefaults.standard
+        settings.set(60, forKey: "CatTV.prepareNext")
+        settings.set(2.5, forKey: "CatTV.holdSpeed")
+        settings.set(1.25, forKey: "CatTV.defaultSpeed")
+        let player = PlaybackModel()
+        defer {
+            player.stop()
+            for key in ["CatTV.prepareNext", "CatTV.holdSpeed", "CatTV.defaultSpeed", "CatTV.playNext"] {
+                settings.removeObject(forKey: key)
+            }
+        }
+        let config = #"{"sites":[{"key":"prep","name":"Test","type":1,"api":"\#(server.baseURL)/api"}]}"#
+        let source = try XCTUnwrap(SourceConfiguration.decode(Data(config.utf8)).sites.first)
+        let text = #"{"vod_id":"prep","vod_name":"Preload","vod_play_url":"EP1$\#(server.baseURL)/test.mp4#EP2$\#(server.baseURL)/test.mp4?next=2"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(text.utf8))
+        let first = try XCTUnwrap(video.firstFeature)
+        player.start(video: video, source: source, line: first.line, episode: first.episode,
+                     resume: { _ in 0 }, progress: { _,_ in })
+        try await waitUntil(seconds: 45) { player.isPlaying && player.durationSeconds > 60 }
+        XCTAssertEqual(player.selectedSpeed, 1.25)
+        player.setTemporarySpeed(true)
+        XCTAssertEqual(player.player.rate, 2.5)
+        player.setTemporarySpeed(false)
+        XCTAssertEqual(player.player.rate, 1.25)
+        player.seek(seconds: player.durationSeconds - 40)
+        try await waitUntil(seconds: 30) { player.preparedEpisode == "EP2" }
+        player.advance(1)
+        try await waitUntil(seconds: 45) { player.activeEpisodeID == 1 && player.elapsedSeconds > 0.2 && player.isPlaying }
+        XCTAssertNil(player.preparedEpisode)
+        settings.set(false, forKey: "CatTV.playNext")
+        player.advance(-1)
+        try await waitUntil(seconds: 45) { player.activeEpisodeID == 0 && player.isPlaying && player.elapsedSeconds > 0.2 }
+        let item = try XCTUnwrap(player.player.currentItem)
+        NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: item)
+        try await waitUntil { player.activeLineID == nil }
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertNil(player.preparedEpisode)
     }
 
     @MainActor

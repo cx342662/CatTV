@@ -143,6 +143,67 @@ final class PlaybackModel: ObservableObject {
     private var recovery = PlaybackRecovery()
     private var opening: Task<Void, Never>?
     private var requestedPosition = 0.0
+    private var preload: Task<Void, Never>?
+    private var preloaded: AVURLAsset?
+    private var preloadFor: String?
+    @Published private(set) var preparedEpisode: String?
+
+    func clearPreload() {
+        preload?.cancel()
+        preload = nil
+        preloaded?.cancelLoading()
+        preloaded = nil
+        preloadFor = nil
+        preparedEpisode = nil
+    }
+
+    private func prepareNext(after episode: Episode, seconds: Double, duration: Double) {
+        let lead = UserDefaults.standard.integer(forKey: "CatTV.prepareNext")
+        guard [30, 60, 120].contains(lead) else {
+            if preloadFor != nil { clearPreload() }
+            return
+        }
+        guard enabled("playNext"), kernel == .system, preferredKernel == .system,
+              duration.isFinite, duration > 0, seconds > 0,
+              duration - seconds - skipSettings.outro <= Double(lead), preloadFor == nil,
+              let source, [0, 1].contains(source.type), !source.isDouban, source.platform == nil,
+              source.headers.isEmpty, (source.playUrl ?? "").isEmpty, selectedParser == nil,
+              let line, !PlaybackLine.isPreview(line.name),
+              let index = line.episodes.firstIndex(where: { $0.id == episode.id }),
+              line.episodes.indices.contains(index + 1) else { return }
+        let next = line.episodes[index + 1]
+        guard !PlaybackLine.isPreview(next.name), let url = URL(string: next.address),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
+              url.user == nil, url.password == nil, !next.address.contains("|"),
+              ["mp4", "mov", "m4v", "m3u8"].contains(url.pathExtension.lowercased()),
+              CloudShare(next.address) == nil else { return }
+        let asset = AVURLAsset(url: url)
+        preloadFor = next.address
+        preloaded = asset
+        preload = Task { @MainActor [weak self] in
+            let canPlay = (try? await asset.load(.isPlayable)) == true
+            guard let self, !Task.isCancelled, self.preloaded === asset else { return }
+            if canPlay { self.preparedEpisode = next.name }
+            else { self.preloaded = nil }
+        }
+    }
+
+    private func takePreparedAsset(_ url: URL) -> AVURLAsset? {
+        guard let asset = preloaded, preparedEpisode != nil, asset.url == url else {
+            clearPreload()
+            return nil
+        }
+        preloaded = nil
+        clearPreload()
+        return asset
+    }
+
+    private func finishEpisode() {
+        guard !skipEndApplied else { return }
+        skipEndApplied = true
+        if enabled("playNext") && hasAdjacent(1) { advance(1) }
+        else { stop() }
+    }
     private var alternatives: PlaybackAlternatives?
     @Published private(set) var pendingDrive: (owner: UUID, share: CloudShare)?
     func takeDrive(for owner: UUID) -> CloudShare? {
@@ -232,12 +293,39 @@ final class PlaybackModel: ObservableObject {
         recoverRoute(episode, position: seconds, message: message)
     }
 
+    @Published private(set) var retryMessage: String?
+
+    func retry() {
+        guard retryMessage != nil, !resolving, let currentEpisode else { return }
+        open(currentEpisode, inheritedPosition: elapsedSeconds)
+    }
+
+    private func offerRetry(_ episode: Episode, position: Double, message: String) {
+        guard !isLive, alternatives != nil else { stop(); failure = message; return }
+        saveProgress()
+        task?.cancel()
+        task = nil
+        token = UUID()
+        resolving = false
+        recoveryNotice = nil
+        detachItem()
+        clearPreload()
+        sniffer.cancel()
+        let previous = proxy
+        proxy = nil
+        usingLANProxy = false
+        Task { await previous?.stop() }
+        endAudio()
+        currentEpisode = episode
+        elapsedSeconds = position.isFinite ? max(0, position) : 0
+        retryMessage = message
+    }
+
     private func recoverRoute(_ episode: Episode, position: Double, message: String) {
         guard !isLive, let video, let source, recovery.remaining > 0, !source.isDouban,
               !source.hasBiliPlayer, let line, !PlaybackLine.isPreview(line.name),
               line.equivalent(to: episode)?.address == episode.address else {
-            stop()
-            failure = message
+            offerRetry(episode, position: position, message: message)
             return
         }
         if enabled("autoLine") {
@@ -253,8 +341,7 @@ final class PlaybackModel: ObservableObject {
             }
         }
         guard enabled("autoSource"), let alternatives, let history = alternatives.history else {
-            stop()
-            failure = message
+            offerRetry(episode, position: position, message: message)
             return
         }
         saveProgress()
@@ -267,32 +354,55 @@ final class PlaybackModel: ObservableObject {
         task = Task { @MainActor [weak self] in
             let matches = await alternatives.choices(for: video)
             guard let self, !Task.isCancelled, self.token == expected else { return }
-            for result in matches where !self.recovery.sources.contains(result.site.key) {
-                guard !result.site.hasBiliPlayer, result.site.platform == nil,
-                      let replacement = result.featureMatch(for: video) else { continue }
-                for other in replacement.lines.compactMap(\.mediaOnly) {
-                    guard let same = other.equivalent(to: episode) else { continue }
-                    self.recovery.remaining -= 1
-                    self.recovery.beginSource(result.site.key)
-                    self.recovery.beginLine(other.id)
-                    self.source = result.site
-                    self.video = replacement
-                    self.title = replacement.name
-                    self.line = other
-                    self.currentFeature = (alternatives.owner, result.site, replacement)
-                    self.selectedParser = nil
-                    self.resume = { history.resumePosition(source: result.site, video: replacement, episode: $0) }
-                    self.onProgress = { history.record(source: result.site, video: replacement, episode: $0, position: $1) }
-                    self.loadSkipSettings()
-                    self.activeLineID = other.id
-                    self.recoveryNotice = "切换站点 · " + result.site.name + " · " + same.name
-                    self.open(same, inheritedPosition: position, retrying: true)
-                    return
-                }
+            if self.enabled("autoSource"), let candidate = MatchingEpisode.candidates(matches, session: expected, video: video, episode: episode,
+                                                           excluding: self.recovery.sources).first {
+                self.recovery.remaining -= 1
+                self.useMatch(candidate, alternatives: alternatives, history: history, position: position)
+                return
             }
-            self.stop()
-            self.failure = message + "，未找到其他可用的同集线路。"
+            self.offerRetry(episode, position: position, message: message + "，未找到其他可用的同集线路。")
         }
+    }
+
+    var canFindSameEpisode: Bool {
+        guard !resolving, !isLive, alternatives != nil, let source, let line, let currentEpisode,
+              !source.hasBiliPlayer, !source.isDouban, !source.isWidgetFeed else { return false }
+        return line.equivalent(to: currentEpisode)?.address == currentEpisode.address
+    }
+
+    func matchingEpisodes() async -> [MatchingEpisode] {
+        guard canFindSameEpisode, let alternatives, let video, let source, let currentEpisode else { return [] }
+        let session = token
+        let results = await alternatives.choices(for: video)
+        guard !Task.isCancelled, session == token else { return [] }
+        return MatchingEpisode.candidates(results, session: session, video: video, episode: currentEpisode, excluding: [source.key])
+    }
+
+    func switchSource(_ candidate: MatchingEpisode) -> Bool {
+        guard token == candidate.session, !resolving, let alternatives, let history = alternatives.history else { return false }
+        let position = elapsedSeconds
+        saveProgress()
+        detachItem()
+        recovery = PlaybackRecovery()
+        useMatch(candidate, alternatives: alternatives, history: history, position: position)
+        return true
+    }
+
+    private func useMatch(_ match: MatchingEpisode, alternatives: PlaybackAlternatives, history: UserLibrary, position: Double) {
+        recovery.beginSource(match.site.key)
+        recovery.beginLine(match.line.id)
+        source = match.site
+        video = match.video
+        title = match.video.name
+        line = match.line
+        currentFeature = (alternatives.owner, match.site, match.video)
+        selectedParser = nil
+        resume = { history.resumePosition(source: match.site, video: match.video, episode: $0) }
+        onProgress = { history.record(source: match.site, video: match.video, episode: $0, position: $1) }
+        loadSkipSettings()
+        activeLineID = match.line.id
+        recoveryNotice = "切换站点 · " + match.site.name + " · " + match.episode.name
+        open(match.episode, inheritedPosition: position, retrying: true)
     }
 
     private func detachItem() {
@@ -307,6 +417,7 @@ final class PlaybackModel: ObservableObject {
 
     func selectKernel(_ next: Kernel) {
         guard next != kernel, !resolving else { return }
+        clearPreload()
         beginEpisode()
         kernel = next
         UserDefaults.standard.set(next.rawValue, forKey: "CatTV.kernel")
@@ -359,10 +470,7 @@ final class PlaybackModel: ObservableObject {
                     return
                 }
                 if current.ended {
-                    if !self.skipEndApplied {
-                        self.skipEndApplied = true
-                        if self.hasAdjacent(1) { self.advance(1) } else { self.stop() }
-                    }
+                    self.finishEpisode()
                     return
                 }
                 self.isPlaying = current.playing && !self.pausedByUser
@@ -385,9 +493,9 @@ final class PlaybackModel: ObservableObject {
                 skipIntroApplied = true
                 if let target = skipSettings.introTarget(position: seconds, duration: duration) { seek(seconds: target) }
             }
+            prepareNext(after: episode, seconds: seconds, duration: duration)
             if !skipEndApplied, skipSettings.shouldAdvance(position: seconds, duration: duration) {
-                skipEndApplied = true
-                if hasAdjacent(1) { advance(1) } else { stop() }
+                finishEpisode()
                 return
             }
         }
@@ -467,9 +575,7 @@ final class PlaybackModel: ObservableObject {
             guard let item = notification.object as? AVPlayerItem else { return }
             Task { @MainActor [weak self] in
                 guard let self, item === self.player.currentItem else { return }
-                guard !self.skipEndApplied else { return }
-                self.skipEndApplied = true
-                if self.hasAdjacent(1) { self.advance(1) } else { self.stop() }
+                self.finishEpisode()
             }
         })
         notifications.append(center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: nil, queue: .main) { [weak self] notification in
@@ -502,6 +608,7 @@ final class PlaybackModel: ObservableObject {
         if scopedFile != nil || selectedFiles != nil { stop() }
         saveProgress()
         detachItem()
+        clearPreload()
         pendingDrive = nil
         self.alternatives = alternatives
         currentFeature = alternatives.map { (owner: $0.owner, site: source, video: video) }
@@ -522,6 +629,8 @@ final class PlaybackModel: ObservableObject {
             beginEpisode()
             if currentEpisode?.address != episode.address { clearSubtitles(); resetComments() }
         } else { kernel = preferredKernel }
+        retryMessage = nil
+        if retrying || preloadFor != episode.address { clearPreload() }
         let position = inheritedPosition ?? resume?(episode) ?? 0
         task?.cancel()
         sniffer.cancel()
@@ -634,7 +743,7 @@ final class PlaybackModel: ObservableObject {
             updateNowPlaying()
             return
         }
-        let item = AVPlayerItem(url: url)
+        let item = takePreparedAsset(url).map { AVPlayerItem(asset: $0) } ?? AVPlayerItem(url: url)
         if !isLive { item.preferredForwardBufferDuration = UserDefaults.standard.double(forKey: "CatTV.forwardBuffer") }
         observation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             if item.status == .failed {
@@ -665,6 +774,7 @@ final class PlaybackModel: ObservableObject {
         player.play()
         updateNowPlaying()
     }
+    var currentLineName: String? { line?.name }
     var playbackLines: [PlaybackLine] {
         if let selectedFiles { return [selectedFiles.line] }
         return video?.lines.compactMap(\.mediaOnly) ?? []
@@ -691,7 +801,7 @@ final class PlaybackModel: ObservableObject {
         }
         guard !isLive, let source, let video, let resume, let onProgress else { return }
         let switching = activeLineID != line.id && currentEpisode.flatMap { line.equivalent(to: $0) }?.address == episode.address
-        let position = currentSeconds
+        let position = retryMessage == nil ? currentSeconds : elapsedSeconds
         start(video: video, source: source, line: line, episode: episode, parser: selectedParser,
               alternatives: alternatives, resume: resume, progress: onProgress, inheritedPosition: switching && position.isFinite ? position : nil)
     }
@@ -841,11 +951,17 @@ final class PlaybackModel: ObservableObject {
         lastProgressSave = 0
         observation = nil; onProgress = nil; resume = nil
         video = nil; source = nil; line = nil; currentEpisode = nil
+        clearPreload()
         alternatives = nil
         pendingDrive = nil
         currentFeature = nil
         beginEpisode()
         title = ""; episodeName = ""; activeEpisodeID = nil; activeLineID = nil
+        retryMessage = nil
+        endAudio()
+    }
+
+    private func endAudio() {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         for (command, _) in remoteTargets { command.isEnabled = false }
         do { try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
@@ -902,7 +1018,7 @@ final class PlaybackModel: ObservableObject {
         remoteTargets.append((center.changePlaybackPositionCommand, target))
     }
     deinit {
-        task?.cancel(); timer?.cancel(); polling?.cancel()
+        task?.cancel(); timer?.cancel(); polling?.cancel(); opening?.cancel(); preload?.cancel()
         for notification in notifications { NotificationCenter.default.removeObserver(notification) }
         for (command, target) in remoteTargets { command.removeTarget(target) }
     }

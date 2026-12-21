@@ -6,6 +6,9 @@ struct ExpandedPlayer: View {
     @EnvironmentObject private var playback: PlaybackModel
     @Environment(\.dismiss) private var dismiss
     @State private var controls = true
+    @StateObject private var picture = FullScreenPicture()
+    @State private var pullingToWindow = false
+    @State private var windowReady = false
     @AppStorage("CatTV.keepPlayerControls") private var keepControls = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @AppStorage("CatTV.swipeEpisodes") private var swipe = true
@@ -30,8 +33,13 @@ struct ExpandedPlayer: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            PlaybackSurface(inlineControls: false)
-                .ignoresSafeArea().allowsHitTesting(false)
+            if playback.kernel == .system {
+                FullScreenVideo(playback: playback, picture: picture)
+                    .ignoresSafeArea().allowsHitTesting(false)
+                if !playback.subtitleCues.isEmpty { FullScreenCaption() }
+            } else {
+                PlaybackSurface(inlineControls: false).ignoresSafeArea().allowsHitTesting(false)
+            }
             CommentDisplay()
             GeometryReader { geometry in
                 Color.clear.contentShape(Rectangle())
@@ -62,6 +70,11 @@ struct ExpandedPlayer: View {
                 }.padding().background(.ultraThinMaterial, in: Capsule())
                     .environment(\.colorScheme, .dark).allowsHitTesting(false)
             } else if playback.resolving { ProgressView().tint(.white) }
+            if pullingToWindow {
+                Label(windowReady ? "松手进入小窗播放" : "继续下拉进入小窗", systemImage: "pip.enter")
+                    .padding().background(.ultraThinMaterial, in: Capsule())
+                    .environment(\.colorScheme, .dark).allowsHitTesting(false)
+            }
             if episodeStep != 0 {
                 let available = playback.hasAdjacent(episodeStep)
                 Label(available ? (episodeStep > 0 ? "松开切换下一集" : "松开切换上一集") :
@@ -76,6 +89,7 @@ struct ExpandedPlayer: View {
                     MiniProgress().frame(height: 3)
                 }.ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
             }
+            if let message = playback.retryMessage { PlaybackRetry(message: message) }
             if let failure = playback.failure {
                 Text(failure).lineLimit(3).padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                     .environment(\.colorScheme, .dark).allowsHitTesting(false)
@@ -100,11 +114,29 @@ struct ExpandedPlayer: View {
                         .accessibilityLabel("解锁").frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     bars
+                    if playback.kernel == .system {
+                        VStack(spacing: 0) {
+                            if picture.possible || picture.active {
+                                icon(picture.active ? "pip.exit" : "pip.enter", picture.active ? "返回全屏" : "画中画") {
+                                    picture.toggle()
+                                }
+                            }
+                            if playback.player.allowsExternalPlayback {
+                                AirPlayControl().frame(width: 44, height: 44).accessibilityLabel("AirPlay 投屏")
+                            }
+                        }.background(.ultraThinMaterial, in: Capsule())
+                            .environment(\.colorScheme, .dark).padding(.trailing, 10)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                 }
             }
         }
         .foregroundStyle(.white).buttonStyle(.plain)
         .statusBarHidden(!controls)
+        .alert("画中画", isPresented: Binding(get: { picture.problem != nil }, set: { if !$0 { picture.problem = nil } })) {
+            Button("确定") { picture.problem = nil }
+        } message: { Text(picture.problem ?? "") }
+        .onChange(of: picture.active) { _ in reveal() }
         .sheet(item: $settings) { panel in MediaTracksView(panel: panel).foregroundStyle(.primary) }
         .sheet(isPresented: $episodes) { EpisodeChooser().foregroundStyle(.primary) }
         .sheet(isPresented: $timerPanel) {
@@ -154,6 +186,8 @@ struct ExpandedPlayer: View {
     private func clearDrag() {
         direction = nil
         episodeStep = 0
+        pullingToWindow = false
+        windowReady = false
         level = nil
         dragOrigin = nil
         preview = nil
@@ -163,6 +197,15 @@ struct ExpandedPlayer: View {
         DragGesture(minimumDistance: 16)
             .onChanged { gesture in
                 guard !locked, !holding, scenePhase == .active else { return }
+                if direction == nil, picture.possible, !picture.active, gesture.startLocation.y < size.height * 0.27,
+                   gesture.translation.height > abs(gesture.translation.width),
+                   (0.35...0.65).contains(gesture.startLocation.x / max(1, size.width)) {
+                    pullingToWindow = true
+                }
+                if pullingToWindow {
+                    windowReady = gesture.translation.height >= min(120, max(65, size.height * 0.18))
+                    return
+                }
                 let mode = direction ?? PlayerDrag(startX: gesture.startLocation.x, width: size.width,
                                                     dx: gesture.translation.width, dy: gesture.translation.height,
                                                     mirrored: mirror, switchEpisodes: swipe && (playback.hasAdjacent(1) || playback.hasAdjacent(-1)))
@@ -191,7 +234,9 @@ struct ExpandedPlayer: View {
             .onEnded { _ in
                 defer { clearDrag() }
                 guard !locked, !holding, scenePhase == .active else { return }
-                if episodeStep != 0, playback.hasAdjacent(episodeStep) {
+                if pullingToWindow {
+                    if windowReady, picture.possible, !picture.active { picture.toggle() }
+                } else if episodeStep != 0, playback.hasAdjacent(episodeStep) {
                     playback.advance(episodeStep)
                     reveal()
                 } else if let preview {
@@ -211,7 +256,7 @@ struct ExpandedPlayer: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playback.title + "  " + playback.episodeName).lineLimit(1)
                         .accessibilityIdentifier("expanded-title")
-                    Text([playback.currentFeature?.site.name, playback.playbackLines.first(where: { $0.id == playback.activeLineID })?.name, playback.kernel.rawValue]
+                    Text([playback.currentFeature?.site.name, playback.currentLineName, playback.kernel.rawValue]
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
                 }
@@ -314,6 +359,7 @@ private struct EpisodeChooser: View {
                         }
                     }
                 }
+                if playback.canFindSameEpisode { SameEpisodePicker() }
                 if let line = lines.first(where: { $0.id == current }) {
                     HStack {
                         Text("共 \(line.episodes.count) 集").font(.subheadline).foregroundStyle(.secondary)
@@ -359,5 +405,52 @@ private struct MiniProgress: View {
                 Color.accentColor.frame(width: proxy.size.width * CGFloat(played))
             }
         }
+    }
+}
+
+private struct SameEpisodePicker: View {
+    @EnvironmentObject private var playback: PlaybackModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var searching = false
+    @State private var found: [MatchingEpisode]?
+    @State private var expired = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                found = nil
+                expired = false
+                searching = true
+            } label: {
+                HStack {
+                    Label("其他站点续播同一集", systemImage: "arrow.triangle.2.circlepath")
+                    Spacer()
+                    if searching { ProgressView() }
+                }
+            }.disabled(searching).accessibilityIdentifier("find-same-episode")
+            if expired {
+                Text("播放内容已变化，请重新查找。").font(.footnote).foregroundStyle(.secondary)
+            } else if let found, found.isEmpty {
+                Text("没有找到其他同集线路。").font(.footnote).foregroundStyle(.secondary)
+            } else if let found {
+                ForEach(found) { match in
+                    Button {
+                        if playback.switchSource(match) { dismiss() } else { expired = true }
+                    } label: {
+                        HStack {
+                            Text(match.site.name).lineLimit(1)
+                            Spacer()
+                            Text(match.episode.name).lineLimit(1)
+                            Image(systemName: "play.fill")
+                        }.font(.subheadline).padding(.vertical, 6)
+                    }
+                }
+            }
+        }.padding(.vertical, 6)
+            .task(id: searching) {
+                guard searching else { return }
+                let result = await playback.matchingEpisodes()
+                if !Task.isCancelled { found = result; searching = false }
+            }
     }
 }
