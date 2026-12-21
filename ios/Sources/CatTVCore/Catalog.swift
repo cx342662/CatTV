@@ -14,6 +14,7 @@ public struct Video: Codable, Identifiable, Equatable, Sendable {
     public let genre: String
     public let actors: String
     public let director: String
+    public internal(set) var watchLinks: [OfficialWatchLink] = []
     public let publicDurations: [String: Int]?
     enum CodingKeys: String, CodingKey {
         case publicDurations = "cattv_public_durations"
@@ -57,7 +58,9 @@ public struct Video: Codable, Identifiable, Equatable, Sendable {
         for key in ["vod_name", "vod_pic", "vod_year", "vod_remarks", "vod_content", "vod_actor", "vod_director", "type_name", "vod_area"] {
             if fields[key]?.text?.isEmpty != false { fields[key] = original[key] }
         }
-        return try decoder.decode(Video.self, from: encoder.encode(fields))
+        var merged = try decoder.decode(Video.self, from: encoder.encode(fields))
+        merged.watchLinks = watchLinks
+        return merged
     }
 }
 public struct PlaybackLine: Identifiable, Sendable {
@@ -82,7 +85,7 @@ public struct VideoCategory: Decodable, Identifiable, Sendable {
     }
 }
 public struct CatalogResponse: Decodable, Sendable {
-    public let videos: [Video]
+    public internal(set) var videos: [Video]
     public let categories: [VideoCategory]
     public internal(set) var categoryPosters: [String: [String]] = [:]
     public let filters: [String: [CatalogFilter]]
@@ -129,13 +132,30 @@ public actor CatalogRepository {
             let match = response.videos.first(where: { $0.id == video.id })
                 ?? (response.videos.count == 1 ? response.videos.first(where: { $0.name == video.name }) : nil)
             guard let match else { throw SourceError.invalidConfiguration("接口没有返回所选影片的详情。") }
-            if site.canLoadCatalog && match.lines.isEmpty && !video.lines.isEmpty { return video }
+            if !site.isDouban && site.canLoadCatalog && match.lines.isEmpty && !video.lines.isEmpty { return video }
             return try match.withMetadata(from: video)
         } catch {
             try Task.checkCancellation()
             if site.canLoadCatalog && !video.lines.isEmpty { return video }
             throw error
         }
+    }
+
+    func linkedSeries(_ link: OfficialWatchLink) async throws -> Video {
+        guard link.id == "bilibili" else { throw SourceError.invalidURL }
+        let query: [String: String]
+        if let episode = link.episode { query = ["ep_id": episode] }
+        else if let season = link.season { query = ["ids": season] }
+        else { throw SourceError.invalidURL }
+        var request = try PlatformCatalog.series.request(query)
+        request.timeoutInterval = 8
+        let data = try await transfer(request)
+        try Task.checkCancellation()
+        let response = try PlatformCatalog.series.decode(data, parameters: query)
+        guard let item = response.videos.first, link.season == nil || link.season == item.id else {
+            throw SourceError.invalidConfiguration("平台返回的剧集与所选条目不一致。")
+        }
+        return item
     }
 
     private func doubanHome(page: Int) async throws -> CatalogResponse {

@@ -351,7 +351,7 @@ final class LibraryModel: ObservableObject {
         let sites = configuration?.sites ?? []
         guard let chart = sites.first(where: { $0.platform == .series }) ?? sites.first(where: \.isDouban) ?? sites.first(where: \.nativePlugin) else { return }
         site = chart
-        importMessage = chart.platform.map { "已启用" + $0.rawValue + "，播放由平台提供。" } ?? (chart.isDouban ? "没有可直连的正片接口，已启用豆瓣榜单和预告片。" : "已启用哔哩哔哩分类。")
+        importMessage = chart.platform.map { "已启用" + $0.rawValue + "，播放由平台提供。" } ?? (chart.isDouban ? "已启用豆瓣榜单，打开影片可查找播放站点。" : "已启用哔哩哔哩分类。")
         load()
     }
     private func discover(token: UUID) {

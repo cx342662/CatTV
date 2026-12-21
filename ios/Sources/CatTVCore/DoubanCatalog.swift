@@ -49,6 +49,9 @@ enum DoubanCatalog {
         if !items.isEmpty { components?.queryItems = items }
         guard let url = components?.url else { throw SourceError.invalidURL }
         var request = URLRequest(url: url, timeoutInterval: 15)
+        request.timeoutInterval = parameters["ids"] == nil ? 15 : 8
+        request.httpShouldHandleCookies = false
+        request.setValue("CatTV/0.1.0 (iOS)", forHTTPHeaderField: "User-Agent")
         request.setValue("https://m.douban.com/movie/", forHTTPHeaderField: "Referer")
         return request
     }
@@ -92,6 +95,13 @@ enum DoubanCatalog {
         let categories = charts.map { ["type_id": $0.0, "type_name": $0.1] }
         let total = min(20000, max(0, root["total"] as? Int ?? list.count))
         let result: Row = ["class": categories, "list": list, "pagecount": (total + 19) / 20]
-        return try JSONDecoder().decode(CatalogResponse.self, from: JSONSerialization.data(withJSONObject: result))
+        var response = try JSONDecoder().decode(CatalogResponse.self, from: JSONSerialization.data(withJSONObject: result))
+        if let detail {
+            guard response.videos.first?.id == detail, let subject = detail.split(separator: ":").last else {
+                throw SourceError.invalidConfiguration("豆瓣返回的条目与所选影片不一致。")
+            }
+            response.videos[0].watchLinks = OfficialWatchLink.decode(root["vendors"], subject: String(subject))
+        }
+        return response
     }
 }

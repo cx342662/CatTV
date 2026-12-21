@@ -121,6 +121,62 @@ final class OnlinePlaybackTests: XCTestCase {
         throw XCTSkip("Public video output unavailable on this network")
     }
 
+    @MainActor
+    func testChartToPublicEpisodeWithoutHelper() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let library = LibraryModel(storage: temp.appendingPathComponent("sources.json"))
+        let config = #"{"sites":[{"key":"chart","api":"csp_NewDouBanGuard","type":3,"searchable":0},{"key":"series","api":"csp_BiliYsGuard","type":3,"searchable":1}]}"#
+        try await library.saveEditor(id: nil, name: "Online", origin: "", text: config)
+        let chart = try XCTUnwrap(library.configuration?.sites.first(where: \.isDouban))
+        let card = try JSONDecoder().decode(Video.self, from: Data(#"{"vod_id":"tv:35713161","vod_name":"守护解放西3"}"#.utf8))
+        let routes = FeatureRoutes()
+        let player = PlaybackModel()
+        let prior = player.kernel
+        defer { player.stop(); player.selectKernel(prior) }
+        player.selectKernel(.system)
+        await routes.find(card, source: chart, library: library, playback: player)
+        let count = routes.metadata?.watchLinks.count ?? 0
+        print("Chart episode links=\(count) checked=\(routes.checked) failures=\(routes.failures)")
+        guard count > 0, let match = routes.selected, let item = match.videos.first, let part = item.firstFeature else {
+            throw XCTSkip("Online catalog or eligible episode unavailable")
+        }
+        XCTAssertEqual(match.site.platform, .series)
+        XCTAssertEqual(item.id, "40509")
+        XCTAssertEqual(item.name, card.name)
+        let duration = try XCTUnwrap(item.publicDurations?[part.episode.address])
+        print("Chart episode season=\(item.id) ep=\(part.episode.address) durationMs=\(duration)")
+        XCTAssertGreaterThan(duration, 1_800_000)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let layer = AVPlayerLayer(player: player.player)
+        layer.frame = CGRect(x: 0, y: 24, width: 350, height: 196)
+        controller.view.layer.addSublayer(layer)
+        player.start(video: item, source: match.site, line: part.line, episode: part.episode, resume: { _ in 0 }, progress: { _,_ in })
+        let deadline = ContinuousClock.now.advanced(by: .seconds(52))
+        while ContinuousClock.now < deadline {
+            if layer.isReadyForDisplay && player.elapsedSeconds >= 5 { break }
+            if player.embeddedURL != nil || player.failure != nil { break }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        print("Chart episode native=\(layer.isReadyForDisplay) progress=\(player.elapsedSeconds) duration=\(player.durationSeconds) platformFallback=\(player.embeddedURL != nil)")
+        XCTAssertTrue(layer.isReadyForDisplay)
+        XCTAssertGreaterThanOrEqual(player.elapsedSeconds, 5)
+        XCTAssertEqual(player.durationSeconds, Double(duration) / 1000, accuracy: 5)
+        XCTAssertNil(player.embeddedURL)
+        player.stop()
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertEqual(player.player.rate, 0)
+        XCTAssertNil(player.activeLineID)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        print("Chart episode stopped=\(player.player.currentItem == nil && player.player.rate == 0) nowPlayingCleared=\(MPNowPlayingInfoCenter.default().nowPlayingInfo == nil)")
+    }
+
     @MainActor func testAVPlayer() async throws { try await exercise(.system) }
     @MainActor func testIJK() async throws { try await exercise(.ijk) }
     @MainActor func testVLC() async throws { try await exercise(.vlc) }

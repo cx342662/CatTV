@@ -7,10 +7,12 @@ public extension Video {
             return ["预告", "預告", "先导片", "花絮", "片花", "试看", "片段", "trailer", "teaser", "preview"].contains { value.contains($0) }
         }
         for line in lines where !clip(line.name) {
-            if let episode = line.episodes.first(where: {
-                let address = $0.address.trimmingCharacters(in: .whitespacesAndNewlines)
-                return !clip($0.name) && !address.isEmpty && !["null", "undefined", "about:blank"].contains(address.lowercased())
-            }) { return (line, episode) }
+            for episode in line.episodes where !clip(episode.name) {
+                let address = episode.address.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !address.isEmpty, !["null", "undefined", "about:blank"].contains(address.lowercased()) else { continue }
+                if let publicDurations, (publicDurations[address] ?? 0) <= 0 { continue }
+                return (line, episode)
+            }
         }
         return nil
     }
@@ -78,6 +80,15 @@ public actor CatalogSearch {
     }
     private static func fetch(site: SourceSite, keyword: String, repository: CatalogRepository, verifying item: Video?) async -> SearchSourceResult {
         do {
+            try Task.checkCancellation()
+            if let item, site.platform == .series, let link = item.watchLinks.first(where: { $0.id == "bilibili" }),
+               let detail = try? await repository.linkedSeries(link) {
+                try Task.checkCancellation()
+                let linked = SearchSourceResult(site: site, videos: [detail], failure: nil)
+                if detail.firstFeature == nil { return SearchSourceResult(site: site, videos: [], failure: nil) }
+                if link.season == detail.id || linked.featureMatch(for: item) != nil { return linked }
+            }
+            try Task.checkCancellation()
             var querySite = site
             if item != nil { querySite.timeout = min(site.timeout ?? 10, 10) }
             let response = try await repository.request(site: querySite, query: CatalogQuery(search: keyword))

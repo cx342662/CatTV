@@ -4,6 +4,7 @@ import CatTVCore
 
 @MainActor
 final class FeatureRoutes: ObservableObject {
+    @Published private(set) var metadata: Video?
     @Published private(set) var choices: [SearchSourceResult] = []
     @Published private(set) var selected: SearchSourceResult?
     @Published private(set) var checked = 0
@@ -19,7 +20,7 @@ final class FeatureRoutes: ObservableObject {
         selected = result
     }
 
-    func find(_ item: Video, library: LibraryModel, playback: PlaybackModel) async {
+    func find(_ item: Video, source: SourceSite? = nil, library: LibraryModel, playback: PlaybackModel) async {
         let token = attempt
         guard completed != token else { return }
         total = library.automaticFeatureSources.count
@@ -28,7 +29,15 @@ final class FeatureRoutes: ObservableObject {
         searching = true
         defer { if attempt == token { searching = false } }
         do {
-            _ = try await library.matchingSources(item) { [weak self] result in
+            var target = item
+            if let source, source.isDouban {
+                let details = try? await library.detail(item, source: source)
+                try Task.checkCancellation()
+                guard attempt == token else { return }
+                target = details ?? item
+                metadata = target
+            }
+            _ = try await library.matchingSources(target) { [weak self] result in
                 guard let self, !Task.isCancelled, self.attempt == token else { return }
                 self.checked += 1
                 if result.failure != nil { self.failures += 1 }
@@ -45,6 +54,7 @@ final class FeatureRoutes: ObservableObject {
 
     func retry() {
         manual = false
+        metadata = nil
         selected = nil
         choices = []
         attempt = UUID()
@@ -62,11 +72,11 @@ struct DetailView: View {
         if source?.isDouban == true || (source?.isWidgetFeed == true && summary.lines.isEmpty) {
             ZStack {
                 let match = routes.selected
-                VideoDetails(summary: match?.videos.first ?? summary, source: match?.site ?? source,
-                             chooser: FilmSources(item: summary, routes: routes), matched: match != nil)
+                VideoDetails(summary: match?.videos.first ?? routes.metadata ?? summary, source: match?.site ?? source,
+                             chooser: FilmSources(item: routes.metadata ?? summary, routes: routes), matched: match != nil)
                     .id(match?.id)
             }
-            .task(id: routes.attempt) { await routes.find(summary, library: library, playback: playback) }
+            .task(id: routes.attempt) { await routes.find(summary, source: source, library: library, playback: playback) }
         } else {
             VideoDetails(summary: summary, source: source)
         }
@@ -151,14 +161,30 @@ struct FilmSources: View {
                     .font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("no-feature")
                 if routes.total > 0 { Button("重新查找") { routes.retry() } }
             }
-            if unpaired > 0 && routes.choices.isEmpty {
+            if !item.watchLinks.isEmpty && routes.selected == nil {
+                Text("平台观看").font(.subheadline.weight(.medium))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(item.watchLinks) { link in
+                            PlatformButton(url: link.url) {
+                                Label(link.name + (link.paid ? " · 可能付费" : ""), systemImage: "arrow.up.right")
+                                    .font(.subheadline.weight(.medium)).lineLimit(1)
+                                    .padding(.horizontal, 14).padding(.vertical, 10)
+                                    .background { CatGlassSurface(shape: Capsule()) }
+                            }.accessibilityIdentifier("watch-platform-" + link.id)
+                        }
+                    }.padding(.vertical, 3)
+                }
+            }
+            if unpaired > 0 && routes.choices.isEmpty && item.watchLinks.isEmpty {
                 Text("另有 \(unpaired) 个站点需要安卓插件。用 CatTV 连接助手打开相同配置，扫码后自动重新找片。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button { scan = true } label: { Label("扫码连接并找片", systemImage: "qrcode.viewfinder") }
                     .disabled(library.importing).accessibilityIdentifier("pair-and-match")
             }
             if routes.selected == nil {
-                if library.configuration?.sites.contains(where: { $0.platform == .series }) == true,
+                if !item.watchLinks.contains(where: { $0.id == "bilibili" }),
+                   library.configuration?.sites.contains(where: { $0.platform == .series }) == true,
                    let url = PlatformCatalog.searchPage(title) {
                     PlatformButton(url: url) { Label("在哔哩哔哩搜索《\(title)》", systemImage: "magnifyingglass") }
                 }

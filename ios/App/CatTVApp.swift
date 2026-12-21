@@ -37,7 +37,7 @@ private struct SourcePicker: View {
         if let action = site.localAction { return action.rawValue }
         if site.isWidgetFeed { return "模块片单" }
         if site.htmlRuleSource && site.canLoadCatalog { return "网页规则" }
-        if site.isDouban { return "榜单与预告" }
+        if site.isDouban { return "豆瓣榜单" }
         if site.biliCategories != nil { return "哔哩分类" }
         return site.canLoadCatalog ? "直连" : "待适配"
     }
@@ -459,7 +459,11 @@ struct VideoDetails: View {
     @EnvironmentObject var playback: PlaybackModel
     @StateObject private var widgetArtwork = PosterModel()
     @State private var biliDetailFailed = false
-    @State private var video: Video?
+    @State private var loadedVideo: Video?
+    private var video: Video? {
+        if chooser != nil && !matched && source?.isDouban == true { return chooser?.routes.metadata }
+        return loadedVideo
+    }
     @State private var lineIndex = 0
     @State private var selectedParser: ParserEndpoint?
     @State private var expanded = false
@@ -653,19 +657,20 @@ struct VideoDetails: View {
                 }
             }
             .task {
+                if chooser != nil && !matched && source?.isDouban == true { return }
                 if matched {
-                    video = summary
+                    loadedVideo = summary
                     lineIndex = summary.firstFeature?.line.id ?? 0
                     return
                 }
                 do {
                     let result = try await library.detail(summary, source: source)
                     try Task.checkCancellation()
-                    video = result
+                    loadedVideo = result
                     lineIndex = result.lines.first?.id ?? 0
                 } catch is CancellationError {} catch {
                     guard !Task.isCancelled else { return }
-                    if source?.isDouban == true { video = summary }
+                    if source?.isDouban == true { loadedVideo = summary }
                     else if source?.hasBiliPlayer == true { biliDetailFailed = true }
                     else { library.error = error.localizedDescription }
                 }

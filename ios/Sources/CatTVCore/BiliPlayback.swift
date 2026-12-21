@@ -6,6 +6,7 @@ public extension SourceSite {
 
 public enum BiliPlayback {
     private typealias Row = [String: Any]
+    private static let client = "CatTV/0.1.0 (iOS)"
     private static let referer = "https://www.bilibili.com/"
     private static let officialOnly = SourceError.invalidConfiguration("该视频需在平台播放器中观看。")
 
@@ -17,6 +18,7 @@ public enum BiliPlayback {
         guard let url = URL(string: "https://api.bilibili.com/" + path) else { throw SourceError.invalidURL }
         var request = URLRequest(url: url, timeoutInterval: 8)
         request.httpShouldHandleCookies = false
+        request.setValue(client, forHTTPHeaderField: "User-Agent")
         request.setValue(referer, forHTTPHeaderField: "Referer")
         return request
     }
@@ -89,6 +91,11 @@ public enum BiliPlayback {
     }
 
     static func media(_ data: Data, series: Bool, expected: Int) throws -> ResolvedPlayback {
+        guard let first = try mediaCandidates(data, series: series, expected: expected).first else { throw officialOnly }
+        return first
+    }
+
+    static func mediaCandidates(_ data: Data, series: Bool, expected: Int) throws -> [ResolvedPlayback] {
         guard (1...604_800_000).contains(expected), data.count <= 2_000_000,
               let root = try JSONSerialization.jsonObject(with: data) as? Row, root["code"] as? Int == 0,
               let stream = root[series ? "result" : "data"] as? Row,
@@ -99,12 +106,18 @@ public enum BiliPlayback {
               abs(duration - expected) <= max(2_000, expected / 100),
               let parts = stream["durl"] as? [Row], parts.count == 1, let part = parts.first,
               let length = part["length"] as? Int, length == duration,
-              let raw = part["url"] as? String, let url = URL(string: raw),
-              url.scheme == "https", let host = url.host?.lowercased(), url.port == nil,
-              url.user == nil, url.password == nil, url.fragment == nil,
-              [".bilivideo.com", ".bilivideo.cn", ".hdslb.com"].contains(where: { host.hasSuffix($0) })
-        else { throw officialOnly }
-        return ResolvedPlayback(url: url, headers: ["Referer": referer])
+              let primary = part["url"] as? String else { throw officialOnly }
+        var seen = Set<URL>()
+        let backups = part["backup_url"] as? [String] ?? []
+        let candidates = ([primary] + backups.prefix(4)).compactMap { raw -> ResolvedPlayback? in
+            guard let url = URL(string: raw), url.scheme == "https", let host = url.host?.lowercased(),
+                  url.port == nil, url.user == nil, url.password == nil, url.fragment == nil,
+                  [".bilivideo.com", ".bilivideo.cn", ".hdslb.com"].contains(where: { host.hasSuffix($0) }),
+                  seen.insert(url).inserted else { return nil }
+            return ResolvedPlayback(url: url, headers: ["Referer": referer, "User-Agent": client])
+        }
+        guard !candidates.isEmpty else { throw officialOnly }
+        return candidates
     }
 
     static func validFirstBytes(_ data: Data, response: URLResponse) -> Bool {
@@ -121,17 +134,23 @@ public enum BiliPlayback {
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw officialOnly }
-        let item = try media(data, series: series, expected: length)
-        var probe = URLRequest(url: item.url, timeoutInterval: 6)
-        probe.httpShouldHandleCookies = false
-        probe.setValue(referer, forHTTPHeaderField: "Referer")
-        probe.setValue("bytes=0-63", forHTTPHeaderField: "Range")
-        let (bytes, reply) = try await session.bytes(for: probe)
-        guard (reply as? HTTPURLResponse)?.statusCode == 206 else { throw officialOnly }
-        var header = Data()
-        for try await byte in bytes.prefix(12) { header.append(byte) }
-        guard validFirstBytes(header, response: reply) else { throw officialOnly }
-        try Task.checkCancellation()
-        return item
+        let candidates = try mediaCandidates(data, series: series, expected: length)
+        for item in candidates.prefix(3) {
+            try Task.checkCancellation()
+            var probe = URLRequest(url: item.url, timeoutInterval: 5)
+            probe.httpShouldHandleCookies = false
+            probe.allHTTPHeaderFields = item.headers
+            probe.setValue("bytes=0-63", forHTTPHeaderField: "Range")
+            do {
+                let (bytes, reply) = try await session.bytes(for: probe)
+                defer { bytes.task.cancel() }
+                guard (reply as? HTTPURLResponse)?.statusCode == 206 else { continue }
+                var header = Data()
+                for try await byte in bytes.prefix(12) { header.append(byte) }
+                try Task.checkCancellation()
+                if validFirstBytes(header, response: reply) { return item }
+            } catch { try Task.checkCancellation() }
+        }
+        throw officialOnly
     }
 }

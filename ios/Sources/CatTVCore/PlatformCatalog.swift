@@ -53,7 +53,10 @@ public enum PlatformCatalog: String, Sendable {
         switch self {
         case .series:
             referer = "https://www.bilibili.com/"
-            if let id = parameters["ids"] {
+            if let episode = parameters["ep_id"] {
+                guard Self.numeric(episode), parameters["ids"] == nil else { throw SourceError.invalidURL }
+                address = "https://api.bilibili.com/pgc/view/web/season?ep_id=" + episode
+            } else if let id = parameters["ids"] {
                 guard Self.numeric(id) else { throw SourceError.invalidURL }
                 address = "https://api.bilibili.com/pgc/view/web/season?season_id=" + id
             } else if let word = parameters["wd"] {
@@ -78,6 +81,7 @@ public enum PlatformCatalog: String, Sendable {
         guard let url = URL(string: address) else { throw SourceError.invalidURL }
         var request = URLRequest(url: url, timeoutInterval: 14)
         request.httpShouldHandleCookies = false
+        request.setValue("CatTV/0.1.0 (iOS)", forHTTPHeaderField: "User-Agent")
         request.setValue(referer, forHTTPHeaderField: "Referer")
         return request
     }
@@ -131,9 +135,11 @@ public enum PlatformCatalog: String, Sendable {
         let page = max(1, min(1000, Int(parameters["pg"] ?? "") ?? 1))
         var pages = page
         var categories = [[String: String]]()
-        if let id = parameters["ids"] {
+        let isDetail = parameters["ids"] != nil || parameters["ep_id"] != nil
+        if isDetail {
             guard self == .series, Self.string(root, "code") == "0", let result = root["result"] as? Row,
-                  var detail = video(result), detail["vod_id"] == id else { throw invalid }
+                  var detail = video(result) else { throw invalid }
+            if let id = parameters["ids"], detail["vod_id"] != id { throw invalid }
             var seen = Set<String>()
             let episodes = (result["episodes"] as? [Row] ?? []).compactMap { row -> String? in
                 let ep = Self.string(row, "id")
@@ -150,6 +156,7 @@ public enum PlatformCatalog: String, Sendable {
                 let label = [prefix, text].filter { !$0.isEmpty }.joined(separator: " · ")
                 return label.replacingOccurrences(of: "#", with: "＃").replacingOccurrences(of: "$", with: "＄") + "$" + ep
             }
+            if let episode = parameters["ep_id"], !seen.contains(episode) { throw invalid }
             detail["vod_play_from"] = rawValue
             detail["vod_play_url"] = episodes.joined(separator: "#")
             items = [detail]
@@ -176,7 +183,7 @@ public enum PlatformCatalog: String, Sendable {
             if items.isEmpty { pages = page }
         }
         var output: Row = ["list": items, "class": categories, "page": page, "pagecount": min(1000, max(page, pages))]
-        if parameters["ids"] != nil, let first = items.first {
+        if isDetail, let first = items.first {
             var detail: Row = first
             detail["cattv_public_durations"] = durations
             output["list"] = [detail]

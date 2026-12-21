@@ -88,6 +88,35 @@ final class RegressionTests: XCTestCase {
     func testMPVPlayback() async throws { try await verifyPlayer(.mpv) }
 
     @MainActor
+    func testChartMatchesPlatformIDWhenKeywordSearchIsUnavailable() async throws {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.protocolClasses = [LinkedSeriesTestProtocol.self]
+        let session = URLSession(configuration: settings)
+        defer { session.invalidateAndCancel() }
+        let library = LibraryModel(storage: try directory().appendingPathComponent("links.json"), catalog: CatalogRepository(session: session))
+        let config = #"{"sites":[{"key":"chart","api":"csp_NewDouBanGuard","type":3,"searchable":0},{"key":"series","api":"csp_BiliYsGuard","type":3,"searchable":1}]}"#
+        try await library.saveEditor(id: nil, name: "Chart", origin: "", text: config)
+        let chart = try XCTUnwrap(library.configuration?.sites.first(where: \.isDouban))
+        library.select(chart)
+        try await waitUntil { !library.busy }
+        let item = try XCTUnwrap(library.videos.first)
+        XCTAssertTrue(item.watchLinks.isEmpty)
+        let player = PlaybackModel()
+        defer { player.stop() }
+        let routes = FeatureRoutes()
+        await routes.find(item, source: chart, library: library, playback: player)
+        XCTAssertEqual(routes.metadata?.watchLinks.count, 1)
+        XCTAssertEqual(routes.checked, 1)
+        XCTAssertEqual(routes.failures, 0)
+        XCTAssertEqual(routes.selected?.site.key, "series")
+        XCTAssertEqual(routes.selected?.videos.first?.firstFeature?.episode.address, "108")
+        XCTAssertEqual(library.site?.key, "chart")
+        routes.choose(nil)
+        XCTAssertFalse(routes.metadata?.lines.isEmpty ?? true)
+        XCTAssertNil(routes.selected)
+    }
+
+    @MainActor
     func testDoubanAutomaticRouteSkipsTrailersAndChecksPastSixSites() async throws {
         let server = try FixtureServer()
         defer { server.stop() }
@@ -532,6 +561,30 @@ private final class ChartTestProtocol: URLProtocol {
             return
         }
         let payload = #"{"subject_collection_items":[{"id":"41","type":"movie","title":"CI Route","year":2026,"pic":{"large":"https://example.invalid/cover.jpg"}}]}"#
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private final class LinkedSeriesTestProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let payload: String
+        if url.host == "m.douban.com", url.path.hasSuffix("/tv/71") {
+            payload = #"{"id":"71","type":"tv","title":"Series","vendors":[{"id":"bilibili","url":"https://m.bilibili.com/bangumi/play/ep106","uri":"bilibili://pgc/season/20","is_paid":true}],"trailers":[{"video_url":"https://vt1.doubanio.com/clip.mp4"}]}"#
+        } else if url.host == "m.douban.com", url.path.hasSuffix("/items") {
+            payload = #"{"subject_collection_items":[{"id":"71","type":"tv","title":"Series"}]}"#
+        } else if url.host == "api.bilibili.com", url.path == "/pgc/view/web/season", url.query == "ep_id=106" {
+            payload = #"{"code":0,"result":{"season_id":20,"title":"Series","episodes":[{"id":106,"status":13,"duration":900000,"badge":"会员"},{"id":107,"pv":1,"status":2,"duration":100000},{"id":108,"status":2,"duration":900000,"badge":"限免"}]}}"#
+        } else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotLoadFromNetwork))
+            return
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type":"application/json"]) else { return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(payload.utf8))
         client?.urlProtocolDidFinishLoading(self)
