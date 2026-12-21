@@ -650,6 +650,7 @@ struct VideoDetails: View {
                 Text("选集").font(.headline)
                 Spacer()
                 EpisodeOrderButton(descending: $descending)
+                    .accessibilityIdentifier("detail-episode-order")
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 85))]) {
                 ForEach(video.lines.first(where: { $0.id == lineIndex })?.mediaOnly?.displayedEpisodes(descending: descending) ?? []) { episode in

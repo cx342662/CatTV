@@ -71,6 +71,6 @@ struct EpisodeOrderButton: View {
         Button { descending.toggle() } label: {
             Label(descending ? "倒序" : "正序", systemImage: descending ? "arrow.down" : "arrow.up")
                 .font(.subheadline.weight(.medium))
-        }.accessibilityIdentifier("episode-order")
+        }
     }
 }

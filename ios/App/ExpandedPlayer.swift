@@ -365,6 +365,7 @@ private struct EpisodeChooser: View {
                         Text("共 \(line.episodes.count) 集").font(.subheadline).foregroundStyle(.secondary)
                         Spacer()
                         EpisodeOrderButton(descending: $descending)
+                            .accessibilityIdentifier("expanded-episode-order")
                     }.padding(.vertical, 8)
                     if line.id != playback.activeLineID, let same = playback.sameEpisode(on: line) {
                         Button {

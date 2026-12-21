@@ -124,7 +124,7 @@ final class NavigationTests: XCTestCase {
         let backup = app.buttons["expanded-line-1"]
         XCTAssertTrue(backup.waitForExistence(timeout: 25))
         backup.tap()
-        let order = app.buttons["episode-order"]
+        let order = app.buttons["expanded-episode-order"]
         XCTAssertTrue(order.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["continue-same-episode"].waitForExistence(timeout: 10))
         order.tap()
@@ -252,10 +252,19 @@ final class NavigationTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         let settings = app.buttons["nav-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 25))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.height > app.frame.width && settings.exists && settings.isHittable
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 25), .completed)
         settings.tap()
-        XCTAssertTrue(app.buttons["手动新增"].waitForExistence(timeout: 10))
-        app.buttons["手动新增"].tap()
+        let add = app.buttons["手动新增"]
+        if !add.waitForExistence(timeout: 8),
+           app.buttons["nav-home"].value as? String == "已选中", settings.isHittable {
+            settings.tap()
+        }
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        XCTAssertEqual(settings.value as? String, "已选中")
+        add.tap()
         let address = app.textFields["接口地址"]
         XCTAssertTrue(address.waitForExistence(timeout: 10))
         address.tap()
