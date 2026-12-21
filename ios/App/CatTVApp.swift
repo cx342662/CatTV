@@ -576,7 +576,7 @@ struct VideoDetails: View {
         if biliDetailFailed { Text("暂时无法加载选集，可以尝试平台播放器。").font(.footnote).foregroundStyle(.secondary) }
         if let chooser { chooser }
         if let video, !video.cloudShares.isEmpty {
-            DriveOptions(links: video.cloudShares)
+            DriveOptions(links: video.cloudShares, playing: $expanded)
         }
         VStack(alignment: .leading, spacing: 8) {
             Text((video ?? summary).name).font(.title3.bold())
@@ -619,14 +619,14 @@ struct VideoDetails: View {
             Text(source?.isDouban == true ? "预告片" : "线路").font(.headline)
             ScrollView(.horizontal) {
                 HStack {
-                    ForEach(video.lines.filter { line in line.episodes.contains { CloudShare($0.address) == nil } }) { line in
+                    ForEach(video.lines.compactMap(\.mediaOnly)) { line in
                         Button(line.name) { lineIndex = line.id }.buttonStyle(.bordered)
                     }
                 }
             }
             Text("选集").font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 85))]) {
-                ForEach(video.lines.first(where: { $0.id == lineIndex })?.episodes.filter { CloudShare($0.address) == nil } ?? []) { episode in
+                ForEach(video.lines.first(where: { $0.id == lineIndex })?.mediaOnly?.episodes ?? []) { episode in
                     Button(episode.name) {
                         if let source, let line = video.lines.first(where: { $0.id == lineIndex }) {
                             play(video, source: source, line: line, episode: episode)

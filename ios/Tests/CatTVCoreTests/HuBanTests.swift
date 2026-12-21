@@ -77,6 +77,26 @@ final class HuBanTests: XCTestCase {
         XCTAssertThrowsError(try catalog.decode(Data("<h1>unavailable</h1>".utf8), parameters: ["ids":"/detail/52.html"]))
     }
 
+    func testMixedMediaAndFileSelection() throws {
+        let data = Data(#"{"vod_id":"1","vod_name":"Mixed","vod_play_from":"Share$$$Mixed","vod_play_url":"A$https://pan.quark.cn/s/abc$$$B$https://115.com/s/123#C$https://media.invalid/video.mp4"}"#.utf8)
+        let video = try JSONDecoder().decode(Video.self, from: data)
+        let lines = video.lines.compactMap(\.mediaOnly)
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines.first?.id, 1)
+        XCTAssertEqual(lines.first?.episodes.map(\.id), [1])
+        XCTAssertEqual(video.firstFeature?.episode.name, "C")
+        XCTAssertEqual(video.cloudShares.count, 2)
+        let one = URL(fileURLWithPath: "/sample/1#$1.mp4")
+        let two = URL(fileURLWithPath: "/sample/2.mkv")
+        let batch = try SelectedFiles([two, one, one])
+        XCTAssertEqual(batch.files, [one, two])
+        XCTAssertEqual(batch.line.episodes.map(\.name), ["1#$1", "2"])
+        XCTAssertFalse(batch.line.episodes.contains(where: { $0.address.contains("sample") }))
+        XCTAssertThrowsError(try SelectedFiles([]))
+        XCTAssertThrowsError(try SelectedFiles([home]))
+        XCTAssertThrowsError(try SelectedFiles([one, URL(fileURLWithPath: "/sample", isDirectory: true)]))
+    }
+
     func testShareIsolationAndPaste() throws {
         let links = CloudShare.extract("分享 https://pan.quark.cn/s/abc_DEF?from=feed，分享 https://115.com/s/example?password=A78B&other=1 https://www.aliyundrive.com/s/alias")
         XCTAssertEqual(links.map(\.provider), [.quark, .drive115, .ali])

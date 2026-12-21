@@ -79,3 +79,30 @@ public extension Video {
         }
     }
 }
+
+public extension PlaybackLine {
+    var mediaOnly: PlaybackLine? {
+        let items = episodes.filter { CloudShare($0.address) == nil }
+        return items.isEmpty ? nil : PlaybackLine(id: id, name: name, episodes: items)
+    }
+}
+
+public struct SelectedFiles: Sendable {
+    public let files: [URL]
+    public let line: PlaybackLine
+
+    public init(_ urls: [URL]) throws {
+        guard !urls.isEmpty, urls.count <= 500, urls.allSatisfy({ $0.isFileURL && !$0.hasDirectoryPath }) else {
+            throw SourceError.invalidConfiguration("请在「文件」中选取 1 到 500 个可访问的媒体文件。")
+        }
+        var seen = Set<URL>()
+        let ordered = urls.filter { seen.insert($0).inserted }.sorted {
+            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        }
+        files = ordered
+        let episodes = ordered.enumerated().map { index, file in
+            Episode(id: index, name: file.deletingPathExtension().lastPathComponent, address: "selected-file-\(index)")
+        }
+        line = PlaybackLine(id: 0, name: "已选文件", episodes: episodes)
+    }
+}

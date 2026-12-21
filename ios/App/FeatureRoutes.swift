@@ -218,10 +218,9 @@ struct FilmSources: View {
         .onChange(of: playback.activeLineID) { value in
             if value != nil && routes.selected == nil { routes.choose(nil) }
         }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.movie, .video]) { result in
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: UTType.catTVMedia, allowsMultipleSelection: true) { result in
             do {
-                let file = try result.get()
-                try playback.playPersonalMedia(file, title: file.lastPathComponent)
+                try playback.playFiles(try result.get())
                 problem = nil
             } catch { problem = error.localizedDescription }
         }

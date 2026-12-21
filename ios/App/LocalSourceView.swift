@@ -43,8 +43,8 @@ struct LocalSourceView: View {
                 }
             }
             .task { if address.isEmpty { address = site.libraryAddress ?? "" } }
-            .fileImporter(isPresented: $pickerOpen, allowedContentTypes: [.movie, .video, .audio]) { result in
-                do { try start(try result.get()) }
+            .fileImporter(isPresented: $pickerOpen, allowedContentTypes: UTType.catTVMedia, allowsMultipleSelection: true) { result in
+                do { try playback.playFiles(try result.get()); playerOpen = true }
                 catch { problem = error.localizedDescription }
             }
             .fullScreenCover(isPresented: $playerOpen, onDismiss: { playback.stop() }) { ExpandedPlayer() }
@@ -75,7 +75,7 @@ struct LocalSourceView: View {
             }
             let links = action == .personal ? CloudShare.extract(address) : []
             if !links.isEmpty {
-                DriveOptions(links: links)
+                DriveOptions(links: links, playing: $playerOpen)
             } else {
                 Button(action == .personal ? "播放" : action == .catalog ? "导入接口" : "连接") { submit() }
                     .disabled(working || ConfigurationImport.clean(address).isEmpty)

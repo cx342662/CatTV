@@ -325,7 +325,7 @@ final class PlaybackModel: ObservableObject {
     func start(video: Video, source: SourceSite, line: PlaybackLine, episode: Episode, parser: ParserEndpoint? = nil, isLive: Bool = false, resume: @escaping (Episode) -> Double, progress: @escaping (Episode, Double) -> Void, inheritedPosition: Double? = nil) {
         embeddedURL = nil
         officialEpisodePage = nil
-        if scopedFile != nil { stop() }
+        if scopedFile != nil || selectedFiles != nil { stop() }
         saveProgress()
         releaseEngine()
         player.pause()
@@ -333,7 +333,7 @@ final class PlaybackModel: ObservableObject {
         player.replaceCurrentItem(with: nil)
         observation = nil
         currentEpisode = nil
-        self.video = video; self.source = source; self.line = line
+        self.video = video; self.source = source; self.line = line.mediaOnly ?? line
         selectedParser = parser
         self.isLive = isLive
         screenScale = scaleKey.flatMap { UserDefaults.standard.string(forKey: $0) }.flatMap(ScreenScale.init(rawValue:)) ?? .fit
@@ -471,7 +471,10 @@ final class PlaybackModel: ObservableObject {
         player.play()
         updateNowPlaying()
     }
-    var playbackLines: [PlaybackLine] { video?.lines ?? [] }
+    var playbackLines: [PlaybackLine] {
+        if let selectedFiles { return [selectedFiles.line] }
+        return video?.lines.compactMap(\.mediaOnly) ?? []
+    }
     var durationSeconds: Double {
         if let engine { return engine.duration }
         guard let duration = player.currentItem?.duration.seconds, duration.isFinite, duration > 0 else { return 0 }
@@ -484,6 +487,10 @@ final class PlaybackModel: ObservableObject {
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
     }
     func choose(line: PlaybackLine, episode: Episode) {
+        if selectedFiles != nil {
+            playSelectedEpisode(episode.id)
+            return
+        }
         guard !isLive, let source, let video, let resume, let onProgress else { return }
         let switching = activeLineID != line.id && currentEpisode?.name == episode.name
         let position = currentSeconds
@@ -500,7 +507,8 @@ final class PlaybackModel: ObservableObject {
         guard let line, let currentEpisode, let index = line.episodes.firstIndex(where: { $0.id == currentEpisode.id }) else { return }
         let next = index + direction
         guard line.episodes.indices.contains(next) else { pauseMedia(); saveProgress(); return }
-        open(line.episodes[next])
+        if selectedFiles != nil { playSelectedEpisode(line.episodes[next].id) }
+        else { open(line.episodes[next]) }
     }
     func toggle() {
         guard hasItem else { return }
@@ -529,6 +537,40 @@ final class PlaybackModel: ObservableObject {
         if !enabled && usingLANProxy { stop() }
     }
     private var scopedFile: URL?
+    private var selectedFiles: SelectedFiles?
+
+    func playFiles(_ urls: [URL]) throws {
+        let batch = try SelectedFiles(urls)
+        stop()
+        failure = nil
+        selectedFiles = batch
+        line = batch.line
+        activeLineID = batch.line.id
+        screenScale = .fit
+        restoreSpeed()
+        skipSettings = PlaybackSkipSettings()
+        player.allowsExternalPlayback = false
+        title = batch.files.count > 1 ? "已选文件" : ""
+        do { try loadSelectedEpisode(0) }
+        catch { stop(); throw error }
+    }
+
+    private func playSelectedEpisode(_ index: Int) {
+        do { try loadSelectedEpisode(index) }
+        catch { stop(); failure = error.localizedDescription }
+    }
+
+    private func loadSelectedEpisode(_ index: Int) throws {
+        guard let batch = selectedFiles, batch.files.indices.contains(index) else { throw SourceError.invalidURL }
+        let file = batch.files[index]
+        let previous = scopedFile
+        scopedFile = file.startAccessingSecurityScopedResource() ? file : nil
+        defer { previous?.stopAccessingSecurityScopedResource() }
+        token = UUID()
+        clearSubtitles()
+        resetComments()
+        try play(url: file, episode: batch.line.episodes[index], position: 0)
+    }
     func playLibraryMedia(_ resource: ResolvedPlayback, title: String) async throws {
         guard !resource.headers.isEmpty else {
             try playPersonalMedia(resource.url, title: title)
@@ -549,6 +591,9 @@ final class PlaybackModel: ObservableObject {
     func playPersonalMedia(_ url: URL, title: String) throws {
         guard url.isFileURL || (["https", "http"].contains(url.scheme?.lowercased() ?? "") && url.host != nil) else {
             throw SourceError.invalidURL
+        }
+        guard CloudShare(url.absoluteString) == nil else {
+            throw SourceError.invalidConfiguration("这是网盘分享地址，请在网盘线路中打开。")
         }
         let label = url.isFileURL ? "本地视频" : "播放直链"
         let data = try JSONSerialization.data(withJSONObject: ["vod_id": UUID().uuidString, "vod_name": title,
@@ -585,6 +630,7 @@ final class PlaybackModel: ObservableObject {
         player.pause(); player.replaceCurrentItem(with: nil)
         scopedFile?.stopAccessingSecurityScopedResource()
         scopedFile = nil
+        selectedFiles = nil
         task = nil
         interruptedPlaying = false
         selectedParser = nil

@@ -9,6 +9,8 @@ struct PluginSourceView: View {
     @State private var scan = false
     @State private var home = ""
     @State private var sharing = ""
+    @State private var playing = false
+    @EnvironmentObject private var playback: PlaybackModel
     @State private var checking = false
     @State private var problem: String?
     @State private var job: Task<Void, Never>?
@@ -35,8 +37,8 @@ struct PluginSourceView: View {
                         TextField("粘贴夸克、115 或阿里网盘分享", text: $sharing, axis: .vertical)
                             .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(1...3)
                         let links = CloudShare.extract(sharing)
-                        if !links.isEmpty { DriveOptions(links: links) }
-                        else if !sharing.isEmpty { Text("没有识别到这三种网盘的分享地址。").font(.footnote) }
+                        DriveOptions(links: links, playing: $playing)
+                        if links.isEmpty && !sharing.isEmpty { Text("没有识别到这三种网盘的分享地址。").font(.footnote) }
                     }
                 }
                 Section("站点依赖") {
@@ -69,6 +71,7 @@ struct PluginSourceView: View {
                 Button("前往配置中心") { dismiss(); openSettings() }
             }.navigationTitle(site.name).navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("关闭") { dismiss() } }
+                .fullScreenCover(isPresented: $playing, onDismiss: { playback.stop() }) { ExpandedPlayer() }
                 .sheet(isPresented: $scan) {
                     QRScannerSheet { code in
                         job?.cancel()

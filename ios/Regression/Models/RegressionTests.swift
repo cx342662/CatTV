@@ -267,6 +267,36 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testRealFileSelectionNextPreviousAndClose() async throws {
+        let fixture = try XCTUnwrap(Bundle(for: FixtureServer.self).resourceURL).appendingPathComponent("fixtures/test.mp4")
+        let folder = try directory()
+        let first = folder.appendingPathComponent("Part 2.mp4")
+        let second = folder.appendingPathComponent("Part 10.mp4")
+        for file in [first, second] { try FileManager.default.copyItem(at: fixture, to: file) }
+        let player = PlaybackModel()
+        defer { player.stop() }
+        try player.playFiles([second, first, first])
+        let line = try XCTUnwrap(player.playbackLines.first)
+        XCTAssertEqual(line.episodes.map(\.name), ["Part 2", "Part 10"])
+        try await waitUntil(seconds: 40) { player.isPlaying && player.elapsedSeconds >= 0.5 }
+        XCTAssertEqual(player.activeEpisodeID, 0)
+        XCTAssertTrue(player.hasAdjacent(1))
+        player.advance(1)
+        try await waitUntil(seconds: 40) { player.isPlaying && player.activeEpisodeID == 1 && player.elapsedSeconds >= 0.5 }
+        XCTAssertEqual((player.player.currentItem?.asset as? AVURLAsset)?.url.lastPathComponent, second.lastPathComponent)
+        XCTAssertFalse(player.hasAdjacent(1))
+        player.advance(-1)
+        XCTAssertEqual(player.activeEpisodeID, 0)
+        player.choose(line: line, episode: line.episodes[1])
+        try await waitUntil(seconds: 40) { player.isPlaying && player.activeEpisodeID == 1 && player.elapsedSeconds >= 0.5 }
+        player.stop()
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertNil(player.activeLineID)
+        XCTAssertTrue(player.playbackLines.isEmpty)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+
+    @MainActor
     func testShareBrowserIsolationAndDismissal() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -278,13 +308,37 @@ final class RegressionTests: XCTestCase {
         XCTAssertFalse(browser.web.configuration.websiteDataStore.isPersistent)
         browser.web.frame = CGRect(x: 0, y: 24, width: 340, height: 200)
         controller.view.addSubview(browser.web)
-        browser.web.loadHTMLString("<title>Folder</title><body><video controls playsinline></video></body>", baseURL: nil)
+        for raw in ["https://pan.quark.cn/s/sample1","https://115.com/s/sample2","https://www.alipan.com/s/sample3"] {
+            let share = try XCTUnwrap(CloudShare(raw))
+            XCTAssertTrue(ShareDirectory.sameFolder(share.url, share: share))
+            XCTAssertFalse(ShareDirectory.sameFolder(share.url.deletingLastPathComponent().appendingPathComponent("other"), share: share))
+            XCTAssertFalse(ShareDirectory.sameFolder(share.url.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("login"), share: share))
+        }
+        let html = """
+        <title>Folder</title><body>
+        <div><button>Part 10.mkv</button><button onclick="document.title='Selected'">Part 2.mp4</button></div>
+        <div hidden><span>secret.mp4</span></div><form><button>submit.mp4</button></form>
+        <a href="https://other.invalid/path">other.mp4</a><p>notes.txt</p><video controls playsinline></video>
+        </body>
+        """
+        browser.web.loadHTMLString(html, baseURL: nil)
         try await waitUntil { browser.web.title == "Folder" && !browser.web.isLoading }
+        let page = try await browser.web.evaluateJavaScript("location.href")
+        let url = try XCTUnwrap(URL(string: try XCTUnwrap(page as? String)))
+        let rows = try await ShareDirectory.read(browser.web, at: url)
+        XCTAssertEqual(rows.map(\.name), ["Part 2.mp4", "Part 10.mkv"])
+        let selection = try XCTUnwrap(rows.first)
+        let chosen = try await ShareDirectory.read(browser.web, at: url, choosing: selection)
+        XCTAssertEqual(chosen.first?.name, selection.name)
+        try await waitUntil { browser.web.title == "Selected" }
+        _ = try await browser.web.evaluateJavaScript("document.querySelectorAll('button')[1].innerText = 'changed.mp4'")
+        let stale = try await ShareDirectory.read(browser.web, at: url, choosing: selection)
+        XCTAssertTrue(stale.isEmpty)
         let count = "document.querySelectorAll('video').length"
         let before = try await browser.web.evaluateJavaScript(count)
         XCTAssertEqual(before as? Int, 1)
         browser.stop()
-        try await waitUntil { browser.web.title != "Folder" && !browser.web.isLoading }
+        try await waitUntil { browser.web.title != "Selected" && !browser.web.isLoading }
         let after = try await browser.web.evaluateJavaScript(count)
         XCTAssertEqual(after as? Int, 0)
         XCTAssertNil(browser.web.navigationDelegate)

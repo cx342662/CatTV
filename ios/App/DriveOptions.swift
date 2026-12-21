@@ -3,17 +3,25 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
+extension UTType {
+    static var catTVMedia: [UTType] {
+        [.movie, .video, .audio] + ["mkv", "flv", "ts", "avi", "webm"].compactMap { UTType(filenameExtension: $0) }
+    }
+}
+
 struct DriveOptions: View {
     let links: [CloudShare]
     @EnvironmentObject private var playback: PlaybackModel
     @State private var selected: CloudShare?
     @State private var showFiles = false
-    @State private var playing = false
+    @Binding var playing: Bool
     @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("网盘线路").font(.headline)
+            if !links.isEmpty {
+                Text("网盘线路").font(.headline)
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 130))], spacing: 10) {
                 ForEach(links) { link in
                     let identical = links.filter { $0.provider == link.provider }
@@ -29,22 +37,24 @@ struct DriveOptions: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("open-share-\(link.provider.rawValue)-\(index)")
                 }
             }
-            Text("点线路打开网盘官方分享页，按网盘提示选文件、登录或输入提取码。")
-                .font(.footnote).foregroundStyle(.secondary)
-            Button { showFiles = true } label: { Label("用 CatTV 播放「文件」中的视频", systemImage: "folder") }
+            if !links.isEmpty {
+                Text("打开官方分享页后，按网盘提示选择文件、登录或输入提取码。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Button { showFiles = true } label: { Label("从「文件」选集播放", systemImage: "folder") }
                 .font(.subheadline).buttonStyle(.bordered)
+            Text("支持多选，按文件名顺序连播。可选择本机视频或已接入「文件」的网盘视频。")
+                .font(.footnote).foregroundStyle(.secondary)
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         }
         .fullScreenCover(item: $selected) { share in DriveSheet(share: share) }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.movie, .video, .audio]) { result in
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: UTType.catTVMedia, allowsMultipleSelection: true) { result in
             do {
-                let url = try result.get()
-                try playback.playPersonalMedia(url, title: url.lastPathComponent)
+                try playback.playFiles(try result.get())
                 error = nil
                 playing = true
             } catch { self.error = error.localizedDescription }
         }
-        .fullScreenCover(isPresented: $playing, onDismiss: { playback.stop() }) { ExpandedPlayer() }
     }
 }
 
@@ -53,6 +63,11 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
     let web: WKWebView
     @Published private(set) var failure: String?
     private var current: CloudShare?
+    private var refreshTask: Task<Void, Never>?
+    private var listedURL: URL?
+    @Published private(set) var files: [ShareFileRow] = []
+    @Published private(set) var listingHint: String?
+    @Published private(set) var inFolder = false
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -63,7 +78,59 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
         super.init()
     }
 
+    private func resetFolder() {
+        refreshTask?.cancel()
+        refreshTask = nil
+        files = []
+        listedURL = nil
+        listingHint = nil
+        inFolder = false
+    }
+
+    func readFiles(choosing row: ShareFileRow? = nil, automatic: Bool = false) {
+        refreshTask?.cancel()
+        guard let share = current, let url = web.url, !web.isLoading,
+              ShareDirectory.sameFolder(url, share: share) else { resetFolder(); return }
+        inFolder = true
+        if let row, listedURL != url || !files.contains(row) {
+            files = []
+            listingHint = "页面已切换，请重新读取当前文件夹。"
+            return
+        }
+        listingHint = nil
+        refreshTask = Task { [weak self] in
+            do {
+                for delay in (automatic ? [350, 1250, 2200] : [0]) {
+                    try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
+                    guard let self, self.current == share, self.web.url == url, !self.web.isLoading else { return }
+                    let result = try await ShareDirectory.read(self.web, at: url, choosing: row)
+                    guard !Task.isCancelled, self.web.url == url, self.current == share else { return }
+                    if let row {
+                        self.listingHint = result.first?.name == row.name ? nil : "文件列表已更新，请重新读取后选集。"
+                        if result.isEmpty { self.files = [] }
+                        return
+                    }
+                    self.listedURL = url
+                    self.files = result
+                    if !result.isEmpty { return }
+                    if !automatic { self.listingHint = "当前页面未显示视频文件名。请进入文件夹，或在网盘页面选文件。" }
+                }
+            } catch {
+                if !Task.isCancelled, !automatic { self?.listingHint = "请在网盘页面内选文件。" }
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        resetFolder()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        readFiles(automatic: true)
+    }
+
     func open(_ share: CloudShare) {
+        resetFolder()
         failure = nil
         current = share
         web.navigationDelegate = self
@@ -72,6 +139,7 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
 
     func stop() {
         current = nil
+        resetFolder()
         web.navigationDelegate = nil
         web.pauseAllMediaPlayback(completionHandler: nil)
         web.stopLoading()
@@ -131,6 +199,26 @@ struct DriveSheet: View {
             VStack(spacing: 0) {
                 if let failure = browser.failure { Text(failure).font(.footnote).padding(10) }
                 ShareWebSurface(browser: browser)
+                if browser.inFolder {
+                    Divider()
+                    HStack {
+                        Text(browser.files.isEmpty ? "网盘文件" : "已显示 \(browser.files.count) 个视频").font(.subheadline.bold())
+                        Spacer()
+                        Button("读取当前文件夹") { browser.readFiles() }.font(.subheadline)
+                    }.padding(.horizontal).padding(.vertical, 9)
+                    if let hint = browser.listingHint { Text(hint).font(.footnote).foregroundStyle(.secondary).padding(.horizontal) }
+                    if !browser.files.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack {
+                                ForEach(browser.files) { row in
+                                    Button(row.name) { browser.readFiles(choosing: row) }
+                                        .font(.subheadline).lineLimit(1).buttonStyle(.bordered)
+                                        .accessibilityIdentifier("share-file-\(row.id)")
+                                }
+                            }.padding(.horizontal)
+                        }.padding(.bottom, 6)
+                    }
+                }
             }
             .navigationTitle(share.provider.rawValue)
             .navigationBarTitleDisplayMode(.inline)
