@@ -17,6 +17,8 @@
 
 ## 第三方组件及来源
 
+独立的在线测试从 [W3C 视频示例](https://www.w3.org/2010/05/video/mediaevents.html)读取 [Big Buck Bunny](https://peach.blender.org/about/) 的地址，并从 [Apple HLS 示例](https://developer.apple.com/streaming/examples/) 读取 Bip Bop 测试流。Big Buck Bunny © 2008 Blender Foundation / www.bigbuckbunny.org，CC BY 3.0。测试配置只进入模拟器测试目标。外部测试结果单独保存至 CatTV-iOS-online，第三方服务可用性不作为本地测试通过的依据。
+
 CatTV 的源码和本地修改按仓库的 GPL 第 3 版提供。各第三方组件保留其原许可证、版权及替换和调试权利。应用未分发参考 IPA 的文件或内容。
 
 - [IJKMediaFramework](https://github.com/debugly/ijkplayer/releases/tag/k0.8.9-beta-260910182439) 基于 [Bilibili ijkplayer](https://github.com/bilibili/ijkplayer)。版本 k0.8.9-beta-260910182439，包内附 LGPL 第 3 版。使用[对应源码和构建脚本](https://github.com/debugly/ijkplayer/tree/k0.8.9-beta-260910182439)。

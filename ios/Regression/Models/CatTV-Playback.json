@@ -1,0 +1,40 @@
+{
+  "sites": [
+    {
+      "key": "w3c-html5-video",
+      "name": "Big Buck Bunny · 开放短片",
+      "type": 3,
+      "api": "csp_XBPQ",
+      "searchable": 0,
+      "ext": {
+        "主页url": "https://www.w3.org/2010/05/video/mediaevents.html",
+        "数组": "<head>&&</body>",
+        "标题": "switchVideo(2);\">&&</button>",
+        "链接": "<script src=\"&&\"",
+        "播放数组": "bunny/trailer.mp4&&/video/poster.png",
+        "播放列表": "bunny/poster.png&&]",
+        "播放链接": "\"http://&&\"",
+        "播放链接前缀": "https://",
+        "播放标题": "bunny/&&.mp4"
+      }
+    },
+    {
+      "key": "apple-hls",
+      "name": "Apple HLS · 播放测试",
+      "type": 3,
+      "api": "csp_XBPQ",
+      "searchable": 0,
+      "ext": {
+        "主页url": "https://developer.apple.com/streaming/examples/",
+        "数组": "data-category=\"bip-bop\"&&</a>",
+        "标题": "card-title\">&&</h3>",
+        "副标题": "card-description\">&&</p>",
+        "链接": "href=\"&&\"",
+        "播放列表": "<video &&</video>",
+        "播放链接": "src=\"&&\"",
+        "播放标题": "id=\"&&\""
+      }
+    }
+  ],
+  "credits": "Big Buck Bunny (c) copyright 2008, Blender Foundation / www.bigbuckbunny.org (CC BY 3.0). https://peach.blender.org/about/"
+}

@@ -59,6 +59,8 @@ macOS 安装 Xcode、命令行工具和 XcodeGen 后，从仓库根执行：
 
 ```sh
 swift ios/scripts/prepare-app-icon.swift
+swift ios/scripts/generate-test-video.swift
+bash ios/scripts/prepare-engines.sh
 cd ios
 swift test
 xcodegen generate

@@ -38,18 +38,23 @@ def verify(path):
         unwanted = [name for name in names if name.startswith(root) and ('.xctest/' in name or '/fixtures/' in name or name.endswith('/test.mp4') or name.endswith('/config.json'))]
         if unwanted:
             raise ValueError('Test fixtures were packaged: ' + ', '.join(unwanted))
+        if any(name.endswith('/CatTV-Playback.json') for name in names):
+            raise ValueError('Test configuration must stay outside the app')
         if plist.get('CFBundleIdentifier') != 'com.cattv.ios':
             raise ValueError('Unexpected bundle identifier')
         frameworks = ['IJKMediaFramework', 'MobileVLCKit', 'Mpv', 'Avcodec', 'Avformat']
         for name in frameworks:
-            path = root + 'Frameworks/' + name + '.framework/' + name
-            if path not in names or archive.getinfo(path).file_size < 100000:
+            framework_path = root + 'Frameworks/' + name + '.framework/' + name
+            if framework_path not in names or archive.getinfo(framework_path).file_size < 100000:
                 raise ValueError('Missing playback framework ' + name)
-        for license_name in ['IJK-LGPL-3.0.txt', 'VLC-LGPL-2.1.txt', 'Players.txt', 'GPL-3.0.txt']:
+        for license_name in ['IJK-LGPL-3.0.txt', 'VLC-LGPL-2.1.txt', 'Players.txt', 'GPL-3.0.txt', 'ThirdPartyNotices.txt']:
             if root + 'PlayerLicenses/' + license_name not in names:
                 raise ValueError('Missing playback notice ' + license_name)
         with path.open('rb') as stream:
-            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(block)
+            digest = digest.hexdigest()
         return {'sha256': digest, 'sourceCommit': os.environ.get('GITHUB_SHA'), 'bundleIdentifier': plist['CFBundleIdentifier'], 'version': plist['CFBundleShortVersionString'], 'build': plist['CFBundleVersion'], 'minimumOSVersion': plist.get('MinimumOSVersion'), 'architecture': 'arm64', 'platform': 'iOS device', 'testFixturesBundled': False, 'installationVerified': False}
 
 
