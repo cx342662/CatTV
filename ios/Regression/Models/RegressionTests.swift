@@ -7,6 +7,11 @@ import CatTVCore
 @testable import CatTV
 
 final class RegressionTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        UserDefaults.standard.removeObject(forKey: "CatTV.kernel")
+    }
+
     private func directory() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -16,7 +16,7 @@
 
 “已写入”不等于已完成真实源、UI 或真机验收。受控测试配置通过普通导入入口加载，网页解析后的测试视频已在模拟器显示实际画面；测试媒体没有打包进 App。详细范围及未完成项见 [功能对照表](docs/FEATURE_MATRIX.md) 和 [审计与构建证据](docs/AUDIT.md)。
 
-## Build 12 多内核播放
+## Build 13 多内核播放
 
 在「我的 → 偏好设置 → 播放内核」或全屏「播放参数」中切换 AVPlayer、IJK、VLC 与 mpv。默认使用 AVPlayer。第三方组件的版本、许可、构建步骤和限制见[播放器说明](docs/PLAYERS.md)。生成工程前在仓库根目录运行 `bash ios/scripts/prepare-engines.sh`。
 

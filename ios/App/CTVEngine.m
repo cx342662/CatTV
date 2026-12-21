@@ -3,6 +3,7 @@
 #import <MobileVLCKit/MobileVLCKit.h>
 #import <Mpv/client.h>
 #import <Mpv/render.h>
+#import "CTVIJKSurface.h"
 
 static void CTVFrameChanged(void *ctx) {
     dispatch_source_merge_data((__bridge dispatch_source_t)ctx, 1);
@@ -52,6 +53,7 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
 @implementation CTVEngine {
     NSString *_name;
     IJKFFMoviePlayerController *_ijk;
+    CTVIJKSurface *_ijkSurface;
     VLCMediaPlayer *_vlc;
     mpv_handle *_mpv;
     mpv_render_context *_renderer;
@@ -88,11 +90,13 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
         [IJKFFMoviePlayerController setLogLevel:k_IJK_LOG_SILENT];
         IJKFFOptions *options = [IJKFFOptions optionsByDefault];
         [options setPlayerOptionIntValue:1 forKey:@"videotoolbox"];
+        [options setPlayerOptionValue:@"fcc-i420" forKey:@"overlay-format"];
         [options setFormatOptionIntValue:15000000 forKey:@"rw_timeout"];
         if (!url.isFileURL) {
             [options setFormatOptionValue:@"http,https,tcp,tls,crypto,httpproxy" forKey:@"protocol_whitelist"];
         }
-        _ijk = [[IJKFFMoviePlayerController alloc] initWithContentURL:url withOptions:options];
+        _ijkSurface = [[CTVIJKSurface alloc] initWithFrame:_surface.bounds];
+        _ijk = [[IJKFFMoviePlayerController alloc] initWithMoreContent:url withOptions:options withGLView:_ijkSurface];
         if (!_ijk) return NO;
         _ijk.shouldAutoplay = YES;
         [_ijk setPauseInBackground:NO];
@@ -195,7 +199,7 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
         _playing = _ijk.isPlaying;
         _position = _ijk.currentPlaybackTime;
         _duration = _ijk.duration;
-        _videoOutput = _videoOutput || (_ijk.naturalSize.width > 0 && _ijk.fpsAtOutput > 0);
+        _videoOutput = _videoOutput || _ijkSurface.displayedVideo;
         _loaded = _ijk.isPreparedToPlay;
     } else if (_vlc) {
         _playing = _vlc.isPlaying;
@@ -304,7 +308,9 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
     _closed = YES;
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [_surface removeFromSuperview];
+    [_ijkSurface invalidate];
     [_ijk shutdown];
+    _ijkSurface = nil;
     _ijk = nil;
     [_vlc stop];
     _vlc.drawable = nil;
