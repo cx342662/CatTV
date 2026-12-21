@@ -206,7 +206,10 @@ public final class CompanionLink: @unchecked Sendable {
 
     func query(_ site: SourceSite, parameters: [String: String]) async throws -> Data {
         let (channel, id) = try route(site.api, scheme: "cattv-bridge")
-        let request = try channel.code.request("vod/" + id, parameters: parameters)
+        var request = try channel.code.request("vod/" + id, parameters: parameters)
+        if let seconds = site.timeout, seconds > 0 {
+            request.timeoutInterval = min(request.timeoutInterval, TimeInterval(seconds))
+        }
         return try await channel.read(request, limit: 8_000_000)
     }
 

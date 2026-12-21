@@ -80,7 +80,8 @@ enum DoubanCatalog {
                 (item[key] as? [Row] ?? []).compactMap { $0["name"] as? String }.joined(separator: " / ")
             }
             var video = ["vod_id": kind + ":" + id, "vod_name": title, "vod_pic": pic,
-                         "vod_content": item["intro"] as? String ?? "", "vod_year": item["year"] as? String ?? ""]
+                         "vod_content": item["intro"] as? String ?? item["card_subtitle"] as? String ?? "",
+                         "vod_year": item["year"] as? String ?? (item["year"] as? NSNumber)?.stringValue ?? ""]
             video["vod_remarks"] = (rating?.doubleValue ?? 0) > 0 ? "豆瓣 \(rating?.stringValue ?? "")" : "暂无评分"
             video["vod_actor"] = people("actors")
             video["vod_director"] = people("directors")

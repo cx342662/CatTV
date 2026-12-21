@@ -88,6 +88,48 @@ final class RegressionTests: XCTestCase {
     func testMPVPlayback() async throws { try await verifyPlayer(.mpv) }
 
     @MainActor
+    func testDoubanAutomaticRouteSkipsTrailersAndChecksPastSixSites() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let settings = URLSessionConfiguration.ephemeral
+        settings.protocolClasses = [ChartTestProtocol.self]
+        let session = URLSession(configuration: settings)
+        defer { session.invalidateAndCancel() }
+        let library = LibraryModel(storage: try directory().appendingPathComponent("routes.json"), catalog: CatalogRepository(session: session))
+        library.configurationURL = server.baseURL + "/chart-test.json"
+        await library.importConfiguration()
+        let chart = try XCTUnwrap(library.configuration?.sites.first(where: \.isDouban))
+        library.select(chart)
+        try await waitUntil { !library.busy }
+        let item = try XCTUnwrap(library.videos.first)
+        XCTAssertEqual(item.year, "2026")
+        XCTAssertEqual(library.categoryPosters.count, 4)
+        XCTAssertTrue(library.showingHome)
+        XCTAssertEqual(library.automaticFeatureSources.count, 8)
+        let routes = FeatureRoutes()
+        let player = PlaybackModel()
+        defer { player.stop() }
+        await routes.find(item, library: library, playback: player)
+        XCTAssertEqual(routes.checked, 8)
+        XCTAssertEqual(routes.failures, 0)
+        XCTAssertEqual(Set(routes.choices.map(\.id)), Set(["route7","route8"]))
+        let selected = try XCTUnwrap(routes.selected)
+        let feature = try XCTUnwrap(selected.videos.first)
+        let choice = try XCTUnwrap(feature.firstFeature)
+        XCTAssertEqual(choice.episode.name, "Episode 1")
+        XCTAssertEqual(library.site?.key, chart.key)
+        player.start(video: feature, source: selected.site, line: choice.line, episode: choice.episode, resume: { _ in 0 }, progress: { _, _ in })
+        try await waitUntil { player.isPlaying && player.elapsedSeconds > 0.5 }
+        player.stop()
+        routes.choose(nil)
+        await routes.find(item, library: library, playback: player)
+        XCTAssertNil(routes.selected)
+        library.load(category: "movie")
+        XCTAssertFalse(library.showingHome)
+        try await waitUntil { !library.busy }
+    }
+
+    @MainActor
     func testRulesAndT4ThroughImportSearchDetailAndPlayback() async throws {
         let server = try FixtureServer()
         defer { server.stop() }
@@ -479,4 +521,20 @@ final class RegressionTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
         XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
     }
+}
+
+private final class ChartTestProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "m.douban.com" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type":"application/json"]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let payload = #"{"subject_collection_items":[{"id":"41","type":"movie","title":"CI Route","year":2026,"pic":{"large":"https://example.invalid/cover.jpg"}}]}"#
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }

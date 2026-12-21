@@ -33,7 +33,7 @@ struct CatalogTile: View {
     private var requestID: URLRequest? { try? PosterRepository.makeRequest(address: video.poster, site: source) }
     private var displayNote: String? {
         let raw = video.remarks.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = #"评分[:：]?\s*(\d+(?:\.\d+)?)|^(\d+(?:\.\d+)?)\s*分$"#
+        let pattern = #"(?:评分|豆瓣)[:：]?\s*(\d+(?:\.\d+)?)|^(\d+(?:\.\d+)?)\s*分$"#
         let note: String
         if let span = raw.range(of: pattern, options: .regularExpression),
            let number = raw[span].range(of: #"\d+(?:\.\d+)?"#, options: .regularExpression) {

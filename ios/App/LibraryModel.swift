@@ -16,7 +16,9 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var site: SourceSite?
     @Published private(set) var videos: [Video] = []
     @Published private(set) var categories: [VideoCategory] = []
+    @Published private(set) var categoryPosters: [String: [String]] = [:]
     @Published private(set) var filters: [String: [CatalogFilter]] = [:]
+    @Published private(set) var showingHome = true
     @Published private(set) var query = CatalogQuery()
     @Published private(set) var canLoadMore = false
     @Published private(set) var busy = false
@@ -39,7 +41,7 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var catalogFailure: String?
     @Published var pluginToInspect: SourceSite?
     private let configurations = ConfigurationRepository()
-    private let catalog = CatalogRepository()
+    private let catalog: CatalogRepository
     func featureSources() -> [SourceSite] {
         var result: [SourceSite] = []
         var seen = Set<String>()
@@ -56,17 +58,22 @@ final class LibraryModel: ObservableObject {
         }
         return result
     }
-    func matchingSources(_ video: Video) async throws -> [SearchSourceResult] {
-        let sources = configuration?.sites.filter { ($0.canLoadCatalog && !$0.isWidgetFeed) || $0.platform == .series } ?? []
-        let enabled = sources.filter { $0.permitsSearch || $0.platform == .series }
-        let limited = enabled.prefix(6).map { original -> SourceSite in
-            var copy = original
-            if copy.platform == .series { copy.searchable = .number(1) }
-            copy.timeout = min(8, original.timeout ?? 8)
-            return copy
+    var automaticFeatureSources: [SourceSite] {
+        let candidates = (configuration?.sites ?? []).filter {
+            !$0.isDouban && !$0.isWidgetFeed && $0.permitsSearch &&
+                ($0.canLoadCatalog || $0.platform == .series)
         }
-        let results = try await CatalogSearch(repository: catalog).search(sites: limited, keyword: video.name)
-        return results.filter { $0.featureMatch(for: video) != nil }
+        return candidates.sorted { first, second in
+            let rank: (SourceSite) -> Int = { $0.isCompanion ? 2 : ($0.platform == .series ? 1 : 0) }
+            return rank(first) < rank(second)
+        }
+    }
+    func matchingSources(_ video: Video,
+                         onResult: (@MainActor @Sendable (SearchSourceResult) -> Void)? = nil) async throws -> [SearchSourceResult] {
+        let sources = automaticFeatureSources
+        let results = try await CatalogSearch(repository: catalog).search(sites: sources, keyword: video.name,
+            concurrency: 5, verifying: video, onResult: onResult)
+        return results.filter { !$0.videos.isEmpty }
     }
     var searchSites: [SourceSite] {
         var result = configuration?.sites.filter(\.canLoadCatalog) ?? []
@@ -85,7 +92,8 @@ final class LibraryModel: ObservableObject {
     private var requestTask: Task<Void, Never>?
     private var requestID = UUID()
     private let storage: URL
-    init(storage: URL = URL.applicationSupportDirectory.appendingPathComponent("CatTV/configurations.json")) {
+    init(storage: URL = URL.applicationSupportDirectory.appendingPathComponent("CatTV/configurations.json"), catalog: CatalogRepository = CatalogRepository()) {
+        self.catalog = catalog
         self.storage = storage
         do {
             if FileManager.default.fileExists(atPath: storage.path) {
@@ -125,6 +133,26 @@ final class LibraryModel: ObservableObject {
                 try accept(data, origin: url, name: url.host ?? "配置")
             }
         } catch is CancellationError {} catch { reportImportFailure(error) }
+    }
+    func pairCurrentSubscription(code: String, requiring key: String? = nil) async throws {
+        guard !importing, let document = collection.active, ConfigurationImport.clean(code).hasPrefix("cattv-pair://") else {
+            throw SourceError.invalidConfiguration("请扫描 CatTV 连接助手显示的配对码。")
+        }
+        importing = true
+        defer { importing = false }
+        let offer = try await CompanionLink.shared.prepare(ConfigurationImport.clean(code))
+        try Task.checkCancellation()
+        let directory = try SourceConfiguration.decode(offer.configuration)
+        guard document == collection.active,
+              let routes = try PairedCatalog(document: document, directory: directory, profile: offer.profile),
+              key.map({ routes.linkedKeys.contains($0) }) ?? true else {
+            throw SourceError.invalidConfiguration("两端的站点列表不一致。请在两端更新同一份配置后重试，当前配置已保留。")
+        }
+        paired = routes
+        CompanionLink.shared.install(offer)
+        companionProfile = offer.profile
+        configuration = routes.configuration
+        importMessage = "已为当前配置连接 \(pairedCount) 个插件站点。"
     }
     func installCompanion(_ offer: CompanionLink.Offer) throws {
         let directory = try SourceConfiguration.decode(offer.configuration)
@@ -300,10 +328,12 @@ final class LibraryModel: ObservableObject {
         } catch { self.error = error.localizedDescription }
     }
     func load(category: String? = nil, search: String? = nil) {
+        showingHome = category == nil && search == nil
         query = CatalogQuery(category: category, search: search)
         fetch(append: false)
     }
     func selectFilter(key: String, value: String) {
+        showingHome = false
         query.filters[key] = value
         query.page = 1
         fetch(append: false)
@@ -391,7 +421,7 @@ final class LibraryModel: ObservableObject {
         requestTask?.cancel()
         let token = UUID()
         requestID = token
-        if !append { videos = []; canLoadMore = false }
+        if !append { videos = []; categoryPosters = [:]; canLoadMore = false }
         guard let site else { discover(token: token); return }
         let requested = query
         busy = true
@@ -400,6 +430,7 @@ final class LibraryModel: ObservableObject {
                 var response = try await catalog.request(site: site, query: requested)
                 guard !Task.isCancelled, requestID == token else { return }
                 if !append && requested.category == nil && requested.search == nil {
+                    categoryPosters = response.categoryPosters
                     categories = response.categories
                     filters = response.filters
                     if site.canLoadCatalog, response.videos.isEmpty, let first = categories.first(where: { !$0.id.isEmpty }) {
@@ -426,18 +457,6 @@ final class LibraryModel: ObservableObject {
     }
     func detail(_ video: Video, source: SourceSite?) async throws -> Video {
         guard let site = source ?? site else { throw SourceError.invalidConfiguration("请先选择影视源") }
-        if site.isWidgetFeed || site.platform == .douyu || site.platform == .huya { return video }
-        do {
-            let response = try await catalog.request(site: site, query: CatalogQuery(ids: video.id))
-            let match = response.videos.first(where: { $0.id == video.id })
-                ?? (response.videos.count == 1 ? response.videos.first(where: { $0.name == video.name }) : nil)
-            guard let match else { throw SourceError.invalidConfiguration("接口没有返回所选影片的详情。") }
-            if site.canLoadCatalog && match.lines.isEmpty && !video.lines.isEmpty { return video }
-            return try match.withMetadata(from: video)
-        } catch {
-            try Task.checkCancellation()
-            if site.canLoadCatalog && !video.lines.isEmpty { return video }
-            throw error
-        }
+        return try await catalog.detail(video, site: site)
     }
 }

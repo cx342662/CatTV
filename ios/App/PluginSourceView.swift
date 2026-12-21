@@ -6,6 +6,7 @@ struct PluginSourceView: View {
     let openSettings: () -> Void
     @EnvironmentObject private var library: LibraryModel
     @Environment(\.dismiss) private var dismiss
+    @State private var scan = false
     @State private var checking = false
     @State private var problem: String?
     @State private var job: Task<Void, Never>?
@@ -16,7 +17,11 @@ struct PluginSourceView: View {
                 Section("站点依赖") {
                     Text(site.pluginKind)
                     if site.needsPlugin {
-                        Text("此站点依赖安卓插件。可在同一 Wi-Fi 下用 CatTV 连接助手打开相同的可信配置，回到配置中心扫描配对码。")
+                        Text("请在同一 Wi-Fi 下用 CatTV 连接助手打开相同配置，扫码后直接进入此站点。")
+                        Button { scan = true } label: { Label("连接并打开站点", systemImage: "qrcode.viewfinder") }
+                            .disabled(library.importing).accessibilityIdentifier("pair-plugin")
+                        if library.importing { ProgressView("正在核对站点") }
+                        if let problem { Text(problem).foregroundStyle(.red) }
                     } else {
                         Text("当前版本无法执行此插件。可导入站点提供的兼容接口或配置文件。")
                     }
@@ -33,13 +38,27 @@ struct PluginSourceView: View {
                                 .disabled(checking)
                         }
                         if checking { ProgressView("正在检测") }
-                        if let problem { Text(problem).foregroundStyle(.red) }
+                        if !site.needsPlugin, let problem { Text(problem).foregroundStyle(.red) }
                     }
                 }
                 Button("前往配置中心") { dismiss(); openSettings() }
             }.navigationTitle(site.name).navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("关闭") { dismiss() } }
-                .onDisappear { job?.cancel() }
+                .sheet(isPresented: $scan) {
+                    QRScannerSheet { code in
+                        job?.cancel()
+                        problem = nil
+                        job = Task { @MainActor in
+                            do {
+                                try await library.pairCurrentSubscription(code: code, requiring: site.key)
+                                guard let route = library.configuration?.sites.first(where: { $0.key == site.key && $0.isCompanion }) else { return }
+                                library.select(route)
+                                dismiss()
+                            } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+                        }
+                    }
+                }
+                .onDisappear { if !scan { job?.cancel() } }
         }
     }
 

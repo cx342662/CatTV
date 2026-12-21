@@ -8,6 +8,55 @@ final class SpotlightTests: XCTestCase {
         add(attachment)
     }
 
+    private func verifyChartRelaunch(_ app: XCUIApplication, server: FixtureServer) {
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(app.buttons["nav-settings"].waitForExistence(timeout: 30))
+        app.buttons["nav-settings"].tap()
+        let field = app.textFields["配置地址"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.tap()
+        field.typeText(server.baseURL + "/chart-test.json")
+        app.buttons["导入配置"].tap()
+        XCTAssertTrue(app.staticTexts["import-status"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["配置二维码"].waitForExistence(timeout: 30))
+        app.buttons["nav-home"].tap()
+        XCTAssertTrue(app.buttons["spotlight-id:movie:41"].waitForExistence(timeout: 30), app.debugDescription)
+        app.terminate()
+        app.launch()
+        let hero = app.buttons["spotlight-id:movie:41"]
+        XCTAssertTrue(hero.waitForExistence(timeout: 40), app.debugDescription)
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "海报已加载"), object: hero)
+        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 25), .completed)
+        XCTAssertLessThanOrEqual(hero.frame.minY, app.frame.minY + 3)
+        XCTAssertGreaterThan(hero.frame.height, app.frame.height * 0.6)
+        XCTAssertTrue(app.buttons["source-picker"].isHittable)
+        capture(app, "chart-immersive-cold-start")
+        hero.tap()
+        let play = app.buttons["play-feature"]
+        XCTAssertTrue(play.waitForExistence(timeout: 35), app.debugDescription)
+        let first = app.buttons["matched-source-route7"]
+        let second = app.buttons["matched-source-route8"]
+        XCTAssertTrue(first.waitForExistence(timeout: 30))
+        XCTAssertTrue(second.waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["matched-source-route3"].exists)
+        XCTAssertFalse(app.buttons["matched-source-disabled"].exists)
+        capture(app, "chart-auto-selected")
+        second.tap()
+        first.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        play.tap()
+        let progress = app.staticTexts["playback-progress"]
+        let tick = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label MATCHES %@", "播放进度：[1-9][0-9]*秒"), object: progress)
+        XCTAssertEqual(XCTWaiter.wait(for: [tick], timeout: 65), .completed)
+        capture(app, "chart-feature-playing")
+        app.buttons["close-playback"].tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 15))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(hero.waitForExistence(timeout: 15))
+    }
+
     func testImportQRManualSwipeAndRelaunchWithoutSpotlight() throws {
         continueAfterFailure = false
         let server = try FixtureServer()
@@ -55,6 +104,7 @@ final class SpotlightTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["video-fixture-1"].waitForExistence(timeout: 45))
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spotlight-")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["enable-immersive"].exists)
         capture(app, "dark-grid-relaunch")
         app.buttons["nav-following"].tap()
         XCTAssertTrue(app.navigationBars["追剧"].waitForExistence(timeout: 15))
@@ -65,5 +115,6 @@ final class SpotlightTests: XCTestCase {
         XCTAssertTrue(app.buttons["取消追剧"].waitForExistence(timeout: 30))
         app.buttons["取消追剧"].tap()
         XCTAssertTrue(app.buttons["追剧"].waitForExistence(timeout: 15))
+        verifyChartRelaunch(app, server: server)
     }
 }

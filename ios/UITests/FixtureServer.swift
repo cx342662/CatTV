@@ -71,6 +71,35 @@ final class FixtureServer: @unchecked Sendable {
         }
         do {
             switch path {
+            case "/chart-test.json":
+                var sites: [[String: Any]] = [
+                    ["key": "list", "name": "CI Chart", "api": baseURL + "/chart-list", "type": 1, "ext": ["format": "widget-items"]],
+                    ["key": "douban", "name": "豆瓣榜单", "type": 3, "api": "csp_NewDouBanGuard"],
+                    ["key": "plugin", "name": "CI Plugin", "type": 3, "api": "csp_PluginGuard", "searchable": 1],
+                    ["key": "disabled", "name": "Disabled", "type": 1, "api": baseURL + "/route/9", "searchable": 0]
+                ]
+                for n in 1...8 { sites.append(["key": "route\(n)", "name": "CI \(n)", "type": 1, "api": baseURL + "/route/\(n)"]) }
+                send(connection, data: try JSONSerialization.data(withJSONObject: ["sites": sites]), mime: "application/json", headOnly: false)
+            case "/chart-list":
+                let data = #"{"items":[{"id":"41","mediaType":"movie","title":"CI Route","year":2026,"posterUrl":"/poster.png","rating":8.1}]}"#
+                send(connection, data: Data(data.utf8), mime: "application/json", headOnly: false)
+            case let route where route.hasPrefix("/route/"):
+                let values = URLComponents(string: String(parts[1]))?.queryItems ?? []
+                let search = values.first(where: { $0.name == "wd" })?.value
+                let detail = values.first(where: { $0.name == "ids" })?.value
+                let n = String(route.suffix(1))
+                var record: [String: Any] = ["vod_id": "item-\(n)", "vod_name": "CI Route", "vod_year": 2026, "vod_pic": baseURL + "/poster.png"]
+                if detail != nil {
+                    if n == "1" { record["vod_year"] = 2020 }
+                    if n == "2" { record["vod_name"] = "Other" }
+                    if n == "3" { record["vod_play_from"] = "预告片" }
+                    if n != "4" { record["vod_play_url"] = (n == "5" ? "预告" : "Episode 1") + "$" + baseURL + "/test.mp4" }
+                    if n == "6" { record["vod_play_url"] = "Episode 1$" }
+                    if n == "7" { record["vod_play_url"] = "预告$unused$$$Episode 1$" + baseURL + "/test.mp4"; record["vod_play_from"] = "预告$$$Main" }
+                }
+                let found = (search == "CI Route" || detail == "item-\(n)")
+                let data = try JSONSerialization.data(withJSONObject: ["list": found ? [record] : []])
+                send(connection, data: data, mime: "application/json", headOnly: false)
             case "/category-only":
                 let data = parts[1].contains("t=101")
                     ? #"{"pagecount":1,"list":[{"vod_id":"1","vod_name":"Category entry","vod_play_url":"Movie$\#(baseURL)/test.mp4"}]}"#

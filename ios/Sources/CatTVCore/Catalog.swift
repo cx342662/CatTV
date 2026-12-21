@@ -84,6 +84,7 @@ public struct VideoCategory: Decodable, Identifiable, Sendable {
 public struct CatalogResponse: Decodable, Sendable {
     public let videos: [Video]
     public let categories: [VideoCategory]
+    public internal(set) var categoryPosters: [String: [String]] = [:]
     public let filters: [String: [CatalogFilter]]
     public let page: Int
     public let pageCount: Int?
@@ -121,6 +122,22 @@ public actor CatalogRepository {
     private var ruleCache: [URL: HTMLRuleCatalog] = [:]
     private var chartLimits: [String: Int] = [:]
 
+    public func detail(_ video: Video, site: SourceSite) async throws -> Video {
+        if site.isWidgetFeed || site.platform == .douyu || site.platform == .huya { return video }
+        do {
+            let response = try await request(site: site, query: CatalogQuery(ids: video.id))
+            let match = response.videos.first(where: { $0.id == video.id })
+                ?? (response.videos.count == 1 ? response.videos.first(where: { $0.name == video.name }) : nil)
+            guard let match else { throw SourceError.invalidConfiguration("接口没有返回所选影片的详情。") }
+            if site.canLoadCatalog && match.lines.isEmpty && !video.lines.isEmpty { return video }
+            return try match.withMetadata(from: video)
+        } catch {
+            try Task.checkCancellation()
+            if site.canLoadCatalog && !video.lines.isEmpty { return video }
+            throw error
+        }
+    }
+
     private func doubanHome(page: Int) async throws -> CatalogResponse {
         if page == 1 { chartLimits.removeAll() }
         let keys = DoubanCatalog.charts.prefix(4).map { $0.0 }.filter { page <= (chartLimits[$0] ?? Int.max) }
@@ -139,7 +156,11 @@ public actor CatalogRepository {
         }
         try Task.checkCancellation()
         for (key, result) in results { chartLimits[key] = result.pageCount }
-        return try DoubanCatalog.merge(keys.compactMap { results[$0] }, page: page)
+        var merged = try DoubanCatalog.merge(keys.compactMap { results[$0] }, page: page)
+        if page == 1 {
+            merged.categoryPosters = results.mapValues { Array($0.videos.lazy.map(\.poster).filter { !$0.isEmpty }.prefix(3)) }
+        }
+        return merged
     }
     public init(session: URLSession = .shared) { self.session = session }
     public func request(site: SourceSite, parameters: [String: String] = [:]) async throws -> CatalogResponse {

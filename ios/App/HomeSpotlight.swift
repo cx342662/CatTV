@@ -58,18 +58,18 @@ struct HomeSpotlight: View {
             if videos.count > 1 {
                 HStack(spacing: 6) {
                     ForEach(videos.indices, id: \.self) { n in
-                        Capsule().fill(n == index ? Color.white : Color.white.opacity(0.38))
-                            .frame(width: n == index ? 18 : 6, height: 6)
+                        Capsule().fill(n == index ? Color.white : Color.white.opacity(0.32))
+                            .frame(width: n == index ? 20 : 7, height: 7)
                     }
-                }.padding(.bottom, 14).padding(.leading, layout.split ? layout.inset + 8 : 0)
+                }.padding(.bottom, 24).padding(.leading, layout.split ? layout.inset + 8 : 0)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .background {
             GeometryReader { proxy in
-                let y = proxy.frame(in: .global).minY
-                Color.clear.onAppear { atTop = y >= 28 }
-                    .onChange(of: y >= 28) { atTop = $0 }
+                let y = proxy.frame(in: .named("home-scroll")).minY
+                Color.clear.onAppear { atTop = y > -42 }
+                    .onChange(of: y > -42) { atTop = $0 }
             }
         }
         .simultaneousGesture(DragGesture(minimumDistance: 4).updating($touching) { _, state, _ in state = true })
@@ -116,7 +116,7 @@ private struct SpotlightPage: View {
                     LinearGradient(stops: [.init(color: .black.opacity(0.34), location: 0),
                                            .init(color: .clear, location: 0.26),
                                            .init(color: .black.opacity(0.08), location: 0.53),
-                                           .init(color: .black.opacity(0.85), location: 1)],
+                                           .init(color: .black.opacity(0.84), location: 0.97)],
                                    startPoint: .top, endPoint: .bottom)
                     if layout.split {
                         LinearGradient(colors: [.black.opacity(0.65), .clear], startPoint: .leading, endPoint: .trailing)
@@ -131,18 +131,25 @@ private struct SpotlightPage: View {
 
     private var caption: some View {
         VStack(alignment: layout.split ? .leading : .center, spacing: 7) {
-            Text(video.name).font(.system(size: layout.split ? 36 : 24, weight: .bold)).lineLimit(2)
+            Text(video.name).font(.system(size: layout.split ? 36 : 31, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.72)
             let meta = [video.year, video.area, video.genre].filter { !$0.isEmpty && $0 != "0" }.joined(separator: " · ")
             if !meta.isEmpty { Text(meta).font(.subheadline).lineLimit(1) }
             if !video.remarks.isEmpty {
-                Text(video.remarks).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    .padding(.horizontal, 10).padding(.vertical, 4).background(.ultraThinMaterial, in: Capsule())
+                if video.remarks.hasPrefix("豆瓣 ") {
+                    HStack(spacing: 6) {
+                        Text("豆").font(.caption.bold()).padding(3).background(Color(red: 0.06, green: 0.64, blue: 0.27), in: RoundedRectangle(cornerRadius: 4))
+                        Text(video.remarks.dropFirst(3)).font(.headline.bold())
+                    }
+                } else {
+                    Text(video.remarks).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        .padding(.horizontal, 10).padding(.vertical, 4).background(.ultraThinMaterial, in: Capsule())
+                }
             }
             if !video.content.isEmpty {
-                Text(HTMLSummary.plainText(video.content)).font(.footnote).lineLimit(2)
+                Text(HTMLSummary.plainText(video.content)).font(.subheadline).lineLimit(2)
             }
         }.multilineTextAlignment(layout.split ? .leading : .center).foregroundStyle(.white)
             .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
-            .padding(.horizontal, layout.split ? layout.inset + 8 : 24).padding(.bottom, 34)
+            .padding(.horizontal, layout.split ? layout.inset + 8 : 24).padding(.bottom, 53)
     }
 }

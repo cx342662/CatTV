@@ -104,11 +104,11 @@ struct RootView: View {
     @State private var showSources = false
     @State private var pendingSite: SourceSite?
     @AppStorage("CatTV.immersivePosters") private var immersive = true
-    @AppStorage("CatTV.heroCount") private var heroCount = 5
+    @AppStorage("CatTV.heroCount") private var heroCount = 7
     @State private var backdrop: UIImage?
     @State private var heroAtTop = true
     private var spotlightVideos: [Video] {
-        guard immersive, library.query.category == nil, library.query.search == nil else { return [] }
+        guard immersive, library.showingHome else { return [] }
         return Array(library.videos.lazy.filter { !$0.poster.isEmpty }.prefix(max(1, min(10, heroCount))))
     }
     var body: some View {
@@ -120,7 +120,7 @@ struct RootView: View {
         let slides = spotlightVideos
         let slideIDs = [library.site?.key ?? "", library.site?.api ?? ""] + slides.flatMap { [$0.id, $0.poster] }
         let featured = !slides.isEmpty
-        let heroHeight: CGFloat = layout.tablet ? min(480, height * 0.43) : min(560, max(360, height * 0.68))
+        let heroHeight: CGFloat = layout.tablet ? min(530, height * 0.48) : min(730, max(335, height * 0.68))
         return ZStack {
             if selectedTab == 0 {
             NavigationStack {
@@ -129,10 +129,12 @@ struct RootView: View {
                         if featured {
                             HomeSpotlight(videos: slides, source: library.site, layout: layout, height: heroHeight, backdrop: $backdrop, atTop: $heroAtTop)
                                 .id(slideIDs)
-                                .padding(.top, -52)
-                        }
-                        if library.site?.isDouban == true {
-                            Text("豆瓣榜单 · 在详情页查找正片或播放预告").font(.footnote).foregroundStyle(.secondary)
+                                .mask(LinearGradient(stops: [.init(color: .white, location: 0.92), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                            HomeCategories(inset: layout.inset)
+                        } else if !immersive && library.showingHome && library.videos.contains(where: { !$0.poster.isEmpty }) {
+                            Button { immersive = true } label: {
+                                Label("开启沉浸式海报", systemImage: "rectangle.expand.vertical")
+                            }.buttonStyle(.bordered).accessibilityIdentifier("enable-immersive")
                         }
                         if let platform = library.site?.platform {
                             Text(platform == .series ? "哔哩影视 · 支持应用内选集" : platform.rawValue + " · 官方页面播放").font(.footnote).foregroundStyle(.secondary)
@@ -180,23 +182,26 @@ struct RootView: View {
                         if library.canLoadMore { Button("加载更多") { library.loadMore() }.disabled(library.busy).padding() }
                         Color.clear.frame(height: 100)
                     }
-                }.safeAreaInset(edge: .top, spacing: 0) {
-                    VStack(spacing: 0) {
-                        Divider()
-                        HStack(spacing: 0) {
-                            categoryTabs
-                            if let id = library.query.category, !(library.filters[id] ?? []).isEmpty {
-                                Button { showFilters = true } label: {
-                                    Image(systemName: "line.3.horizontal.decrease").frame(width: 44, height: 44)
-                                }.accessibilityLabel("筛选")
+                }
+                .coordinateSpace(name: "home-scroll")
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if !featured { standardCategories }
+                }
+                .ignoresSafeArea(.container, edges: featured ? .top : [])
+                .overlay(alignment: .top) {
+                    if featured {
+                        HStack {
+                            sourceSelector
+                            Spacer()
+                            searchButton.frame(width: 42, height: 42).background { CatGlassSurface(shape: Circle()) }
+                        }.padding(.horizontal, layout.inset).padding(.vertical, 4)
+                            .background {
+                                if !heroAtTop { Rectangle().fill(.ultraThinMaterial).ignoresSafeArea(edges: .top) }
                             }
-                        }
-                        Divider()
-                    }.background {
-                        if featured { Rectangle().fill(.ultraThinMaterial) }
-                        else { Color(uiColor: .systemBackground) }
+                            .foregroundStyle(.white)
                     }
-                }.background {
+                }
+                .background {
                     if featured { Color.black.ignoresSafeArea() }
                     if featured, let backdrop {
                         GeometryReader { geo in
@@ -209,10 +214,10 @@ struct RootView: View {
                     }
                 }
                 .environment(\.colorScheme, featured ? .dark : systemScheme)
-                .toolbarBackground(featured ? (heroAtTop ? .hidden : .visible) : .automatic, for: .navigationBar)
-                .toolbarColorScheme(featured ? .dark : nil, for: .navigationBar)
+                .toolbar(featured ? .hidden : .visible, for: .navigationBar)
+                .preferredColorScheme(featured && !chrome.detailVisible ? .dark : nil)
                 .tint(featured ? Color.white : Color.accentColor)
-                .onChange(of: featured) { if !$0 { backdrop = nil } }
+                .onChange(of: featured) { if !$0 { backdrop = nil; heroAtTop = true } }
                 .sheet(isPresented: $showFilters) {
                     NavigationStack {
                         ScrollView { filterOptions.padding(.vertical) }
@@ -221,9 +226,9 @@ struct RootView: View {
                     }.presentationDetents([.medium, .large])
                 }.navigationTitle("").navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .navigationBarLeading) { sourceSelector }
-                        ToolbarItem(placement: .navigationBarTrailing) {
-                            Button { search = ""; showSearch = true } label: { Image(systemName: "magnifyingglass").font(.system(size: 20)) }.accessibilityLabel("搜索")
+                        if !featured {
+                            ToolbarItem(placement: .navigationBarLeading) { sourceSelector }
+                            ToolbarItem(placement: .navigationBarTrailing) { searchButton }
                         }
                     }
                     .sheet(isPresented: $showSearch) { GlobalSearchView(initialQuery: search, sites: library.searchSites) }
@@ -257,12 +262,31 @@ struct RootView: View {
         }
     }
     @Environment(\.colorScheme) private var systemScheme
+    private var searchButton: some View {
+        Button { search = ""; showSearch = true } label: {
+            Image(systemName: "magnifyingglass").font(.system(size: 20)).frame(width: 42, height: 42).contentShape(Circle())
+        }.accessibilityLabel("搜索")
+    }
+    private var standardCategories: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 0) {
+                categoryTabs
+                if let id = library.query.category, !(library.filters[id] ?? []).isEmpty {
+                    Button { showFilters = true } label: {
+                        Image(systemName: "line.3.horizontal.decrease").frame(width: 44, height: 44)
+                    }.accessibilityLabel("筛选")
+                }
+            }
+            Divider()
+        }.background(Color(uiColor: .systemBackground))
+    }
     private var categoryTabs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
                             HStack {
-                                Button("首页") { library.load() }.buttonStyle(HomeCategoryStyle(selected: library.query.category == nil))
+                                Button("首页") { library.load() }.buttonStyle(HomeCategoryStyle(selected: library.showingHome))
                                 ForEach(library.categories) { category in
-                                    Button(category.name) { library.load(category: category.id) }.buttonStyle(HomeCategoryStyle(selected: library.query.category == category.id))
+                                    Button(category.name) { library.load(category: category.id) }.buttonStyle(HomeCategoryStyle(selected: !library.showingHome && library.query.category == category.id))
                                 }
                             }.padding(.horizontal, 16)
                         }
@@ -301,7 +325,7 @@ struct RootView: View {
 }
 struct ConfigurationView: View {
     @AppStorage("CatTV.immersivePosters") private var immersive = true
-    @AppStorage("CatTV.heroCount") private var heroCount = 5
+    @AppStorage("CatTV.heroCount") private var heroCount = 7
     @AppStorage("CatTV.heroRotate") private var heroRotate = true
     @AppStorage("CatTV.layout") private var mode = "auto"
     @AppStorage("CatTV.homeColumns") private var posters = 0
@@ -399,6 +423,14 @@ struct ConfigurationView: View {
             }
             Color.clear.frame(height: 100).listRowBackground(Color.clear).listRowSeparator(.hidden)
         }.navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    NavigationLink { AboutView() } label: {
+                        Text("Build " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))
+                            .font(.footnote.weight(.medium))
+                    }.accessibilityIdentifier("app-build")
+                }
+            }
             .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.json, .plainText, .data]) { result in
                 switch result {
                 case .success(let url): Task { await library.importFile(url) }
@@ -417,87 +449,11 @@ struct ConfigurationView: View {
             .sheet(isPresented: $showQRCode) { ConfigurationQRCode(text: library.collection.active?.origin?.absoluteString ?? "") }
     }
 }
-private struct FilmSources: View {
-    let item: Video
-    private var title: String { item.name }
-    @State private var suggestions: [SearchSourceResult] = []
-    @State private var searching = false
-    @EnvironmentObject var library: LibraryModel
-    @EnvironmentObject var playback: PlaybackModel
-    @State private var showSearch = false
-    @State private var showFiles = false
-    @State private var showLink = false
-    @State private var link = ""
-    @State private var sources: [SourceSite] = []
-    @State private var problem: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("正片").font(.headline)
-            if searching { ProgressView("正在匹配当前配置中的同名影片") }
-            ForEach(suggestions) { result in
-                if let match = result.featureMatch(for: item) {
-                    NavigationLink {
-                        DetailView(summary: match, source: result.site)
-                    } label: {
-                        Label([match.name, match.year, result.site.platform?.rawValue ?? result.site.name]
-                            .filter { !$0.isEmpty }.joined(separator: " · "), systemImage: "play.rectangle")
-                    }.accessibilityIdentifier("matched-source-\(result.id)")
-                }
-            }
-            if library.configuration?.sites.contains(where: { $0.platform == .series }) == true,
-               let url = PlatformCatalog.searchPage(title) {
-                PlatformButton(url: url) { Label("在哔哩哔哩搜索《\(title)》", systemImage: "magnifyingglass") }
-            }
-            Button("在已保存的点播源中搜索《\(title)》") {
-                sources = library.featureSources()
-                guard !sources.isEmpty else {
-                    problem = "没有可搜索的直连点播源。请在配置中心添加兼容接口，或选择自己的视频。"
-                    return
-                }
-                problem = nil
-                playback.stop()
-                showSearch = true
-            }.accessibilityIdentifier("find-feature")
-            HStack {
-                Button("本地视频") { showFiles = true }
-                Button("播放直链") { link = ""; showLink = true }
-            }.buttonStyle(.bordered)
-            if let problem { Text(problem).foregroundStyle(.secondary).font(.footnote) }
-        }
-        .sheet(isPresented: $showSearch) { GlobalSearchView(initialQuery: title, sites: sources) }
-        .task(id: item.id) {
-            guard suggestions.isEmpty else { return }
-            searching = true
-            defer { searching = false }
-            let result = try? await library.matchingSources(item)
-            if !Task.isCancelled { suggestions = result ?? [] }
-        }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.movie, .video]) { result in
-            do {
-                let file = try result.get()
-                try playback.playPersonalMedia(file, title: file.lastPathComponent)
-                problem = nil
-            } catch { problem = error.localizedDescription }
-        }
-        .alert("播放视频直链", isPresented: $showLink) {
-            TextField("https://…", text: $link).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("取消", role: .cancel) { link = "" }
-            Button("播放") {
-                defer { link = "" }
-                do {
-                    let url = try ConfigurationImport.address(link)
-                    try playback.playPersonalMedia(url, title: title)
-                    problem = nil
-                } catch { problem = error.localizedDescription }
-            }
-        } message: { Text("输入你有权访问的 MP4 或 HLS 视频地址。") }
-    }
-}
-
-struct DetailView: View {
+struct VideoDetails: View {
     let summary: Video
     let source: SourceSite?
+    var chooser: FilmSources? = nil
+    var matched = false
     @EnvironmentObject var userLibrary: UserLibrary
     @EnvironmentObject var library: LibraryModel
     @EnvironmentObject var playback: PlaybackModel
@@ -512,7 +468,7 @@ struct DetailView: View {
     @State private var navigationID = UUID()
     @AppStorage("CatTV.layout") private var mode = "auto"
     @ViewBuilder private func playerPane(height: CGFloat) -> some View {
-        if source?.isWidgetFeed == true && summary.lines.isEmpty && playback.activeLineID == nil {
+        if chooser != nil && playback.activeLineID == nil && playback.embeddedURL == nil {
             Color.black.frame(height: height)
                 .overlay {
                     if let image = widgetArtwork.image {
@@ -522,6 +478,15 @@ struct DetailView: View {
                         Image(systemName: "film").font(.largeTitle).foregroundStyle(.white)
                     }
                 }.clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay {
+                    if matched, let source, let choice = summary.firstFeature {
+                        Button { play(summary, source: source, line: choice.line, episode: choice.episode) } label: {
+                            Label("播放 " + choice.episode.name, systemImage: "play.fill").lineLimit(1)
+                                .padding(.horizontal, 18).padding(.vertical, 12)
+                                .background(.black.opacity(0.68), in: Capsule()).foregroundStyle(.white)
+                        }.accessibilityIdentifier("play-feature")
+                    }
+                }
                 .task(id: summary.poster) { await widgetArtwork.load(address: summary.poster, source: source) }
         } else if let source, source.hasBiliPlayer {
             if let inline = playback.embeddedURL {
@@ -589,7 +554,7 @@ struct DetailView: View {
     }
     @ViewBuilder private var details: some View {
         if biliDetailFailed { Text("暂时无法加载选集，可以尝试平台播放器。").font(.footnote).foregroundStyle(.secondary) }
-        if source?.isDouban == true || (source?.isWidgetFeed == true && summary.lines.isEmpty) { FilmSources(item: video ?? summary) }
+        if let chooser { chooser }
         VStack(alignment: .leading, spacing: 8) {
             Text((video ?? summary).name).font(.title3.bold())
             let item = video ?? summary
@@ -678,6 +643,7 @@ struct DetailView: View {
             }
         }.fullScreenCover(isPresented: $expanded) { ExpandedPlayer() }
         .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.visible, for: .navigationBar)
             .sheet(isPresented: $showMediaTracks) { MediaTracksView() }
             .onAppear { chrome.enter(navigationID) }
             .onDisappear {
@@ -687,9 +653,20 @@ struct DetailView: View {
                 }
             }
             .task {
-                do { video = try await library.detail(summary, source: source) }
-                catch is CancellationError {} catch {
-                    if source?.hasBiliPlayer == true { biliDetailFailed = true }
+                if matched {
+                    video = summary
+                    lineIndex = summary.firstFeature?.line.id ?? 0
+                    return
+                }
+                do {
+                    let result = try await library.detail(summary, source: source)
+                    try Task.checkCancellation()
+                    video = result
+                    lineIndex = result.lines.first?.id ?? 0
+                } catch is CancellationError {} catch {
+                    guard !Task.isCancelled else { return }
+                    if source?.isDouban == true { video = summary }
+                    else if source?.hasBiliPlayer == true { biliDetailFailed = true }
                     else { library.error = error.localizedDescription }
                 }
             }
