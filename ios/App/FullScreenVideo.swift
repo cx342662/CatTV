@@ -1,8 +1,9 @@
 import SwiftUI
 import AVKit
+import CatTVCore
 
 @MainActor
-final class FullScreenPicture: NSObject, ObservableObject, AVPictureInPictureControllerDelegate {
+final class FullScreenPicture: NSObject, ObservableObject, @preconcurrency AVPictureInPictureControllerDelegate {
     @Published private(set) var possible = false
     @Published private(set) var active = false
     @Published var problem: String?
