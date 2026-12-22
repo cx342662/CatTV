@@ -38,12 +38,25 @@ internal fun ResourceSwitchCenter(
     val configVm: ConfigManageViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = ConfigManageViewModel.defaultFactory())
     val stats by configVm.sourceStats.collectAsStateWithLifecycle()
     val pending by configVm.probingUrls.collectAsStateWithLifecycle()
+    var ordering by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val local by produceState(emptyMap<String, LocalSubscription>(), subscriptions, active, refresh, interfaces) {
+        if (interfaces) value = configVm.localSubscriptions(subscriptions.map { it.url })
+    }
     val sites = remember(sources, query, vm.siteRevision.intValue) { vm.filterResourceSites(sources, query) }
     val configs = remember(subscriptions, query, group) {
         subscriptions.filter { (group == null || it in group) && (it.name.contains(query, true) || it.url.contains(query, true)) }
     }
     LaunchedEffect(interfaces, configs, refresh) {
         if (interfaces) configVm.ensureSourceStats(configs.map { it.url }, force = refresh > 0)
+    }
+    if (ordering) {
+        val entries = remember { configVm.vodOrderSnapshot(configs) }
+        SubscriptionOrderSheet(entries, subscriptions.getOrNull(active)?.url.orEmpty(),
+            { url -> subscriptionIcon(url, stats, local) }, { ordering = false }) {
+            configVm.saveOrder(SubscribeMode.Vod, it)
+            vm.refreshSubscribes()
+            ordering = false
+        }
     }
     editing?.let { site ->
         var name by remember(site) { mutableStateOf(site.name.orEmpty()) }
@@ -100,6 +113,12 @@ internal fun ResourceSwitchCenter(
                 }
             }
             OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                leadingIcon = if (interfaces && configs.size > 1) ({
+                    IconButton(onClick = { ordering = true }) {
+                        Icon(androidx.compose.ui.res.painterResource(com.github.avbox.osc.R.drawable.ic_episode_reverse),
+                            androidx.compose.ui.res.stringResource(com.github.avbox.osc.R.string.subscription_sort))
+                    }
+                }) else null,
                 placeholder = { Text(if (interfaces) "搜索接口名称或地址" else "搜索站点名称或地址") },
                 trailingIcon = { TextButton(onClick = {
                     refresh++
@@ -123,7 +142,8 @@ internal fun ResourceSwitchCenter(
                         result != null -> "未测通"
                         else -> ""
                     }
-                    ResourceRow(sub.displayTitle(), sub == subscriptions.getOrNull(active), latency) {
+                    ResourceRow(sub.displayTitle(), sub == subscriptions.getOrNull(active), latency,
+                        subscriptionIcon(sub.url, stats, local)) {
                         if (sub != subscriptions.getOrNull(active) && !vm.isSubscribeDisabled(sub)) { vm.switchSubscribe(sub); onDismiss() }
                     }
                 } else itemsIndexed(sites) { _, site ->
@@ -135,7 +155,7 @@ internal fun ResourceSwitchCenter(
                         }
                     }
                     ResourceRow(site.name ?: site.key.orEmpty(), site.key == current?.key,
-                        timings[site] ?: "测速中", { editing = site }) {
+                        timings[site] ?: "测速中", site.icon, { editing = site }) {
                         if (site.key != current?.key) vm.switchSource(site)
                         onDismiss()
                     }
@@ -150,11 +170,12 @@ internal fun ResourceSwitchCenter(
 }
 
 @Composable
-private fun ResourceRow(name: String, selected: Boolean, latency: String, edit: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun ResourceRow(name: String, selected: Boolean, latency: String, icon: String?, edit: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(RoundedCornerShape(14.dp))
         .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
         .combinedClickable(onClick = onClick, onLongClick = edit).padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
+        SourceAvatar(name, icon, small = edit != null)
         Column(Modifier.weight(1f)) {
         Text(name, style = MaterialTheme.typography.bodyMedium,
             maxLines = 2, overflow = TextOverflow.Ellipsis,

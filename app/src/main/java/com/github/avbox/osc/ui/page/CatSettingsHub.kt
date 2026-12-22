@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.*
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.avbox.osc.R
 import com.github.avbox.osc.ui.ConfigManageActivity
+import com.github.avbox.osc.ui.ShareCheckSheet
 import com.github.avbox.osc.ui.components.*
 import com.github.avbox.osc.ui.settings.LiveSettingsState
 import com.github.avbox.osc.util.HomeSettings
@@ -59,7 +60,14 @@ private val indexEntries = listOf(
     4 to R.string.settings_smart_skip_auto_intro,
     4 to R.string.settings_smart_skip_auto_outro,
     4 to R.string.settings_smart_skip_prompts,
+    4 to R.string.settings_smart_skip_tvmaze,
     7 to R.string.home_hero_visible,
+    7 to R.string.discovery_edit_layout,
+    7 to R.string.discovery_chart_size,
+    7 to R.string.discovery_platforms,
+    7 to R.string.discovery_charts,
+    7 to R.string.discovery_streaming,
+    7 to R.string.discovery_anime,
     7 to R.string.home_dual_atmosphere,
     6 to R.string.hero_font_color,
     7 to R.string.home_art_titles,
@@ -188,6 +196,8 @@ internal fun ResourceControls(vm: HomeViewModel = viewModel()) {
     val cat = { com.github.avbox.osc.ui.NodeConfigActivity.start(context) }
     var filter by remember { mutableStateOf<SubscriptionKind?>(null) }
     val configVm: ConfigManageViewModel = viewModel(factory = ConfigManageViewModel.defaultFactory())
+    var checkShares by remember { mutableStateOf(false) }
+    if (checkShares) ShareCheckSheet(emptyList(), { checkShares = false })
     val stats by configVm.sourceStats.collectAsState()
     val pending by configVm.probingUrls.collectAsState()
     val address = active?.url.orEmpty()
@@ -196,12 +206,12 @@ internal fun ResourceControls(vm: HomeViewModel = viewModel()) {
     val kinds by produceState<Map<SubscribeSource, SubscriptionKind>>(emptyMap(), items, active, sources) {
         value = vm.subscriptionKinds(items, active, sources)
     }
-    val groups = items.groupBy { kinds[it] ?: SubscriptionKind.UNKNOWN }
+    val groups = items.groupBy { kinds[it] ?: subscriptionKindHint(it.url) }
     if (sheet != 0) ResourceSwitchCenter(vm, sources, current, { sheet = 0 }, { sheet = 0; manage() },
         { sheet = 0; cat() }, sheet == 2, filter?.let { groups[it].orEmpty().toSet() }, filter?.label)
     SettingsGroup(null) {
         SettingsRow("当前接口", subtitle = active?.displayTitle() ?: "添加订阅",
-            valueText = active?.let { kinds[it]?.label }, onClick = {
+            valueText = active?.let { (kinds[it] ?: subscriptionKindHint(it.url)).label }, onClick = {
                 if (items.isEmpty()) manage() else { filter = null; sheet = 2 }
             })
         val result = stats[address]
@@ -225,11 +235,14 @@ internal fun ResourceControls(vm: HomeViewModel = viewModel()) {
             .padding(horizontal = 16.dp, vertical = 10.dp), color = tone, style = MaterialTheme.typography.bodyMedium)
         SettingsRow("切换站点", valueText = current?.name, onClick = { filter = null; sheet = 1 })
         BdmvFolderPicker()
+        SettingsRow(androidx.compose.ui.res.stringResource(R.string.share_check_title), onClick = { checkShares = true })
         if (active != null) SettingsRow("刷新接口", onClick = {
             vm.reloadSubscription()
             if(remote) configVm.ensureSourceStats(listOf(address), force = true)
         })
-        if (vm.isCatSubscription(sources)) SettingsRow("猫源配置", onClick = cat)
+        SettingsRow(androidx.compose.ui.res.stringResource(R.string.node_config_title), onClick = {
+            context.startActivity(android.content.Intent(context, ConfigManageActivity::class.java).putExtra("settingsMode", "Cat"))
+        })
     }
     if (items.isNotEmpty()) SettingsGroup("接口类型") {
         SubscriptionKind.entries.forEach { kind ->

@@ -5,6 +5,10 @@ const entry = path.resolve(process.argv[2]);
 const port = Number(process.argv[3]);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid runtime port');
 process.env.CATVOD_DISABLE_AUTOSTART = '1';
+if (process.argv[4] === '--host-comments') {
+  process.env.SKIP_DANMU_API_BOOT = '1';
+  process.argv.splice(4, 1);
+}
 process.env.HOST = '127.0.0.1';
 process.env.PORT = String(port);
 process.env.DEV_HTTP_PORT = String(port);
@@ -35,6 +39,12 @@ const log = (...values) => {
 console.log = log;
 console.error = log;
 console.warn = log;
-const runtime = require(entry);
-if (typeof runtime.start !== 'function') throw new Error('Cat source must export start()');
-Promise.resolve(runtime.start()).catch(error => { log(error); process.exit(1); });
+async function start() {
+  const configPath = path.join(path.dirname(entry), 'index.config.js');
+  const hasConfig = path.basename(entry) === 'index.js' && fs.existsSync(configPath);
+  const settings = hasConfig ? require(configPath) : undefined;
+  const runtime = require(entry);
+  if (typeof runtime.start !== 'function') throw new Error('Cat source must export start()');
+  return hasConfig ? runtime.start(settings?.default ?? settings) : runtime.start();
+}
+start().catch(error => { log(error); process.exit(1); });

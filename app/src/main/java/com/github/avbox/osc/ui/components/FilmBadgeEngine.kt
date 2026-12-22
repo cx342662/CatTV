@@ -36,6 +36,8 @@ internal class BadgeSelection(url:String) {
     fun enabled(rule:MediaBadgeRule)=group(rule.group) && item(rule)
 }
 internal object BadgeShelf {
+    const val MAX_PER_PAGE = 20
+    val pageSize: Int get() = opt("count", "8").toIntOrNull()?.coerceIn(1, MAX_PER_PAGE) ?: 8
     private val prefs by lazy { requireNotNull(AppContextHolder.context()).getSharedPreferences("film_badges",0) }
     var epoch by mutableIntStateOf(0)
     fun opt(k:String,default:String="") = prefs.getString(k,default) ?: default

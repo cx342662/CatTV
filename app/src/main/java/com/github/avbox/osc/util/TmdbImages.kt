@@ -42,6 +42,11 @@ object TmdbImages {
     fun imageBaseUrl(configured: String): String =
         configured.trim().trimEnd('/').ifEmpty { KVKeys.TMDB_IMAGE_BASE_DEFAULT }
 
+    internal fun discoveryBase(configured: String = readImageBase()): String {
+        val base = imageBaseUrl(configured)
+        return if (base == KVKeys.TMDB_IMAGE_BASE_DEFAULT) "https://image.tmdb.org/t/p" else base
+    }
+
     fun imageUrl(configuredImageBase: String, posterPath: String, large: Boolean): String =
         imageBaseUrl(configuredImageBase) + "/" + (if (large) POSTER_SIZE_LARGE else POSTER_SIZE_SMALL) + posterPath
 

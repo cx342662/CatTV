@@ -35,6 +35,8 @@ class HistoryViewModel(
     private val history: HistoryRepository = AppGraph.historyRepository,
 ) : ViewModel(), TmdbPosterCache {
 
+    internal suspend fun watchTotals() = com.github.avbox.osc.util.WatchTime.snapshot()
+
     suspend fun recentBackdrop(item: VodInfo): String? = kotlinx.coroutines.withContext(Dispatchers.IO) {
         TmdbPoster.cachedBackdrops(item.name, item.year, item.en)?.firstOrNull { it.isNotBlank() }
     }
@@ -213,6 +215,7 @@ class HistoryViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             history.deleteVodRecordAll()
             WatchProgressStore.clearAll()
+            com.github.avbox.osc.util.WatchTime.clear()
             TrackMemory.deleteAll()
         }
     }

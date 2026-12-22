@@ -230,11 +230,13 @@ class ApiConfig private constructor() {
         VideoParseRuler.clearRule()
         AppLog.i("echo-apiurl:" + apiUrl)
         val infoJson = gson.fromJson(jsonStr, JsonObject::class.java)
-        configLogo = DefaultConfig.safeJsonString(infoJson, "logo", "")
+        configLogo = com.github.avbox.osc.util.SourceIcon.first(apiUrl) { key ->
+            infoJson.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+        }
         spiderLoader.spider = DefaultConfig.safeJsonString(infoJson, "spider", "")
         spiderLoader.jarCache = DefaultConfig.safeJsonString(infoJson, "jarCache", "true")
         danmaku = DefaultConfig.safeJsonString(infoJson, "danmaku", "")
-        val original = ConfigParser.parseSites(infoJson)
+        val original = ConfigParser.parseSites(infoJson, apiUrl)
         val sites = original.filter { site ->
             val edit = KV.get(siteEditKey(apiUrl, site.key.orEmpty()), "")
             if (edit.startsWith("name:")) site.name = edit.removePrefix("name:")

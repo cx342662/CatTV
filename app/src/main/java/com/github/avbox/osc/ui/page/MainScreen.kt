@@ -145,6 +145,7 @@ private fun MainContent() {
     val brandId = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
     val brandSearch = remember { androidx.compose.runtime.mutableStateOf(false) }
     val homeViewModel: HomeViewModel = viewModel()
+    val homeBackground = remember { androidx.compose.runtime.mutableStateOf<HomeBackground?>(null) }
 
     LaunchedEffect(Unit) {
         if (homeViewModel.defaultLiveLaunched) return@LaunchedEffect
@@ -311,13 +312,14 @@ private fun MainContent() {
                         )
                         CompositionLocalProvider(LocalLifecycleOwner provides pageLifecycleOwner) {
                             when (AppTab.entries[page]) {
-                                AppTab.HOME -> HomePage(homeViewModel, pageContentPadding, homeHidden) { id ->
+                                AppTab.HOME -> HomePage(homeViewModel, pageContentPadding, homeHidden,
+                                    onBackground = { homeBackground.value = it }) { id ->
                                     brandSearch.value = false
                                     brandId.value = id
                                     selectTab(AppTab.BRANDS.ordinal)
                                 }
                                 AppTab.RECORDS -> RecordsPage(contentPadding = pageContentPadding)
-                                AppTab.BRANDS -> BrandPage(homeViewModel, if (floating) pageContentPadding else innerPadding, brandSearch, brandActive, navHidden, brandId)
+                                AppTab.BRANDS -> BrandPage(homeViewModel, if (floating) pageContentPadding else innerPadding, brandSearch, brandActive, navHidden, brandId, homeBackground)
                                 AppTab.SETTINGS -> SettingsPage(contentPadding = pageContentPadding)
                             }
                         }

@@ -15,8 +15,13 @@ import com.github.avbox.osc.ui.ConfigManageActivity
 internal fun MixedPanel(vm:ConfigManageViewModel, activity:ConfigManageActivity) {
     val busy = vm.mixedBusy.value
     val rows = vm.mixed
-    FilledTonalButton({ vm.openMixed() },Modifier.fillMaxWidth(),enabled = !busy) {
-        Text("〈/〉  自定义站源    ·    PY + JS")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton({ vm.openMixed() }, Modifier.weight(1f), enabled = !busy) {
+            Text(androidx.compose.ui.res.stringResource(com.github.avbox.osc.R.string.local_mixed_title))
+        }
+        FilledTonalButton(activity::pickPythonFiles, enabled = !busy) {
+            Text(androidx.compose.ui.res.stringResource(com.github.avbox.osc.R.string.python_import_title))
+        }
     }
     if (!vm.mixedOpen.value) return
     var kind by remember { mutableStateOf("") }

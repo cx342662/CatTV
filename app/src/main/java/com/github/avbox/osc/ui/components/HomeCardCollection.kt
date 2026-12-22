@@ -36,6 +36,8 @@ internal fun HomeCardCollection(layout: Int, videos: List<Movie.Video>, progress
     LaunchedEffect(layout, videos) { onActiveVideo(videos.first()) }
     CompositionLocalProvider(LocalCardPresentation provides presentation) {
     when (layout) {
+        in com.github.avbox.osc.util.recommendationLayouts -> RecommendationCards(
+            layout, videos, itemKeys, edgePadding, progress, onClick, onLongClick, onActiveVideo)
         in 20..37 -> ShowcaseCards(layout, videos, edgePadding, onClick, onLongClick, onActiveVideo)
         0, 1, 6, 7, 10, 11, 12 -> BoxWithConstraints(Modifier.fillMaxWidth()) {
             val available = (maxWidth - edgePadding * 2).coerceAtLeast(1.dp)

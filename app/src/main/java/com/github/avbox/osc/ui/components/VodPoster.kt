@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil3.Image
 import coil3.compose.AsyncImage
+import coil3.compose.asPainter
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -43,6 +44,17 @@ import com.github.avbox.osc.bean.TMDB_SOURCE_KEY
 import com.github.avbox.osc.bean.TmdbPosterCache
 import com.github.avbox.osc.util.VodImages
 import com.github.avbox.osc.util.TmdbImages
+
+internal object DisplayedPosters {
+    private val recent = android.util.LruCache<Pair<String, String>, java.lang.ref.WeakReference<Image>>(128)
+
+    fun put(name: String?, pic: String?, image: Image) {
+        if (!pic.isNullOrBlank()) recent.put(name.orEmpty() to pic, java.lang.ref.WeakReference(image))
+    }
+
+    fun get(name: String?, pic: String?): Image? =
+        if (pic.isNullOrBlank()) null else recent.get(name.orEmpty() to pic)?.get()
+}
 
 private const val UnnamedPosterKey = "！"
 
@@ -151,6 +163,7 @@ internal fun AnimePoster(
             model = url, contentDescription = name, modifier = modifier,
             contentScale = ContentScale.Crop,
             onError = { attempt = next },
+            onSuccess = { DisplayedPosters.put(name, pic, it.result.image) },
         )
     }
 }
@@ -212,6 +225,7 @@ internal fun VodPoster(
     visibleHero: Boolean = false,
     cardPixels: IntSize? = null,
     backupUrl: String? = null,
+    entryImage: Image? = null,
     onFailure: (() -> Unit)? = null,
     onImage: ((Image) -> Unit)? = null,
 ) {
@@ -262,13 +276,14 @@ internal fun VodPoster(
             .transitionFactory(Transition.Factory.NONE)
             .build()
     }
-    val baseUnderlay = cardPixels == null && preferLarge && !pic.isNullOrEmpty() && posterUrl != pic && !showFallback && !highResolutionReady
+    val preview = remember(context, entryImage) { entryImage?.asPainter(context) }
+    val baseUnderlay = preview == null && cardPixels == null && preferLarge && !pic.isNullOrEmpty() && posterUrl != pic && !showFallback && !highResolutionReady
 
     val scale = if (tabletHero) TabletHeroScale else ContentScale.Crop
     val alignment = if (tabletHero) androidx.compose.ui.BiasAlignment(0f, -.55f) else imageAlignment
     Box(modifier = modifier) {
         if (tabletHero) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .24f)))
-        if (showFallback) PosterFallback(name)
+        if (showFallback && preview == null) PosterFallback(name)
         if (baseUnderlay) {
             AsyncImage(
                 model = baseRequest,
@@ -280,6 +295,14 @@ internal fun VodPoster(
         }
         AsyncImage(
             model = request,
+            transform = { state ->
+                when {
+                    preview == null -> state
+                    state is AsyncImagePainter.State.Loading -> state.copy(painter = preview)
+                    state is AsyncImagePainter.State.Error -> state.copy(painter = preview)
+                    else -> state
+                }
+            },
             alignment = alignment,
             contentDescription = name,
             contentScale = scale,
@@ -297,6 +320,9 @@ internal fun VodPoster(
                     showFallback = false
                     if (state is AsyncImagePainter.State.Success) {
                         highResolutionReady = true
+                        if (cardPixels != null || size == PosterSize.THUMB || sourceKey != null) {
+                            DisplayedPosters.put(name, pic, state.result.image)
+                        }
                         if (state.result.image.width in 1..499) needsCover = true
                         onImage?.invoke(state.result.image)
                     }

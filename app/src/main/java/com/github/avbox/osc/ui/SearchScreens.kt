@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
+import com.github.avbox.osc.bean.ShareEntry
 import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.util.SearchSettingsState
 import com.github.avbox.osc.ui.components.ClearFocusOnImeDismiss
@@ -220,6 +221,7 @@ private val SearchRailFilterHeight = 44.dp
 @Composable
 internal fun RailResults(
     hits: List<SearchViewModel.SourceResult>,
+    shares: List<ShareEntry>,
     running: Boolean,
     selectedSource: String?,
     onSelectSource: (String?) -> Unit,
@@ -310,6 +312,7 @@ internal fun RailResults(
                         )
                     }
                 }
+                if (shares.isNotEmpty()) item(key = "rail_shares") { CheckSharesButton(shares) }
                 items(
                     pageRows,
                     key = { chunk ->

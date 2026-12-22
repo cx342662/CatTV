@@ -11,6 +11,7 @@ internal class FirstFrameWatchdog(
     private var startPosition = 0L
     private var stalledSince = -1L
     private var stalledPosition = 0L
+    private var bufferedVideoSince = -1L
     val awaitingFrame: Boolean get() = !firstFrame && !reported
 
     fun reset() {
@@ -24,6 +25,7 @@ internal class FirstFrameWatchdog(
     fun resetWindow() {
         waitingSince = -1L
         stalledSince = -1L
+        bufferedVideoSince = -1L
     }
 
     fun timedOut(
@@ -35,6 +37,8 @@ internal class FirstFrameWatchdog(
         bufferingForPlayback: Boolean = false,
         bufferedDurationMs: Long = 0L,
         queuedVideoInputs: Int = 0,
+        highSpecWithAudio: Boolean = false,
+        videoRejected: Boolean = false,
     ): Boolean {
         if (!awaitingFrame) return false
         if ((!playing && !bufferingForPlayback) || !hasVideo || !surfaceReady) {
@@ -46,6 +50,7 @@ internal class FirstFrameWatchdog(
         } else if (waitingSince < 0 || positionMs < startPosition || nowMs < waitingSince) {
             waitingSince = nowMs
             startPosition = positionMs
+            bufferedVideoSince = -1L
         }
 
         // A decoder can block READY itself. Start a separate clock only after it has
@@ -56,8 +61,15 @@ internal class FirstFrameWatchdog(
             stalledSince = nowMs
             stalledPosition = positionMs
         }
-        val advanced = waitingSince >= 0 && nowMs - waitingSince >= timeoutMs &&
-            positionMs - startPosition >= minimumProgressMs
+        // A running audio clock alone cannot distinguish a slow network from a blocked decoder.
+        // Only shorten the wait when the video was rejected or buffered samples reached it.
+        if (!playing || !highSpecWithAudio || queuedVideoInputs <= 0 || bufferedDurationMs < minimumProgressMs) {
+            bufferedVideoSince = -1L
+        } else if (bufferedVideoSince < 0) bufferedVideoSince = nowMs
+        val advanced = waitingSince >= 0 && positionMs - startPosition >= minimumProgressMs &&
+            (nowMs - waitingSince >= timeoutMs ||
+                (highSpecWithAudio && videoRejected && nowMs - waitingSince >= 3_000L) ||
+                (bufferedVideoSince >= 0 && nowMs - bufferedVideoSince >= 5_000L))
         val stalled = stalledSince >= 0 && nowMs - stalledSince >= stalledTimeoutMs
         reported = advanced || stalled
         return reported

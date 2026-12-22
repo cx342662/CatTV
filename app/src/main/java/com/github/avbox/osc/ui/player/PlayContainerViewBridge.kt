@@ -185,7 +185,6 @@ class PlayContainerViewBridge(private val container: PlayContainer) : PlaybackVi
         )
         if (!reusePlayer) container.hideTip()
         container.playerController?.adoptCurrentContent()
-        container.playerController?.resetSpeed()
     }
 
     override fun buildPreloadSnapshot(): PreloadCoordinator.Snapshot? = container.buildPreloadSnapshot()

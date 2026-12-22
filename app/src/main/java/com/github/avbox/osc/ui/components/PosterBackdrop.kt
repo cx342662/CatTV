@@ -86,10 +86,10 @@ internal fun AmbientPoster(
     modifier: Modifier = Modifier,
     home: Boolean = false,
     fallback: String? = null,
+    whiteText: Boolean = com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState().value,
     onImage: ((Image) -> Unit)? = null,
 ) {
     val context = LocalPlatformContext.current
-    val whiteText by com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState()
     val tint = if (whiteText) Color.Black else Color.White
     val filter = remember(whiteText) {
         val transform = ColorMatrix()
@@ -116,6 +116,8 @@ internal fun AmbientPoster(
         ready = loaded.painter
         onImage?.invoke(loaded.result.image)
     }
+    // Home-backed pages already paint the current surface. Crossfade only between loaded posters.
+    if (home && ready == null) return
     Box(modifier.fillMaxSize().clipToBounds().background(if (whiteText) Color(0xFF202126) else Color(0xFFE3E1DD))) {
         Crossfade(
             targetState = ready,

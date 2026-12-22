@@ -19,6 +19,8 @@ import okhttp3.Headers
 import okhttp3.OkHttp
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
 object Http {
@@ -38,7 +40,16 @@ object Http {
     suspend fun getLimitedUtf8(url: String, maxBytes: Long, refresh: Boolean = false): String {
         val request = HttpRequest(url).build()
         val checked = if (refresh) request.newBuilder().header("Cache-Control", "no-cache").build() else request
-        return executeChecked(checked, client(), retry = false) { response ->
+        return limitedUtf8(checked, maxBytes)
+    }
+
+    internal suspend fun postJsonLimitedUtf8(url: String, json: String, maxBytes: Long): String {
+        val body = json.toRequestBody("application/json; charset=utf-8".toMediaType())
+        return limitedUtf8(HttpRequest(url).build().newBuilder().post(body).build(), maxBytes)
+    }
+
+    private suspend fun limitedUtf8(request: Request, maxBytes: Long): String {
+        return executeChecked(request, client(), retry = false) { response ->
             val source = response.body.source()
             require(!source.request(maxBytes + 1)) { "Response exceeds size limit" }
             source.readUtf8()

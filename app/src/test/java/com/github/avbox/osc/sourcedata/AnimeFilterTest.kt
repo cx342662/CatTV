@@ -2,6 +2,7 @@ package com.github.avbox.osc.sourcedata
 
 import com.github.avbox.osc.bean.MovieSort
 import org.junit.Test
+import com.github.avbox.osc.util.ShelfPlacement
 
 class AnimeFilterTest {
     @Test fun singleEntryIndependentOfSource() {
@@ -27,5 +28,14 @@ class AnimeFilterTest {
         check(page.movie!!.pagecount == 25)
         val video = page.movie!!.videoList!!.single()
         check(video.doubanId == "123" && video.pic == "poster" && video.doubanScore == 8.1)
+    }
+
+    @Test fun hideAndRepositionOnlyTheInjectedFilter() {
+        val source = listOf(MovieSort.SortData("anime","动漫"), MovieSort.SortData("film","电影"))
+        val all = animeSorts(source)
+        check(placeAnimeFilter(all, ShelfPlacement(visible = false)) == source)
+        check(placeAnimeFilter(all, ShelfPlacement(after = 0)).first().id == ANIME_ID)
+        check(placeAnimeFilter(all, ShelfPlacement(after = 1))[1].id == ANIME_ID)
+        check(placeAnimeFilter(all, ShelfPlacement(after = 50)).last().id == ANIME_ID)
     }
 }

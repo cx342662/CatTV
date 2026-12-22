@@ -6,6 +6,7 @@ import com.github.avbox.osc.bean.Danmu
 import com.github.avbox.osc.io.FileUtils
 import com.github.avbox.osc.net.HttpClients
 import com.github.avbox.osc.util.DanmuSettingsState
+import com.github.avbox.osc.util.DanmuColor
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.RegexUtils
 import com.github.avbox.osc.util.SSL.SSLSocketFactoryCompat
@@ -45,10 +46,10 @@ class DanmakuXmlParser : BaseDanmakuParser {
         fun isCancelled(): Boolean
     }
 
-    private val danmu: Danmu
+    internal val danmu: Danmu
     private val cancelChecker: CancelChecker?
     private val fromSite: Boolean
-    private val randomColor: Boolean
+    private val colorMode: DanmuColor
     private var scaleX: Float = 0f
     private var scaleY: Float = 0f
     private var index: Int = 0
@@ -58,12 +59,18 @@ class DanmakuXmlParser : BaseDanmakuParser {
         input: String?,
         cancelChecker: CancelChecker? = null,
         fromSite: Boolean = false,
-        randomColor: Boolean = DanmuSettingsState.config.randomColor,
+        randomColor: Boolean? = null,
+        cached: Danmu? = null,
+        colorMode: DanmuColor = when (randomColor) {
+            true -> DanmuColor.RANDOM
+            false -> DanmuColor.ORIGINAL
+            null -> DanmuSettingsState.config.style.color
+        },
     ) {
-        this.randomColor = randomColor
+        this.colorMode = colorMode
         this.fromSite = fromSite
         this.cancelChecker = cancelChecker
-        this.danmu = Danmu.fromXml(resolveContent(input))
+        this.danmu = cached ?: Danmu.fromXml(resolveContent(input))
     }
 
     fun getDanmuCount(): Int = danmu.getData().size
@@ -222,6 +229,7 @@ class DanmakuXmlParser : BaseDanmakuParser {
         val result = Danmakus(IDanmakus.ST_BY_TIME)
         var renderedCount = 0
         for (data in danmu.getData()) {
+            if (isCancelled()) break
             val danmaku = createDanmaku(data)
             if (danmaku == null) continue
             synchronized(result.obtainSynchronizer()) {
@@ -249,10 +257,10 @@ class DanmakuXmlParser : BaseDanmakuParser {
             if (item == null) return null
             val time = (values[0].toFloat() * 1000).toLong()
             val size = values[2].toFloat() * Math.max(1.0f, mDispDensity - 0.6f)
-            val color = if (randomColor) {
-                DanmuSettingsState.randomColor()
-            } else {
-                (0x00000000ff000000L or java.lang.Long.parseLong(values[3])).toInt()
+            val color = when (colorMode) {
+                DanmuColor.RANDOM -> DanmuSettingsState.randomColor()
+                DanmuColor.WHITE, DanmuColor.GRADIENT -> Color.WHITE
+                DanmuColor.ORIGINAL -> (0xff000000L or values[3].toLong()).toInt()
             }
             item.setTime(time)
             item.setTimer(mTimer)

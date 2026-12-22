@@ -18,7 +18,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -29,14 +31,20 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import com.github.avbox.osc.R
+import com.github.avbox.osc.player.SkipLookup
+import com.github.avbox.osc.player.SkipSegmentKind
 import com.github.avbox.osc.player.state.ParamsChoice
+import com.github.avbox.osc.util.PlayerUtils
+import com.github.avbox.osc.util.SmartSkipSettings
 import com.github.avbox.osc.player.state.ParamsSheetState
 import com.github.avbox.osc.player.state.ParamsTab
-import com.github.avbox.osc.ui.components.AVBoxBottomSheet
 import com.github.avbox.osc.ui.components.CapsuleSegmentedButton
-import com.github.avbox.osc.ui.components.LocalSheetDismissThen
 import com.github.avbox.osc.ui.components.SegmentOption
 import com.github.avbox.osc.ui.components.SegmentStyle
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.key
+import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 @Composable
@@ -47,30 +55,17 @@ internal fun PlayerParamsSheet(
     onTabSelected: (ParamsTab) -> Unit,
     osdVisible: Boolean,
     onToggleOsd: () -> Unit,
-    slideFromEnd: Boolean,
     onDismiss: () -> Unit,
     onSubtitle: (() -> Unit)? = null,
     onSubtitleSearch: (() -> Unit)? = null,
+    skipLookup: SkipLookup? = null,
 ) {
-    AVBoxBottomSheet(
-        onDismissRequest = onDismiss,
-        slideFromEnd = slideFromEnd,
-        title = stringResource(R.string.player_menu_more),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = playerDim(R.dimen.vs_30),
-                    end = playerDim(R.dimen.vs_30),
-                    bottom = playerDim(R.dimen.vs_30),
-                ),
-        ) {
-            if (onSubtitle != null) SheetButton(text = stringResource(R.string.player_menu_subtitle),
-                onClick = { onDismiss(); onSubtitle() })
-            if (onSubtitleSearch != null) SheetButton(text = stringResource(R.string.player_subtitle_search_entry),
-                onClick = { onDismiss(); onSubtitleSearch() })
+    PlayerPanel(onDismiss) { _, height ->
+        val dismissThen = LocalPlayerSheetDismissThen.current
+        val compact = height < 244.dp
+        val outer = if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier
+        Column(outer) {
+            PlayerPanelHeader(stringResource(R.string.player_menu_more))
             CapsuleSegmentedButton(
                 options = listOf(
                     SegmentOption(
@@ -86,15 +81,30 @@ internal fun PlayerParamsSheet(
                 ),
                 selectedValue = tab,
                 onOptionSelected = onTabSelected,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
                 style = SegmentStyle.Separated,
                 containerColor = MaterialTheme.colorScheme.surfaceBright,
                 pressMorph = true,
             )
-            Spacer(Modifier.height(playerDim(R.dimen.vs_30)))
-            when (tab) {
-                ParamsTab.Playback -> PlaybackParams(sheet, decodeChoice, osdVisible, onToggleOsd, onDismiss)
-                ParamsTab.Picture -> PictureParams(sheet.picture)
+            key(tab) {
+                val scroll = if (compact) Modifier else Modifier.weight(1f).verticalScroll(rememberScrollState())
+                Column(scroll.fillMaxWidth().padding(14.dp)) {
+                    when (tab) {
+                        ParamsTab.Playback -> {
+                            if (onSubtitle != null || onSubtitleSearch != null) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (onSubtitle != null) SheetButton(stringResource(R.string.player_menu_subtitle),
+                                        onClick = { dismissThen(onSubtitle) }, modifier = Modifier.weight(1f))
+                                    if (onSubtitleSearch != null) SheetButton(stringResource(R.string.player_subtitle_search_entry),
+                                        onClick = { dismissThen(onSubtitleSearch) }, modifier = Modifier.weight(1f))
+                                }
+                                Spacer(Modifier.height(12.dp))
+                            }
+                            PlaybackParams(sheet, decodeChoice, osdVisible, onToggleOsd, skipLookup)
+                        }
+                        ParamsTab.Picture -> PictureParams(sheet.picture)
+                    }
+                }
             }
         }
     }
@@ -106,19 +116,19 @@ private fun PlaybackParams(
     decodeChoice: ParamsChoice,
     osdVisible: Boolean,
     onToggleOsd: () -> Unit,
-    onDismiss: () -> Unit,
+    skipLookup: SkipLookup?,
 ) {
     Column(Modifier.fillMaxWidth()) {
         sheet.isoSummary?.let { summary ->
             Text(summary, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = playerTextSize(R.dimen.ts_22))
-            val dismissThen = LocalSheetDismissThen.current
+            val dismissThen = LocalPlayerSheetDismissThen.current
             listOf(R.string.iso_titles to sheet.onIsoTitle, R.string.iso_chapters to sheet.onIsoChapter)
                 .forEach { (label, action) ->
                     if (action != null) {
                         Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
                         SheetButton(
                             text = stringResource(label),
-                            onClick = { dismissThen { onDismiss(); action() } },
+                            onClick = { dismissThen(action) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -131,7 +141,7 @@ private fun PlaybackParams(
         ParamsGroupDivider()
         ParamsSliderGroup(R.string.player_params_speed, sheet.speed, R.drawable.player_ic_params_speed)
         ParamsGroupDivider()
-        ParamsTimeGroup(sheet)
+        ParamsTimeGroup(sheet, skipLookup)
         ParamsGroupDivider()
         ParamsChoiceGroup(R.string.live_group_scale, sheet.scale, R.drawable.player_ic_params_scale)
         ParamsGroupDivider()
@@ -144,16 +154,11 @@ private fun PlaybackParams(
         )
         sheet.onSearchDanmu?.let { onSearch ->
             Spacer(Modifier.height(playerDim(R.dimen.vs_30)))
-            val dismissThen = LocalSheetDismissThen.current
+            val dismissThen = LocalPlayerSheetDismissThen.current
             SheetButton(
                 text = stringResource(R.string.player_menu_search_danmu),
                 iconRes = R.drawable.player_ic_menu_danmu,
-                onClick = {
-                    dismissThen {
-                        onSearch()
-                        onDismiss()
-                    }
-                },
+                onClick = { dismissThen(onSearch) },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -245,8 +250,42 @@ private fun ParamsSliderGroup(
 }
 
 @Composable
-private fun ParamsTimeGroup(sheet: ParamsSheetState) {
+internal fun SkipMatchStatus(lookup: SkipLookup?, settings: SmartSkipSettings.Config, onEnable: () -> Unit) {
+    val status = when (lookup) {
+        null -> stringResource(if (settings.intro || settings.outro) R.string.skip_waiting else R.string.skip_off)
+        SkipLookup.MissingMetadata -> stringResource(R.string.skip_metadata_missing)
+        SkipLookup.TitleSearchAvailable -> stringResource(R.string.skip_metadata_help)
+        SkipLookup.DisabledSegments -> stringResource(R.string.skip_disabled_segments)
+        SkipLookup.Loading -> stringResource(R.string.skip_query_loading)
+        SkipLookup.Unmatched -> stringResource(R.string.skip_query_unmatched)
+        SkipLookup.NoData -> stringResource(R.string.skip_query_empty)
+        SkipLookup.Failed -> stringResource(R.string.skip_query_failed)
+        is SkipLookup.Found -> {
+            val intro = stringResource(R.string.player_time_start)
+            val outro = stringResource(R.string.player_time_end)
+            lookup.segments.joinToString("\n") {
+                val label = if (it.kind == SkipSegmentKind.INTRO) intro else outro
+                "$label  ${PlayerUtils.stringForTime(it.startMs.toInt())} – ${PlayerUtils.stringForTime(it.endMs.toInt())}"
+            }
+        }
+    }
+    val message = if (!settings.prompts && lookup is SkipLookup.Found) {
+        status + "\n" + stringResource(R.string.skip_prompts_disabled)
+    } else status
+    Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = playerDim(R.dimen.vs_10)))
+    if (lookup == SkipLookup.TitleSearchAvailable && !settings.tvmaze) {
+        TextButton(onClick = onEnable) {
+            Text(stringResource(R.string.skip_maze_enable))
+        }
+    }
+}
+
+@Composable
+private fun ParamsTimeGroup(sheet: ParamsSheetState, lookup: SkipLookup?) {
     ParamsGroupHeader(R.string.player_params_time, R.drawable.player_ic_params_time)
+    val settings by SmartSkipSettings.config.collectAsState()
+    SkipMatchStatus(lookup, settings) { SmartSkipSettings.update("smart_skip_tvmaze", true) }
     val startActive = sheet.timeStartText.isNotEmpty()
     val endActive = sheet.timeEndText.isNotEmpty()
     Row(

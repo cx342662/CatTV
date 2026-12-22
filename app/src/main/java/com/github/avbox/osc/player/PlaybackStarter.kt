@@ -376,7 +376,7 @@ class PlaybackStarter(private val host: Host) {
                 AppLog.e("PlaybackController", e)
             }
             host.setPlayTimeoutBasePosition(host.getSavedProgress(host.progressKey()))
-            val forceExoPlayer = host.playerCfg()?.optInt("pl", 2) != 3 &&
+            val forceExoPlayer = host.attemptState().videoRecoveryPositionMs == null && host.playerCfg()?.optInt("pl", 2) != 3 &&
                 (targetUrl.startsWith("data:application/dash+xml;base64,") || targetUrl.contains(".mpd") || targetUrl.contains("type=mpd"))
             if (targetUrl.startsWith("data:application/dash+xml;base64,")) {
                 host.view()?.applyPlayerConfigToView()

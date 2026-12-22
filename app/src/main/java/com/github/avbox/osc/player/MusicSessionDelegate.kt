@@ -168,6 +168,8 @@ class MusicSessionDelegate(private val host: Host) {
     }
 
     private fun isAudioOnlyPlayback(): Boolean? {
+        // Unmapped video formats are absent from the renderer's selectable track list.
+        if ((host.view()?.mediaPlayer() as? ExoPlayer)?.hasRejectedVideo == true) return false
         val trackInfo = currentTrackInfo()
         if (trackInfo == null || trackInfo.audio.isEmpty()) return null
         return trackInfo.video.isEmpty()

@@ -1,0 +1,19 @@
+<resources>
+    <string name="skip_query_loading">Checking intro and credits…</string>
+    <string name="skip_query_unmatched">Season or episode unclear. Set markers manually.</string>
+    <string name="skip_query_empty">Title matched, no usable timestamps. Set markers manually.</string>
+    <string name="skip_query_failed">Could not load timestamps. You can set markers manually.</string>
+    <string name="skip_auto_intro_done">Intro skipped automatically</string>
+    <string name="skip_auto_outro_done">Credits skipped automatically</string>
+    <string name="settings_smart_skip_tvmaze">Match series titles with TVmaze</string>
+    <string name="skip_maze_privacy">When IDs or season data are missing, send the series title to TVmaze. No playback URLs or TMDB key needed.</string>
+    <string name="skip_maze_attribution">Series data from TVmaze · CC BY-SA</string>
+    <string name="skip_browser_missing">Cannot open the browser</string>
+    <string name="skip_waiting">Waiting for media details and duration</string>
+    <string name="skip_off">Intro and credits detection is off</string>
+    <string name="skip_metadata_missing">Title not matched. Set markers manually.</string>
+    <string name="skip_metadata_help">Missing series information. If enabled, TVmaze receives the show title only. Playback URLs stay private.</string>
+    <string name="skip_maze_enable">Enable TVmaze series matching</string>
+    <string name="skip_disabled_segments">Markers found for disabled segment types.</string>
+    <string name="skip_prompts_disabled">Skip prompts are off</string>
+</resources>

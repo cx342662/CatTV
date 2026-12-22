@@ -13,6 +13,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -131,6 +137,26 @@ internal fun HistoryTab(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (!editMode) item(key = "watch_time", span = { GridItemSpan(maxLineSpan) }) {
+                            val totals by androidx.compose.runtime.produceState<com.github.avbox.osc.util.WatchTotals?>(
+                                null, vm, nowMsState.value / 60000L, content.items.firstOrNull()) {
+                                value = vm.watchTotals()
+                            }
+                            totals?.let { summary ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                    listOf(R.string.watch_today to summary.today, R.string.watch_week to summary.week,
+                                        R.string.watch_month to summary.month).forEach { (label, duration) ->
+                                        val seconds = duration / 1000
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(stringResource(label), style = MaterialTheme.typography.labelMedium)
+                                            Text(if (seconds >= 3600) stringResource(R.string.watch_time, seconds / 3600, seconds / 60 % 60)
+                                                else stringResource(R.string.watch_minutes, seconds / 60, seconds % 60),
+                                                style = MaterialTheme.typography.titleSmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         items(content.items, key = { HistoryViewModel.key(it) }) { item ->
                             val itemKey = HistoryViewModel.key(item)
                             LaunchedEffect(itemKey, item.playFlag, item.playIndex, item.reverseSort) { vm.ensureEpisodeMetadata(item) }

@@ -9,6 +9,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.github.avbox.osc.R
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.ui.components.*
 
@@ -87,7 +89,7 @@ internal fun MediaBadgeSettings(onDismiss:()->Unit) {
                                 }
                                 SettingsSwitchRow("显示 18+ 及发行组徽章",!display.hidePartial,{MediaBadges.update(display.copy(hidePartial=!it))})
                                 var height by remember { mutableIntStateOf(BadgeShelf.opt("height","22").toIntOrNull()?.coerceIn(16,36) ?: 22) }
-                                var count by remember { mutableIntStateOf(BadgeShelf.opt("count","8").toIntOrNull()?.coerceIn(1,12) ?: 8) }
+                                var count by remember { mutableIntStateOf(BadgeShelf.pageSize) }
                                 var scale by remember { mutableIntStateOf(BadgeShelf.opt("studioScale","80").toIntOrNull()?.coerceIn(50,100) ?: 80) }
                                 val preview by produceState(emptyList<MediaBadgeRule>(),MediaBadges.revision,epoch) {
                                     value=BadgeShelf.match(BadgeFacts(companies=mapOf("2" to "Walt Disney Pictures"),stream="4K HEVC")).take(4)
@@ -103,12 +105,12 @@ internal fun MediaBadgeSettings(onDismiss:()->Unit) {
                                 Slider(scale.toFloat(),{ scale=Math.round(it) },Modifier.padding(horizontal=14.dp),
                                     valueRange=50f..100f,steps=9,onValueChangeFinished={BadgeShelf.set("studioScale",scale)})
                                 SettingsSwitchRow("双排显示",BadgeShelf.flag("doubleRow"),{BadgeShelf.set("doubleRow",it)},
-                                    subtitle="每排最多 6 枚，空间不足时提前换行")
+                                    subtitle=stringResource(R.string.badges_per_row_cap, BadgeShelf.MAX_PER_PAGE / 2))
                                 SettingsSwitchRow("自动轮播",BadgeShelf.autoRotate,{BadgeShelf.set("autoRotate",it)},
                                     subtitle="多页时每 2 秒切换，关闭后可点按徽章翻页")
-                                Text("每页最多   $count 枚",Modifier.padding(start=14.dp))
+                                Text(stringResource(R.string.badges_page_count, count),Modifier.padding(start=14.dp))
                                 Slider(count.toFloat(),{ count=Math.round(it) },Modifier.padding(horizontal=14.dp),
-                                    valueRange=1f..12f,steps=10,onValueChangeFinished={BadgeShelf.set("count",count)})
+                                    valueRange=1f..BadgeShelf.MAX_PER_PAGE.toFloat(), steps=BadgeShelf.MAX_PER_PAGE-2,onValueChangeFinished={BadgeShelf.set("count",count)})
                             } }
                             item { Group("下载与缓存"){
                                 SettingsSwitchRow("按需下载",BadgeShelf.flag("download"),{BadgeShelf.set("download",it)},subtitle="关闭后播放页仅使用已缓存图片")

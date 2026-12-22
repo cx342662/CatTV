@@ -15,14 +15,16 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,7 +38,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -63,16 +64,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
-import com.github.avbox.osc.ui.theme.ContinuousPlayerPanel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val PanelShape = ContinuousPlayerPanel
 private val ItemShape = RoundedCornerShape(12.dp)
 
 private const val PANEL_ENTER_DURATION_MS = 220
 private const val PANEL_ENTER_SCALE = 0.90f
-private const val PANEL_SCRIM_ALPHA = 0.6f
 
 internal val LocalPlayerSheetDismiss = staticCompositionLocalOf<() -> Unit> { {} }
 
@@ -82,6 +80,8 @@ internal val LocalPlayerSheetDismissThen = staticCompositionLocalOf<(action: () 
 @Composable
 internal fun PlayerDialog(
     onDismiss: () -> Unit,
+    alignment: Alignment,
+    scrimAlpha: Float,
     content: @Composable () -> Unit,
 ) {
     val progress = remember { Animatable(0f) }
@@ -112,9 +112,9 @@ internal fun PlayerDialog(
             closing = true
             scope.launch {
                 progress.animateTo(0f, tween(PANEL_ENTER_DURATION_MS))
-                action()
                 dismissed = true
                 onDismiss()
+                action()
             }
         }
     }
@@ -125,13 +125,13 @@ internal fun PlayerDialog(
         modifier = Modifier
             .fillMaxSize()
             .imePadding(),
-        contentAlignment = Alignment.Center,
+        contentAlignment = alignment,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = progress.value }
-                .background(BottomSheetDefaults.ScrimColor.copy(alpha = PANEL_SCRIM_ALPHA))
+                .background(BottomSheetDefaults.ScrimColor.copy(alpha = scrimAlpha))
                 .clickable(
                     enabled = !closing,
                     interactionSource = remember { MutableInteractionSource() },
@@ -173,22 +173,6 @@ internal fun PlayerDialog(
 private val FocusStroke = 2.dp
 
 @Composable
-internal fun SheetPanel(
-    width: Dp,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Surface(
-        modifier = modifier.width(width),
-        shape = PanelShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shadowElevation = 6.dp,
-    ) {
-        Column(content = content)
-    }
-}
-
-@Composable
 internal fun SheetTitle(text: String) {
     Text(
         text = text,
@@ -225,20 +209,22 @@ internal fun SheetButton(
         MaterialTheme.colorScheme.onSurface
     }
     val rowModifier = modifier
-        .background(container, ItemShape)
-        .pointerInput(onClick, onPressChange) {
+        .clip(ItemShape)
+        .background(container)
+        .semantics { this.selected = selected }
+        .then(if (onPressChange == null) Modifier.clickable(onClick = onClick) else Modifier.pointerInput(onClick, onPressChange) {
             detectTapGestures(
                 onTap = { onClick() },
                 onPress = press@{
-                    val change = onPressChange ?: return@press
+                    val change = onPressChange
                     change(true)
                     tryAwaitRelease()
                     change(false)
                 },
             )
-        }
+        })
         .padding(horizontal = contentPadding)
-        .height(playerDim(R.dimen.vs_40))
+        .heightIn(min = 42.dp)
     Box(modifier = rowModifier, contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (iconRes != null) {

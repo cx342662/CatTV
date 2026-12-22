@@ -28,6 +28,8 @@ class VideoGestureHandlerTest {
     private class Recorder : VideoGestureActions {
         val calls = mutableListOf<String>()
         var playback = true
+        val changes = mutableListOf<Pair<Int, Boolean>>()
+        override fun onBoostDrag(steps: Int, lockOnRelease: Boolean) { changes += steps to lockOnRelease }
 
         override fun inPlayback(): Boolean = playback
         override fun onSingleTap() { calls += "singleTap" }
@@ -365,6 +367,19 @@ class VideoGestureHandlerTest {
         assertFalse("锁屏点击应立即派发,不留待定", h.tapPending)
         assertFalse("确认必须是空操作", h.markSingleTapConfirmed())
         assertEquals(listOf("singleTap"), r.calls)
+    }
+
+    @Test fun boostDragCanArmAndDisarmWithoutSeeking() {
+        val recorder = Recorder()
+        val handler = VideoGestureHandler(recorder)
+        handler.beginSession(session(), 300f, 300f)
+        assertTrue(handler.maybeLongPress())
+        handler.onMove(385f, 300f, 8f)
+        handler.onMove(385f, 420f, 8f)
+        handler.onMove(220f, 300f, 8f)
+        handler.endSession(cancelled = false, nowMs = 1500)
+        assertEquals(listOf(1 to false, 1 to true, -1 to false), recorder.changes)
+        assertEquals(listOf("longPressStart", "longPressEnd"), recorder.calls)
     }
 
     @Test

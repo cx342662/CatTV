@@ -121,7 +121,8 @@ internal fun CategoryStylePicker(onDismiss: () -> Unit) {
     val names = stringArrayResource(R.array.category_styles)
     val labels = stringArrayResource(R.array.category_samples)
     val posters = stringArrayResource(R.array.card_local_sample_titles)
-    val current = CategoryPreferences.style
+    val config by com.github.avbox.osc.util.HomeCardSettings.config.collectAsStateWithLifecycle()
+    val current = com.github.avbox.osc.util.categoryDisplayStyle(config, CategoryPreferences.style)
     CardPickerSheet(stringResource(R.string.home_all_categories), onDismiss) {
         Text(stringResource(R.string.category_style_hint), Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             style = MaterialTheme.typography.bodyMedium)

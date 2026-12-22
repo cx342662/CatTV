@@ -1,0 +1,34 @@
+<resources>
+    <string name="search_mode_exact">精確</string>
+    <string name="search_mode_broad">模糊</string>
+    <string name="search_to_broad">切換到模糊搜尋</string>
+    <string name="search_to_exact">切換到精確搜尋</string>
+    <string name="search_checking_exact">正在尋找與「%1$s」同名的影片…</string>
+    <string name="search_show_broad_results">模糊搜尋 · 查看 %1$d 筆相關結果</string>
+    <string name="share_check_short">網盤檢測</string>
+    <string name="share_check_count">檢測網盤連結 · %1$d</string>
+    <string name="share_check_title">網盤連結檢測</string>
+    <string name="share_check_note">僅訪問網盤公開分享頁，不提交提取碼或登入資料。頁面可開啟時，檔案仍可能無法播放。</string>
+    <string name="share_check_input">貼上分享連結，可輸入多條</string>
+    <string name="share_check_invalid">找不到支援的分享連結，請檢查網址</string>
+    <string name="share_check_start">開始檢測</string>
+    <string name="share_check_limit">本次僅檢測前 %1$d 條不同的連結</string>
+    <string name="share_check_progress">已檢測 %1$d / %2$d</string>
+    <string name="share_check_again">全部重測</string>
+    <string name="share_check_wait">檢測中…</string>
+    <string name="share_check_reachable">分享頁可開啟</string>
+    <string name="share_check_expired">分享失效或已刪除</string>
+    <string name="share_check_password">需要提取碼</string>
+    <string name="share_check_restricted">需要登入或訪問受限</string>
+    <string name="share_check_unknown">暫時無法確認</string>
+    <string name="share_check_timeout">檢測逾時</string>
+    <string name="share_check_network">網絡或服務異常</string>
+    <string name="share_quark">夸克網盤</string>
+    <string name="share_uc">UC 網盤</string>
+    <string name="share_ali">阿里雲盤</string>
+    <string name="share_baidu">百度網盤</string>
+    <string name="share_115">115 網盤</string>
+    <string name="share_123">123 雲盤</string>
+    <string name="share_xunlei">迅雷雲盤</string>
+    <string name="share_tianyi">天翼雲盤</string>
+</resources>

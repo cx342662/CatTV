@@ -4,6 +4,8 @@ import android.text.TextUtils
 import android.util.Base64
 import com.github.avbox.osc.R
 import com.github.avbox.osc.api.ApiConfig
+import com.github.avbox.osc.api.AutoComments
+import com.github.avbox.osc.api.CommentRoute
 import com.github.avbox.osc.api.DanmakuApi
 import com.github.avbox.osc.io.FileUtils
 import com.github.avbox.osc.player.engine.MediaSources
@@ -28,6 +30,8 @@ class PlaybackFetch(private val controller: PlaybackController) {
     private var collectJob: Job? = null
     private var danmuJob: Job? = null
     private var siteDanmu: String? = null
+    private var automatic: AutoComments? = null
+    private var danmuGeneration = 0
 
     fun init() {
         val vm = SourceViewModel()
@@ -42,6 +46,8 @@ class PlaybackFetch(private val controller: PlaybackController) {
         collectJob = null
         danmuJob?.cancel()
         danmuJob = null
+        automatic = null
+        danmuGeneration++
     }
 
     fun deliver(info: JSONObject?) {
@@ -157,6 +163,8 @@ class PlaybackFetch(private val controller: PlaybackController) {
                     siteDanmu = content
                     if (content != null) {
                         danmuJob?.cancel()
+                        automatic = null
+                        danmuGeneration++
                         showSiteDanmu(content, url)
                     } else requestDanmuIfMissing(resolved = url)
                 }
@@ -203,6 +211,8 @@ class PlaybackFetch(private val controller: PlaybackController) {
     internal fun resetDanmu() {
         danmuJob?.cancel()
         danmuJob = null
+        automatic = null
+        danmuGeneration++
         DanmakuApi.cancel()
         siteDanmu = null
         controller.onDanmuChecked(null)
@@ -210,20 +220,23 @@ class PlaybackFetch(private val controller: PlaybackController) {
 
     internal fun rebindDanmu() {
         val saved = controller.playDanmu()
+        val auto = automatic
         when {
             saved.isNullOrBlank() -> {
                 checkDanmu("", null)
                 requestDanmuIfMissing()
             }
             saved == siteDanmu -> showSiteDanmu(saved, controller.webPlayUrl())
+            auto != null && saved == auto.content -> showAutomatic(auto, controller.webPlayUrl())
             else -> checkDanmu(saved, null)
         }
     }
 
     private fun showSiteDanmu(content: String, resolved: String?) {
         val key = controller.progressKey()
+        val generation = danmuGeneration
         checkDanmu(content) {
-            if (key == controller.progressKey() && content == controller.playDanmu()) {
+            if (generation == danmuGeneration && key == controller.progressKey() && content == controller.playDanmu()) {
                 siteDanmu = null
                 controller.onDanmuChecked(null)
                 requestDanmuIfMissing(resolved = resolved)
@@ -231,27 +244,78 @@ class PlaybackFetch(private val controller: PlaybackController) {
         }
     }
 
-    internal fun requestDanmuIfMissing(onStart: Boolean = false, resolved: String? = null) {
-        if (controller.isCastPrepareOnly() || !controller.playDanmu().isNullOrBlank()) return
-        if (danmuJob?.isActive == true || (onStart && danmuJob != null)) return
-        if (!DanmakuApi.canSearch()) return
-        val vod = controller.vod() ?: return
+    private fun showAutomatic(result: AutoComments, page: String?) {
+        val key = controller.progressKey()
+        val generation = danmuGeneration
+        automatic = result
+        checkDanmu(result.content) {
+            if (generation == danmuGeneration && key == controller.progressKey() &&
+                result === automatic && result.content == controller.playDanmu()) {
+                controller.onDanmuChecked(null)
+                automatic = null
+                danmuJob = null
+                requestDanmuIfMissing(resolved = page, tried = result.attempted)
+            }
+        }
+    }
+
+    internal fun danmuSourceLabel(): Int? {
+        val content = controller.playDanmu()?.takeIf { it.isNotBlank() } ?: return null
+        val matched = automatic
+        if (matched != null && matched.content == content) {
+            return when (matched.attempted.lastOrNull()) {
+                CommentRoute.LOCAL_PAGE, CommentRoute.LOCAL_NAME -> R.string.dm_local
+                CommentRoute.DIRECT, CommentRoute.PLATFORM -> R.string.dm_platform
+                CommentRoute.CUSTOM -> R.string.dm_custom
+                CommentRoute.BUILTIN -> R.string.dm_builtin
+                null -> R.string.danmu_auto_fast
+            }
+        }
+        return if (content == siteDanmu) R.string.dm_source_site else R.string.dm_manual
+    }
+
+    internal fun requestDanmuIfMissing(
+        onStart: Boolean = false,
+        resolved: String? = null,
+        tried: Set<CommentRoute> = emptySet(),
+        rematch: ((Boolean) -> Unit)? = null,
+    ) {
+        val original = controller.playDanmu()
+        val vod = controller.vod()
+        if (controller.isCastPrepareOnly() || !DanmakuApi.canSearch() || vod == null) {
+            rematch?.invoke(false)
+            return
+        }
+        if (rematch == null) {
+            if (!original.isNullOrBlank() || danmuJob?.isActive == true || (onStart && danmuJob != null)) return
+        } else {
+            // Keep the current feed visible until the replacement has matched.
+            danmuJob?.cancel()
+            DanmakuApi.cancel()
+        }
         val series = controller.currentSeries(vod.playFlag, vod.playIndex)
         val key = controller.progressKey()
         val pageUrl = resolved ?: controller.webPlayUrl()
+        val generation = ++danmuGeneration
         danmuJob = scope.launch {
+            var matched = false
             try {
                 val page = com.github.avbox.osc.api.PlatformPage.parse(series?.url)?.url ?: pageUrl
                 val episode = com.github.avbox.osc.api.DanmuMatches.episodeLabel(vod, series?.name)
-                val result = DanmakuApi.search(vod.name, episode, page,
-                    allowRemote = controller.sourceBean()?.isDanmakuEnabled() != false)
-                if (result.isNullOrBlank() || key != controller.progressKey() ||
-                    !controller.playDanmu().isNullOrBlank() || !DanmakuApi.canSearch()) return@launch
-                checkDanmu(result, null)
+                val result = DanmakuApi.nextComments(vod.name, episode, page,
+                    allowRemote = controller.sourceBean()?.isDanmakuEnabled() != false, tried = tried)
+                val current = controller.playDanmu()
+                val superseded = if (rematch == null) !current.isNullOrBlank() else original != current
+                if (result == null || generation != danmuGeneration || key != controller.progressKey() ||
+                    superseded || !DanmakuApi.canSearch()) return@launch
+                showAutomatic(result, page)
+                matched = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 AppLog.d("PlaybackFetch", "Auto danmu failed: " + e.javaClass.simpleName)
+            } finally {
+                rematch?.invoke(matched)
             }
         }
     }

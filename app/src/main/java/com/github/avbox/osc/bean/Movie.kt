@@ -37,6 +37,8 @@ class Movie : Serializable {
         @JvmField
         var doubanId: String? = null
         @JvmField
+        var skipMetadata: SkipMetadata? = null
+        @JvmField
         @XStreamAlias("last")
         var last: String? = null
 

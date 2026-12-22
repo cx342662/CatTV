@@ -1,9 +1,9 @@
-name: Publish CatTV Android 1.4.3
+name: Publish CatTV Android 1.4.4
 
 on:
   push:
     branches:
-      - release/mobile-v1.4.3
+      - release/mobile-v1.4.4
     paths:
       - "app/**"
       - "pyramid/**"
@@ -15,12 +15,12 @@ permissions:
   contents: write
 
 env:
-  VERSION_NAME: "1.4.3"
-  VERSION_CODE: "195"
+  VERSION_NAME: "1.4.4"
+  VERSION_CODE: "213"
 
 jobs:
   test-and-build:
-    if: github.ref == 'refs/heads/release/mobile-v1.4.3'
+    if: github.ref == 'refs/heads/release/mobile-v1.4.4'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout mobile fix branch
@@ -137,7 +137,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: CatTV-mobile-1.4.3-verification-arm64
+          name: CatTV-mobile-1.4.4-verification-arm64
           path: |
             app/build/outputs/apk/*-signature.txt
             app/build/outputs/apk/release-badging.txt

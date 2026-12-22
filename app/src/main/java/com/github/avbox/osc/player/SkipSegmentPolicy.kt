@@ -4,6 +4,25 @@ internal enum class SkipSegmentKind { INTRO, OUTRO }
 
 internal data class SkipSegment(val kind: SkipSegmentKind, val startMs: Long, val endMs: Long)
 
+internal sealed interface SkipLookup {
+    data object Loading : SkipLookup
+    data object MissingMetadata : SkipLookup
+    data object TitleSearchAvailable : SkipLookup
+    data object DisabledSegments : SkipLookup
+    data object Unmatched : SkipLookup
+    data object NoData : SkipLookup
+    data object Failed : SkipLookup
+    data class Found(val segments: List<SkipSegment>) : SkipLookup
+}
+
+internal fun interface SkipPlan {
+    suspend fun lookup(duration: Long, onPartial: (SkipLookup.Found) -> Unit): SkipLookup
+
+    companion object {
+        fun fixed(result: SkipLookup) = SkipPlan { _, _ -> result }
+    }
+}
+
 internal object SkipSegmentPolicy {
     fun validated(segments: List<SkipSegment>, durationMs: Long, referenceDurationMs: Long? = null): List<SkipSegment> {
         if (durationMs <= 0) return emptyList()

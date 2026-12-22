@@ -58,8 +58,6 @@ interface PlayerControlApi {
 
     fun setExitPaused(paused: Boolean)
 
-    fun resetSpeed()
-
     fun onBackPressed(): Boolean
 
     fun switchPlayer(): Boolean

@@ -4,6 +4,49 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FirstFrameWatchdogTest {
+    private fun FirstFrameWatchdog.uhd(
+        time: Long, progress: Long = time, queued: Int = 12, buffered: Long = 5000L,
+        playing: Boolean = true, surface: Boolean = true, rejected: Boolean = false,
+    ) = timedOut(time, 12000 + progress, playing, true, surface, bufferedDurationMs = buffered,
+        queuedVideoInputs = queued, highSpecWithAudio = true, videoRejected = rejected)
+
+    @Test fun detectsRunningAudioWithoutFirstPictureAndReportsOnce() {
+        val guard = FirstFrameWatchdog()
+        assertFalse(guard.uhd(0))
+        assertFalse(guard.uhd(4999))
+        assertTrue(guard.uhd(5000))
+        assertFalse(guard.uhd(9000))
+        guard.reset()
+        assertFalse(guard.uhd(0, queued = 0, rejected = true))
+        assertFalse(guard.uhd(2999, queued = 0, rejected = true))
+        assertTrue(guard.uhd(3000, queued = 0, rejected = true))
+    }
+
+    @Test fun slowInputAndSurfaceChangesNeverBorrowTimeFromPreviousWindow() {
+        val guard = FirstFrameWatchdog()
+        assertFalse(guard.uhd(0))
+        assertFalse(guard.uhd(4000, buffered = 350))
+        assertFalse(guard.uhd(5000, queued = 0))
+        assertFalse(guard.uhd(6000))
+        assertFalse(guard.uhd(10000, surface = false))
+        assertFalse(guard.uhd(15000))
+        assertFalse(guard.uhd(19000, playing = false))
+        assertFalse(guard.uhd(25000))
+        assertFalse(guard.uhd(29000))
+        guard.rendered()
+        assertFalse(guard.uhd(40000))
+    }
+
+    @Test fun fastTimeoutRequiresAdvancingMediaEvenAfterResume() {
+        val guard = FirstFrameWatchdog()
+        assertFalse(guard.uhd(0))
+        assertFalse(guard.uhd(5000, progress = 2000))
+        guard.resetWindow()
+        assertFalse(guard.uhd(6000, progress = 300000))
+        assertFalse(guard.uhd(9900, progress = 303900))
+        assertTrue(guard.uhd(11000, progress = 305000))
+    }
+
     private fun FirstFrameWatchdog.buffering(
         nowMs: Long,
         position: Long = 0L,

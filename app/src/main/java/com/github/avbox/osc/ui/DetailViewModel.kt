@@ -1,5 +1,8 @@
 package com.github.avbox.osc.ui
 
+import com.github.avbox.osc.api.SkipMatcher
+import com.github.avbox.osc.player.SkipLookup
+import com.github.avbox.osc.player.SkipPlan
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,6 +15,7 @@ import com.github.avbox.osc.bean.AbsXml
 import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.data.AppGraph
+import com.github.avbox.osc.data.EpisodeMatcher
 import com.github.avbox.osc.data.EpisodeTotals
 import com.github.avbox.osc.data.HistoryWriter
 import com.github.avbox.osc.data.VodFollow
@@ -26,6 +30,7 @@ import com.github.avbox.osc.api.TmdbApi
 import com.github.avbox.osc.api.TmdbPoster
 import com.github.avbox.osc.bean.TmdbDetail
 import com.github.avbox.osc.bean.TmdbEpisode
+import com.github.avbox.osc.bean.TmdbSearchHit
 import com.github.avbox.osc.bean.TmdbPosterCache
 import com.github.avbox.osc.util.KV
 import com.github.avbox.osc.util.KVKeys
@@ -64,6 +69,11 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.github.avbox.osc.ui.components.toVodInfo
+
+internal fun episodeNumbersFor(items: List<VodInfo.VodSeries>): List<Int> =
+    items.map { EpisodeMatcher.extractEpisodeNumber(it.name) }
+
+internal fun episodeLinesFor(info: VodInfo): List<String> = EpisodeMatcher.lineFlagsInDisplayOrder(info)
 
 class DetailViewModel : ViewModel(), TmdbPosterCache {
 
@@ -216,15 +226,15 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         ).also { loadSocial(it) })
     }
 
-    internal suspend fun resolveSkipSegments(durationMs: Long): List<com.github.avbox.osc.player.SkipSegment> {
-        val info = vodUi.value?.info ?: return emptyList()
-        val detail = tmdbDetail.value ?: return emptyList()
-        if (tmdbDetailKey?.firstOrNull() != info.name) return emptyList()
-        val type = detail.mediaType ?: return emptyList()
-        val episode = info.seriesMap?.get(info.playFlag)?.getOrNull(info.playIndex)
-        val number = com.github.avbox.osc.data.EpisodeMatcher.extractEpisodeNumber(episode?.name).takeIf { it > 0 }
-        val season = seasonHintFor(info.name, info.playFlag)
-        return com.github.avbox.osc.api.IntroDbApi.segments(detail.tmdbId, type, durationMs, season, number)
+    private val skipMatcher = SkipMatcher()
+
+    internal suspend fun prepareSkip(allowTitleSearch: Boolean): SkipPlan {
+        val info = vodUi.value?.info ?: return SkipPlan.fixed(SkipLookup.MissingMetadata)
+        val detail = tmdbDetail.value?.takeIf { tmdbDetailKey?.take(3) == listOf(info.name, info.en, info.year) }
+        val manual = manualMatch(info.name, info.year)
+        val target = if (manual == null) info else info.copy(skipMetadata = com.github.avbox.osc.bean.SkipMetadata(
+            tmdb = manual.id, mediaType = manual.mediaType, season = info.skipMetadata?.season))
+        return skipMatcher.prepare(target, detail, allowTitleSearch)
     }
 
     private val posterSlots = kotlinx.coroutines.sync.Semaphore(2)
@@ -295,6 +305,21 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 
+    internal fun matchKey(title: String, year: Int) =
+        TmdbPoster.bindingKey(vodInfo?.sourceKey ?: firstsourceKey, vodInfo?.id, title, year)
+
+    internal fun matchedItem(key: String) = TmdbPoster.binding(key)
+
+    internal suspend fun searchTmdb(query: String) =
+        withContext(Dispatchers.IO) { TmdbPoster.searchForBinding(query) }
+
+    internal fun setMatch(key: String, hit: TmdbSearchHit?) {
+        TmdbPoster.bind(key, hit)
+    }
+
+    private fun manualMatch(title: String?, year: Int): TmdbSearchHit? =
+        if (title.isNullOrBlank() || !TmdbImages.isActive()) null else matchedItem(matchKey(title, year))
+
     fun ensureTmdbDetail(name: String?, altName: String?, year: Int) {
         if (name.isNullOrBlank()) {
             detailRatingsJob?.cancel()
@@ -308,16 +333,17 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val key = listOf(name, altName, year, epoch, mdbListKey)
         if (tmdbDetailKey == key) return
         tmdbDetailKey = key
-        val cached = TmdbPoster.cachedDetail(name, year, altName)
+        val match = manualMatch(name, year)
+        val cached = TmdbPoster.cachedDetail(name, year, altName, match)
         _tmdbDetail.value = cached
         detailRatingsJob?.cancel()
         _mdbListRatings.value = emptyMap()
         detailRatingsJob = viewModelScope.launch {
-            val resolved = cached?.let { TmdbPoster.refreshMissingRating(TmdbPoster.refreshCompanyMetadata(it)) } ?: TmdbPoster.resolveDetail(name, year, altName)
+            val resolved = cached?.let { TmdbPoster.refreshMissingRating(TmdbPoster.refreshCompanyMetadata(it)) } ?: TmdbPoster.resolveDetail(name, year, altName, match)
                 ?: run {
                     kotlinx.coroutines.delay(1800)
                     if (tmdbDetailKey != key) return@launch
-                    TmdbPoster.resolveDetail(name, year, altName)
+                    TmdbPoster.resolveDetail(name, year, altName, match)
                 }
             if (tmdbDetailKey != key || resolved == null) return@launch
             _tmdbDetail.value = resolved
@@ -336,11 +362,12 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val key = listOf(title, altTitle, year, epoch)
         if (tmdbLogoKey == key) return
         tmdbLogoKey = key
-        val cached = TmdbPoster.cachedLogo(title, year, altTitle)
+        val match = manualMatch(title, year)
+        val cached = TmdbPoster.cachedLogo(title, year, altTitle, match)
         _tmdbLogoPath.value = cached
         if (cached == null) {
             viewModelScope.launch {
-                val resolved = TmdbPoster.resolveLogo(title, year, altTitle)
+                val resolved = TmdbPoster.resolveLogo(title, year, altTitle, match)
                 if (tmdbLogoKey == key) _tmdbLogoPath.value = resolved
             }
         }
@@ -363,12 +390,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val key = listOf(name, altName, year, episodeCount, seasonHint, sourceOrder, epoch)
         if (tmdbEpisodeMetaKey == key) return
         tmdbEpisodeMetaKey = key
-        val cached = TmdbPoster.cachedEpisodeMeta(name, episodeCount, seasonHint, sourceOrder, altName)
+        val match = manualMatch(name, year)
+        val cached = TmdbPoster.cachedEpisodeMeta(name, episodeCount, seasonHint, sourceOrder, altName, match)
         _tmdbEpisodeMeta.value = cached
         if (cached == null) {
             viewModelScope.launch {
                 val resolved = TmdbPoster.resolveEpisodeMeta(
-                    name, year, episodeCount, seasonHint, sourceOrder, altName,
+                    name, year, episodeCount, seasonHint, sourceOrder, altName, match,
                 )
                 if (tmdbEpisodeMetaKey == key) _tmdbEpisodeMeta.value = resolved
             }
@@ -414,18 +442,20 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     }
 
     fun ensureTmdbHeroImages(title: String?, altTitle: String?, year: Int) {
+        val match = manualMatch(title, year)
         ensureTmdbImages(
             title, altTitle, year, _tmdbHeroImages,
-            cached = { name, y, alt -> TmdbPoster.cachedImages(name, y, alt) },
-            resolve = { name, y, alt -> TmdbPoster.resolveImages(name, y, alt) },
+            cached = { name, y, alt -> TmdbPoster.cachedImages(name, y, alt, match) },
+            resolve = { name, y, alt -> TmdbPoster.resolveImages(name, y, alt, match) },
         )
     }
 
     fun ensureTmdbHeroBackdrops(title: String?, altTitle: String?, year: Int) {
+        val match = manualMatch(title, year)
         ensureTmdbImages(
             title, altTitle, year, _tmdbHeroBackdrops,
-            cached = { name, y, alt -> TmdbPoster.cachedBackdrops(name, y, alt) },
-            resolve = { name, y, alt -> TmdbPoster.resolveBackdrops(name, y, alt) },
+            cached = { name, y, alt -> TmdbPoster.cachedBackdrops(name, y, alt, match) },
+            resolve = { name, y, alt -> TmdbPoster.resolveBackdrops(name, y, alt, match) },
         )
     }
 
@@ -465,9 +495,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             return
         }
         if (_tmdbPosterPath.value?.key == key) return
-        val cached = TmdbPoster.cachedPoster(title, year, altTitle) ?: ""
+        val match = manualMatch(title, year)
+        val cached = match?.posterPath ?: TmdbPoster.cachedPoster(title, year, altTitle) ?: ""
         _tmdbPosterPath.value = TmdbPosterPathState(key, cached)
-        if (cached.isEmpty()) {
+        if (cached.isEmpty() && match == null) {
             viewModelScope.launch {
                 val resolved = TmdbPoster.resolvePoster(title, year, altTitle) ?: ""
                 if (_tmdbPosterPath.value?.key == key) {
@@ -514,6 +545,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     private var fromCollect = false
 
     val pendingPicture: String get() = vodPicture
+    private val _entry = MutableStateFlow<DetailNavStack.Target?>(null)
+    internal val entry = _entry.asStateFlow()
 
     private val sourceViewModel = SourceViewModel()
     private val navStack = DetailNavStack()
@@ -631,6 +664,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             firstsourceKey = target.sourceKey
             vodName = target.title
             vodPicture = target.picture
+            _entry.value = target
             publishVodInfo(playing)
             _pageState.value = PageState.Ready
             _inlinePlayback.value = true
@@ -660,6 +694,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             title = bundle.getString("title", "").orEmpty(),
             picture = bundle.getString("picture", "").orEmpty(),
             fromCollect = bundle.getBoolean("collect", false),
+            year = bundle.getInt("year", 0),
+            altTitle = bundle.getString("altTitle"),
             doubanScore = if (bundle.containsKey("doubanScore")) bundle.getDouble("doubanScore").takeIf { it > 0 && it <= 10 } else null,
             doubanId = DoubanRatings.parseBinding(bundle.getString("doubanId").orEmpty()),
         )
@@ -675,6 +711,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         navigationDoubanId = target.doubanId
         vodName = target.title
         vodPicture = target.picture
+        _entry.value = target
         loadDetail(target.vodId, target.sourceKey)
         AppLog.i("echo-detail-open collect=$fromCollect key=$sourceKey id=$vodId")
         if (vodName.isNotEmpty()) startSourceSearch()
@@ -755,24 +792,26 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         _vodUi.value = info?.let { VodUiSnapshot(0, it) }
     }
 
-    internal fun onPlayRequested(entry: DetailPlaybackEntry) {
+    internal fun onPlayRequested(entry: DetailPlaybackEntry, tablet: Boolean = false) {
         val list = vodInfo?.seriesMap?.get(vodInfo?.playFlag)
         if (list.isNullOrEmpty()) {
             _toastEvent.tryEmit(str(R.string.detail_no_playable_content))
             return
         }
-        applyPlaybackEntry(entry)
+        applyPlaybackEntry(entry, tablet = tablet)
     }
 
-    internal fun applyPlaybackEntry(entry: DetailPlaybackEntry, resumable: Boolean = false) {
-        val plan = DetailPlaybackPolicy.plan(entry, resumable, com.github.avbox.osc.player.state.PlaybackSettingsState.config.detailPlayFullscreen)
-        if (entry == DetailPlaybackEntry.Inline || entry == DetailPlaybackEntry.Episode || entry == DetailPlaybackEntry.PlayCapsule) _inlinePlayback.value = true
-        if (plan.enterFullScreen) enterFullscreen()
+    internal fun applyPlaybackEntry(entry: DetailPlaybackEntry, resumable: Boolean = false, tablet: Boolean = false) {
+        val plan = DetailPlaybackPolicy.plan(entry, resumable, com.github.avbox.osc.player.state.PlaybackSettingsState.config.detailPlayFullscreen, tablet)
+        if (entry == DetailPlaybackEntry.Inline || entry == DetailPlaybackEntry.Episode || entry == DetailPlaybackEntry.PlayCapsule) {
+            _inlinePlayback.value = !(tablet && plan.enterFullScreen)
+        }
+        if (plan.enterFullScreen) enterFullscreen(immediate = tablet || _inlinePlayback.value)
         if (plan.startPlayback) _playSignal.value += 1
     }
 
-    private fun enterFullscreen() {
-        val next = if (_inlinePlayback.value) DetailFullScreenSlide.enterInline(slideState())
+    private fun enterFullscreen(immediate: Boolean = _inlinePlayback.value) {
+        val next = if (immediate) DetailFullScreenSlide.enterInline(slideState())
             else DetailFullScreenSlide.enter(slideState())
         next ?: return
         applySlideState(next)
@@ -930,6 +969,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             val source = ApiConfig.get().getSource(detailVideo.sourceKey ?: sourceKey)
             val isDouban = com.github.avbox.osc.sourcedata.SourceHelper.isDoubanSource(source)
             val matchesNavigation = com.github.avbox.osc.api.DoubanRatingResolver.sameTitle(detailVideo.name, vodName)
+            _entry.value?.takeIf { matchesNavigation }?.let {
+                if (detailVideo.year <= 0) detailVideo.year = it.year
+                if (detailVideo.en.isNullOrBlank()) detailVideo.en = it.altTitle
+            }
             val sourceScore = DoubanRatings.sourceScore(detailVideo, isDouban)
                 ?: navigationDoubanScore.takeIf { matchesNavigation }
             val sourceSubject = DoubanRatings.parseBinding(detailVideo.doubanId.orEmpty())
@@ -1032,20 +1075,36 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
 
     private val _episodeProgress = MutableStateFlow<Map<Int, Float>>(emptyMap())
     val episodeProgress = _episodeProgress.asStateFlow()
-    private var episodeProgressRequest = 0
+    private val _resumeMs = MutableStateFlow(0L)
+    val resumeMs = _resumeMs.asStateFlow()
+    private var episodeProgressJob: kotlinx.coroutines.Job? = null
 
     fun loadEpisodeProgress(info: VodInfo) {
-        val request = ++episodeProgressRequest
+        episodeProgressJob?.cancel()
         _episodeProgress.value = emptyMap()
-        viewModelScope.launch(Dispatchers.IO) {
-            val values = info.seriesMap?.get(info.playFlag).orEmpty().mapIndexedNotNull { index, entry ->
-                val key = info.sourceKey + info.id + info.playFlag + index + entry.name
-                val hash = com.github.avbox.osc.util.MD5.string2MD5(key)
-                val position = AppGraph.cacheRepository.get(hash) as? Long ?: return@mapIndexedNotNull null
-                val duration = AppGraph.cacheRepository.get(hash + "_duration") as? Long ?: return@mapIndexedNotNull null
-                if (duration <= 0 || position <= 0) null else index to (position.toFloat() / duration).coerceIn(0f, 1f)
-            }.toMap()
-            if (request == episodeProgressRequest) _episodeProgress.value = values
+        _resumeMs.value = 0L
+        if (HistoryHelper.isIncognito()) return
+        episodeProgressJob = viewModelScope.launch {
+            var resume = 0L
+            val values = withContext(Dispatchers.IO) {
+                val entries = info.seriesMap?.get(info.playFlag).orEmpty()
+                entries.mapIndexedNotNull { index, entry ->
+                    fun hashAt(i: Int) = com.github.avbox.osc.util.MD5.string2MD5(info.sourceKey + info.id + info.playFlag + i + entry.name)
+                    var hash = hashAt(index)
+                    var saved = AppGraph.cacheRepository.get(hash) as? Long
+                    if (saved == null && info.reverseSort && entry.name != entries[entries.lastIndex - index].name) {
+                        hash = hashAt(entries.lastIndex - index)
+                        saved = AppGraph.cacheRepository.get(hash) as? Long
+                    }
+                    val position = saved ?: return@mapIndexedNotNull null
+                    val duration = AppGraph.cacheRepository.get(hash + "_duration") as? Long
+                    if (position <= 0 || (duration != null && duration > 0 && position >= duration)) return@mapIndexedNotNull null
+                    if (index == info.playIndex) resume = position
+                    if (duration == null || duration <= 0) null else index to (position.toFloat() / duration).coerceIn(0f, 1f)
+                }.toMap()
+            }
+            _episodeProgress.value = values
+            _resumeMs.value = resume
         }
     }
 
@@ -1335,13 +1394,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
 
     private fun candidateKey(key: String, id: String): String = "$key|$id"
 
-    fun onEpisodeClick(position: Int) {
+    fun onEpisodeClick(position: Int, tablet: Boolean = false) {
         val info = vodInfo ?: return
         val list = info.seriesMap?.get(info.playFlag) ?: return
         if (position < 0 || position >= list.size) return
         if (position != manualLineSwitchTargetIndex) manualLineSwitchPending = false
         commitVodInfo(info.copy(playIndex = position))
-        onPlayRequested(DetailPlaybackEntry.Episode)
+        onPlayRequested(DetailPlaybackEntry.Episode, tablet)
     }
 
     fun onFlagClick(flagName: String) {

@@ -71,6 +71,12 @@ fun cancelLocalConfig() {
 fun handleLocalConfigResult(activity: Activity, uri: Uri, onFinish: (Boolean) -> Unit) {
     val callback = LocalConfigHost.pending ?: return
     LocalConfigHost.pending = null
+    handlePickedConfig(activity, uri, callback, onFinish)
+}
+
+internal fun handlePickedConfig(
+    activity: Activity, uri: Uri, callback: (String, String) -> Unit, onFinish: (Boolean) -> Unit,
+) {
     val context = activity.applicationContext ?: activity
     importWorker.execute {
         val result = try {
@@ -127,12 +133,9 @@ internal fun localSourceName(fileName: String): String =
 internal fun isPythonDocument(name: String): Boolean =
     name.length > 3 && name.endsWith(".py", ignoreCase = true)
 
-internal fun importPyDocument(context: Context, uri: Uri, existing: Set<String>): Pair<String, String>? {
+internal fun importPyDocument(context: Context, uri: Uri): Pair<String, String>? {
     val name = safeFileName(getDisplayName(context, uri))
     if (!isPythonDocument(name)) return null
-    val digest = MD5.encode(uri.toString()) ?: return null
-    val suffix = "/config/$digest/spider_${digest.take(8)}.json"
-    existing.firstOrNull { it.startsWith("clan://localhost/") && it.endsWith(suffix) }?.let { return name to it }
     val result = importLocalPySpider(context, uri, name) ?: return null
     return result.name to result.api
 }
@@ -264,19 +267,20 @@ private fun importLocalConfig(context: Context, uri: Uri): LocalConfigImport? {
 private fun importLocalPySpider(context: Context, uri: Uri, pyName: String): LocalConfigImport? {
     val storageRoot = Environment.getExternalStorageDirectory().absolutePath
     val sourceName = localSourceName(pyName)
-    val data = readBytes(context, uri, MAX_CONFIG_SIZE) ?: return null
+    val data = readBytes(context, uri, 8L * 1024 * 1024)?.takeIf { it.isNotEmpty() } ?: return null
     val digest = requireNotNull(MD5.encode(uri.toString())) { "md5 of uri failed" }
     val dir = File(File(FileUtils.externalFilesPath(), "config"), digest)
     val pyFile = File(dir, "spider_${digest.take(8)}.py")
-    if (!writeBytes(pyFile, data)) return null
     val config = PySourcePack.packLocal(
         pyFileName = pyFile.name,
         siteName = sourceName,
         key = "py_${digest.take(8)}",
     )
     val configFile = File(dir, "spider_${digest.take(8)}.json")
-    if (!writeBytes(configFile, config.toByteArray(Charsets.UTF_8))) return null
     val api = toClanApi(configFile.absolutePath, storageRoot) ?: return null
+    dir.mkdirs()
+    writeAtomic(configFile, config.toByteArray(Charsets.UTF_8))
+    writeAtomic(pyFile, data)
     AppLog.i("echo-local-src py-pack name=" + pyName + " py=" + pyFile.absolutePath + " api=" + api)
     return LocalConfigImport(sourceName, api, false, null, emptyList(), null)
 }
@@ -330,6 +334,10 @@ internal fun localCopyUnit(apiUrl: String?, storageRoot: String, copyRoot: Strin
 }
 
 fun removeLocalCopy(apiUrl: String?): Boolean {
+    if (apiUrl?.startsWith("cattv-local:") == true) {
+        val directory = File(FileUtils.getFilePath(), "catnode")
+        return com.github.avbox.osc.runtime.node.NodeScriptStore.removeLocal(directory, apiUrl)
+    }
     val unit = localCopyUnit(
         apiUrl,
         Environment.getExternalStorageDirectory().absolutePath,
@@ -569,7 +577,7 @@ private fun copyDocument(context: Context, source: Uri, target: File, limit: Lon
     }
 }
 
-private fun readBytes(context: Context, uri: Uri, limit: Long): ByteArray? {
+internal fun readBytes(context: Context, uri: Uri, limit: Long): ByteArray? {
     var input: InputStream? = null
     return try {
         input = context.contentResolver.openInputStream(uri) ?: return null
@@ -591,6 +599,18 @@ private fun readBytes(context: Context, uri: Uri, limit: Long): ByteArray? {
         } catch (ignored: Throwable) {
             AppLog.d("LocalConfigHelper", "close failed")
         }
+    }
+}
+
+private fun writeAtomic(file: File, bytes: ByteArray) {
+    val target = android.util.AtomicFile(file)
+    val output = target.startWrite()
+    try {
+        output.write(bytes)
+        target.finishWrite(output)
+    } catch (e: Exception) {
+        target.failWrite(output)
+        throw e
     }
 }
 
@@ -651,7 +671,7 @@ internal fun safeFileName(name: String?): String {
     return if (base.isEmpty() || base == "." || base == "..") "local_config.json" else base
 }
 
-private fun getDisplayName(context: Context, uri: Uri): String =
+internal fun getDisplayName(context: Context, uri: Uri): String =
     safeFileName(queryDisplayName(context, uri) ?: uri.lastPathSegment)
 
 private fun queryDisplayName(context: Context, uri: Uri): String? {
@@ -695,14 +715,8 @@ internal object MixedSources {
         require(bytes.isNotEmpty())
         val key = ext + "_" + requireNotNull(MD5.encode(uri.toString())).take(16)
         val dir = folder().apply { mkdirs() }
-        atomic(File(dir,"$key.$ext"),bytes)
+        writeAtomic(File(dir,"$key.$ext"),bytes)
         return MixedSite(key,localSourceName(name),ext)
-    }
-    private fun atomic(file:File, bytes:ByteArray) {
-        val target = android.util.AtomicFile(file)
-        val out = target.startWrite()
-        try { out.write(bytes); target.finishWrite(out) }
-        catch (e:Exception) { target.failWrite(out); throw e }
     }
     fun compose(items:List<MixedSite>, base:String):String {
         val gson = com.google.gson.Gson()
@@ -718,7 +732,7 @@ internal object MixedSources {
     }
     fun save(items:List<MixedSite>):String {
         val url = requireNotNull(toClanApi(config().absolutePath,Environment.getExternalStorageDirectory().absolutePath))
-        atomic(config(),compose(items,url.substringBeforeLast('/')).toByteArray())
+        writeAtomic(config(),compose(items,url.substringBeforeLast('/')).toByteArray())
         return url
     }
 }

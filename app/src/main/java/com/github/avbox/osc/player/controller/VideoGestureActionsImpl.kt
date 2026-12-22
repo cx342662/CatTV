@@ -110,6 +110,10 @@ internal class VideoGestureActionsImpl(private val host: VideoPlayerController) 
     }
 
     override fun onSingleTap() {
+        if (host.state.boostLocked) {
+            resetBoost()
+            return
+        }
         if (host.isLocked) {
             host.showLockView()
             return
@@ -128,17 +132,43 @@ internal class VideoGestureActionsImpl(private val host: VideoPlayerController) 
         host.togglePlayFromGesture()
     }
 
+    private var boostStart = 1f
+
     override fun onLongPressStart() {
-        if (host.isLocked) return
-        host.state.updateSpeedOld(host.currentSpeed())
+        if (host.isLocked || !host.isInPlaybackState()) return
         val boost = KV.get(KVKeys.LONG_PRESS_SPEED, KVKeys.LONG_PRESS_SPEED_DEFAULT).toFloat()
-        host.setSpeedFromGesture(boost)
-        host.state.updateSpeedBoostValue(boost)
+        boostStart = if (host.state.boostLocked) host.state.speedBoostValue else boost
+        host.state.boostLocked = false
+        host.state.boostLockReady = false
+        host.setSpeedFromGesture(boostStart)
+        host.state.updateSpeedBoostValue(boostStart)
         host.state.updateSpeedBoostVisible(true)
     }
 
-    override fun onLongPressEnd() {
-        host.setSpeedFromGesture(host.state.speedOld)
+    override fun onBoostDrag(steps: Int, lockOnRelease: Boolean) {
+        if (!host.state.speedBoostVisible || host.isLocked) return
+        val speed = if (steps == 0) boostStart else (boostStart + steps * .5f).coerceIn(.5f, 5f)
+        if (speed != host.state.speedBoostValue) {
+            host.setSpeedFromGesture(speed)
+            host.state.updateSpeedBoostValue(speed)
+        }
+        host.state.boostLockReady = lockOnRelease
+    }
+
+    override fun onLongPressEnd() = finishLongPress(false)
+
+    override fun finishLongPress(cancelled: Boolean) {
+        if (!cancelled && host.state.boostLockReady && !host.isLocked) {
+            host.state.boostLocked = true
+            host.state.boostLockReady = false
+        } else resetBoost()
+    }
+
+    internal fun resetBoost() {
+        if (!host.state.speedBoostVisible) return
+        host.state.boostLocked = false
+        host.state.boostLockReady = false
+        host.setSpeedFromGesture(host.state.playbackSpeed)
         host.state.updateSpeedBoostVisible(false)
     }
 

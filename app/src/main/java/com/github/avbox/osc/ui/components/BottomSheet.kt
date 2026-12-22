@@ -69,6 +69,7 @@ fun AVBoxBottomSheet(
     isScrollable: Boolean = true,
     headerContent: (@Composable () -> Unit)? = null,
     slideFromEnd: Boolean = false,
+    scrimColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) = OverlayRequest(
     onDismissRequest = onDismissRequest,
@@ -78,6 +79,7 @@ fun AVBoxBottomSheet(
     isScrollable = isScrollable,
     headerContent = headerContent,
     variant = if (slideFromEnd) SheetVariant.END else SheetVariant.BOTTOM,
+    scrimColor = scrimColor,
     content = content,
 )
 
@@ -91,6 +93,7 @@ internal fun OverlayRequest(
     headerContent: (@Composable () -> Unit)? = null,
     variant: SheetVariant = SheetVariant.BOTTOM,
     dismissible: Boolean = true,
+    scrimColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val host = LocalSheetHost.current
@@ -104,6 +107,7 @@ internal fun OverlayRequest(
             headerContent = headerContent,
             variant = variant,
             dismissible = dismissible,
+            scrimColor = scrimColor,
             content = content,
         )
     } else {
@@ -112,7 +116,7 @@ internal fun OverlayRequest(
             host.submit(
                 SheetRequest(
                     id, onDismissRequest, modifier, title, containerColor, isScrollable, headerContent, variant,
-                    dismissible, content,
+                    dismissible, scrimColor, content,
                 ),
             )
         }
@@ -203,6 +207,7 @@ internal class SheetRequest(
     val headerContent: (@Composable () -> Unit)?,
     val variant: SheetVariant,
     val dismissible: Boolean,
+    val scrimColor: Color?,
     val content: @Composable ColumnScope.() -> Unit,
 )
 
@@ -239,6 +244,7 @@ fun SheetHost(state: SheetHostState) {
                 headerContent = req.headerContent,
                 variant = req.variant,
                 dismissible = req.dismissible,
+                scrimColor = req.scrimColor,
                 content = req.content,
             )
         }
@@ -267,6 +273,7 @@ private fun SheetOverlay(
     headerContent: (@Composable () -> Unit)? = null,
     variant: SheetVariant = SheetVariant.BOTTOM,
     dismissible: Boolean = true,
+    scrimColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -312,7 +319,7 @@ private fun SheetOverlay(
 
     BackHandler(enabled = entered) { dismissWithAnimation() }
 
-    val scrimColor = if (centered) {
+    val effectiveScrim = scrimColor ?: if (centered) {
         BottomSheetDefaults.ScrimColor.copy(alpha = DIALOG_SCRIM_ALPHA)
     } else {
         BottomSheetDefaults.ScrimColor
@@ -320,7 +327,7 @@ private fun SheetOverlay(
 
     SheetSurface(
         collapse = collapse,
-        scrimColor = scrimColor,
+        scrimColor = effectiveScrim,
         entered = entered,
         variant = variant,
         durationMs = durationMs,

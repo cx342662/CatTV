@@ -19,7 +19,7 @@ import com.github.avbox.osc.bean.DoubanReview
 @Composable
 internal fun DoubanReviewLinks(vm: DetailViewModel, title: String) {
     val initial by vm.shortReviews.collectAsState()
-    val ink=MaterialTheme.colorScheme.onSurface
+    val ink = LocalContentColor.current
     var subject by remember(initial) { mutableStateOf(initial?.first) }
     var tab by remember { mutableStateOf(false) }
     val cache = remember { mutableStateMapOf<Boolean, List<DoubanReview>>() }

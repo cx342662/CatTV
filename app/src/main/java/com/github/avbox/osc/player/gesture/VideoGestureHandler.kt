@@ -12,7 +12,11 @@ interface VideoGestureActions {
 
     fun onLongPressStart()
 
+    fun onBoostDrag(steps: Int, lockOnRelease: Boolean) {}
+
     fun onLongPressEnd()
+
+    fun finishLongPress(cancelled: Boolean) = onLongPressEnd()
 
     fun onSeekPreview(totalDeltaX: Float)
 
@@ -81,6 +85,7 @@ class VideoGestureHandler(
     val hasMoved: Boolean get() = moved
 
     fun beginSession(session: VideoGestureSession, x: Float, y: Float): GestureVerdict {
+        if (longPressed) actions.finishLongPress(true)
         this.session = session
         this.downX = x
         this.downY = y
@@ -99,6 +104,9 @@ class VideoGestureHandler(
         val s = session ?: return false
         if (longPressed) {
             lastX = x
+            val steps = ((x - downX) / maxOf(s.width * .075f, slop * 3f, 1f)).toInt()
+            val lock = y - downY > maxOf(s.height * .13f, slop * 5f)
+            actions.onBoostDrag(steps, lock)
             return false
         }
         lastX = x
@@ -180,7 +188,7 @@ class VideoGestureHandler(
         if (longPressed) {
             longPressed = false
             tapPending = false
-            actions.onLongPressEnd()
+            actions.finishLongPress(cancelled)
             return EndResult.NONE
         }
 

@@ -19,15 +19,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
+import com.github.avbox.osc.bean.ShareEntry
 import com.github.avbox.osc.ui.components.glassTopBarSurface
 
 @Composable
-internal fun DetailSelectionControls(activity: DetailActivity, vm: DetailViewModel, source: String, flags: List<String>, currentFlag: String) {
+internal fun DetailSelectionControls(
+    activity: DetailActivity, vm: DetailViewModel, source: String, flags: List<String>,
+    currentFlag: String, shares: List<ShareEntry>,
+) {
     val sources by vm.sourceChips.collectAsState()
     val searching by vm.sourcesSearching.collectAsState()
     var expanded by remember { mutableStateOf(-1) }
 
-    val ink = MaterialTheme.colorScheme.onSurface
+    val ink = LocalContentColor.current
     val compact = !adaptive().tablet
     Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.widthIn(max = if (compact) 120.dp else 132.dp)) {
@@ -52,8 +56,18 @@ internal fun DetailSelectionControls(activity: DetailActivity, vm: DetailViewMod
             }
 
         }
+        CheckSharesButton(shares, compact = compact)
     }
 }
+
+internal data class DetailSheetColors(val panel: Color, val ink: Color, val accent: Color, val muted: Color)
+
+private val LightSheet = DetailSheetColors(Color(0xFFF6F8FC), Color(0xFF192331), Color(0xFF294F79), Color(0xFFE4EBF4))
+private val DarkSheet = DetailSheetColors(Color(0xFF1C2028), Color(0xFFF4F6FC), Color(0xFFB4D4FF), Color(0xFF303846))
+
+@Composable
+internal fun detailSheetColors(): DetailSheetColors =
+    if (MaterialTheme.colorScheme.surface.luminance() < .4f) DarkSheet else LightSheet
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,12 +78,7 @@ private fun SourcePicker(vm: DetailViewModel, source: String, sources: List<Deta
     val choices = (listOf(DetailViewModel.SourceChip(active, source)) + sources).distinctBy { it.key }
     var filter by remember(active) { mutableStateOf<String?>(null) }
     val rows = choices.filter { filter == null || filter == it.key }
-    // Isolate the sheet from the white foreground used over the hero artwork.
-    val dark = MaterialTheme.colorScheme.surface.luminance() < .4f
-    val panel = if (dark) Color(0xFF1C2028) else Color(0xFFF6F8FC)
-    val ink = if (dark) Color(0xFFF4F6FC) else Color(0xFF192331)
-    val accent = if (dark) Color(0xFFB4D4FF) else Color(0xFF294F79)
-    val muted = if (dark) Color(0xFF303846) else Color(0xFFE4EBF4)
+    val (panel, ink, accent, muted) = detailSheetColors()
     ModalBottomSheet(onDismissRequest = close, containerColor = panel, contentColor = ink,
         dragHandle = { BottomSheetDefaults.DragHandle(color = ink.copy(alpha = .48f)) },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {

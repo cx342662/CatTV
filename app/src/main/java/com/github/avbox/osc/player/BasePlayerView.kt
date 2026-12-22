@@ -47,6 +47,7 @@ open class BasePlayerView @JvmOverloads constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var startPlaySeq = 0
+    private var startPositionOverride: Long? = null
 
     protected var kernelPlayer: KernelPlayer? = null
 
@@ -119,6 +120,15 @@ open class BasePlayerView @JvmOverloads constructor(
         enableAudioFocus = true
     }
 
+    internal fun startWithPositionOverride(positionMs: Long) {
+        startPositionOverride = positionMs
+        try {
+            start()
+        } finally {
+            startPositionOverride = null
+        }
+    }
+
     open fun start() {
         if (isInIdleState() || isInStartAbortState()) {
             startPlay()
@@ -143,12 +153,12 @@ open class BasePlayerView @JvmOverloads constructor(
         addDisplay()
         val sink = progressSinkRef
         val key = progressKey()
-        if (sink == null) {
-            applyStartPosition(key, null)
+        val seq = ++startPlaySeq
+        if (sink == null || startPositionOverride != null) {
+            applyStartPosition(key, startPositionOverride)
             startPrepare(false)
             return true
         }
-        val seq = ++startPlaySeq
         scope.launch {
             val saved = sink.getSavedProgress(key)
             if (seq != startPlaySeq) return@launch

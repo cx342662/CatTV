@@ -20,5 +20,18 @@ internal object ControlSizeState {
         check(KV.put(keys[index], next))
         current = current.toMutableList().also { it[index] = next }
     }
-    fun reset() { keys.indices.forEach { update(it, DEFAULT_CONTROL_SIZE) } }
+    private const val gapKey = com.github.avbox.osc.util.KVKeys.HOME_ICON_GAP
+    var iconGap by mutableStateOf(if (com.github.avbox.osc.util.AppContextHolder.context() == null) 12
+        else KV.get(gapKey, 12).coerceIn(4, 24))
+        private set
+
+    fun updateGap(value: Int) {
+        val next = value.coerceIn(4, 24)
+        if (next != iconGap && KV.put(gapKey, next)) iconGap = next
+    }
+
+    fun reset() {
+        keys.indices.forEach { update(it, DEFAULT_CONTROL_SIZE) }
+        updateGap(12)
+    }
 }

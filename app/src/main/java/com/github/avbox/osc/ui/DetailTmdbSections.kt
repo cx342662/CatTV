@@ -22,6 +22,7 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -146,7 +147,6 @@ private fun TmdbCastBlock(cast: List<TmdbCastMember>) {
             Text(
                 text = stringResource(R.string.detail_cast),
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
             )
         }
         LazyRow(
@@ -186,7 +186,6 @@ private fun TmdbCastItem(member: TmdbCastMember, onClick: () -> Unit) {
         Text(
             text = member.name,
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -197,7 +196,7 @@ private fun TmdbCastItem(member: TmdbCastMember, onClick: () -> Unit) {
         if(member.character.isNotBlank()) Text(
             text = "饰演 ${member.character.trim()}",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha=.72f),
+            color = LocalContentColor.current.copy(alpha = .72f),
             maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top=4.dp),
         )

@@ -4,15 +4,18 @@ import android.graphics.Typeface
 import android.os.Build
 import android.text.TextUtils
 import android.view.View
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.github.avbox.osc.api.DanmakuApi
+import com.github.avbox.osc.bean.Danmu
+import com.github.avbox.osc.util.DanmuStyle
+import com.github.avbox.osc.player.DANMU_OFFSET_LIMIT
 import com.github.avbox.osc.player.PlayerKernelView
 import com.github.avbox.osc.player.controller.PlayerControlApi
 import com.github.avbox.osc.player.core.PlayState
 import com.github.avbox.osc.util.DanmuSettingsState
 import com.github.avbox.osc.util.AppLog
-import com.github.avbox.osc.util.PlayerUtils
-import master.flame.danmaku.danmaku.model.BaseDanmaku
-import master.flame.danmaku.danmaku.model.IDisplayer
 import master.flame.danmaku.danmaku.model.android.DanmakuContext
 import master.flame.danmaku.ui.widget.DanmakuView
 import java.util.concurrent.ExecutorService
@@ -20,7 +23,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val DANMU_FONT_WEIGHT = 500
-private const val DANMU_MARGIN_DP = 12
 private const val DANMU_PLACEHOLDER_MAX_COUNT = 2
 private const val DANMU_PLACEHOLDER_MAX_RETRY = 1
 private const val DANMU_PLACEHOLDER_RETRY_BASE_MS = 1200L
@@ -45,10 +47,17 @@ class DanmuLoadController(
         }
     }
 
-    private val danmuMarginPx: Int by lazy {
-        val context = danmuView?.context ?: return@lazy DANMU_MARGIN_DP
-        PlayerUtils.dp2px(context, DANMU_MARGIN_DP.toFloat())
+    // Cache only the current feed. Render objects contain the timer and must never be reused.
+    private var comments: Danmu? = null
+    private var appliedStyle: DanmuStyle? = null
+    private var offsetMs = 0
+
+    fun setOffset(value: Int) {
+        offsetMs = value.coerceIn(-DANMU_OFFSET_LIMIT, DANMU_OFFSET_LIMIT)
+        controller?.getUiState()?.danmuOffsetMs = offsetMs
+        videoView?.setDanmuOffset(offsetMs)
     }
+
     private val loadSeq = AtomicInteger()
     private var executor: ExecutorService? = null
     private var danmuText: String = ""
@@ -56,7 +65,8 @@ class DanmuLoadController(
     private var danmuEpisode: String = ""
     private var startedSeq: Int = -1
     private var pendingPrepare: Boolean = false
-    private var temporarilyClosed: Boolean = false
+    var temporarilyClosed by mutableStateOf(false)
+        private set
     private var placeholderRetryCount: Int = 0
 
     private var overlayHidden: Boolean = false
@@ -65,6 +75,7 @@ class DanmuLoadController(
     init {
         danmakuContext.updateMethod = 0
         videoView?.setDanmuView(danmuView)
+        videoView?.setDanmuOffset(offsetMs)
         applySettings(false)
     }
 
@@ -72,35 +83,29 @@ class DanmuLoadController(
         this.videoView = videoView
         if (videoView != null && danmuView != null) {
             videoView.setDanmuView(danmuView)
+            videoView.setDanmuOffset(offsetMs)
         }
     }
 
     fun applySettings(reload: Boolean) {
         if (danmuView == null) return
         val config = DanmuSettingsState.config
+        val style = config.style
+        val old = appliedStyle
+        if (style != old) {
+            danmakuContext.configureStyle(style, old, danmuView, danmuTypeface)
+            appliedStyle = style
+        }
+        if (comments != null && (reload || (old != null && style.requiresRebuild(old)))) pendingPrepare = true
         if (!config.open) {
             videoView?.stopDanmuClock()
-            danmuView?.pause()
+            danmuView.pause()
             setViewVisible(false)
-            controller?.setHasDanmu(!TextUtils.isEmpty(danmuText))
+            controller?.setHasDanmu(danmuText.isNotEmpty())
             return
         }
-        val maxLines = HashMap<Int, Int>()
-        val maxLine = config.maxLine
-        maxLines[BaseDanmaku.TYPE_FIX_TOP] = maxLine
-        maxLines[BaseDanmaku.TYPE_SCROLL_RL] = maxLine
-        maxLines[BaseDanmaku.TYPE_SCROLL_LR] = maxLine
-        maxLines[BaseDanmaku.TYPE_FIX_BOTTOM] = 0
-        danmakuContext.setMaximumLines(maxLines)
-            .setScrollSpeedFactor(config.speed)
-            .setDanmakuTransparency(config.alpha)
-            .setScaleTextSize(config.sizeScale)
-            .setTypeface(danmuTypeface)
-        danmakuContext.setDanmakuStyle(IDisplayer.DANMAKU_STYLE_STROKEN, 4f)
-            .setDanmakuMargin(danmuMarginPx)
-        if (reload && !TextUtils.isEmpty(danmuText) && config.open) {
-            prepare(danmuText)
-        }
+        // A pending network load takes the newest style when it completes.
+        if (pendingPrepare && comments != null && !temporarilyClosed && isVideoReady()) prepare(danmuText)
     }
 
     fun check(danmu: String?) {
@@ -115,6 +120,9 @@ class DanmuLoadController(
         loadSeq.incrementAndGet()
         startedSeq = -1
         pendingPrepare = false
+        controller?.getUiState()?.danmuCount = 0
+        comments = null
+        if (title.orEmpty() != danmuTitle || episode.orEmpty() != danmuEpisode) setOffset(0)
         loadCallback = callback
         temporarilyClosed = false
         placeholderRetryCount = 0
@@ -147,6 +155,8 @@ class DanmuLoadController(
     }
 
     fun reset() {
+        comments = null
+        setOffset(0)
         temporarilyClosed = false
         placeholderRetryCount = 0
         danmuText = ""
@@ -156,6 +166,7 @@ class DanmuLoadController(
         loadCallback = null
         loadSeq.incrementAndGet()
         startedSeq = -1
+        controller?.getUiState()?.danmuCount = 0
         controller?.setHasDanmu(false)
         releaseView()
     }
@@ -170,22 +181,28 @@ class DanmuLoadController(
     }
 
     fun setDisplayEnabled(enabled: Boolean) {
+        if (enabled && DanmuSettingsState.config.open && !temporarilyClosed) return
         DanmuSettingsState.open = enabled
         temporarilyClosed = false
+        controller?.setHasDanmu(danmuText.isNotEmpty())
         if (!enabled) {
             videoView?.stopDanmuClock()
             danmuView?.pause()
             setViewVisible(false)
             return
         }
+        if (pendingPrepare && comments != null) {
+            startIfReady()
+            return
+        }
         applySettings(false)
         val view = videoView
         val danmu = danmuView
-        if (view != null && danmu != null && danmu.isPrepared) {
-            danmu.seekTo(view.currentPosition)
+        if (view != null && danmu != null && danmu.isPrepared && !pendingPrepare) {
+            danmu.seekTo(view.danmuPosition(view.currentPosition))
             setViewVisible(true)
             if (view.isPlaying) {
-                danmu.start(view.currentPosition)
+                danmu.start(view.danmuPosition(view.currentPosition))
                 view.startDanmuClock()
             }
         } else {
@@ -267,9 +284,10 @@ class DanmuLoadController(
             executor = worker
         }
         val fromSite = loadCallback != null
+        val cached = comments
         worker.execute {
-            val parser = try {
-                DanmakuXmlParser(danmu, { seq != loadSeq.get() }, fromSite)
+            val feed = try {
+                cached ?: DanmakuXmlParser(danmu, { seq != loadSeq.get() }, fromSite, randomColor = false).danmu
             } catch (e: Exception) {
                 AppLog.d("DanmuLoadController", "Parser failed: " + e.javaClass.simpleName)
                 danmuView?.post {
@@ -280,7 +298,7 @@ class DanmuLoadController(
                 return@execute
             }
             if (seq != loadSeq.get()) return@execute
-            val danmuCount = parser.getDanmuCount()
+            val danmuCount = feed.getData().size
             AppLog.i("echo-danmu parsed count: $danmuCount")
             val view = danmuView ?: return@execute
             view.post {
@@ -295,12 +313,16 @@ class DanmuLoadController(
                     }
                     if (retryPlaceholderLoad(seq, danmu, danmuCount)) return@post
                     placeholderRetryCount = 0
+                    comments = feed
+                    pendingPrepare = false
                     if (!DanmuSettingsState.config.open) {
                         pendingPrepare = true
                         return@post
                     }
                     videoView?.setDanmuView(view)
-                    view.prepare(parser, danmakuContext)
+                    val renderer = DanmakuXmlParser(null, { seq != loadSeq.get() }, cached = feed)
+                    view.prepare(renderer, danmakuContext)
+                    controller?.getUiState()?.danmuCount = danmuCount
                     // A site may serve a couple of status messages while its real feed is unavailable.
                     if (danmuCount <= DANMU_PLACEHOLDER_MAX_COUNT) notifyLoadFailed(seq)
                     else clearLoadCallback(seq)
@@ -358,7 +380,7 @@ class DanmuLoadController(
         ) {
             return
         }
-        val position = view.currentPosition
+        val position = view.danmuPosition(view.currentPosition)
         setViewVisible(true)
         danmu.seekTo(position)
         danmu.start(position)

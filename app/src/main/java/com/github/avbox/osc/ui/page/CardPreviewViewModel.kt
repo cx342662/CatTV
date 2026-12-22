@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 internal class CardPreviewViewModel : ViewModel() {
-    private val sourceKey = ApiConfig.get().homeSourceBean().key.orEmpty()
+    internal val sourceKey = ApiConfig.get().homeSourceBean().key.orEmpty()
     val config = HomeCardSettings.config
     val categories = CardPreviewCatalog.sources.map { it[sourceKey].orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

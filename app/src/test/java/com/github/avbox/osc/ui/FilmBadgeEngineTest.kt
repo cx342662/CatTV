@@ -48,6 +48,31 @@ class FilmBadgeEngineTest {
         compose.onNodeWithText("徽章商店").assertIsDisplayed()
         compose.onNodeWithText("当前徽章包").assertIsDisplayed()
     }
+    @Test fun sliderKeepsPreviousSettingAndCanSelectTwenty() {
+        AppContextHolder.install(compose.activity)
+        val previous = BadgeShelf.opt("count", "8")
+        try {
+            BadgeShelf.set("count", 12)
+            screen()
+            compose.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+            val label = com.github.avbox.osc.R.string.badges_page_count
+            compose.onNodeWithText(compose.activity.getString(label, 12)).performScrollTo().assertIsDisplayed()
+            val slider = compose.onNode(hasProgressBarRangeInfo(
+                androidx.compose.ui.semantics.ProgressBarRangeInfo(12f, 1f..20f, 18)))
+            slider.performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(20f) }
+            compose.onNodeWithText(compose.activity.getString(label, 20)).assertIsDisplayed()
+            compose.runOnIdle { assertEquals(20, BadgeShelf.pageSize) }
+            System.getenv("CATTV_UI_SCREENSHOT_DIR")?.let { dir ->
+                compose.mainClock.advanceTimeBy(500)
+                File(dir, "badges-20.png").outputStream().use {
+                    compose.onNode(isDialog()).captureToImage().asAndroidBitmap()
+                        .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+        } finally {
+            BadgeShelf.set("count", previous)
+        }
+    }
     @Test fun phone()=screen()
     @Config(qualifiers="zh-rCN-w1280dp-h800dp-xhdpi")
     @Test fun tablet()=screen()
@@ -133,6 +158,15 @@ class FilmBadgeEngineTest {
             BadgeShelf.set("doubleRow",true)
             assertEquals(false, BadgeShelf.autoRotate)
         }
+    }
+    @Test fun twentyBadgesFitOnePageAndWrapOnNarrowScreens() {
+        val widths = List(23) { 40 }
+        assertEquals(listOf(10, 10), badgePages(widths, 1200, 6, 20).first().map { it.size })
+        assertEquals(listOf(20, 3), badgePages(widths, 1200, 6, 20, 1).map { it.single().size })
+        assertEquals(listOf(7, 6), badgePages(widths, 1200, 6, 13).first().map { it.size })
+        val narrow = badgePages(widths, 224, 6, 20)
+        assertEquals(listOf(5, 5), narrow.first().map { it.size })
+        assertEquals(widths.indices.toList(), narrow.flatten().flatten())
     }
     @Test fun twoRowsAndScope(){
         val wide = badgePages(List(15){40},1200,6,12,2)

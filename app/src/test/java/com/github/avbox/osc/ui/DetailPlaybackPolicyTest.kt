@@ -15,6 +15,17 @@ class DetailPlaybackPolicyTest {
         }
     }
 
+    @Test fun tabletStartsBothButtonsInFullscreenEvenWithPhonePreferenceOff() {
+        for (entry in listOf(DetailPlaybackEntry.PlayCapsule, DetailPlaybackEntry.Episode)) {
+            val plan = DetailPlaybackPolicy.plan(entry, playFullscreen = false, tablet = true)
+            assertTrue(plan.startPlayback)
+            assertTrue(plan.enterFullScreen)
+            assertFalse(plan.stopPlayback)
+        }
+        assertFalse(DetailPlaybackPolicy.plan(DetailPlaybackEntry.Line, tablet = true).startPlayback)
+        assertFalse(DetailPlaybackPolicy.plan(DetailPlaybackEntry.Inline, tablet = true).enterFullScreen)
+    }
+
     private fun decide(entry: DetailPlaybackEntry, resumable: Boolean = false) =
         DetailPlaybackPolicy.plan(entry, resumable)
 

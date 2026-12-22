@@ -42,6 +42,7 @@ internal class DolbyVisionRenderer(renderer: Renderer, private val compatibility
     private fun adapt(formats: Array<Format>): Array<Format> = formats.map { compatibility.adaptedFormat(it) ?: it }.toTypedArray()
 
     private inner class AdaptedStream(private val delegate: SampleStream, initialFormat: Format?) : SampleStream by delegate {
+        private var scratch = ByteArray(0)
         private var baseOnly = initialFormat?.let { compatibility.adaptedFormat(it)?.sampleMimeType == androidx.media3.common.MimeTypes.VIDEO_H265 } ?: false
         private var convert = initialFormat?.let { compatibility.adaptedFormat(it) != null } ?: false
 
@@ -62,18 +63,31 @@ internal class DolbyVisionRenderer(renderer: Renderer, private val compatibility
                 val sampleSize = data.position()
                 if (sampleSize == 0) return result
                 if (sampleSize > 32 * 1024 * 1024) throw DolbyVisionSampleException("Dolby Vision sample exceeds conversion limit")
+                if (baseOnly) {
+                    val bytes = if (sampleSize > 4 * 1024 * 1024) ByteArray(sampleSize) else {
+                        if (scratch.size < sampleSize) scratch = ByteArray(Integer.highestOneBit(sampleSize - 1).coerceAtLeast(1) * 2)
+                        scratch
+                    }
+                    data.flip()
+                    data.get(bytes, 0, sampleSize)
+                    val length = DolbyVisionAccessUnit.retainBase(bytes, sampleSize)
+                    if (length < 0) throw DolbyVisionSampleException("Invalid HEVC access unit")
+                    data.clear()
+                    data.put(bytes, 0, length)
+                    if (readFlags and SampleStream.FLAG_PEEK == 0) baseActive(true)
+                    return result
+                }
                 val input = ByteArray(sampleSize)
                 data.duplicate().apply { flip() }.get(input)
                 val output = try {
-                    if (baseOnly) DolbyVisionAccessUnit.hdr10Base(input) else DolbyVisionAccessUnit.convertProfile7(input) {
+                    DolbyVisionAccessUnit.convertProfile7(input) {
                         DolbyVisionRpu.convertProfile7(it, 0, it.size)
                     }
                 } catch (error: LinkageError) {
                     throw DolbyVisionSampleException("Dolby Vision native conversion unavailable", error)
                 } ?: throw DolbyVisionSampleException("Dolby Vision Profile 7 sample conversion failed")
                 if (readFlags and SampleStream.FLAG_PEEK == 0) {
-                    baseActive(baseOnly)
-                    if (!baseOnly && !input.contentEquals(output)) converted(true)
+                    if (!input.contentEquals(output)) converted(true)
                 }
                 buffer.ensureSpaceForWrite(maxOf(0, output.size - sampleSize))
                 requireNotNull(buffer.data).apply { position(0); put(output) }

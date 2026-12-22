@@ -37,12 +37,13 @@ internal val homeHeroBackdropSupported: Boolean
 internal fun HomeHeroBackdrop(
     pic: String,
     scrimColor: Color,
+    whiteText: Boolean,
     modifier: Modifier = Modifier,
     immersive: Boolean = false,
     fallback: String? = null,
 ) {
     if (immersive) {
-        AmbientPoster(pic, modifier, home = true, fallback = fallback)
+        AmbientPoster(pic, modifier, home = true, fallback = fallback, whiteText = whiteText)
         return
     }
     val screenHeightDp = LocalConfiguration.current.screenHeightDp

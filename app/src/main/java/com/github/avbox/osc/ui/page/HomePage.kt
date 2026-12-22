@@ -16,6 +16,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +61,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.github.avbox.osc.bean.ChartFeed
+import com.github.avbox.osc.util.ShelfPlacement
+import com.github.avbox.osc.util.discoverySlots
+import com.github.avbox.osc.util.homeShelves
+import com.github.avbox.osc.util.HomeRow
+import com.github.avbox.osc.util.HomeShelf
+import com.github.avbox.osc.util.ShelfArea
+import com.github.avbox.osc.util.ShelfSize
+import com.github.avbox.osc.util.shelfSize
+import com.github.avbox.osc.util.defaultHomeRows
+import com.github.avbox.osc.util.orderedHomeRows
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.scale
@@ -97,7 +111,6 @@ import com.github.avbox.osc.ui.components.AVBoxOptionMenuAction
 import com.github.avbox.osc.ui.components.AppTopBarScaffold
 import com.github.avbox.osc.ui.components.HeroSpotlight
 import com.github.avbox.osc.ui.components.HomeBackdrop
-import com.github.avbox.osc.ui.components.HomeHeroBackdrop
 import com.github.avbox.osc.ui.components.LoadState
 import com.github.avbox.osc.ui.components.ProvideTmdbPosterLookup
 import com.github.avbox.osc.ui.components.homeHeroBackdropSupported
@@ -133,10 +146,11 @@ private val HomeTopBarControlSpacing = 8.dp
 
 
 @Composable
-fun HomePage(
+internal fun HomePage(
     vm: HomeViewModel,
     contentPadding: PaddingValues,
     hidden: androidx.compose.runtime.MutableState<Boolean>,
+    onBackground: (HomeBackground) -> Unit,
     openBrand: (String) -> Unit,
 ) {
     val navStart = contentPadding.calculateStartPadding(LocalLayoutDirection.current)
@@ -144,6 +158,7 @@ fun HomePage(
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val context = LocalContext.current
     val currentSource by vm.currentSource.collectAsStateWithLifecycle()
+    val subscriptionIcon by vm.subscriptionIcon.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
     val rec by vm.rec.collectAsStateWithLifecycle()
     val tablet = com.github.avbox.osc.ui.adaptive().tablet
@@ -202,10 +217,29 @@ fun HomePage(
 
     val pageLoading by vm.pageLoading.collectAsStateWithLifecycle()
     val sortLoadFailed by vm.sortLoadFailed.collectAsStateWithLifecycle()
+    var selectedChart by rememberSaveable { mutableStateOf<ChartFeed?>(null) }
+    var latest by rememberSaveable { mutableStateOf(false) }
+    val showChart: (ChartFeed, Boolean) -> Unit = { feed, newest ->
+        latest = newest
+        selectedChart = feed
+    }
     val homeLayout by HomeSettings.layoutFlow.collectAsStateWithLifecycle()
     val wideHome = com.github.avbox.osc.ui.adaptive().split && homeLayout == HomeSettings.HomeLayout.Horizontal
     val cardConfig by vm.cardLayoutConfig.collectAsStateWithLifecycle()
-    val categoryStyle = com.github.avbox.osc.util.CategoryPreferences.style
+    val preferredStyle = com.github.avbox.osc.util.CategoryPreferences.style
+    val categoryStyle = remember(cardConfig, preferredStyle) {
+        com.github.avbox.osc.util.categoryDisplayStyle(cardConfig, preferredStyle)
+    }
+    val shelfSettings = remember(cardConfig, sourceKey, homeLayout, preferredStyle) {
+        homeShelves(cardConfig, sourceKey, homeLayout == HomeSettings.HomeLayout.Horizontal, preferredStyle)
+    }
+    val allSorts by vm.allSorts.collectAsStateWithLifecycle()
+    val defaultRows = remember(allSorts) { defaultHomeRows(homeCategories(allSorts)) }
+    val homeRows = remember(defaultRows, cardConfig, sourceKey, shelfSettings) {
+        orderedHomeRows(cardConfig, sourceKey, defaultRows, shelfSettings)
+    }
+    val byCategory = remember(partitions) { partitions.associateBy { it.sort.id.orEmpty() } }
+    var editingLayout by rememberSaveable(sourceKey) { mutableStateOf(false) }
     val cardPercents by vm.cardPlayedPercents.collectAsStateWithLifecycle()
     LaunchedEffect(homeLayout) { vm.onLayoutChanged() }
     LaunchedEffect(vm) {
@@ -224,9 +258,11 @@ fun HomePage(
     var showSourceSheet by remember { mutableStateOf(false) }
     var showSearchSettings by remember { mutableStateOf(false) }
     var showBrowsePanel by remember { mutableStateOf(false) }
+    val categorySize = remember(cardConfig) { shelfSize(cardConfig, ShelfArea.CATEGORIES) }
     val categoryStrip: @Composable (Modifier) -> Unit = { categoryModifier ->
         HomeCategoryChips(
             style = categoryStyle,
+            size = categorySize,
             sorts = sorts,
             animeImages = animeImages,
             covers = remember(partitions) { partitions.associate { part ->
@@ -237,12 +273,13 @@ fun HomePage(
             showAll = { showBrowsePanel = true },
             onOpenSort = { sort -> PartitionListActivity.startForPartition(context, sort) },
             modifier = categoryModifier,
+            customTitle = homeRows.firstOrNull { it.shelf == HomeShelf.CATEGORIES }?.customTitle,
         )
     }
 
-    var backdropSeed by remember { mutableStateOf<Int?>(null) }
-    var sitePic by remember { mutableStateOf<String?>(null) }
-    var backdropPic by remember { mutableStateOf("") }
+    var backdropSeed by remember(sourceKey, chosen?.sort?.id) { mutableStateOf<Int?>(null) }
+    var sitePic by remember(sourceKey, chosen?.sort?.id) { mutableStateOf<String?>(null) }
+    var backdropPic by remember(sourceKey, chosen?.sort?.id) { mutableStateOf("") }
     val dualAtmosphere by com.github.avbox.osc.util.HomeSettings.dualAtmosphere.collectAsStateWithLifecycle()
     val heroBackdropEnabled = homeLayout == HomeSettings.HomeLayout.Horizontal &&
         homeHeroBackdropSupported && com.github.avbox.osc.util.homeHeroVisible(cardConfig)
@@ -258,9 +295,15 @@ fun HomePage(
     )
 
     val quickMenuScheme = MaterialTheme.colorScheme
-    val backdropContainer = if (ordinary) Color.Transparent else immersiveContainer
-    val foreground = if (ordinary || whiteText) Color.White else Color.Black
+    val background = HomeBackground(
+        surface = immersiveContainer, whiteText = whiteText, grid = ordinary,
+        poster = backdropPic.takeIf { !wideHome && heroBackdropEnabled && it.isNotBlank() },
+        fallback = sitePic, immersive = dualAtmosphere,
+    )
+    val backdropContainer = background.container
+    val foreground = background.ink
     androidx.compose.runtime.SideEffect {
+        onBackground(background)
         com.github.avbox.osc.ui.HomeCanvas.poster = backdropPic
         com.github.avbox.osc.ui.HomeCanvas.fallback = sitePic
         com.github.avbox.osc.ui.HomeCanvas.surface = immersiveContainer
@@ -283,7 +326,7 @@ fun HomePage(
     val topSlide = androidx.compose.animation.core.animateFloatAsState(
         if (hidden.value) 1f else 0f, androidx.compose.animation.core.tween(190), label = "homeControls")
     AppTopBarScaffold(
-        modifier = Modifier.then(if (ordinary) Modifier.background(com.github.avbox.osc.ui.HomeCanvas.mist) else Modifier).nestedScroll(scroll),
+        modifier = (if (ordinary) background.base(Modifier) else Modifier).nestedScroll(scroll),
         topMotion = Modifier.graphicsLayer { translationY = -size.height * topSlide.value },
         collapseEnabled = false,
         topBarStartInset = navStart,
@@ -322,24 +365,33 @@ fun HomePage(
                         .padding(horizontal = 12.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0), vertical = 8.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val capsuleLogo = remember { ContextCompat.getDrawable(context, R.drawable.cattv_logo_clear) }
-                    Box(
-                        modifier = Modifier
-                            .size((26.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
-                            .drawBehind {
-                                capsuleLogo?.let { drawable ->
-                                    val w = size.width
-                                    val h = size.height
-                                    drawable.setBounds(
-                                        (w / 2 - w * CapsuleLogoZoom / 2).roundToInt(),
-                                        (h / 2 - h * CapsuleLogoZoom / 2).roundToInt(),
-                                        (w / 2 + w * CapsuleLogoZoom / 2).roundToInt(),
-                                        (h / 2 + h * CapsuleLogoZoom / 2).roundToInt(),
-                                    )
-                                    drawable.draw(drawContext.canvas.nativeCanvas)
-                                }
-                            },
-                    )
+                    val icon = currentSource?.icon.orEmpty().ifBlank { subscriptionIcon }
+                    var unavailable by remember(icon) { mutableStateOf(false) }
+                    val logoSize = 26.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)
+                    if (icon.isNotEmpty() && !unavailable) {
+                        coil3.compose.AsyncImage(model = icon, contentDescription = null,
+                            modifier = Modifier.size(logoSize).clip(androidx.compose.foundation.shape.CircleShape),
+                            onError = { unavailable = true })
+                    } else {
+                        val capsuleLogo = remember { ContextCompat.getDrawable(context, R.drawable.cattv_logo_clear) }
+                        Box(
+                            modifier = Modifier
+                                .size(logoSize)
+                                .drawBehind {
+                                    capsuleLogo?.let { drawable ->
+                                        val w = size.width
+                                        val h = size.height
+                                        drawable.setBounds(
+                                            (w / 2 - w * CapsuleLogoZoom / 2).roundToInt(),
+                                            (h / 2 - h * CapsuleLogoZoom / 2).roundToInt(),
+                                            (w / 2 + w * CapsuleLogoZoom / 2).roundToInt(),
+                                            (h / 2 + h * CapsuleLogoZoom / 2).roundToInt(),
+                                        )
+                                        drawable.draw(drawContext.canvas.nativeCanvas)
+                                    }
+                                },
+                        )
+                    }
                     Spacer(modifier = Modifier.width(6.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                     Text(
                         text = remember(vm.siteRevision.intValue, currentSource) { currentSource?.name }?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.home_subscription_source),
@@ -363,15 +415,14 @@ fun HomePage(
         actions = {
 
             HomeMoreButton(stringResource(R.string.search_settings), { showSearchSettings = true }) {
-                HomeQuickMenu(showSearchSettings, { showSearchSettings = false }, quickMenuScheme, choices, selected.value) { id ->
+                HomeQuickMenu(showSearchSettings, { showSearchSettings = false }, quickMenuScheme, choices, selected.value,
+                    editLayout = if (!ordinary && currentSource != null) ({ editingLayout = true }) else null) { id ->
                     if (HomeSettings.setHeroList(sourceKey, id)) selected.value = id
                 }
             }
         },
     ) { topPad, _ ->
-        if (!wideHome && heroBackdropEnabled && backdropPic.isNotEmpty()) {
-            HomeHeroBackdrop(pic = backdropPic, scrimColor = backdropContainer, immersive = dualAtmosphere, fallback = sitePic)
-        }
+        background.Artwork()
         when {
             pageLoading -> {
                 Box(
@@ -385,10 +436,10 @@ fun HomePage(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = topPad, bottom = navBottom),
+                        .padding(start = navStart, top = topPad, bottom = navBottom),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
                             painter = painterResource(R.drawable.ic_empty_record),
                             contentDescription = null,
@@ -404,6 +455,12 @@ fun HomePage(
                         TextButton(onClick = { ConfigManageActivity.start(context) }) {
                             Text(stringResource(R.string.config_add_subscribe))
                         }
+                        val emptySlots = discoverySlots(shelfSettings, 0, 0)
+                        for (shelf in emptySlots[0].orEmpty() + emptySlots[ShelfPlacement.END].orEmpty()) {
+                            HomeShelfRow(vm, shelf, shelfSettings.getValue(shelf), showChart,
+                                Modifier.padding(top = 16.dp), 16.dp)
+                        }
+                        Spacer(Modifier.height(16.dp))
                     }
                 }
             }
@@ -411,8 +468,11 @@ fun HomePage(
             if (homeLayout == HomeSettings.HomeLayout.Vertical) {
                 ProvideTmdbPosterLookup(vm) {
                     HomeGridLayout(
-                        categoryStrip = null,
                         vm = vm,
+                        onChart = showChart,
+                        shelfSettings = shelfSettings,
+                        homeRows = homeRows,
+                        categoryStrip = categoryStrip,
                         topPadding = topPad,
                         contentPadding = contentPadding,
                         pullState = pullState,
@@ -502,44 +562,43 @@ fun HomePage(
                         )
                     }
                 }
-                if (categoryStyle.visible(vm.cardLayout("@navigation", cardConfig) >= 15)) item(key = "cats") {
-                    categoryStrip(Modifier.padding(start = navStart))
-                }
                 }
                 shortcuts()
-                if (rec.state == HomeViewModel.PartitionState.Ready && rec.videos.isNotEmpty() && vm.cardLayout("@recommendations", cardConfig) >= 0) {
-                    item(key = "custom_recommendations") {
-                        ProvideTmdbPosterLookup(vm) {
-                            Column(Modifier.padding(vertical = 12.dp)) {
-                                Text(stringResource(R.string.home_recommend), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-                                com.github.avbox.osc.ui.components.HomeCardCollection(
-                                    vm.cardLayout("@recommendations", cardConfig), rec.videos,
-                                    { vm.cardPlayedPercent(it, cardPercents) }, { handleCardClick(vm, it, context) }, { vodMenu.show(it) },
-                                    presentation = vm.cardPresentation("@recommendations", cardConfig),
-                                    collections = collectionEntries, onCollectionClick = openCollection,
-                                )
+                fun androidx.compose.foundation.lazy.LazyListScope.recommended(customTitle: String?) {
+                    if (rec.state == HomeViewModel.PartitionState.Ready && rec.videos.isNotEmpty() && vm.cardLayout("@recommendations", cardConfig) >= 0) {
+                        item(key = "custom_recommendations") {
+                            ProvideTmdbPosterLookup(vm) {
+                                Column(Modifier.padding(start = navStart, top = 12.dp, bottom = 12.dp)) {
+                                    Text(customTitle ?: stringResource(R.string.home_recommend), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+                                    com.github.avbox.osc.ui.components.HomeCardCollection(
+                                        vm.cardLayout("@recommendations", cardConfig), rec.videos,
+                                        { vm.cardPlayedPercent(it, cardPercents) }, { handleCardClick(vm, it, context) }, { vodMenu.show(it) },
+                                        presentation = vm.cardPresentation("@recommendations", cardConfig),
+                                        collections = collectionEntries, onCollectionClick = openCollection,
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                if (vm.cardLayout("@recommendations", cardConfig) < 0 && rec.state != HomeViewModel.PartitionState.Empty &&
-                    (rec.state == HomeViewModel.PartitionState.Loading ||
-                        recommendations.isNotEmpty())
-                ) {
-                    item(key = "rec") {
-                        ProvideTmdbPosterLookup(vm) {
-                            PartitionSection(
-                                title = stringResource(R.string.home_recommend),
-                                state = rec.state,
-                                videos = if (wideHome) rec.videos else recommendations,
-                                onOpenAll = if (wideHome) ({
-                                    PartitionListActivity.startForSearch(context, rec.videos, context.getString(R.string.home_recommend))
-                                }) else null,
-                                onLoadMore = {},
-                                onCardClick = { video -> handleCardClick(vm, video, context) },
-                                onCardLongClick = { video -> vodMenu.show(video) },
-                                modifier = Modifier.padding(start = navStart),
-                            )
+                    if (vm.cardLayout("@recommendations", cardConfig) < 0 && rec.state != HomeViewModel.PartitionState.Empty &&
+                        (rec.state == HomeViewModel.PartitionState.Loading ||
+                            recommendations.isNotEmpty())
+                    ) {
+                        item(key = "rec") {
+                            ProvideTmdbPosterLookup(vm) {
+                                PartitionSection(
+                                    title = customTitle ?: stringResource(R.string.home_recommend),
+                                    state = rec.state,
+                                    videos = if (wideHome) rec.videos else recommendations,
+                                    onOpenAll = if (wideHome) ({
+                                        PartitionListActivity.startForSearch(context, rec.videos, customTitle ?: context.getString(R.string.home_recommend))
+                                    }) else null,
+                                    onLoadMore = {},
+                                    onCardClick = { video -> handleCardClick(vm, video, context) },
+                                    onCardLongClick = { video -> vodMenu.show(video) },
+                                    modifier = Modifier.padding(start = navStart),
+                                )
+                            }
                         }
                     }
                 }
@@ -565,26 +624,43 @@ fun HomePage(
                         }
                     }
                 }
-                item(key = "brand-selection") { BrandStrip(vm, openBrand) }
-                items(partitions, key = { it.sort.id.orEmpty() }, contentType = { "partition" }) { p ->
-                    ProvideTmdbPosterLookup(vm) {
-                        PartitionSection(
-                            title = p.sort.name ?: "",
-                            state = p.state,
-                            videos = p.videos,
-                            cardLayout = vm.cardLayout(p.sort.id.orEmpty(), cardConfig),
-                            presentation = vm.cardPresentation(p.sort.id.orEmpty(), cardConfig),
-                            collections = collectionEntries, onCollectionClick = openCollection,
-                            cardProgress = { vm.cardPlayedPercent(it, cardPercents) },
-                            onLoadMore = { vm.loadMorePartition(p) },
-                            onCardClick = { video -> handleCardClick(vm, video, context) },
-                            onCardLongClick = { video -> vodMenu.show(video) },
-                            onOpenAll = {
-                                PartitionListActivity.startForPartition(context, p.sort)
-                            },
-                            onRetry = { vm.retryPartition(p) },
-                            modifier = Modifier.padding(start = navStart),
-                        )
+                fun androidx.compose.foundation.lazy.LazyListScope.section(p: HomeViewModel.Partition, customTitle: String?) {
+                    item(key = "category:${p.sort.id}", contentType = "partition") {
+                        ProvideTmdbPosterLookup(vm) {
+                            PartitionSection(
+                                title = customTitle ?: p.sort.name.orEmpty(),
+                                state = p.state,
+                                videos = p.videos,
+                                cardLayout = vm.cardLayout(p.sort.id.orEmpty(), cardConfig),
+                                presentation = vm.cardPresentation(p.sort.id.orEmpty(), cardConfig),
+                                collections = collectionEntries, onCollectionClick = openCollection,
+                                cardProgress = { vm.cardPlayedPercent(it, cardPercents) },
+                                onLoadMore = { vm.loadMorePartition(p) },
+                                onCardClick = { video -> handleCardClick(vm, video, context) },
+                                onCardLongClick = { video -> vodMenu.show(video) },
+                                onOpenAll = {
+                                    PartitionListActivity.startForPartition(context, p.sort)
+                                },
+                                onRetry = { vm.retryPartition(p) },
+                                modifier = Modifier.padding(start = navStart),
+                            )
+                        }
+                    }
+                }
+                val shelfModifier = Modifier.padding(start = navStart, top = 16.dp)
+                for (row in homeRows) {
+                    if (!row.visible) continue
+                    val shelf = row.shelf
+                    when {
+                        shelf == HomeShelf.CATEGORIES && sorts.isNotEmpty() -> {
+                            item(key = row.key) { categoryStrip(Modifier.padding(start = navStart)) }
+                        }
+                        row.key == HomeRow.RECOMMENDED -> recommended(row.customTitle)
+                        row.key == HomeRow.BRANDS -> item(key = "brand-selection") { BrandStrip(vm, openBrand, row.customTitle) }
+                        row.categoryId != null -> byCategory[row.categoryId]?.let { section(it, row.customTitle) }
+                        shelf != null && shelfSettings.getValue(shelf).feeds(shelf).isNotEmpty() -> {
+                            item(key = row.key) { HomeShelfRow(vm, shelf, shelfSettings.getValue(shelf), showChart, shelfModifier, 16.dp, row.customTitle) }
+                        }
                     }
                 }
             }
@@ -603,6 +679,13 @@ fun HomePage(
 
     }
     }
+    if (editingLayout) {
+        HomeLayoutEditor(sourceKey, homeRows, defaultRows, { editingLayout = false }) { rows, reset ->
+            com.github.avbox.osc.util.HomeCardSettings.setRows(sourceKey, rows, reset)
+            editingLayout = false
+        }
+    }
+    selectedChart?.let { ChartSheet(it, vm, background, dismiss = { selectedChart = null }, latest = latest) }
     if (showBrowsePanel) {
         com.github.avbox.osc.ui.components.HomeBrowsePanel(
             sorts = sorts,
@@ -673,7 +756,7 @@ fun HomePullRefreshIndicator(
     }
 }
 
-private fun handleCardClick(vm: HomeViewModel, video: Movie.Video, context: android.content.Context) {
+internal fun handleCardClick(vm: HomeViewModel, video: Movie.Video, context: android.content.Context) {
     vm.rememberCardDouban(video)
     context.dispatchHomeCardClick(video, onAction = { vm.handleAction(it) })
 }
@@ -795,8 +878,8 @@ private fun MovieSort.SortData.isAnimeCategory() =
         listOf("动漫", "动画", "番剧").any { it in name.orEmpty() }
 
 @Composable
-private fun HomeCategoryChips(
-    style: com.github.avbox.osc.util.CategoryStyle,
+internal fun HomeCategoryChips(
+    style: com.github.avbox.osc.util.CategoryStyle, size: ShelfSize,
     sorts: List<MovieSort.SortData>,
     animeImages: List<String>,
     covers: Map<String,List<String>>,
@@ -804,32 +887,37 @@ private fun HomeCategoryChips(
     showAll: () -> Unit,
     onOpenSort: (MovieSort.SortData) -> Unit,
     modifier: Modifier = Modifier,
+    customTitle: String? = null,
 ) {
     if (sorts.isEmpty()) return
-    val width = if (com.github.avbox.osc.ui.adaptive().tablet) 164.dp else
-        ((LocalConfiguration.current.screenWidthDp.dp - 57.dp) / 3).coerceIn(72.dp,144.dp)
-    Column(modifier.padding(top = 14.dp, bottom = 8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp), verticalAlignment=Alignment.CenterVertically) {
-            Text(stringResource(R.string.home_all_categories), Modifier.weight(1f), style=MaterialTheme.typography.titleLarge)
-            HomeMoreArrow(showAll)
-        }
-        LazyRow(contentPadding=PaddingValues(horizontal=16.dp), horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            items(sorts.size) { index ->
-                val sort = sorts[index]
-                val own = covers[sort.id.orEmpty()].orEmpty()
-                val images = if (sort.isAnimeCategory()) {
-                    animeImages.take(style.pictureLimit).ifEmpty { listOf("") }
-                } else remember(style, own, fallback, index, sort.topicCover, sort.id) {
-                    val shift = (index*4) % fallback.size.coerceAtLeast(1)
-                    val coversForSort = (own + listOfNotNull(sort.topicCover) + fallback.drop(shift) + fallback.take(shift))
-                        .filter { it.isNotBlank() }.distinct().take(style.pictureLimit)
-                    List(style.pictureLimit) { slot ->
-                        coversForSort.getOrNull(slot) ?: "cattv-local-category:${sort.id}:$slot"
+    val gap = com.github.avbox.osc.ui.theme.ControlSizeState.iconGap
+    val tablet = com.github.avbox.osc.ui.adaptive().tablet
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val width = categoryCardWidth(maxWidth, gap.dp, tablet, size)
+        Column(Modifier.padding(top = 14.dp, bottom = 8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp), verticalAlignment=Alignment.CenterVertically) {
+                Text(customTitle ?: stringResource(R.string.home_all_categories), Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                HomeMoreArrow(showAll)
+            }
+            LazyRow(contentPadding=PaddingValues(horizontal=16.dp), horizontalArrangement=Arrangement.spacedBy(gap.dp)) {
+                items(sorts.size) { index ->
+                    val sort = sorts[index]
+                    val own = covers[sort.id.orEmpty()].orEmpty()
+                    val images = if (sort.isAnimeCategory()) {
+                        animeImages.take(style.pictureLimit).ifEmpty { listOf("") }
+                    } else remember(style, own, fallback, index, sort.topicCover, sort.id) {
+                        val shift = (index*4) % fallback.size.coerceAtLeast(1)
+                        val coversForSort = (own + listOfNotNull(sort.topicCover) + fallback.drop(shift) + fallback.take(shift))
+                            .filter { it.isNotBlank() }.distinct().take(style.pictureLimit)
+                        List(style.pictureLimit) { slot ->
+                            coversForSort.getOrNull(slot) ?: "cattv-local-category:${sort.id}:$slot"
+                        }
                     }
+                    com.github.avbox.osc.ui.components.CategoryTile(
+                        style, sort.name.orEmpty(), images, index, width
+                    ) { onOpenSort(sort) }
                 }
-                com.github.avbox.osc.ui.components.CategoryTile(
-                    style, sort.name.orEmpty(), images, index, width
-                ) { onOpenSort(sort) }
             }
         }
     }

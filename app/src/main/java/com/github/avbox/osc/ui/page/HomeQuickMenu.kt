@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.github.avbox.osc.R
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.avbox.osc.util.HomeSettings
@@ -16,7 +18,7 @@ import com.github.avbox.osc.ui.components.glassTopBarSurface
 
 @Composable
 internal fun HomeQuickMenu(expanded: Boolean, dismiss: () -> Unit, menuColors: ColorScheme,
-    lists: List<Pair<String,String>>, selected: String, choose: (String) -> Unit) {
+    lists: List<Pair<String,String>>, selected: String, editLayout: (() -> Unit)?, choose: (String) -> Unit) {
     val count by HomeSettings.heroCount.collectAsStateWithLifecycle()
     val filter by HomeSettings.filterVisible.collectAsStateWithLifecycle()
     val current = lists.firstOrNull { it.first == selected } ?: ("" to "推荐")
@@ -65,6 +67,8 @@ internal fun HomeQuickMenu(expanded: Boolean, dismiss: () -> Unit, menuColors: C
                 QuickToggle(platform.uppercase(), RatingDisplaySettings.visible(platform)) { RatingDisplaySettings.setVisible(platform, it) }
             }
             else -> {
+                if (editLayout != null) DropdownMenuItem(text = { Text(stringResource(R.string.discovery_edit_layout)) },
+                    onClick = { dismiss(); editLayout() })
                 DropdownMenuItem(text = { Text("卡片选择") }, onClick = { dismiss(); picker = "cards" })
                 DropdownMenuItem(text = { Text("分类设置") }, onClick = { dismiss(); picker = "categories" })
                 DropdownMenuItem(text = { Text("海报样式") },

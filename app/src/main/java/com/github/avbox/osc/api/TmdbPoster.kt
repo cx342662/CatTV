@@ -90,6 +90,26 @@ object TmdbPoster {
 
     private fun isActive(): Boolean = TmdbImages.isActive()
 
+    internal suspend fun searchForBinding(query: String): List<TmdbSearchHit> {
+        if (!isActive() || query.isBlank()) return emptyList()
+        val results = ensureHits(query.trim()) ?: throw java.io.IOException("TMDB search unavailable")
+        return results.filter { it.id > 0 && it.mediaType in setOf("tv", "movie") }
+            .distinctBy { it.mediaType to it.id }
+    }
+
+    internal fun bindingKey(source: String?, id: String?, title: String, year: Int): String =
+        "tmdb_binding_" + MD5.encode(listOf(source.orEmpty(), id.orEmpty(), title.trim(), year.toString()).joinToString("\n"))
+
+    internal fun binding(key: String): TmdbSearchHit? {
+        val raw = KV.get<String>(key) ?: return null
+        return decodeAliasHitValue(raw)?.takeIf { it.id > 0 && it.mediaType in setOf("movie", "tv") }
+    }
+
+    internal fun bind(key: String, hit: TmdbSearchHit?) {
+        if (hit == null) KV.delete(key) else KV.put(key, gson.toJson(hit, aliasHitType))
+        TmdbImages.notifyConfigChanged()
+    }
+
     internal fun nameCandidates(name: String?, altName: String?): List<String> {
         val primary = name.orEmpty().trim()
         val alt = altName.orEmpty().trim()
@@ -112,37 +132,43 @@ object TmdbPoster {
         return if (known) "" else null
     }
 
-    fun cachedImages(name: String?, year: Int, altName: String? = null): List<String>? {
+    fun cachedImages(name: String?, year: Int, altName: String? = null, match: TmdbSearchHit? = null): List<String>? {
         if (!isActive()) return null
         var known = false
         for (candidate in nameCandidates(name, altName)) {
-            val hits = cachedHits(candidate) ?: continue
-            known = true
-            val best = bestHit(hits, candidate, year) ?: cachedAliasHit(candidate) ?: continue
+            val best = match ?: run {
+                val hits = cachedHits(candidate) ?: return@run null
+                known = true
+                bestHit(hits, candidate, year) ?: cachedAliasHit(candidate)
+            } ?: continue
             return cachedImagesById(best.mediaType, best.id)
         }
         return if (known) emptyList() else null
     }
 
-    fun cachedBackdrops(name: String?, year: Int, altName: String? = null): List<String>? {
+    fun cachedBackdrops(name: String?, year: Int, altName: String? = null, match: TmdbSearchHit? = null): List<String>? {
         if (!isActive()) return null
         var known = false
         for (candidate in nameCandidates(name, altName)) {
-            val hits = cachedHits(candidate) ?: continue
-            known = true
-            val best = bestHit(hits, candidate, year) ?: cachedAliasHit(candidate) ?: continue
+            val best = match ?: run {
+                val hits = cachedHits(candidate) ?: return@run null
+                known = true
+                bestHit(hits, candidate, year) ?: cachedAliasHit(candidate)
+            } ?: continue
             return cachedStillsById(best.mediaType, best.id)
         }
         return if (known) emptyList() else null
     }
 
-    fun cachedLogo(name: String?, year: Int, altName: String? = null): String? {
+    fun cachedLogo(name: String?, year: Int, altName: String? = null, match: TmdbSearchHit? = null): String? {
         if (!isActive()) return ""
         var known = false
         for (candidate in nameCandidates(name, altName)) {
-            val hits = cachedHits(candidate) ?: continue
-            known = true
-            val best = bestHit(hits, candidate, year) ?: cachedAliasHit(candidate) ?: continue
+            val best = match ?: run {
+                val hits = cachedHits(candidate) ?: return@run null
+                known = true
+                bestHit(hits, candidate, year) ?: cachedAliasHit(candidate)
+            } ?: continue
             val logos = cachedLogosById(best.mediaType, best.id) ?: return null
             return logos.firstOrNull().orEmpty()
         }
@@ -160,40 +186,36 @@ object TmdbPoster {
         return ""
     }
 
-    suspend fun resolveImages(name: String?, year: Int, altName: String? = null): List<String> {
+    suspend fun resolveImages(name: String?, year: Int, altName: String? = null, match: TmdbSearchHit? = null): List<String> {
         for (candidate in nameCandidates(name, altName)) {
-            val hits = ensureHits(candidate) ?: continue
-            val best = pickBestWithAlias(hits, candidate, year) ?: continue
+            val best = match ?: ensureHits(candidate)?.let { pickBestWithAlias(it, candidate, year) } ?: continue
             return ensureImages(best.mediaType, best.id)
         }
         return emptyList()
     }
 
-    suspend fun resolveBackdrops(name: String?, year: Int, altName: String? = null): List<String> {
+    suspend fun resolveBackdrops(name: String?, year: Int, altName: String? = null, match: TmdbSearchHit? = null): List<String> {
         for (candidate in nameCandidates(name, altName)) {
-            val hits = ensureHits(candidate) ?: continue
-            val best = pickBestWithAlias(hits, candidate, year) ?: continue
+            val best = match ?: ensureHits(candidate)?.let { pickBestWithAlias(it, candidate, year) } ?: continue
             return ensureStills(best.mediaType, best.id)
         }
         return emptyList()
     }
 
-    suspend fun resolveLogo(name: String?, year: Int, altName: String? = null): String {
+    suspend fun resolveLogo(name: String?, year: Int, altName: String? = null, match: TmdbSearchHit? = null): String {
         if (!isActive()) return ""
         for (candidate in nameCandidates(name, altName)) {
-            val hits = ensureHits(candidate) ?: continue
-            val best = pickBestWithAlias(hits, candidate, year) ?: continue
+            val best = match ?: ensureHits(candidate)?.let { pickBestWithAlias(it, candidate, year) } ?: continue
             val language = ensureDetail(best.mediaType, best.id)?.originalLanguage
             return ensureLogos(best.mediaType, best.id, language).firstOrNull().orEmpty()
         }
         return ""
     }
 
-    fun cachedDetail(name: String?, year: Int, altName: String? = null): TmdbDetail? {
+    fun cachedDetail(name: String?, year: Int, altName: String? = null, match: TmdbSearchHit? = null): TmdbDetail? {
         if (!isActive()) return null
         for (candidate in nameCandidates(name, altName)) {
-            val hits = cachedHits(candidate) ?: continue
-            val best = bestHit(hits, candidate, year) ?: cachedAliasHit(candidate) ?: continue
+            val best = match ?: cachedHits(candidate)?.let { bestHit(it, candidate, year) ?: cachedAliasHit(candidate) } ?: continue
             val raw = readCached(detailKey(best.mediaType, best.id)) ?: return null
             return decodeDetailValue(raw)?.copy(tmdbId = best.id, mediaType = best.mediaType)
         }
@@ -228,10 +250,9 @@ object TmdbPoster {
         return pickBestWithAlias(hits, name, year)?.takeIf { year <= 0 || it.year == year }
     }
 
-    suspend fun resolveDetail(name: String?, year: Int, altName: String? = null): TmdbDetail? {
+    suspend fun resolveDetail(name: String?, year: Int, altName: String? = null, match: TmdbSearchHit? = null): TmdbDetail? {
         for (candidate in nameCandidates(name, altName)) {
-            val hits = ensureHits(candidate) ?: continue
-            val best = pickBestWithAlias(hits, candidate, year) ?: continue
+            val best = match ?: ensureHits(candidate)?.let { pickBestWithAlias(it, candidate, year) } ?: continue
             return ensureDetail(best.mediaType, best.id)?.copy(tmdbId = best.id, mediaType = best.mediaType)
         }
         return null
@@ -243,10 +264,11 @@ object TmdbPoster {
         seasonHint: Int?,
         episodeNumbers: List<Int>?,
         altName: String? = null,
+        match: TmdbSearchHit? = null,
     ): List<TmdbEpisode>? {
         if (!isActive() || episodeCount <= 0) return null
         for (candidate in nameCandidates(name, altName)) {
-            val key = episodesKey(candidate, episodeCount, seasonHint, episodeNumbers) ?: continue
+            val key = episodesKey(candidate, episodeCount, seasonHint, episodeNumbers, match) ?: continue
             val raw = readCached(key) ?: continue
             return decodeEpisodesValue(raw)
         }
@@ -260,14 +282,15 @@ object TmdbPoster {
         seasonHint: Int?,
         episodeNumbers: List<Int>?,
         altName: String? = null,
+        match: TmdbSearchHit? = null,
     ): List<TmdbEpisode>? {
         if (episodeCount <= 0) return null
         val candidates = nameCandidates(name, altName)
         for (candidate in candidates) {
-            val key = episodesKey(candidate, episodeCount, seasonHint, episodeNumbers) ?: continue
+            val key = episodesKey(candidate, episodeCount, seasonHint, episodeNumbers, match) ?: continue
             val cachedRaw = readCached(key)
             if (cachedRaw != null) return decodeEpisodesValue(cachedRaw)
-            val resolved = resolveEpisodeMetaForName(candidate, year, episodeCount, seasonHint, episodeNumbers)
+            val resolved = resolveEpisodeMetaForName(candidate, year, episodeCount, seasonHint, episodeNumbers, match)
             if (resolved != null) return resolved
         }
         AppLog.i("echo-tmdb episodes names=${candidates.joinToString("|")} count=$episodeCount")
@@ -280,11 +303,11 @@ object TmdbPoster {
         episodeCount: Int,
         seasonHint: Int?,
         episodeNumbers: List<Int>?,
+        match: TmdbSearchHit?,
     ): List<TmdbEpisode>? {
-        val key = episodesKey(name, episodeCount, seasonHint, episodeNumbers) ?: return null
+        val key = episodesKey(name, episodeCount, seasonHint, episodeNumbers, match) ?: return null
         val query = TmdbApi.searchQuery(name)
-        val hits = ensureHits(name) ?: return null
-        val best = pickBestWithAlias(hits, name, year)
+        val best = match ?: ensureHits(name)?.let { pickBestWithAlias(it, name, year) }
         if (best == null) {
             AppLog.i("echo-tmdb episodes skip q=$query reason=nomatch count=$episodeCount")
             return null
@@ -425,16 +448,17 @@ object TmdbPoster {
         episodeCount: Int,
         seasonHint: Int?,
         episodeNumbers: List<Int>?,
+        match: TmdbSearchHit?,
     ): String? {
-        val normalized = TmdbApi.normalizeForMatch(name)
+        val normalized = match?.let { it.mediaType + ":" + it.id } ?: TmdbApi.normalizeForMatch(name)
         if (normalized.isEmpty()) return null
         val numbers = episodeNumbers?.joinToString(",").orEmpty()
-        return EPISODES_CACHE_PREFIX + "numbered_v2_" + MD5.encode(
+        return EPISODES_CACHE_PREFIX + "numbered_v3_" + MD5.encode(
             normalized + "|" + episodeCount + "|" + (seasonHint ?: 0) + "|" + numbers,
         )
     }
 
-    private fun seasonKey(tvId: Int, seasonNumber: Int): String = SEASON_CACHE_PREFIX + "numbered_v2_" + tvId + "_" + seasonNumber
+    private fun seasonKey(tvId: Int, seasonNumber: Int): String = SEASON_CACHE_PREFIX + "numbered_v3_" + tvId + "_" + seasonNumber
 
     internal fun decodeAliasHitValue(raw: String): TmdbSearchHit? = try {
         gson.fromJson(raw, aliasHitType)

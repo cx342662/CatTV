@@ -344,6 +344,9 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
 
     fun prepareToFrameMs(): Long = engine?.firstFrameMs ?: -1L
 
+    internal val videoRecoveryPositionMs: Long? get() = engine?.videoRecoveryPositionMs
+    internal val hasRejectedVideo: Boolean get() = engine?.decoderFallbackFormat() != null
+
     fun rebufferCount(): Int = engine?.rebufferCount ?: 0
 
     internal fun compatibleDecoder(software: Boolean): String? {

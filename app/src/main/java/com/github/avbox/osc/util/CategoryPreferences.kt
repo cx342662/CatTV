@@ -32,6 +32,11 @@ internal object CategoryPreferences {
         private set
 
     fun select(value: CategoryStyle) {
-        if (KV.put(KEY, value.name)) style = value
+        // Hiding the strip keeps the last artwork style for the next time it is shown.
+        if (value != CategoryStyle.Hidden) {
+            if (!KV.put(KEY, value.name)) return
+            style = value
+        }
+        HomeCardSettings.setCategoryVisibility(value)
     }
 }

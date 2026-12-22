@@ -21,12 +21,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
 import com.github.avbox.osc.bean.Movie
+import com.github.avbox.osc.bean.ShareEntry
 import com.github.avbox.osc.ui.components.PressableCard
 import com.github.avbox.osc.ui.components.VodPoster
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SourcePickerGrid(done: List<SearchViewModel.SourceResult>, running: Boolean, selectedSource: String?, onSelectSource: (String?) -> Unit, topPad: Dp, onCardClick: (Movie.Video) -> Unit, onCardLongClick: (Movie.Video) -> Unit) {
+internal fun SourcePickerGrid(
+    done: List<SearchViewModel.SourceResult>, running: Boolean, selectedSource: String?,
+    onSelectSource: (String?) -> Unit, topPad: Dp, onCardClick: (Movie.Video) -> Unit,
+    onCardLongClick: (Movie.Video) -> Unit, shares: List<ShareEntry> = emptyList(),
+) {
     val gridState = rememberLazyGridState()
     LaunchedEffect(selectedSource) { gridState.scrollToItem(0) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -46,6 +51,7 @@ internal fun SourcePickerGrid(done: List<SearchViewModel.SourceResult>, running:
                         IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.search_source_filter)) }
                     }
                     if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    CheckSharesButton(shares)
                 }
             }
             items(entries.size, key = { index -> "${entries[index].second.sourceKey}:${entries[index].second.id}:$index" }) { index ->

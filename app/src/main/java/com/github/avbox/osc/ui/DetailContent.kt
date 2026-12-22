@@ -18,16 +18,20 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,9 +75,13 @@ internal fun DetailContent(
     val currentFlag = info.playFlag
     val episodes = info.seriesMap?.get(currentFlag).orEmpty()
     val playIndex = info.playIndex
+    val full by vm.fullScreen.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(info.sourceKey, info.id, currentFlag, info.reverseSort, playIndex, episodes.size, full) {
+        if (!full) vm.loadEpisodeProgress(info)
+    }
     var episodeCover by remember(info.id, info.sourceKey, info.pic) { mutableStateOf(info.pic) }
     val episodeNumbers = remember(episodes) {
-        episodes.map { com.github.avbox.osc.data.EpisodeMatcher.extractEpisodeNumber(it.name) }
+        episodeNumbersFor(episodes)
     }
     val episodeMeta = rememberEpisodeMeta(
         vm, info.name, info.en, info.year, episodes.size,
@@ -81,7 +89,7 @@ internal fun DetailContent(
     )
     PrefetchEpisodeThumbnails(episodeMeta, playIndex)
     val doubanHits by vm.recommendations.collectAsState()
-    val metadata by vm.tmdbDetail.collectAsState()
+    val metadata = rememberTmdbDetail(vm, info.name, info.en, info.year)
     val related by androidx.compose.runtime.key(info.id, info.name, info.year, metadata) {
         androidx.compose.runtime.produceState(metadata?.suggestions.orEmpty()) {
             if (value.isNotEmpty()) return@produceState
@@ -118,18 +126,16 @@ internal fun DetailContent(
     val heroRollPaused by vm.fullScreen.collectAsState()
 
     val whiteText by com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState()
-    val foreground = if (whiteText) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Black
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides foreground) {
-    MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurface = foreground, onSurfaceVariant = foreground, onBackground = foreground, onSecondaryContainer = foreground, onPrimaryContainer = foreground)) {
-    val sidePanel = adaptive().split && inlinePlayback
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize().navigationBarsPadding().then(if (sidePanel) Modifier.statusBarsPadding() else Modifier),
-        contentPadding = PaddingValues(top = if (sidePanel) 54.dp else 0.dp, bottom = 32.dp),
-    ) {
+    var matchOpen by rememberSaveable(info.id, info.sourceKey) { mutableStateOf(false) }
+    val layout = adaptive()
+    if (matchOpen) TitleMatchDialog(vm, info.name.orEmpty(), info.year) { matchOpen = false }
+    DetailPosterList(listState, layout.split && inlinePlayback, whiteText) {
         item(key = "hero") {
             if (inlinePlayback) {
-                val detail = rememberTmdbDetail(vm, info.name, info.en, info.year)
+                val foreground = LocalContentColor.current
+                val detail = metadata
+                val epoch by com.github.avbox.osc.util.TmdbImages.configEpoch.collectAsState()
+                val match = remember(info.id, info.sourceKey, epoch) { vm.matchedItem(vm.matchKey(info.name.orEmpty(), info.year)) }
                 val ratings by vm.mdbListRatings.collectAsState()
                 val douban by vm.doubanRating.collectAsState()
                 val inlineRatings = ratings + listOfNotNull(
@@ -138,7 +144,7 @@ internal fun DetailContent(
                 )
                 Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     AsyncImage(
-                        model = info.pic, contentDescription = null, contentScale = ContentScale.Crop,
+                        model = match?.posterPath?.takeIf(String::isNotBlank)?.let { com.github.avbox.osc.util.TmdbImages.imageUrl(it, true) } ?: info.pic, contentDescription = null, contentScale = ContentScale.Crop,
                         modifier = Modifier.width(104.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)),
                     )
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -155,8 +161,9 @@ internal fun DetailContent(
                             if (type != null) Text(type, Modifier.align(Alignment.CenterVertically),
                                 style = MaterialTheme.typography.labelMedium)
                         }
-                        DetailRatingBadges(inlineRatings, MaterialTheme.colorScheme.onSurface, alwaysShowDouban = false)
-                        if (description.isNotBlank()) Text(description, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        DetailRatingBadges(inlineRatings, foreground, alwaysShowDouban = false)
+                        val synopsis = detail?.overview?.takeIf(String::isNotBlank) ?: description
+                        if (synopsis.isNotBlank()) Text(synopsis, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 DetailActionRow(
@@ -166,6 +173,7 @@ internal fun DetailContent(
                     onMusic = activity::openMusicPlayer,
                     onCast = activity::openCast,
                     onFollow = { followScheduleOpen = true },
+                    onMatch = { matchOpen = true },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             } else DetailHero(
@@ -178,8 +186,6 @@ internal fun DetailContent(
                 note = info.note,
                 doubanScore = info.doubanScore,
                 doubanId = info.doubanId,
-                bindingSource = info.sourceKey ?: vm.firstsourceKey,
-                bindingVideoId = info.id,
                 description = description,
                 collected = collected,
                 followed = followRecord != null,
@@ -189,11 +195,12 @@ internal fun DetailContent(
                 },
                 onSeed = onSeed,
                 onBack = { activity.onBackPressedDispatcher.onBackPressed() },
-                onPlay = { vm.onPlayRequested(DetailPlaybackEntry.PlayCapsule) },
+                onPlay = { vm.onPlayRequested(DetailPlaybackEntry.PlayCapsule, layout.tablet) },
                 onMusic = { activity.openMusicPlayer() },
                 onCast = { activity.openCast() },
                 onCollect = { vm.toggleCollect() },
                 onFollow = { followScheduleOpen = true },
+                onMatch = { matchOpen = true },
                 vm = vm,
                 scrollOffset = { listState.firstVisibleItemScrollOffset },
                 rollPaused = heroRollPaused || listState.firstVisibleItemIndex > 0 || listState.isScrollInProgress,
@@ -203,7 +210,8 @@ internal fun DetailContent(
         if (episodes.isNotEmpty()) {
             item(key = "episodes") {
                 EpisodeRow(vm, info, episodes, playIndex, currentFlag, episodeNumbers, episodeMeta, episodeCover, metadata?.mediaType) {
-                    DetailSelectionControls(activity, vm, displaySourceName, flags.map { it.name.orEmpty() }, currentFlag.orEmpty())
+                    val shares = remember(info.id, info.seriesMap) { ShareCandidates.detail(info) }
+                    DetailSelectionControls(activity, vm, displaySourceName, flags.map { it.name.orEmpty() }, currentFlag.orEmpty(), shares)
                 }
             }
         }
@@ -264,7 +272,25 @@ internal fun DetailContent(
             onSave = { days, hour -> vm.saveFollow(days, hour) },
         )
     }
-    }
+}
+
+// Poster captions can be white on a light theme (or black on a dark one).
+// Leave the theme's surface/content pairs intact for dialogs and menus opened from list items.
+@Composable
+internal fun DetailPosterList(
+    state: LazyListState,
+    sidePanel: Boolean,
+    whiteText: Boolean,
+    content: LazyListScope.() -> Unit,
+) {
+    val caption = if (whiteText) Color.White else Color.Black
+    CompositionLocalProvider(LocalContentColor provides caption) {
+        LazyColumn(
+            state = state,
+            modifier = Modifier.fillMaxSize().navigationBarsPadding().then(if (sidePanel) Modifier.statusBarsPadding() else Modifier),
+            contentPadding = PaddingValues(top = if (sidePanel) 54.dp else 0.dp, bottom = 32.dp),
+            content = content,
+        )
     }
 }
 

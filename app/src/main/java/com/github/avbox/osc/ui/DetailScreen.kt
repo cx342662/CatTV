@@ -8,9 +8,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +55,9 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.util.TmdbImages
 import com.github.avbox.osc.player.state.PlayerUiState
 import com.github.avbox.osc.ui.player.CastSheet
+import com.github.avbox.osc.ui.player.PlayContainer
+import com.github.avbox.osc.ui.player.PlayerSkipOverlay
+import com.github.avbox.osc.util.SmartSkipSettings
 import com.github.avbox.osc.ui.components.HomeBackdrop
 import com.github.avbox.osc.ui.components.ImagePalette
 import com.github.avbox.osc.ui.components.LoadState
@@ -156,8 +156,10 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     }
     
     val scope = rememberCoroutineScope()
-    var backdropPic by remember { mutableStateOf("") }
-    var backdropSeed by remember { mutableStateOf<Int?>(null) }
+    val target by vm.entry.collectAsState()
+    val entry = remember(target) { DetailEntryPreview(target) }
+    var backdropPic by remember(target) { mutableStateOf("") }
+    var backdropSeed by remember(target) { mutableStateOf<Int?>(null) }
     val pendingPic = vm.pendingPicture
     val backdropSource = backdropPic.ifEmpty { pendingPic }
     val backdropSeedArgb = backdropSeed ?: HomeBackdrop.seedOf(pendingPic)
@@ -267,7 +269,11 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
 
 
     val pageBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
-    MaterialTheme(colorScheme = colorScheme) {
+    DetailLayers(entry, colorScheme, playerSheets = {
+        if (!inPictureInPicture) {
+            EpisodeSheet(vm, slideFromEnd = fullBox && isLandscapeNow, showQuality = full, poster = backdropSource)
+        }
+    }) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -278,13 +284,13 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
                         val info = vm.vodInfo
-                        if (info != null) {
+                        if (info != null || (target != null && pageState is DetailViewModel.PageState.Loading)) {
                             DetailHeroPoster(
                                 vm = vm,
-                                title = info.name ?: "TVBox",
-                                altTitle = info.en,
-                                picture = info.pic,
-                                year = info.year,
+                                title = info?.name ?: target?.title.orEmpty(),
+                                altTitle = info?.en ?: target?.altTitle,
+                                picture = info?.pic ?: pendingPic,
+                                year = info?.year ?: target?.year ?: 0,
                                 onImage = { image ->
                                     scope.launch {
                                         val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
@@ -292,7 +298,7 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                                     }
                                 },
                                 onBackdropPic = { backdropPic = it },
-                                paused = full,
+                                paused = full || info == null,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -327,6 +333,7 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                         }
                     },
                 )
+                if (layout.split) TabletDetailShade(com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState().value)
             }
 
             if (!inPictureInPicture) {
@@ -340,8 +347,15 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                 if (!fullBox || exitingFullscreen) {
                     when (val state = pageState) {
                         is DetailViewModel.PageState.Loading -> {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                ContainedLoadingIndicator(Modifier.size(64.dp))
+                            val loading = target
+                            if (loading != null && (loading.picture.isNotBlank() || loading.title.isNotBlank())) {
+                                DetailEntryHero(vm, loading, flatHero, { backdropPic = it }) {
+                                    activity.onBackPressedDispatcher.onBackPressed()
+                                }
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    ContainedLoadingIndicator(Modifier.size(64.dp))
+                                }
                             }
                         }
 
@@ -420,14 +434,16 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                             state.controlsVisible
                         )
                     }
+                    if (inlinePlayback || full || fullBox || inTransition) {
+                        DetailSkipPrompt(
+                            vm, playerContainer, inlinePlayer && !splitPlayer,
+                            visible = !inPictureInPicture && (fullBox || inlinePlayer) && !inTransition,
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                        )
+                    }
                 }
             }
 
-            if (fullBox && !inPictureInPicture && container != null) {
-                Box(Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 110.dp)) {
-                    DetailSkipPrompt(vm, container)
-                }
-            }
             if (splitPlayer) {
                 androidx.compose.material3.FilledTonalButton(
                     onClick = { open.value = !open.value },
@@ -451,11 +467,21 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
             }
         }
 
-        if (!inPictureInPicture) {
-            EpisodeSheet(vm, slideFromEnd = fullBox && isLandscapeNow, showQuality = full, poster = backdropSource)
-            VodCardMenu(vodMenu) { menuContext.jumpToSearch(it) }
-        }
+        if (!inPictureInPicture) VodCardMenu(vodMenu) { menuContext.jumpToSearch(it) }
     }
+}
+
+@Composable
+internal fun DetailLayers(
+    entry: DetailEntryPreview,
+    artworkColors: androidx.compose.material3.ColorScheme,
+    playerSheets: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(LocalDetailEntry provides entry) {
+        MaterialTheme(colorScheme = artworkColors, content = content)
+    }
+    playerSheets()
 }
 
 @Composable
@@ -479,68 +505,32 @@ private fun FlatScrollScrim(progress: () -> Float) {
 }
 
 @Composable
-private fun DetailSkipPrompt(vm: DetailViewModel, container: com.github.avbox.osc.ui.player.PlayContainer) {
-    val state = container.uiState()
+private fun DetailSkipPrompt(
+    vm: DetailViewModel,
+    container: PlayContainer,
+    compact: Boolean,
+    visible: Boolean,
+    modifier: Modifier,
+) {
+    val settings by SmartSkipSettings.config.collectAsState()
+    if (!settings.intro && !settings.outro) return
     val vod by vm.vodUi.collectAsState()
-    val detail by vm.tmdbDetail.collectAsState()
-    val info = vod?.info
-    val duration = state.duration
-    val settings by com.github.avbox.osc.util.SmartSkipSettings.config.collectAsState()
-    var segments by remember { mutableStateOf(emptyList<com.github.avbox.osc.player.SkipSegment>()) }
-    var dismissed by remember { mutableStateOf(emptySet<com.github.avbox.osc.player.SkipSegment>()) }
-    LaunchedEffect(info?.id, info?.sourceKey, info?.playFlag, info?.playIndex, detail?.tmdbId, duration, settings.intro, settings.outro) {
-        segments = emptyList()
-        dismissed = emptySet()
-        if (duration > 0 && (settings.intro || settings.outro)) segments = vm.resolveSkipSegments(duration.toLong()).filter {
-            if (it.kind == com.github.avbox.osc.player.SkipSegmentKind.INTRO) settings.intro else settings.outro
-        }
-    }
-    LaunchedEffect(segments, duration) {
-        container.updateSkipMarkers(if (duration > 0) segments.map { it.startMs.toFloat() / duration to it.endMs.toFloat() / duration } else emptyList())
-    }
-    androidx.compose.runtime.DisposableEffect(container) {
-        onDispose { container.updateSkipMarkers(emptyList()) }
-    }
-    val active = com.github.avbox.osc.player.SkipSegmentPolicy.active(segments, state.position.toLong())
-    val automatic = active?.let { if (it.kind == com.github.avbox.osc.player.SkipSegmentKind.INTRO) settings.autoIntro else settings.autoOutro } == true
-    LaunchedEffect(active, automatic, state.playState) {
-        if (active != null && automatic && active !in dismissed && state.playState == com.github.avbox.osc.player.core.PlayState.PLAYING) {
-            dismissed = dismissed + active
-            container.seekFromMediaSession(active.endMs)
-        }
-    }
-    if (active != null && !automatic && settings.prompts && active !in dismissed && !state.locked && !state.overlayPanelOpen) {
-        val progress = ((state.position.toLong() - active.startMs).toFloat() /
-            (active.endMs - active.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
-        val fill by androidx.compose.animation.core.animateFloatAsState(
-            targetValue = progress,
-            animationSpec = androidx.compose.animation.core.tween(220),
-            label = "skipProgress",
+    val info = vod?.info ?: return
+    val detail = rememberTmdbDetail(vm, info.name, info.en, info.year)
+    val episodes = info.seriesMap?.get(info.playFlag)
+    val label = episodes?.getOrNull(info.playIndex)?.name
+    androidx.compose.runtime.key(container, info.sourceKey, info.id, info.name, info.year, info.playFlag, info.playIndex, label) {
+        PlayerSkipOverlay(
+            state = container.uiState(),
+            settings = settings,
+            compact = compact,
+            visible = visible,
+            matchKey = listOf(detail?.tmdbId, detail?.imdbId, detail?.mediaType, detail?.seasons, episodes?.size,
+                info.reverseSort, info.type, info.skipMetadata, settings.tvmaze),
+            prepare = { vm.prepareSkip(settings.tvmaze) },
+            seek = { container.seekSkipSegment(info, it) },
+            undo = { container.undoSkip(info, it) },
+            modifier = modifier,
         )
-        androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.Surface(
-                onClick = { container.seekFromMediaSession(active.endMs) },
-                shape = androidx.compose.foundation.shape.CircleShape,
-                color = Color.Black.copy(alpha = .58f),
-            ) {
-                Box(Modifier.drawBehind {
-                    drawRect(Color.White.copy(alpha = .24f), size = size.copy(width = size.width * fill))
-                }.padding(horizontal = 24.dp, vertical = 13.dp), contentAlignment = Alignment.Center) {
-                    androidx.compose.material3.Text(
-                        stringResource(if (active.kind == com.github.avbox.osc.player.SkipSegmentKind.INTRO) R.string.player_skip_intro else R.string.player_skip_outro),
-                        color = Color.White, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-            androidx.compose.material3.IconButton(onClick = { dismissed = dismissed + active }) {
-                Box(Modifier.size(32.dp).background(Color.Black.copy(alpha = .58f), androidx.compose.foundation.shape.CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    androidx.compose.material3.Icon(
-                        androidx.compose.ui.res.painterResource(R.drawable.player_ic_close),
-                        stringResource(R.string.player_skip_dismiss), Modifier.size(18.dp), tint = Color.White,
-                    )
-                }
-            }
-        }
     }
 }

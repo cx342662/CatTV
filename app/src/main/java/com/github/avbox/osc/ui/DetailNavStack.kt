@@ -10,6 +10,8 @@ internal class DetailNavStack {
         val fromCollect: Boolean,
         val doubanScore: Double? = null,
         val doubanId: String? = null,
+        val year: Int = 0,
+        val altTitle: String? = null,
     )
 
     private val stack = ArrayList<Target>()

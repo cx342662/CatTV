@@ -11,7 +11,12 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.api.AppBootstrap
 import com.github.avbox.osc.api.ApiConfig
 import com.github.avbox.osc.api.ConfigRepository
+import com.github.avbox.osc.io.LocalInput
+import com.github.avbox.osc.io.importLocalDocuments
 import com.github.avbox.osc.io.removeLocalCopy
+import com.github.avbox.osc.runtime.node.LocalCatPackage
+import com.github.avbox.osc.runtime.node.NodeScriptStore
+import com.github.avbox.osc.util.SourceProbe
 import com.github.avbox.osc.util.ApiLineSignal
 import com.github.avbox.osc.boot.BootGuard
 import com.github.avbox.osc.util.AppContextHolder
@@ -110,6 +115,16 @@ internal fun mergePythonSources(current: List<String>, imported: List<Pair<Strin
     }
 }
 
+internal data class LocalSubscription(val kind: String, val icon: String)
+
+internal fun orderedSubscriptions(current: List<String>, requested: List<String>): List<String> {
+    val wanted = requested.toSet()
+    if (wanted.size != requested.size || !current.toSet().containsAll(wanted)) return current
+    if (current.count { it in wanted } != requested.size) return current
+    val next = requested.iterator()
+    return current.map { if (it in wanted) next.next() else it }
+}
+
 internal const val SUBSCRIBE_SPLIT = "\t"
 
 internal fun vodSubscribes(): List<SubscribeSource> =
@@ -122,20 +137,20 @@ class ConfigManageViewModel(
     val searchSourceState = com.github.avbox.osc.api.SearchSourcesState.state
     fun applySearchSelection(keys: Set<String>) = com.github.avbox.osc.api.SearchSourcesState.applySelection(keys)
 
-    private val _sourceStats = MutableStateFlow(com.github.avbox.osc.util.SourceProbe.load())
+    private val _sourceStats = MutableStateFlow(SourceProbe.load())
     val sourceStats = _sourceStats.asStateFlow()
     private val _probingUrls = MutableStateFlow(emptySet<String>())
     val probingUrls = _probingUrls.asStateFlow()
     private val probeGate = kotlinx.coroutines.sync.Semaphore(3)
 
-    internal suspend fun localKinds(urls: List<String>) = kotlinx.coroutines.withContext(Dispatchers.IO) {
+    internal suspend fun localSubscriptions(urls: List<String>) = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val storage = android.os.Environment.getExternalStorageDirectory()
         val root = java.io.File(com.github.avbox.osc.io.FileUtils.externalFilesPath(), "config").absoluteFile
         val cacheDir = com.github.avbox.osc.base.App.getInstance()?.filesDir
         urls.distinct().associateWith { url ->
-            val kind = subscriptionKind(url, "")
-            if (kind != SubscriptionKind.UNKNOWN) kind.name
-            else runCatching {
+            val kind = subscriptionKindHint(url)
+            val hint = kind.takeUnless { it == SubscriptionKind.UNKNOWN }?.name
+            runCatching {
                 val local = url.startsWith("clan://localhost/")
                 val file = if (local) {
                     java.io.File(storage, url.removePrefix("clan://localhost/").substringBefore(";md5;")).canonicalFile
@@ -144,27 +159,43 @@ class ConfigManageViewModel(
                     val key = com.github.avbox.osc.util.MD5.encode(url)
                     if (cacheDir != null && !key.isNullOrBlank()) java.io.File(cacheDir, key) else null
                 }
-                if (file != null && file.isFile && file.length() in 1..4194304L)
-                    subscriptionKind(url, file.readText()).name else ""
-            }.getOrDefault("")
+                val body = if (file != null && file.isFile && file.length() in 1..4194304L) file.readText() else ""
+                LocalSubscription(
+                    hint ?: if (body.isBlank()) "" else subscriptionKind(url, body).name,
+                    com.github.avbox.osc.util.SourceIcon.cached(url, body),
+                )
+            }.getOrDefault(LocalSubscription(hint.orEmpty(), ""))
         }
     }
 
     fun ensureSourceStats(urls: List<String>, force: Boolean = false) {
-        urls.distinct().filter { it.startsWith("http://") || it.startsWith("https://") }.forEach { url ->
-            if (url in _probingUrls.value || (!force && _sourceStats.value[url]?.let { it.isFresh(System.currentTimeMillis()) && (!it.success || it.kind.isNotEmpty()) } == true)) return@forEach
+        val remote = urls.distinct().filter { it.startsWith("http://") || it.startsWith("https://") }
+        remote.sortedByDescending(NodeScriptStore::isChecksumUrl).forEach { url ->
+            if (url in _probingUrls.value) return@forEach
+            val previous = _sourceStats.value[url]
+            if (!force) {
+                val now = System.currentTimeMillis()
+                val checksum = NodeScriptStore.isChecksumUrl(url)
+                if (checksum) SourceProbe.recentChecksum(url, previous, now)?.let { measured ->
+                    _sourceStats.value = _sourceStats.value + (url to measured)
+                    return@forEach
+                }
+                if (previous != null && previous.isFresh(now, checksum) &&
+                    (!previous.success || previous.kind.isNotEmpty())) return@forEach
+            }
             _probingUrls.value = _probingUrls.value + url
             viewModelScope.launch {
                 probeGate.acquire()
                 try {
-                    val result = com.github.avbox.osc.util.SourceProbe.probe(url, classify = { subscriptionKind(url, it).name }) { raw ->
+                    val result = SourceProbe.probe(url, classify = { subscriptionKind(url, it).name }) { raw ->
                         val key = url.substringAfter(";pk;", "").takeIf { it.isNotEmpty() }
                         val decoded = ApiConfig.FindResult(raw, key) ?: raw
                         if (decoded.trimStart().startsWith("#EXTM3U")) decoded
                         else com.github.avbox.osc.api.ConfigParser.trimJsonObject(decoded)
                     }
-                    _sourceStats.value = _sourceStats.value + (url to result)
-                    com.github.avbox.osc.util.SourceProbe.save(_sourceStats.value)
+                    val updated = if (result.success || previous == null) result else result.copy(icon = previous.icon)
+                    _sourceStats.value = _sourceStats.value + (url to updated)
+                    SourceProbe.save(_sourceStats.value)
                 } finally {
                     probeGate.release()
                     _probingUrls.value = _probingUrls.value - url
@@ -177,6 +208,8 @@ class ConfigManageViewModel(
     val vodItems = _vodItems.asStateFlow()
     private val _liveItems = MutableStateFlow(loadSubscribes(SubscribeMode.Live))
     val liveItems = _liveItems.asStateFlow()
+    private val _openingLocal = MutableStateFlow<SubscribeSource?>(null)
+    internal val openingLocal = _openingLocal.asStateFlow()
     private val _activeUrl = MutableStateFlow(KV.get(KVKeys.API_URL, ""))
     val activeUrl = _activeUrl.asStateFlow()
     private val _liveActiveUrl = MutableStateFlow(KV.get(KVKeys.LIVE_API_URL, ""))
@@ -215,6 +248,15 @@ class ConfigManageViewModel(
         viewModelScope.launch {
             AppBootstrap.state.collect { boot ->
                 if (boot is AppBootstrap.Boot.Ready) refreshActiveSnapshot()
+                val target = _openingLocal.value
+                if (target != null && boot !is AppBootstrap.Boot.Loading) {
+                    _openingLocal.value = null
+                    _toastEvent.value = when {
+                        boot is AppBootstrap.Boot.Error -> boot.msg
+                        _activeUrl.value != target.url -> str(R.string.local_import_not_active)
+                        else -> str(R.string.local_import_active, target.name)
+                    }
+                }
             }
         }
     }
@@ -518,7 +560,33 @@ class ConfigManageViewModel(
         setSelected(emptySet())
     }
 
+    internal fun vodOrderSnapshot(visible: List<SubscribeSource>): List<String> {
+        val selected = visible.toSet()
+        return loadSubscribes(SubscribeMode.Vod).filter { parseSubscribe(it) in selected }
+    }
+
+    internal fun saveOrder(mode: SubscribeMode, requested: List<String>): Boolean {
+        val current = loadSubscribes(mode)
+        val ordered = orderedSubscriptions(current, requested)
+        val items = if (mode == SubscribeMode.Vod) _vodItems else _liveItems
+        if (ordered == current && current.filter { it in requested } != requested) {
+            items.value = current
+            _toastEvent.value = str(R.string.subscription_order_changed)
+            return false
+        }
+        if (current != ordered && !KV.put(subscribeKeyOf(mode), ArrayList(ordered))) {
+            _toastEvent.value = str(R.string.local_import_save_failed)
+            return false
+        }
+        items.value = ordered
+        return true
+    }
+
     fun commitAdd(vod: Boolean, name: String, url: String) {
+        if (vod && NodeScriptStore.localDigest(url) != null) {
+            activateLocal(LocalInput.Ready(name, url))
+            return
+        }
         val mode = if (vod) SubscribeMode.Vod else SubscribeMode.Live
         val newItems = saveSubscribe(mode, name, url)
         if (vod) _vodItems.value = newItems else _liveItems.value = newItems
@@ -591,12 +659,11 @@ class ConfigManageViewModel(
         batchRunning = true
         viewModelScope.launch {
             try {
-                val known = loadSubscribes(SubscribeMode.Vod).map { parseSubscribe(it).url }.toMutableSet()
                 val imported = kotlinx.coroutines.withContext(Dispatchers.IO) {
                     files.distinct().mapNotNull { uri ->
                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         try {
-                            com.github.avbox.osc.io.importPyDocument(app, uri, known)
+                            com.github.avbox.osc.io.importPyDocument(app, uri)
                         } catch (e: CancellationException) { throw e }
                         catch (_: Exception) { null }
                     }
@@ -609,11 +676,60 @@ class ConfigManageViewModel(
                     _toastEvent.value = "接口保存失败，请重试"
                 } else {
                     _vodItems.value = list
-                    _toastEvent.value = "新增 $added 个，重复 ${files.size - failed - added} 个，失败或非 PY $failed 个"
+                    if (imported.any { it.second == _activeUrl.value }) AppBootstrap.onApiUrlChanged()
+                    _toastEvent.value = str(R.string.python_import_report, added, imported.size - added, failed)
                 }
             } finally {
                 batchRunning = false
             }
+        }
+    }
+
+    internal suspend fun readLocalFiles(
+        context: android.content.Context,
+        files: List<android.net.Uri>,
+        cat: Boolean,
+        expected: String?,
+    ): LocalInput = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        try {
+            importLocalDocuments(context, files, cat, expected)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: LocalCatPackage.InvalidChecksum) {
+            LocalInput.Error(R.string.cat_checksum_invalid)
+        } catch (_: NodeScriptStore.ChecksumMismatch) {
+            LocalInput.Error(R.string.cat_import_mismatch)
+        } catch (_: NodeScriptStore.SizeLimitExceeded) {
+            LocalInput.Error(R.string.cat_import_too_large)
+        } catch (_: LocalCatPackage.InvalidPackage) {
+            LocalInput.Error(R.string.cat_package_invalid)
+        } catch (_: java.util.zip.ZipException) {
+            LocalInput.Error(R.string.cat_package_invalid)
+        } catch (_: Exception) {
+            LocalInput.Error(R.string.toast_local_config_read_failed)
+        }
+    }
+
+    internal fun activateLocal(source: LocalInput.Ready) {
+        val url = source.api
+        val name = sanitizeConfigText(source.name).ifBlank { str(R.string.node_config_title) }
+        val list = mergePythonSources(loadSubscribes(SubscribeMode.Vod), listOf(name to url))
+        if (!KV.put(subscribeKeyOf(SubscribeMode.Vod), list)) {
+            _toastEvent.value = str(R.string.local_import_save_failed)
+            return
+        }
+        _vodItems.value = list
+        if (url in _disabledUrls.value) {
+            _toastEvent.value = str(R.string.local_import_disabled)
+            return
+        }
+        val item = SubscribeSource(name, url)
+        _openingLocal.value = item
+        if (_activeUrl.value == url) AppBootstrap.onApiUrlChanged() else switchToVod(item)
+        if (ConfigRepository.vodUrl() != url) {
+            _openingLocal.value = null
+            refreshActiveSnapshot()
+            _toastEvent.value = str(R.string.local_import_not_active)
         }
     }
 

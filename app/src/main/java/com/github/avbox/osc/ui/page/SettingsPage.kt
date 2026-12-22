@@ -457,7 +457,8 @@ fun SettingsPage(
                 SettingsCard(SettingsCardPosition.LAST) {
                     SettingsRow(
                         title = stringResource(R.string.settings_update),
-                        subtitle = stringResource(R.string.settings_update_subtitle),
+                        subtitle = stringResource(if (updateBusy) R.string.update_check_in_progress else R.string.settings_update_subtitle),
+                        enabled = !updateBusy,
                         iconRes = R.drawable.ic_settings_update,
                         onClick = {
                             if (updateBusy) return@SettingsRow
@@ -470,8 +471,10 @@ fun SettingsPage(
                                     } else {
                                         pendingUpdate = info
                                     }
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "检查更新失败：${e.message ?: "网络错误"}", Toast.LENGTH_LONG).show()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, R.string.update_check_failed, Toast.LENGTH_LONG).show()
                                 } finally {
                                     updateBusy = false
                                 }

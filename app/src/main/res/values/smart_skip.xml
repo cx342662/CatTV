@@ -1,0 +1,19 @@
+<resources>
+    <string name="skip_query_loading">正在查询片头片尾…</string>
+    <string name="skip_query_unmatched">无法确认季数或集数，可手动标记</string>
+    <string name="skip_query_empty">影片已匹配，暂无可用时间段，可手动标记</string>
+    <string name="skip_query_failed">暂时无法获取跳过时间，可手动标记</string>
+    <string name="skip_auto_intro_done">已自动跳过片头</string>
+    <string name="skip_auto_outro_done">已自动跳过片尾</string>
+    <string name="settings_smart_skip_tvmaze">TVmaze 剧名补充匹配</string>
+    <string name="skip_maze_privacy">缺少剧集编号或季数时，向 TVmaze 查询剧名，不发送播放链接。无需 TMDB 密钥。</string>
+    <string name="skip_maze_attribution">剧集资料来自 TVmaze · CC BY-SA</string>
+    <string name="skip_browser_missing">无法打开浏览器</string>
+    <string name="skip_waiting">等待影片信息和时长</string>
+    <string name="skip_off">片头片尾识别已关闭</string>
+    <string name="skip_metadata_missing">未匹配到影片，可手动标记</string>
+    <string name="skip_metadata_help">剧集信息不全。开启补充匹配后会向 TVmaze 发送剧名，不发送播放链接。</string>
+    <string name="skip_maze_enable">开启 TVmaze 剧名补充匹配</string>
+    <string name="skip_disabled_segments">已找到时间段，对应的识别开关已关闭</string>
+    <string name="skip_prompts_disabled">跳过提示已关闭</string>
+</resources>

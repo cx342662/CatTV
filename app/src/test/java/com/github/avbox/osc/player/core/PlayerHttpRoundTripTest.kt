@@ -9,6 +9,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -16,6 +17,54 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], application = TestApplication::class)
 class PlayerHttpRoundTripTest {
+    @Test fun readsLastBlockOf24GiBMovieUsing64BitRangeWithoutDownloadingTheFile() {
+        checkFinalRange(24L * 1024 * 1024 * 1024, "movie.mp4", "video/mp4", "moov")
+    }
+
+    @Test fun canAddressTheEndOfA77GBMatroskaRemux() {
+        checkFinalRange(77_410_000_000L, "movie.mkv", "video/x-matroska", "tail")
+    }
+
+    private fun checkFinalRange(total: Long, name: String, mime: String, tail: String) {
+        val offset = total - 4
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5000
+            val executor = Executors.newSingleThreadExecutor()
+            val request = executor.submit<List<String>> {
+                server.accept().use { socket ->
+                    socket.soTimeout = 5000
+                    val reader = socket.getInputStream().bufferedReader()
+                    val lines = generateSequence { reader.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+                    val response = "HTTP/1.1 206 Partial Content\r\nContent-Type: $mime\r\n" +
+                        "Content-Range: bytes $offset-${total - 1}/$total\r\nContent-Length: 4\r\n" +
+                        "Connection: close\r\n\r\n$tail"
+                    socket.getOutputStream().write(response.toByteArray())
+                    lines
+                }
+            }
+            val source = OkHttpDataSource.Factory(OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build())
+                .createDataSource()
+            try {
+                val spec = DataSpec.Builder().setUri("http://127.0.0.1:${server.localPort}/$name")
+                    .setPosition(offset).setLength(4).build()
+                assertEquals(4L, source.open(spec))
+                val bytes = ByteArray(4)
+                var count = 0
+                while (count < bytes.size) {
+                    val read = source.read(bytes, count, bytes.size - count)
+                    assertTrue(read > 0)
+                    count += read
+                }
+                assertEquals(tail, bytes.toString(Charsets.UTF_8))
+                assertEquals(206, source.responseCode)
+                assertTrue(request.get(5, TimeUnit.SECONDS).any { it.equals("Range: bytes=$offset-${total - 1}", true) })
+            } finally {
+                source.close()
+                executor.shutdownNow()
+            }
+        }
+    }
+
     @Test fun preservesSpiderHeadersThroughRedirectAndReadsFlvBytes() {
         ServerSocket(0).use { server ->
             server.soTimeout = 5000

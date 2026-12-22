@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +60,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.avbox.osc.R
+import com.github.avbox.osc.bean.ChartFeed
+import com.github.avbox.osc.util.HomeShelf
+import com.github.avbox.osc.util.ShelfPlacement
+import com.github.avbox.osc.util.discoverySlots
 import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.MovieSort
 import com.github.avbox.osc.ui.WindowSize
@@ -98,14 +101,17 @@ internal fun shouldPrefetchNextPage(
 ): Boolean = totalItemsCount > 0 && lastVisibleIndex >= totalItemsCount - 1 - columns
 
 @Composable
-fun HomeGridLayout(
-    categoryStrip: (@Composable (Modifier) -> Unit)? = null,
+internal fun HomeGridLayout(
     vm: HomeViewModel,
+    onChart: (ChartFeed, Boolean) -> Unit,
+    shelfSettings: Map<HomeShelf, ShelfPlacement>,
+    categoryStrip: @Composable (Modifier) -> Unit,
     topPadding: Dp,
     contentPadding: PaddingValues,
     pullState: PullToRefreshState,
     onCardClick: (Movie.Video) -> Unit,
     onCardLongClick: (Movie.Video) -> Unit,
+    homeRows: List<com.github.avbox.osc.util.HomeRow> = emptyList(),
 ) {
     val sorts by vm.sorts.collectAsStateWithLifecycle()
     val partitions by vm.partitions.collectAsStateWithLifecycle()
@@ -133,6 +139,7 @@ fun HomeGridLayout(
         ) {
             HomeSortTabRow(
                 sorts = sorts,
+                homeRows = homeRows,
                 selectedId = selectedSortId,
                 onSelect = { vm.ensureLoaded(it) },
                 showFilter = sort?.filters?.isNotEmpty() == true,
@@ -177,11 +184,6 @@ fun HomeGridLayout(
                 item(key = "recent_history", span = { GridItemSpan(maxLineSpan) }) {
                     HomeRecentHistory()
                 }
-                if (categoryStrip != null) {
-                    item(key = "category_strip", span = { GridItemSpan(maxLineSpan) }) {
-                        categoryStrip(Modifier)
-                    }
-                }
                 if (tabSort != null && tabSort.filters.isNotEmpty()) {
                     item(key = "chips_${tabSort.id}", span = { GridItemSpan(maxLineSpan) }) {
                         Box(
@@ -195,6 +197,21 @@ fun HomeGridLayout(
                         }
                     }
                 }
+                val showDiscovery = tabId == sorts.firstOrNull()?.id
+                val count = tabPartition?.takeIf { it.state == HomeViewModel.PartitionState.Ready }?.videos?.size ?: 0
+                val slots = if (showDiscovery) discoverySlots(
+                    shelfSettings, (count + gridColumns - 1) / gridColumns, 2, includeCategories = sorts.isNotEmpty(),
+                ) else emptyMap()
+                fun androidx.compose.foundation.lazy.grid.LazyGridScope.addShelves(position: Int) {
+                    for (shelf in slots[position].orEmpty()) {
+                        item("discovery_${shelf.name}", span = { GridItemSpan(maxLineSpan) }) {
+                            if (shelf == HomeShelf.CATEGORIES) categoryStrip(Modifier)
+                            else HomeShelfRow(vm, shelf, shelfSettings.getValue(shelf), onChart,
+                                customTitle = homeRows.firstOrNull { it.shelf == shelf }?.customTitle)
+                        }
+                    }
+                }
+                addShelves(0)
                 when (tabPartition?.state) {
                     null -> if (sorts.isEmpty()) {
                         item(key = "no_sort", span = { GridItemSpan(maxLineSpan) }) {
@@ -234,17 +251,28 @@ fun HomeGridLayout(
 
                     HomeViewModel.PartitionState.Ready -> {
                         val videos = tabPartition.videos
-                        itemsIndexed(
-                            videos,
-                            key = { index, video -> "${index}_${video.id}_${video.name}" },
-                        ) { _, video ->
-                            VodCard(
-                                video = video,
-                                onClick = { onCardClick(video) },
-                                onLongClick = { onCardLongClick(video) },
-                                style = VodCardStyle.Stacked, compactGrid = true,
-                            )
+                        fun androidx.compose.foundation.lazy.grid.LazyGridScope.posters(start: Int, count: Int) {
+                            items(count, key = { i ->
+                                val video = videos[start + i]
+                                "${start + i}_${video.id}_${video.name}"
+                            }) { i ->
+                                val video = videos[start + i]
+                                VodCard(
+                                    video = video,
+                                    onClick = { onCardClick(video) },
+                                    onLongClick = { onCardLongClick(video) },
+                                    style = VodCardStyle.Stacked, compactGrid = true,
+                                )
+                            }
                         }
+                        var start = 0
+                        for (row in slots.keys.filter { it > 0 }.sorted()) {
+                            val end = minOf(row * gridColumns, videos.size)
+                            posters(start, end - start)
+                            addShelves(row)
+                            start = end
+                        }
+                        posters(start, videos.size - start)
                         item(key = "more_$tabId", span = { GridItemSpan(maxLineSpan) }) {
                             LaunchedEffect(videos.size) {
                                 if (tabPartition.hasMore) vm.loadMorePartition(tabPartition)
@@ -264,6 +292,7 @@ fun HomeGridLayout(
                         }
                     }
                 }
+                addShelves(ShelfPlacement.END)
             }
             if (tabPartition?.state == HomeViewModel.PartitionState.Ready) {
                 LaunchedEffect(tabGridState, tabId, tabPartition.videos.size) {
@@ -332,6 +361,7 @@ private fun HomeGridHint(text: String, onRetry: (() -> Unit)? = null) {
 
 @Composable
 private fun HomeSortTabRow(
+    homeRows: List<com.github.avbox.osc.util.HomeRow>,
     sorts: List<MovieSort.SortData>,
     selectedId: String,
     onSelect: (String) -> Unit,
@@ -368,7 +398,10 @@ private fun HomeSortTabRow(
                     onClick = { onSelect(item.id.orEmpty()) },
                     text = {
                         Text(
-                            text = item.name ?: "",
+                            text = homeRows.firstOrNull {
+                                if (item.id == "my0") it.key == com.github.avbox.osc.util.HomeRow.RECOMMENDED
+                                else it.categoryId != null && it.categoryId == item.id
+                            }?.customTitle ?: item.name.orEmpty(),
                             modifier = Modifier.background(if (item.id == selectedId) Color(0xFFBFE4DF) else Color.Black.copy(alpha = .22f), CircleShape)
                                 .padding(horizontal = 11.dp, vertical = 6.dp),
                             color = if (item.id == selectedId) Color(0xFF244443) else Color.White,

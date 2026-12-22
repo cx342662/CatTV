@@ -17,5 +17,17 @@
         <item name="android:windowBackground">@color/window_background</item>
     </style>
 
+    <style name="AppTheme.Detail" parent="AppTheme.NoActionBar">
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowAnimationStyle">@style/DetailWindowAnimation</item>
+    </style>
+
+    <style name="DetailWindowAnimation" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/detail_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/detail_hold</item>
+        <item name="android:activityCloseEnterAnimation">@anim/detail_hold</item>
+        <item name="android:activityCloseExitAnimation">@anim/detail_leave</item>
+    </style>
+
     <style name="AppTheme.Splash" parent="AppTheme.NoActionBar" />
 </resources>

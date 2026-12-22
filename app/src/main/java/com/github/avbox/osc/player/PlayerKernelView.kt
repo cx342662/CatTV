@@ -25,6 +25,10 @@ import master.flame.danmaku.danmaku.model.DanmakuTimer
 import master.flame.danmaku.ui.widget.DanmakuView
 import kotlin.math.abs
 
+internal const val DANMU_OFFSET_LIMIT = 60_000
+
+internal fun commentTime(mediaMs: Long, offsetMs: Int): Long = (mediaMs - offsetMs).coerceAtLeast(0L)
+
 private const val DANMU_SMALL_SEEK_MS = 5000L
 private const val DANMU_SEEK_FADE_IN_DELAY_MS = 80L
 private const val DANMU_SEEK_FADE_IN_MS = 250L
@@ -37,15 +41,17 @@ private const val DANMU_CLOCK_TRACK_GAIN_PER_SEC = 0.3
 class PlayerKernelView : BasePlayerView, DrawHandler.Callback {
 
     private var configuredKernelType = 2
+    private var recoveringVideo = false
 
-    fun configureKernel(type: Int) {
-        if (configuredKernelType == type) return
+    fun configureKernel(type: Int, videoRecovery: Boolean = false) {
+        if (configuredKernelType == type && recoveringVideo == videoRecovery) return
         configuredKernelType = type
+        recoveringVideo = videoRecovery
         requireKernelRebuild()
     }
 
     override fun createPlayer(): com.github.avbox.osc.player.core.KernelPlayer =
-        if (configuredKernelType == 3 && android.os.Build.VERSION.SDK_INT >= 26) MpvPlayer(context) else ExoPlayer(context)
+        if (configuredKernelType == 3 && android.os.Build.VERSION.SDK_INT >= 26) MpvPlayer(context, recoveringVideo) else ExoPlayer(context)
 
     private var danmuView: DanmakuView? = null
 
@@ -368,7 +374,7 @@ class PlayerKernelView : BasePlayerView, DrawHandler.Callback {
         danmuCatchUp = false
         view.animate().cancel()
         view.alpha = 0f
-        view.seekTo(pos)
+        view.seekTo(danmuPosition(pos))
         danmuFadeInRunnable?.let { danmuClockHandler.removeCallbacks(it) }
         val fadeIn = Runnable {
             view.animate().alpha(1f).setDuration(DANMU_SEEK_FADE_IN_MS)
@@ -402,6 +408,17 @@ class PlayerKernelView : BasePlayerView, DrawHandler.Callback {
     }
 
     private fun haveDanmu(): Boolean = danmuView?.isPrepared == true
+
+    @Volatile private var danmuOffsetMs = 0
+
+    internal fun danmuPosition(mediaMs: Long): Long = commentTime(mediaMs, danmuOffsetMs)
+
+    internal fun setDanmuOffset(offsetMs: Int) {
+        if (danmuOffsetMs == offsetMs) return
+        danmuOffsetMs = offsetMs
+        danmuCatchUp = false
+        danmuView?.takeIf { it.isPrepared }?.seekTo(danmuPosition(currentPosition))
+    }
 
     fun setDanmuView(view: DanmakuView?) {
         removeStaleDanmuViews(view)
@@ -554,7 +571,7 @@ class PlayerKernelView : BasePlayerView, DrawHandler.Callback {
             val view = danmuView ?: return@post
             if (isPlaying && view.isPrepared) {
                 startDanmuClock()
-                view.start(currentPosition)
+                view.start(danmuPosition(currentPosition))
             }
         }
     }
@@ -562,8 +579,9 @@ class PlayerKernelView : BasePlayerView, DrawHandler.Callback {
     override fun updateTimer(timer: DanmakuTimer?) {
         val t = timer ?: return
         if (!danmuClockRunning) return
-        val position = danmuClockMs
-        if (position <= 0) return
+        val raw = danmuClockMs
+        if (raw <= 0) return
+        val position = danmuPosition(raw)
         if (!danmuCatchUp) {
             t.update(position)
             return

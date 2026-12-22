@@ -34,6 +34,7 @@ class EngineRenderersFactory(
 ) : DefaultRenderersFactory(context) {
 
     @Volatile var baseDovi = false
+    internal val dolbyCompatibility = DolbyVisionCompatibility(context.applicationContext)
     @Volatile var convertedDovi = false
         private set
 
@@ -89,7 +90,7 @@ class EngineRenderersFactory(
         for (i in firstRendererIndex until out.size) {
             val outputRenderer = out[i]
             if (out[i] is MediaCodecVideoRenderer) {
-                out[i] = DolbyVisionRenderer(out[i], DolbyVisionCompatibility(context.applicationContext), baseActive={baseDovi=it}) { convertedDovi = it }
+                out[i] = DolbyVisionRenderer(out[i], dolbyCompatibility, baseActive={baseDovi=it}) { convertedDovi = it }
                 if (outputRenderer is ReplayableCacheVideoRenderer) {
                     out[i] = outputRenderer.withInputInspection(out[i])
                 }

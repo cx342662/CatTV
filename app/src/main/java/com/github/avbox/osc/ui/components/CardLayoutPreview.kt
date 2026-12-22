@@ -29,11 +29,24 @@ internal fun CardLayoutPreview(videos: List<Movie.Video>, progress: (Movie.Video
     val order = layouts
     val special = stringArrayResource(R.array.showcase_titles)
     val hints = stringArrayResource(R.array.showcase_hints)
+    val newViews = mapOf(
+        38 to (R.string.discovery_filmstrip to R.string.discovery_filmstrip_info),
+        39 to (R.string.discovery_journal to R.string.discovery_journal_info),
+        40 to (R.string.discovery_arch to R.string.discovery_arch_info),
+        41 to (R.string.discovery_twins to R.string.discovery_twins_info),
+    )
     val scope = rememberCoroutineScope()
     CardPickerSheet(stringResource(R.string.card_select_view), onDismiss, backLabel = R.string.common_cancel) {
         if (20 in order) {
             androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                newViews.forEach { (id, labels) ->
+                    val target = order.indexOf(id)
+                    if (target >= 0) item(key = "view-$id") {
+                        SuggestionChip(onClick = { scope.launch { scroll.animateScrollToItem(target) } },
+                            label = { Text(stringResource(labels.first)) })
+                    }
+                }
                 items(special.size) { position ->
                     val i = (position + 5) % special.size
                     val target = order.indexOf(20+i)
@@ -46,11 +59,12 @@ internal fun CardLayoutPreview(videos: List<Movie.Video>, progress: (Movie.Video
         LazyColumn(Modifier.weight(1f), state = scroll, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             items(order.size, key = { order[it] }) { index ->
                 val layout = order[index]
+                val view = newViews[layout]
                 Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, border = if (selected == layout) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null, modifier = Modifier.fillMaxWidth().clickable { onChoose(layout) }) {
                     Column(Modifier.padding(top = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(if (layout in 20..37) special[layout-20] else if (layout >= 15) collectionNames[layout - 15] else if (layout == 6) stringResource(R.string.card_top_information) else names[layout], fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            Text(if (layout in 20..37) hints[layout-20] else if(layout >= 15) stringArrayResource(R.array.navigation_descriptions)[layout - 15] else descriptions[layout], fontSize = 13.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (view != null) stringResource(view.first) else if (layout in 20..37) special[layout-20] else if (layout >= 15) collectionNames[layout - 15] else if (layout == 6) stringResource(R.string.card_top_information) else names[layout], fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text(if (view != null) stringResource(view.second) else if (layout in 20..37) hints[layout-20] else if(layout >= 15) stringArrayResource(R.array.navigation_descriptions)[layout - 15] else descriptions[layout], fontSize = 13.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         HomeCardCollection(layout, videos, progress, { onChoose(layout) }, edgePadding = 16.dp, onCollectionClick = { onChoose(layout) })
                     }

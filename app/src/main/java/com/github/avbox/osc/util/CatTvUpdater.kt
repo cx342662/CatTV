@@ -7,16 +7,21 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import com.github.avbox.osc.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 /**
  * CatTV's opt-in updater. Sources updates exclusively from the project's GitHub Releases.
@@ -36,82 +41,117 @@ object CatTvUpdater {
         val releaseNotes: String = "",
     )
 
+    private const val RELEASES = "https://github.com/cx342662/CatTV/releases/"
+    private const val MANIFEST = RELEASES + "latest/download/mobile-update.json"
+    private const val ACCELERATOR = "https://gh-proxy.com/"
+    private const val MOBILE_PACKAGE = "com.cattv.mobile"
+    private val sha256 = Regex("[a-fA-F0-9]{64}")
+    private val mobileTag = Regex("[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}")
+
+    // Use a separate client with system trust and no site cookies or custom video interceptors.
+    private val metadataClient by lazy {
+        OkHttpClient.Builder()
+            .followSslRedirects(false)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(7, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
     suspend fun checkForUpdate(context: Context): UpdateInfo? = withContext(Dispatchers.IO) {
-        try {
-            checkMobileReleases(context)
-        } catch (error: kotlinx.coroutines.CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            AppLog.e("CatTvUpdater", error)
-            checkPublishedManifest(context)
+        checkFeeds(context.packageName, BuildConfig.VERSION_NAME, ::readMetadata)
+    }
+
+    private fun readMetadata(url: String): String {
+        val api = url == RELEASE_API
+        val limit = if (api) 2L * 1024 * 1024 else 64L * 1024
+        val request = Request.Builder().url(url)
+            .header("User-Agent", "CatTV-Android")
+            .header("Accept", if (api) "application/vnd.github+json" else "*/*")
+            .header("Cache-Control", "no-cache")
+            .build()
+        return metadataClient.newCall(request).execute().use { response ->
+            check(response.code == 200) { "Update check HTTP ${response.code}" }
+            val bytes = response.peekBody(limit + 1).bytes()
+            check(bytes.isNotEmpty() && bytes.size <= limit) { "Invalid update response length" }
+            bytes.toString(Charsets.UTF_8)
         }
     }
 
-    private fun checkMobileReleases(context: Context): UpdateInfo? {
-        val connection = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6000
-            readTimeout = 12000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "CatTV-Android")
+    // A healthy feed with no newer version is a success. Only failures advance to the next route.
+    internal suspend fun checkFeeds(
+        packageName: String,
+        current: String,
+        read: (String) -> String,
+    ): UpdateInfo? {
+        val routes = if (packageName == MOBILE_PACKAGE) {
+            listOf(RELEASE_API, MANIFEST, ACCELERATOR + MANIFEST)
+        } else {
+            listOf(RELEASE_API)
         }
-        try {
-            if (connection.responseCode == 404) error("Release API unavailable")
-            check(connection.responseCode == 200) { "GitHub 返回状态 ${connection.responseCode}" }
-            val releases = org.json.JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
-            val json = selectMobileRelease(releases) ?: return null
-            if (json.optBoolean("draft") || json.optBoolean("prerelease")) return null
-            val version = json.optString("tag_name").trimStart('v', 'V')
-            if (!isNewerVersion(version, BuildConfig.VERSION_NAME)) return null
-            val assets = json.getJSONArray("assets")
-            val coexist = context.packageName == "com.cattv.mobile"
-            for (i in 0 until assets.length()) {
-                val asset = assets.getJSONObject(i)
-                val name = asset.optString("name")
-                if (!name.endsWith(".apk", ignoreCase = true)) continue
-                if (name.endsWith("_coexist_arm64-v8a.apk", ignoreCase = true) != coexist) continue
-                val digest = asset.optString("digest")
-                // Fail closed: no published sha256 digest = no automatic installation.
-                if (!digest.startsWith("sha256:") || digest.length != 71) continue
-                val url = asset.getString("browser_download_url")
-                val size = asset.optLong("size", 0L)
-                if (!url.startsWith("https://github.com/cx342662/CatTV/releases/download/") ||
-                    size !in 1..MAX_APK_BYTES) continue
-                return UpdateInfo(version, url, digest.substringAfter(':'), size, json.optString("body"))
+        for (url in routes) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val text = read(url)
+                currentCoroutineContext().ensureActive()
+                return if (url == RELEASE_API) {
+                    parseReleases(text, packageName, current)
+                } else {
+                    parseManifest(text, current, accelerated = url != MANIFEST)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (url == routes.last()) throw failure
+                AppLog.e("CatTvUpdater", failure)
             }
-            error("此版本没有带 SHA-256 校验的 APK，请联系维护者")
-        } finally {
-            connection.disconnect()
         }
+        error("No update routes")
     }
 
-    private fun checkPublishedManifest(context: Context): UpdateInfo? {
-        val connection = (URL("https://github.com/cx342662/CatTV/releases/latest/download/mobile-update.json").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12000
-            readTimeout = 12000
-            setRequestProperty("User-Agent", "CatTV-Android")
+    private fun parseReleases(text: String, packageName: String, current: String): UpdateInfo? {
+        val json = selectMobileRelease(org.json.JSONArray(text)) ?: error("No mobile release found")
+        val version = json.getString("tag_name").trimStart('v', 'V')
+        if (!isNewerVersion(version, current)) return null
+        val assets = json.getJSONArray("assets")
+        val coexist = packageName == MOBILE_PACKAGE
+        for (i in 0 until assets.length()) {
+            val asset = assets.getJSONObject(i)
+            val name = asset.optString("name")
+            if (!name.endsWith(".apk", ignoreCase = true)) continue
+            if (name.endsWith("_coexist_arm64-v8a.apk", ignoreCase = true) != coexist) continue
+            val digest = asset.optString("digest")
+            if (!digest.startsWith("sha256:") || !sha256.matches(digest.substringAfter(':'))) continue
+            val url = asset.getString("browser_download_url")
+            val size = asset.optLong("size", 0L)
+            if (!url.startsWith(RELEASES + "download/") || size !in 1..MAX_APK_BYTES) continue
+            return UpdateInfo(version, url, digest.substringAfter(':'), size, json.optString("body"))
         }
-        try {
-            check(connection.responseCode == 200) { "Update manifest HTTP ${connection.responseCode}" }
-            val text = connection.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(text)
-            val version = json.getString("version")
-            if (!isNewerVersion(version, BuildConfig.VERSION_NAME)) return null
-            check(json.getString("packageName") == context.packageName) { "Update package mismatch" }
-            val url = json.getString("url")
-            val hash = json.getString("sha256")
-            val size = json.getLong("size")
-            check(url.startsWith("https://github.com/cx342662/CatTV/releases/download/") &&
-                Regex("[0-9a-fA-F]{64}").matches(hash) && size in 1..MAX_APK_BYTES) { "Invalid update manifest" }
-            return UpdateInfo(version, url, hash, size, json.optString("notes"))
-        } finally {
-            connection.disconnect()
-        }
+        error("No compatible APK with SHA-256")
+    }
+
+    private fun parseManifest(text: String, current: String, accelerated: Boolean): UpdateInfo? {
+        val json = JSONObject(text)
+        val version = json.getString("version")
+        check(mobileTag.matches(version) && json.getString("packageName") == MOBILE_PACKAGE)
+        val url = json.getString("url")
+        val hash = json.getString("sha256")
+        val size = json.getLong("size")
+        val prefix = RELEASES + "download/v$version/"
+        val file = url.removePrefix(prefix)
+        check(url.startsWith(prefix) && file.matches(Regex("[A-Za-z0-9._-]+_coexist_arm64-v8a\\.apk")) &&
+            sha256.matches(hash) && size in 1..MAX_APK_BYTES) { "Invalid update manifest" }
+        if (!isNewerVersion(version, current)) return null
+        // Never present free-form text from a third-party relay. APK signature verification is mandatory.
+        return UpdateInfo(version, url, hash, size, if (accelerated) "" else json.optString("notes"))
     }
 
     internal fun downloadUrls(url: String, accelerated: Boolean): List<String> {
-        require(url.startsWith("https://github.com/cx342662/CatTV/releases/download/"))
+        require(url.startsWith(RELEASES + "download/"))
         val publicApk = url.endsWith(".apk", ignoreCase = true) && url.none { it in "?#@" }
-        return if (accelerated && publicApk) listOf("https://gh-proxy.com/$url", url) else listOf(url)
+        return if (accelerated && publicApk) listOf(ACCELERATOR + url, url) else listOf(url)
     }
 
     internal suspend fun <T> downloadWithFallback(url: String, accelerated: Boolean,
@@ -180,7 +220,7 @@ object CatTvUpdater {
                     ensureActive()
                     val actual = sha.digest().joinToString("") { "%02x".format(it) }
                     check(actual.equals(update.expectedSha256, ignoreCase = true)) { "APK 校验失败" }
-                    verifyArchive(context, file)
+                    verifyArchive(context, file, update.versionName)
                     file
                 } catch (e: Exception) {
                     file.delete()
@@ -199,7 +239,7 @@ object CatTvUpdater {
     }
 
     @Suppress("DEPRECATION")
-    private fun verifyArchive(context: Context, apk: File) {
+    private fun verifyArchive(context: Context, apk: File, expectedVersion: String) {
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= 28)
             PackageManager.GET_SIGNING_CERTIFICATES
@@ -207,6 +247,7 @@ object CatTvUpdater {
         val candidate = pm.getPackageArchiveInfo(apk.absolutePath, flags)
             ?: error("不是有效的 Android 安装包")
         check(candidate.packageName == context.packageName) { "安装包应用标识不一致" }
+        check(candidate.versionName == expectedVersion) { "安装包版本与更新信息不一致" }
         val installed = pm.getPackageInfo(context.packageName, flags)
         val incoming = if (Build.VERSION.SDK_INT >= 28)
             candidate.signingInfo?.apkContentsSigners

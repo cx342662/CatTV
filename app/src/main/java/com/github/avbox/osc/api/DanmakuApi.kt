@@ -69,53 +69,58 @@ class DanmakuApi {
         }
 
         @JvmStatic
-        suspend fun search(name: String?, episode: String?, pageUrl: String? = null, allowRemote: Boolean = true): String? {
+        suspend fun search(name: String?, episode: String?, pageUrl: String? = null, allowRemote: Boolean = true): String? =
+            nextComments(name, episode, pageUrl, allowRemote, emptySet())?.content
+
+        internal suspend fun nextComments(
+            name: String?, episode: String?, pageUrl: String?, allowRemote: Boolean, tried: Set<CommentRoute>,
+        ): AutoComments? {
             val seq = searchSeq.get()
             return withContext(Dispatchers.IO) {
                 val title = name.orEmpty().trim()
                 val page = PlatformPage.parse(pageUrl)
                 val configured = getApiUrl()
                 if (title.isBlank() && page == null) return@withContext null
-
-                // The loopback service is independent of site APIs, proxies and remote gateway availability.
-                val local = com.github.avbox.osc.runtime.node.LogVar.endpoint()
-                if (local != null && page != null) {
-                    localPageComments(local, page, seq)?.let { return@withContext it }
-                }
-                if (allowRemote && page != null && page.video.isNotEmpty()) {
-                    platformComments(page, configured, seq, directOnly = true)?.let { return@withContext it }
-                }
-                if (local != null && title.isNotEmpty()) {
-                    val found = attempt(seq, 17000L) {
-                        val file = android.net.Uri.parse(pageUrl.orEmpty()).lastPathSegment.orEmpty()
-                        attempt(seq, 4500L) { matchFile(local, file, title, episode.orEmpty(), seq) }
-                            ?: searchLocal(local, title, episode.orEmpty(), seq)
-                    }
-                    if (!found.isNullOrBlank()) return@withContext found
-                }
-                if (!allowRemote) return@withContext null
-                if (page != null) {
-                    platformComments(page, configured, seq, remoteOnly = true)?.let { return@withContext it }
-                } else {
-                    val found = attempt(seq, 5500L) {
-                        VarietyDanmu.lookup(title, episode.orEmpty()) { request ->
-                            awaitResponse(refClient.newCall(request), seq).use { response ->
-                                if (!response.isSuccessful) throw IOException("MediaRef HTTP " + response.code)
-                                val bytes = response.peekBody(2097153L).bytes()
-                                require(bytes.size <= 2097152)
-                                bytes.decodeToString()
+                val localEndpoint = CommentEndpoint { com.github.avbox.osc.runtime.node.LogVar.endpoint() }
+                val order = commentRoutes(DanmuSettingsState.config.autoOrder, true, allowRemote,
+                    normalizeBaseUrl(configured) != normalizeBaseUrl(BUILTIN_API), tried)
+                val attempted = tried.toMutableSet()
+                for (route in order) {
+                    ensureCurrent(seq)
+                    attempted += route
+                    val local = localEndpoint.forRoute(route, page != null, title.isNotEmpty())
+                    ensureCurrent(seq)
+                    val result = when (route) {
+                        CommentRoute.LOCAL_PAGE -> if (local != null && page != null) localPageComments(local, page, seq) else null
+                        CommentRoute.DIRECT -> if (page != null && page.video.isNotEmpty()) {
+                            attempt(seq, 6500L) { platformComments(page, configured, seq, directOnly = true) }
+                        } else null
+                        CommentRoute.LOCAL_NAME -> if (local != null && title.isNotEmpty()) attempt(seq, 11500L) {
+                            val file = android.net.Uri.parse(pageUrl.orEmpty()).lastPathSegment.orEmpty()
+                            attempt(seq, 3500L) { matchFile(local, file, title, episode.orEmpty(), seq) }
+                                ?: searchLocal(local, title, episode.orEmpty(), seq)
+                        } else null
+                        CommentRoute.PLATFORM -> attempt(seq, 11000L) {
+                            val found = page ?: attempt(seq, 5500L) {
+                                VarietyDanmu.lookup(title, episode.orEmpty()) { request ->
+                                    awaitResponse(refClient.newCall(request), seq).use { response ->
+                                        if (!response.isSuccessful) throw IOException("MediaRef HTTP " + response.code)
+                                        val bytes = response.peekBody(2097153L).bytes()
+                                        require(bytes.size <= 2097152)
+                                        bytes.decodeToString()
+                                    }
+                                }
                             }
+                            if (found == null) null else platformComments(found, configured, seq, remoteOnly = page != null)
+                        }
+                        CommentRoute.CUSTOM, CommentRoute.BUILTIN -> if (title.isBlank()) null else attempt(seq, 9500L) {
+                            val endpoint = if (route == CommentRoute.CUSTOM) configured else BUILTIN_API
+                            if (!hasPlaceholder(endpoint) && !isDanmakuSearchApi(endpoint)) {
+                                searchBuiltin(endpoint, title, episode, seq)
+                            } else searchRemote(endpoint, title, episode, seq)
                         }
                     }
-                    if (found != null) platformComments(found, configured, seq)?.let { return@withContext it }
-                }
-                for (endpoint in listOf(configured, BUILTIN_API).distinctBy(::normalizeBaseUrl)) {
-                    val result = attempt(seq, 9500L) {
-                        if (!hasPlaceholder(endpoint) && !isDanmakuSearchApi(endpoint)) {
-                            searchBuiltin(endpoint, title, episode, seq)
-                        } else searchRemote(endpoint, title, episode, seq)
-                    }
-                    if (!result.isNullOrBlank()) return@withContext result
+                    if (!result.isNullOrBlank()) return@withContext AutoComments(result, attempted.toSet())
                 }
                 null
             }
@@ -838,6 +843,43 @@ class DanmakuApi {
 
         private fun parseUrl(body: String?): String {
             return com.github.avbox.osc.bean.DanmuSearchResponse.resolve(body)
+        }
+    }
+}
+
+internal enum class CommentRoute { LOCAL_PAGE, DIRECT, LOCAL_NAME, PLATFORM, CUSTOM, BUILTIN }
+
+internal class CommentEndpoint(private val start: suspend () -> String?) {
+    private var checked = false
+    private var address: String? = null
+
+    suspend fun forRoute(route: CommentRoute, hasPage: Boolean, hasTitle: Boolean): String? {
+        val needed = (route == CommentRoute.LOCAL_PAGE && hasPage) ||
+            (route == CommentRoute.LOCAL_NAME && hasTitle)
+        if (!needed) return null
+        if (!checked) {
+            address = start()
+            checked = true
+        }
+        return address
+    }
+}
+
+internal data class AutoComments(val content: String, val attempted: Set<CommentRoute>)
+
+internal fun commentRoutes(
+    preference: Int, local: Boolean, remote: Boolean, custom: Boolean, tried: Set<CommentRoute>,
+): List<CommentRoute> {
+    val order = when (preference) {
+        1 -> listOf(CommentRoute.CUSTOM, CommentRoute.BUILTIN)
+        2 -> listOf(CommentRoute.LOCAL_PAGE, CommentRoute.LOCAL_NAME)
+        else -> emptyList()
+    }
+    return (order + CommentRoute.entries).distinct().filter {
+        it !in tried && when (it) {
+            CommentRoute.LOCAL_PAGE, CommentRoute.LOCAL_NAME -> local
+            CommentRoute.CUSTOM -> remote && custom
+            else -> remote
         }
     }
 }

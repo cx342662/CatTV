@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.github.avbox.osc.R
 import com.github.avbox.osc.player.BasePlayerView
 import com.github.avbox.osc.player.ExoPlayer
+import com.github.avbox.osc.player.MpvVideoOutput
 import com.github.avbox.osc.player.core.DecodeKindRule
 import com.github.avbox.osc.player.core.PlayerDecodeKind
 import com.github.avbox.osc.player.engine.AudioCodecChoice
@@ -52,8 +53,11 @@ internal object InfoOsdText {
         val mpv = view?.mediaPlayer as? com.github.avbox.osc.player.MpvPlayer
         if (mpv != null) {
             fun fields(vararg keys: String) = keys.mapNotNull { mpv.technicalProperty(it) }.joinToString(" · ").ifBlank { "-" }
-            left.add("内核" to fields("mpv-version"))
-            left.add(context.getString(R.string.osd_video) to fields("video-format", "video-params/w", "video-params/h", "video-params/pixelformat", "video-params/gamma"))
+            val profile = mpv.technicalProperty(MpvVideoOutput.PROFILE)?.toIntOrNull()
+                ?.takeIf { it > 0 }?.let { " · DV P$it" }.orEmpty()
+            left.add("内核" to fields("mpv-version", "current-vo"))
+            left.add(context.getString(R.string.osd_video) to
+                (fields("video-format", "video-params/w", "video-params/h", "video-params/pixelformat", "video-params/gamma", MpvVideoOutput.MATRIX) + profile))
             left.add(context.getString(R.string.osd_decoder) to fields("video-codec", "hwdec-current"))
             left.add(context.getString(R.string.osd_audio) to AudioOutput.describeMpv(mpv::technicalProperty))
             mpv.technicalProperty("frame-drop-count")?.let { left.add("丢帧" to it) }

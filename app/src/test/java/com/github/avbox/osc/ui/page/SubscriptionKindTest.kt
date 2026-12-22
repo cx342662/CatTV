@@ -18,6 +18,9 @@ class SubscriptionKindTest {
         assertEquals(SubscriptionKind.BOX, subscriptionKind("a.txt", """{"sites":[{"api":"csp_Demo"}]}"""))
     }
     @Test fun classifySubscriptions() {
+        assertEquals(SubscriptionKind.CAT, subscriptionKindHint("https://example.test/index.js.md5"))
+        assertEquals(SubscriptionKind.JS, subscriptionKindHint("https://example.test/index.js"))
+        assertEquals(SubscriptionKind.UNKNOWN, subscriptionKind("index.js.md5", "upstream error"))
         assertEquals(SubscriptionKind.CAT, subscriptionKind("index.js.md5", "a".repeat(32)))
         assertEquals(SubscriptionKind.UNKNOWN, subscriptionKind("index.js.md5", ""))
         assertEquals(SubscriptionKind.PY, subscriptionKind("a.json", "", listOf("./a.py")))

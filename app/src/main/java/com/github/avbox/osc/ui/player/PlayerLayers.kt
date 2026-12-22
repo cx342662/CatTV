@@ -272,7 +272,11 @@ fun PlayerSpeedBoostHint(state: PlayerUiState) {
     PlayerHintVisibility(visible = state.speedBoostVisible && !state.tipVisible) {
         HintPillLayer {
             Text(
-                text = "%.1f X".format(state.speedBoostValue),
+                text = "%.1fx  ".format(state.speedBoostValue) + stringResource(when {
+                    state.boostLocked -> R.string.boost_locked
+                    state.boostLockReady -> R.string.boost_lock_ready
+                    else -> R.string.boost_drag
+                }),
                 color = Color.White,
                 fontSize = playerTextSize(R.dimen.ts_26),
                 fontWeight = FontWeight.Bold,

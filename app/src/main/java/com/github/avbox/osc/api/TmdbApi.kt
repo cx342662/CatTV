@@ -1,6 +1,8 @@
 package com.github.avbox.osc.api
 
 import com.github.avbox.osc.bean.TmdbCastMember
+import com.github.avbox.osc.bean.ChartFeed
+import com.github.avbox.osc.bean.PlatformFilter
 import com.github.avbox.osc.bean.TmdbDetail
 import com.github.avbox.osc.bean.TmdbEpisode
 import com.github.avbox.osc.bean.TmdbEpisodeRef
@@ -249,6 +251,34 @@ object TmdbApi {
         )
     }
 
+    internal suspend fun chart(
+        key: String, base: String, feed: ChartFeed, page: Int, filter: PlatformFilter? = null,
+    ): String {
+        require(key.isNotBlank() && page in 1..500)
+        val url = apiBaseUrl(base) + "/$API_PATH/" + feed.path
+        val response = Http.getRaw(url, authInit(key) {
+            if (feed.isTopic) {
+                topicParams(feed).forEach { (field, value) -> params(field, value) }
+            } else if (feed.network > 0 || feed == ChartFeed.VARIETY) {
+                params("include_adult", "false")
+                if (feed.network > 0) platformParams(feed, filter).forEach { (field, value) -> params(field, value) }
+                if (feed == ChartFeed.VARIETY) {
+                    params("sort_by", "popularity.desc")
+                    val format = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT)
+                    val now = System.currentTimeMillis()
+                    params("air_date.gte", format.format(java.util.Date(now - 30L * 86_400_000L)))
+                    params("air_date.lte", format.format(java.util.Date(now)))
+                    params("with_genres", "10764|10767")
+                    params("with_original_language", "zh")
+                }
+            }
+            params("language", searchLanguage())
+            params("page", page.toString())
+        })
+        if (response.code !in HTTP_SUCCESS_MIN..HTTP_SUCCESS_MAX) throw HttpException(response.code)
+        return String(response.body, Charsets.UTF_8)
+    }
+
     suspend fun recommendations(apiKey: String, apiBase: String, mediaType: String, id: Int): List<TmdbSearchHit> {
         if (id <= 0 || mediaType !in listOf(MEDIA_MOVIE, MEDIA_TV) || apiKey.isBlank()) return emptyList()
         suspend fun fetch(section: String): List<TmdbSearchHit> {
@@ -309,6 +339,10 @@ object TmdbApi {
                 }?.toIntArray()
             ).takeIf { it >= 0 },
             certifications = com.github.avbox.osc.util.AgeCertification.parse(json),
+            imdbId = com.github.avbox.osc.bean.SkipMetadata.imdbId(
+                root.stringOrNull("imdb_id")
+                    ?: root.get("external_ids")?.takeIf { it.isJsonObject }?.asJsonObject?.stringOrNull("imdb_id")
+            ),
             originalLanguage = root.stringOrNull("original_language"),
             overview = root.stringOrNull("overview").orEmpty(),
             releaseDate = root.stringOrNull("release_date")?.takeIf { it.isNotBlank() }
@@ -361,6 +395,7 @@ object TmdbApi {
                     stillPath = item.stringOrNull("still_path").orEmpty(),
                     seasonNumber = item.intOrNull("season_number") ?: root.intOrNull("season_number") ?: 0,
                     episodeNumber = number,
+                    overview = item.stringOrNull("overview"),
                 ),
                 number,
             )
@@ -779,7 +814,7 @@ object TmdbApi {
             val url = apiBaseUrl(apiBaseUrl) + "/" + API_PATH + "/" + mediaType + "/" + id
             val response = Http.getRaw(url, authInit(apiKey) {
                 params("language", searchLanguage())
-                params("append_to_response", CREDITS_KEY + ",release_dates,content_ratings,recommendations,similar")
+                params("append_to_response", CREDITS_KEY + ",release_dates,content_ratings,recommendations,similar,external_ids")
             })
             val text = String(response.body, Charsets.UTF_8)
             if (response.code !in HTTP_SUCCESS_MIN..HTTP_SUCCESS_MAX) {

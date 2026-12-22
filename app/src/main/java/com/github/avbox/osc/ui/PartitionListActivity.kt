@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -364,12 +362,11 @@ private fun VideoGrid(
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val layout = adaptive()
-    val showTopic = layout.tablet && topic.isNotBlank() && videos.isNotEmpty()
-    val left = if (showTopic && layout.split) minOf(maxWidth * .24f, 320.dp) else 0.dp
+    val showTopic = layout.tablet && !layout.split && !topicCover.isNullOrBlank() && topic.isNotBlank() && videos.isNotEmpty()
     @Composable fun cover(modifier: Modifier) {
         androidx.compose.material3.Surface(modifier, shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
             androidx.compose.foundation.layout.Box {
-                com.github.avbox.osc.ui.components.CollectionPicture(topicCover ?: videos.firstOrNull()?.pic, Modifier.fillMaxSize())
+                com.github.avbox.osc.ui.components.CollectionPicture(topicCover, Modifier.fillMaxSize())
                 if (topicLogo != null) coil3.compose.AsyncImage(
                     model = topicLogo, contentDescription = topic,
                     modifier = Modifier.align(androidx.compose.ui.Alignment.Center).fillMaxSize(.7f),
@@ -385,10 +382,9 @@ private fun VideoGrid(
             }
         }
     }
-    if (left > 0.dp) cover(Modifier.width(left).fillMaxHeight().padding(start = 16.dp, top = topPadding + 28.dp, bottom = 16.dp))
     val layoutMode by com.github.avbox.osc.util.HomeSettings.layoutFlow.collectAsState()
     val gridColumns = com.github.avbox.osc.ui.libraryColumns(
-        (maxWidth - left - 32.dp).value.toInt(),
+        (maxWidth - 32.dp).value.toInt(),
 
     )
     val gridState = rememberLazyGridState()
@@ -401,9 +397,9 @@ private fun VideoGrid(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPadding + 28.dp, bottom = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.padding(start = left).fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
     ) {
-        if (showTopic && left == 0.dp) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+        if (showTopic) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
             cover(Modifier.height(minOf(maxWidth * .34f, 300.dp)))
         }
         itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { _, video ->

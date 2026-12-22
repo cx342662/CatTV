@@ -5,6 +5,7 @@ import com.github.avbox.osc.api.ApiConfig
 import com.github.avbox.osc.bean.ParseBean
 import com.github.avbox.osc.data.WatchProgressStore
 import com.github.avbox.osc.player.controller.VodControlListener
+import com.github.avbox.osc.player.danmu.DanmuFile
 import com.github.avbox.osc.player.state.DanmuSettingSheetState
 import com.github.avbox.osc.util.DanmuSettingsState
 import com.github.avbox.osc.util.AppLog
@@ -15,11 +16,17 @@ class PlayContainerControlListener(private val container: PlayContainer) : VodCo
 
     override fun showDanmuSetting() {
         if (!container.isAttached()) return
+        val episode = container.scheduler.progressKey()
+        fun display(enabled: Boolean) {
+            val loader = container.danmuLoadController
+            if (loader != null) loader.setDisplayEnabled(enabled) else DanmuSettingsState.open = enabled
+        }
         container.playerController.getUiState().openDanmuSettingSheet(
             DanmuSettingSheetState(
+                loadedCount = { container.playerController.getUiState().danmuCount },
+                sourceLabel = container.scheduler::danmuSourceLabel,
                 onVisibilityChanged = { enabled ->
-                    val loader = container.danmuLoadController
-                    if (loader != null) loader.setDisplayEnabled(enabled) else DanmuSettingsState.open = enabled
+                    display(enabled)
                     if (enabled) container.scheduler.requestDanmuIfMissing()
                 },
                 onLegacySearch = { searchDanmuUi(false) },
@@ -27,11 +34,34 @@ class PlayContainerControlListener(private val container: PlayContainer) : VodCo
                 onOpenSearch = { container.openDanmuSearchSheet() },
                 onReset = {
                     DanmuSettingsState.reset()
-                    container.danmuLoadController?.setDisplayEnabled(DanmuSettingsState.config.open)
+                    container.danmuLoadController?.setOffset(0)
                     container.applyDanmuSettings(false)
                     container.scheduler.requestDanmuIfMissing()
                 },
-                onSettingsApplied = { forColor -> container.applyDanmuSettings(forColor) },
+                isTemporarilyClosed = { container.danmuLoadController?.temporarilyClosed == true },
+                onApiChanged = { DanmuSettingsState.api = it },
+                onStyleChanged = {
+                    DanmuSettingsState.applyStyle(it)
+                    container.applyDanmuSettings(false)
+                },
+                offsetMs = { container.playerController.getUiState().danmuOffsetMs },
+                onOffsetChanged = { container.danmuLoadController?.setOffset(it) },
+                onOrderChanged = { order ->
+                    DanmuSettingsState.setAutoOrder(order)
+                    container.scheduler.requestDanmuIfMissing()
+                },
+                onRematch = { done ->
+                    display(true)
+                    container.scheduler.rematchDanmu(done)
+                },
+                onImport = { uri ->
+                    val text = DanmuFile.read(container.context.contentResolver, uri)
+                    if (text != null && container.isAttached() && episode == container.scheduler.progressKey()) {
+                        DanmuSettingsState.open = true
+                        container.checkDanmu(text, null)
+                        true
+                    } else false
+                },
             ),
         )
     }

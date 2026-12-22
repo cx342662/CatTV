@@ -62,6 +62,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.avbox.osc.R
 import com.github.avbox.osc.api.ApiConfig
 import com.github.avbox.osc.ui.ConfigManageActivity
+import com.github.avbox.osc.ui.ShareCheckSheet
 import com.github.avbox.osc.ui.components.AVBoxAlertDialog
 import com.github.avbox.osc.ui.components.AVBoxBottomSheet
 import com.github.avbox.osc.ui.components.CapsuleSegmentedButton
@@ -114,18 +115,32 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
     val tmdbTesting by vm.tmdbTesting().collectAsState()
 
     val isVod = mode == ConfigMode.Vod
+    var catSettings by rememberSaveable { mutableStateOf(initialMode == "Cat") }
+    var checkShares by remember { mutableStateOf(false) }
+    if (isVod && checkShares) ShareCheckSheet(emptyList(), { checkShares = false })
     val isTmdb = mode == ConfigMode.Tmdb
     val kindFilter = rememberSaveable { mutableStateOf("") }
-    val localKinds by androidx.compose.runtime.produceState(emptyMap<String, String>(), vodItems) {
-        if (isVod) value = vm.localKinds(vodItems.map { parseSubscribe(it).url })
+    val currentItems = if (isVod) vodItems else liveItems
+    val local by androidx.compose.runtime.produceState(emptyMap<String, LocalSubscription>(), currentItems, activeUrl) {
+        if (!isTmdb) value = vm.localSubscriptions(currentItems.map { parseSubscribe(it).url })
     }
-    val classified = remember(vodItems, sourceStats, localKinds) {
+    val classified = remember(vodItems, sourceStats, local) {
         vodItems.associateWith { raw ->
             val url = parseSubscribe(raw).url
-            sourceStats[url]?.kind?.takeIf { it.isNotBlank() && it != "UNKNOWN" } ?: localKinds[url].orEmpty()
+            sourceStats[url]?.kind?.takeIf { it.isNotBlank() && it != "UNKNOWN" }
+                ?: local[url]?.kind ?: subscriptionKindHint(url).name
         }
     }
-    val currentItems = if (isVod) vodItems else liveItems
+    val visibleVod = vodItems.filter { kindFilter.value.isEmpty() || classified[it] == kindFilter.value }
+    var ordering by rememberSaveable(mode) { mutableStateOf(false) }
+    if (ordering && !isTmdb) {
+        val entries = remember { if (isVod) visibleVod else liveItems }
+        SubscriptionOrderSheet(entries, if (isVod) activeUrl else if (liveFollow) "" else liveActiveUrl,
+            { url -> subscriptionIcon(url, sourceStats, local) }, { ordering = false }) {
+            vm.saveOrder(if (isVod) SubscribeMode.Vod else SubscribeMode.Live, it)
+            ordering = false
+        }
+    }
 
     LaunchedEffect(currentItems, mode) {
         if (!isTmdb) vm.ensureSourceStats(currentItems.map { parseSubscribe(it).url })
@@ -136,6 +151,13 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
             vm.clearToast()
         }
+    }
+
+    if (isVod && catSettings) {
+        val back = { if (initialMode == "Cat") onNavigateBack() else catSettings = false }
+        androidx.activity.compose.BackHandler(onBack = back)
+        CatSourceSettings(vm, back)
+        return
     }
 
     LaunchedEffect(mode) {
@@ -248,24 +270,47 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
                     detectTapGestures(onTap = { focusManager.clearFocus() })
                 },
         ) {
-            Text(
-                text = stringResource(when(mode) {
-                    ConfigMode.Vod -> R.string.common_vod
-                    ConfigMode.Live -> R.string.common_live
-                    ConfigMode.Tmdb -> R.string.common_tmdb
-                }),
-                modifier = Modifier.padding(start = 24.dp, top = topPad, bottom = 8.dp),
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = topPad, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(when(mode) {
+                        ConfigMode.Vod -> R.string.common_vod
+                        ConfigMode.Live -> R.string.common_live
+                        ConfigMode.Tmdb -> R.string.common_tmdb
+                    }),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                )
+                if (mode == ConfigMode.Live && !manageMode && liveItems.size > 1) {
+                    OrderSourcesButton { ordering = true }
+                }
+                if (isVod && !manageMode) {
+                    TextButton(onClick = { catSettings = true }) {
+                        Text(stringResource(R.string.node_config_title))
+                    }
+                    TextButton(onClick = { checkShares = true }) {
+                        Text(stringResource(R.string.share_check_title))
+                    }
+                }
+            }
             if (isVod) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     if (context is ConfigManageActivity) MixedPanel(vm,context)
-                    val count = vodItems.count { kindFilter.value.isEmpty() || classified[it] == kindFilter.value }
-                    Text("${count} 个接口", Modifier.padding(start = 8.dp, bottom = 6.dp),
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.subscription_count, visibleVod.size),
+                            Modifier.weight(1f).padding(start = 8.dp, bottom = 6.dp),
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!manageMode && visibleVod.size > 1) OrderSourcesButton { ordering = true }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("" to "全部", "BOX" to "TVBox", "PY" to "PY", "JS" to "JS").forEach { (kind, label) ->
+                        val filters = listOf("" to stringResource(R.string.common_all), "BOX" to "TVBox", "PY" to "PY", "JS" to "JS")
+                        val cat = SubscriptionKind.CAT
+                        val showCat = cat.name in classified.values || kindFilter.value == cat.name
+                        val choices = if (showCat) filters + (cat.name to cat.label) else filters
+                        choices.forEach { (kind, label) ->
                             val active = kindFilter.value == kind
                             androidx.compose.material3.Surface(
                                 onClick = { if (manageMode) vm.exitManageMode(); kindFilter.value = kind },
@@ -298,9 +343,7 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
                 label = "configSegment",
             ) { m ->
                 val vodMode = m == ConfigMode.Vod
-                val configItems = if (vodMode) vodItems.filter {
-                    kindFilter.value.isEmpty() || classified[it] == kindFilter.value
-                } else liveItems
+                val configItems = if (vodMode) visibleVod else liveItems
                 if (m == ConfigMode.Tmdb) {
                     ConfigTmdbScreen(
                         state = tmdbState,
@@ -334,12 +377,6 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
                         )
                     }
                 } else {
-                    val ordered = remember(configItems, activeUrl, liveActiveUrl, liveFollow, vodMode) {
-                        configItems.sortedByDescending {
-                            val url = parseSubscribe(it).url
-                            if (vodMode) url == activeUrl else !liveFollow && url == liveActiveUrl
-                        }
-                    }
                     LazyColumn(
                         state = rememberLazyListState(),
                         modifier = Modifier
@@ -367,7 +404,7 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
                                 )
                             }
                         }
-                        items(ordered, key = { "${m.name}#$it" }) { value ->
+                        items(configItems, key = { "${m.name}#$it" }) { value ->
                             val item = parseSubscribe(value)
                             val inUse = if (vodMode) {
                                 item.url == activeUrl || HistoryHelper.isApiLineSourceOf(item.url, activeUrl)
@@ -380,6 +417,7 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
                             SubscribeCard(
                                 modifier = Modifier.animateItem(),
                                 item = item,
+                                icon = subscriptionIcon(item.url, sourceStats, local),
                                 probeResult = sourceStats[item.url],
                                 probing = item.url in probingUrls,
                                 onRetest = { vm.ensureSourceStats(listOf(item.url), force = true) },
@@ -416,6 +454,7 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
     val editing = editTarget
     if (addDialogOpen || editing != null) {
         AddSubscribeDialog(
+            localVm = vm.takeIf { isVod },
             onPython = if (isVod && editing == null && context is ConfigManageActivity) ({
                 context.pickPythonFiles()
                 addDialogOpen = false
@@ -567,6 +606,7 @@ private fun FollowVodCard(
 @Composable
 private fun SubscribeCard(
     item: SubscribeSource,
+    icon: String,
     probeResult: com.github.avbox.osc.bean.SourceProbeResult?,
     probing: Boolean,
     onRetest: () -> Unit,
@@ -593,48 +633,51 @@ private fun SubscribeCard(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            SourceAvatar(item.displayTitle(), icon)
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = item.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (disabled) {
-                        Spacer(Modifier.width(8.dp))
-                        DisabledSourceTag()
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = item.displayTitle(),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (disabled) {
+                            Spacer(Modifier.width(8.dp))
+                            DisabledSourceTag()
+                        }
+                    }
+                    if (probing || probeResult != null) {
+                        Text(
+                            text = if (probing) stringResource(R.string.config_probe_loading)
+                                else if (probeResult?.success == true && probeResult.siteCount == -1) stringResource(R.string.subscription_checksum_latency, probeResult.latencyMs)
+                                else if (probeResult?.success == true) stringResource(R.string.config_probe_latency, probeResult.latencyMs, probeResult.siteCount)
+                                else stringResource(R.string.config_probe_failed),
+                            color = when {
+                                probing -> MaterialTheme.colorScheme.onSurfaceVariant
+                                probeResult?.success != true -> androidx.compose.ui.graphics.Color(0xFFD64545)
+                                probeResult.latencyMs < 500 -> androidx.compose.ui.graphics.Color(0xFF258548)
+                                probeResult.latencyMs < 1500 -> androidx.compose.ui.graphics.Color(0xFF9A7400)
+                                else -> androidx.compose.ui.graphics.Color(0xFFD64545)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.CenterVertically).clip(CircleShape)
+                                .clickable(enabled = !probing, onClick = onRetest).padding(vertical = 5.dp, horizontal = 3.dp),
+                        )
                     }
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = item.url,
+                    text = if (item.url.startsWith("cattv-local:")) stringResource(R.string.cat_local_label) else item.url,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-            if (probing || probeResult != null) {
-                androidx.compose.material3.TextButton(onClick = onRetest, enabled = !probing, modifier = Modifier.widthIn(max = 110.dp)) {
-                    Text(
-                        text = if (probing) stringResource(R.string.config_probe_loading)
-                            else if (probeResult?.success == true && probeResult.siteCount == -1) "${probeResult.latencyMs} ms · 校验文件可用"
-                            else if (probeResult?.success == true) stringResource(R.string.config_probe_latency, probeResult.latencyMs, probeResult.siteCount)
-                            else stringResource(R.string.config_probe_failed),
-                        color = when {
-                            probing -> MaterialTheme.colorScheme.onSurfaceVariant
-                            probeResult?.success != true -> androidx.compose.ui.graphics.Color(0xFFD64545)
-                            probeResult.latencyMs < 500 -> androidx.compose.ui.graphics.Color(0xFF258548)
-                            probeResult.latencyMs < 1500 -> androidx.compose.ui.graphics.Color(0xFF9A7400)
-                            else -> androidx.compose.ui.graphics.Color(0xFFD64545)
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 2,
-                    )
-                }
             }
             Spacer(Modifier.width(12.dp))
             AnimatedContent(
@@ -673,6 +716,7 @@ private fun DisabledSourceTag() {
 
 @Composable
 private fun AddSubscribeDialog(
+    localVm: ConfigManageViewModel?,
     onPython: (() -> Unit)?,
     title: String,
     urlSupportingText: String,
@@ -684,6 +728,14 @@ private fun AddSubscribeDialog(
 ) {
     var name by remember { mutableStateOf(initialName) }
     var url by remember { mutableStateOf(initialUrl) }
+    val activity = LocalContext.current as? ConfigManageActivity
+    val picked: (String, String) -> Unit = { title, api ->
+        url = api
+        if (name.isBlank()) name = title
+    }
+    val pick = if (localVm != null && activity != null) {
+        rememberSourcePicker(localVm, regular = { activity.importPickedFile(it, picked) }) { picked(it.name, it.api) }
+    } else ({ onPickFile(picked) })
     val urlHint: (@Composable () -> Unit)? = if (urlSupportingText.isEmpty()) {
         null
     } else {
@@ -711,12 +763,7 @@ private fun AddSubscribeDialog(
                     modifier = Modifier
                         .size(40.dp)
                         .glassSurface(CircleShape, MaterialTheme.colorScheme.surfaceBright)
-                        .clickable {
-                            onPickFile { pickedName, pickedApi ->
-                                url = pickedApi
-                                if (name.isBlank()) name = pickedName
-                            }
-                        },
+                        .clickable(onClick = pick),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(

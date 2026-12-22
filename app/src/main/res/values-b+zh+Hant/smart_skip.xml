@@ -1,0 +1,19 @@
+<resources>
+    <string name="skip_query_loading">正在查詢片頭片尾…</string>
+    <string name="skip_query_unmatched">無法確認季數或集數，可手動標記</string>
+    <string name="skip_query_empty">影片已比對，暫無可用時段，可手動標記</string>
+    <string name="skip_query_failed">暫時無法取得略過時間，可手動標記</string>
+    <string name="skip_auto_intro_done">已自動略過片頭</string>
+    <string name="skip_auto_outro_done">已自動略過片尾</string>
+    <string name="settings_smart_skip_tvmaze">TVmaze 劇名補充比對</string>
+    <string name="skip_maze_privacy">缺少劇集編號或季數時，向 TVmaze 查詢劇名，不傳送播放連結。無需 TMDB 金鑰。</string>
+    <string name="skip_maze_attribution">劇集資料來自 TVmaze · CC BY-SA</string>
+    <string name="skip_browser_missing">無法開啟瀏覽器</string>
+    <string name="skip_waiting">等待影片資訊及時長</string>
+    <string name="skip_off">片頭片尾辨識已關閉</string>
+    <string name="skip_metadata_missing">未比對到影片，可手動標記</string>
+    <string name="skip_metadata_help">劇集資訊不全。開啟補充比對後會向 TVmaze 傳送劇名，不傳送播放連結。</string>
+    <string name="skip_maze_enable">開啟 TVmaze 劇名補充比對</string>
+    <string name="skip_disabled_segments">已找到時段，對應的辨識開關已關閉</string>
+    <string name="skip_prompts_disabled">略過提示已關閉</string>
+</resources>

@@ -3,6 +3,7 @@ package com.github.avbox.osc.sourcedata
 import com.github.avbox.osc.bean.AbsXml
 import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.MovieSort
+import com.github.avbox.osc.util.ShelfPlacement
 import com.github.avbox.osc.util.net.Http
 import com.google.gson.JsonParser
 import kotlinx.coroutines.withTimeoutOrNull
@@ -31,6 +32,17 @@ internal fun animeSorts(sorts: List<MovieSort.SortData>): List<MovieSort.SortDat
     val after = other.indexOfLast { it.name.orEmpty().contains("筛选") }
     val position = if (after >= 0) after + 1 else other.size.coerceAtMost(4)
     return other.toMutableList().apply { add(position, anime) }
+}
+
+internal fun placeAnimeFilter(sorts: List<MovieSort.SortData>, placement: ShelfPlacement): List<MovieSort.SortData> {
+    val anime = sorts.firstOrNull { it.id == ANIME_ID } ?: return sorts
+    if (placement.visible && placement.after == null) return sorts
+    val remaining = sorts.filterNot { it.id == ANIME_ID }.toMutableList()
+    if (placement.visible) {
+        val at = placement.after?.takeIf { it >= 0 }?.coerceAtMost(remaining.size) ?: remaining.size
+        remaining.add(at, anime)
+    }
+    return remaining
 }
 
 internal fun animeParams(selection: Map<String, String>, page: Int): Map<String,String> {

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_check_in_progress">Checking for updates…</string>
+    <string name="update_check_failed">Could not check for updates. Try a different network and check again.</string>
+</resources>

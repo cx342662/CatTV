@@ -1,15 +1,12 @@
 package com.github.avbox.osc.ui.player
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import com.github.avbox.osc.R
+import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.player.state.SelectDialogState
 
 @Composable
@@ -21,46 +18,27 @@ fun PlayerSelectDialog(
         PlayerAspectPanel(dialogState, onDismiss)
         return
     }
-    PlayerDialog(onDismiss = onDismiss) {
+    PlayerPanel(onDismiss) { _, _ ->
         val dismiss = LocalPlayerSheetDismiss.current
-        SheetPanel(width = playerDim(R.dimen.vs_480)) {
-            Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
-            SheetTitle(dialogState.tip)
-            Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
-            LazyColumn(
-                Modifier
-                    .padding(horizontal = playerDim(R.dimen.vs_30))
-                    .heightIn(max = playerDim(R.dimen.vs_410)),
-                verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10)),
-            ) {
-                items(dialogState.items.size) { index ->
-                    SelectDialogItem(
-                        text = dialogState.items[index],
-                        selected = index == dialogState.defaultIndex,
-                        onClick = {
-                            if (index != dialogState.defaultIndex) {
-                                dialogState.onSelected(index)
-                                dismiss()
-                            }
-                        },
-                    )
-                }
+        PlayerPanelHeader(dialogState.tip)
+        val selected = dialogState.defaultIndex
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
+            state = androidx.compose.foundation.lazy.rememberLazyListState(selected.coerceIn(0, dialogState.items.lastIndex.coerceAtLeast(0))),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(dialogState.items.size) { index ->
+                SheetButton(
+                    text = dialogState.items[index],
+                    selected = index == selected,
+                    onClick = {
+                        if (index != selected) dialogState.onSelected(index)
+                        dismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
-            Spacer(Modifier.height(playerDim(R.dimen.vs_30)))
         }
     }
-}
-
-@Composable
-private fun SelectDialogItem(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    SheetButton(
-        text = text,
-        selected = selected,
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-    )
 }

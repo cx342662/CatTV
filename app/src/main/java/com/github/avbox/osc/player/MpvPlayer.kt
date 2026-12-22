@@ -8,13 +8,14 @@ import android.os.Looper
 import android.view.Surface
 import android.view.SurfaceHolder
 import com.github.avbox.osc.player.core.*
+import com.github.avbox.osc.player.engine.FirstFrameWatchdog
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.KV
 import dev.jdtech.mpv.MPVLib
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.StateFlow
 
-class MpvPlayer(private val context: Context) : KernelPlayer() {
+class MpvPlayer(private val context: Context, private val videoRecovery: Boolean = false) : KernelPlayer() {
     private val state = PlaybackStateMachine()
     private val main = Handler(Looper.getMainLooper())
     private var mpv: MPVLib? = null
@@ -43,6 +44,13 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
     private var activeLoad = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var prepareJob: Job? = null
+    private var recoveryCheck: Job? = null
+    private var colorCheck: Job? = null
+    private var fileVideo: MpvVideoOutput? = null
+    internal var incompatibleDolbyVision = false
+        private set
+    internal var missingVideoOutput = false
+        private set
     override val playState get() = state.currentState
     override val stateFlow: StateFlow<PlayState> get() = state.state
 
@@ -81,11 +89,18 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
     private fun initializeNativePlayer() {
         val instance = requireNotNull(MPVLib.create(context.applicationContext)) { "MPV initialization failed" }
         mpv = instance
-        instance.setOptionString("vo", "gpu")
+        MpvVideoOutput.initialOptions(videoRecovery).forEach { (name, value) ->
+            val result = instance.setOptionString(name, value)
+            if (result < 0) AppLog.i("MPV output option $name failed with $result")
+        }
         instance.setOptionString("gpu-context", "android")
-        instance.setOptionString("hwdec", KV.get("mpv_hwdec", "mediacodec-copy"))
-        instance.setOptionString("cache", "yes")
         val memory = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        // Do not send the same stream straight back to a stalled MediaCodec. On low-RAM
+        // devices keep MPV's copy path and its software fallback instead of forcing 4K on CPU.
+        val decoder = if (!videoRecovery) KV.get("mpv_hwdec", "mediacodec-copy")
+            else if (memory?.isLowRamDevice == true) "mediacodec-copy" else "no"
+        instance.setOptionString("hwdec", decoder)
+        instance.setOptionString("cache", "yes")
         val requested = KV.get("mpv_cache_mb", 64)
         val budget = if (memory?.isLowRamDevice == true) minOf(requested, 32) else requested
         instance.setOptionString("demuxer-max-bytes", "${budget}MiB")
@@ -102,8 +117,10 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
                     if (mpv !== instance || generation != token || !activeLoad) return@post
                     when (eventId) {
                         MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                            fileVideo = MpvVideoOutput(videoRecovery, decoder)
+                            updateVideoOutput(instance)
                             if (startPosition > 0) instance.command(arrayOf("seek", (startPosition / 1000.0).toString(), "absolute+exact"))
-                            if (BuildConfig.MOTION_EXPERIMENT && playbackSpeed == 1f) {
+                            if (!videoRecovery && fileVideo?.hasDolbyVision != true && BuildConfig.MOTION_EXPERIMENT && playbackSpeed == 1f) {
                                 stopMotion()
                                 motion = MpvMotion(context.applicationContext, instance).also { it.start(scope) }
                             }
@@ -113,10 +130,15 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
                             instance.setPropertyBoolean("pause", !requestedPlay)
                             if (!requestedPlay) state.onPauseRequested()
                             reportSize()
+                            if (videoRecovery && reportedWidth == 0) watchRecoveryOutput(instance)
                             AppLog.i("echo-mpv-video: codec=${instance.getPropertyString("video-codec")} hwdec=${instance.getPropertyString("hwdec-current")} format=${instance.getPropertyString("video-params/pixelformat")} primaries=${instance.getPropertyString("video-params/primaries")} gamma=${instance.getPropertyString("video-params/gamma")}")
                         }
-                        MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG -> reportSize()
+                        MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG -> {
+                            updateVideoOutput(instance)
+                            reportSize()
+                        }
                         MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                            updateVideoOutput(instance)
                             state.onRenderingStart()
                             playerEventListener?.onInfo(MEDIA_INFO_RENDERING_START, 0)
                             signal()
@@ -127,6 +149,8 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
             override fun eventEndFile(reason: Int, error: Int) {
                 main.post {
                     if (mpv !== instance || generation != token || !activeLoad) return@post
+                    recoveryCheck?.cancel()
+                    colorCheck?.cancel()
                     stopMotion()
                     when (reason) {
                         MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_EOF -> {
@@ -159,6 +183,62 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
         surface?.takeIf { it.isValid }?.let(instance::attachSurface)
     }
 
+    private fun updateVideoOutput(instance: MPVLib) {
+        val video = fileVideo ?: return
+        val profile = instance.getPropertyInt(MpvVideoOutput.PROFILE)
+        val matrix = instance.getPropertyString(MpvVideoOutput.MATRIX)
+        val options = video.fileOptions(profile, matrix)
+        if (!video.hasDolbyVision) return
+        stopMotion()
+        // mpv restores file-local options on unload, including when reusing the
+        // same native player for a subsequent SDR episode.
+        options.forEach { (key, value) -> instance.setPropertyString("file-local-options/$key", value) }
+        colorCheck?.cancel()
+        colorCheck = scope.launch {
+            // Recreating the decoder and VO briefly exposes the previous frame's
+            // properties. Only inspect settled output with an attached surface.
+            delay(2000)
+            if (!activeLoad || mpv !== instance || fileVideo !== video || surface?.isValid != true) return@launch
+            val vo = instance.getPropertyString("current-vo")
+            val actual = instance.getPropertyString(MpvVideoOutput.MATRIX)
+            AppLog.i("echo-mpv-color: profile=$profile vo=$vo matrix=$actual hwdec=${instance.getPropertyString("hwdec-current")}")
+            if (video.incompatibleColor(vo, actual)) {
+                incompatibleDolbyVision = true
+                failOutput(instance)
+            }
+        }
+    }
+
+    private fun failOutput(instance: MPVLib) {
+        activeLoad = false
+        requestedPlay = false
+        instance.setPropertyBoolean("pause", true)
+        state.onError()
+        playerEventListener?.onError()
+    }
+
+    // FILE_LOADED and PLAYBACK_RESTART also fire on audio-only playback. A compatibility
+    // retry must produce video dimensions while the clock runs on a valid output surface.
+    private fun watchRecoveryOutput(instance: MPVLib) {
+        recoveryCheck?.cancel()
+        recoveryCheck = scope.launch {
+            val guard = FirstFrameWatchdog()
+            while (activeLoad && instance === mpv && reportedWidth == 0) {
+                delay(1000)
+                if (!activeLoad || instance !== mpv) break
+                reportSize()
+                if (reportedWidth > 0) break
+                if (guard.timedOut(android.os.SystemClock.elapsedRealtime(), currentPosition,
+                        playing = requestedPlay && isPlaying && playState != PlayState.BUFFERING,
+                        hasVideo = true, surfaceReady = surface?.isValid == true)) {
+                    missingVideoOutput = true
+                    failOutput(instance)
+                    break
+                }
+            }
+        }
+    }
+
     private fun reportSize() {
         val instance = mpv ?: return
         val width = instance.getPropertyInt("dwidth") ?: 0
@@ -171,10 +251,15 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
     }
     private fun signal() { playerEventListener?.onKernelPlayStateChanged() }
     override fun setDataSource(path: String, headers: Map<String, String>?) {
+        recoveryCheck?.cancel()
+        colorCheck?.cancel()
+        fileVideo = null
+        incompatibleDolbyVision = false
+        missingVideoOutput = false
         target = path
         reportedWidth = 0
         reportedHeight = 0
-        requestHeaders = headers.orEmpty()
+        requestHeaders = HttpHeaders.toRequestHeaders(headers)
         state.onContentReplaced()
     }
     override fun prepareAsync() {
@@ -224,6 +309,8 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
         return true
     }
     override fun stop(): Boolean {
+        recoveryCheck?.cancel()
+        colorCheck?.cancel()
         stopMotion()
         activeLoad = false
         requestedPlay = false
@@ -282,6 +369,11 @@ class MpvPlayer(private val context: Context) : KernelPlayer() {
     }
     override fun setTrack(track: TrackInfoBean?) {
         track ?: return
+        if (track.type == 2) {
+            if (track.trackId < 0) recoveryCheck?.cancel()
+            colorCheck?.cancel()
+            fileVideo?.onTrackChange()
+        }
         val property = when (track.type) { 1 -> "aid"; 2 -> "vid"; 3 -> "sid"; else -> return }
         mpv?.setPropertyString(property, if (track.trackId < 0) "no" else track.trackId.toString())
     }

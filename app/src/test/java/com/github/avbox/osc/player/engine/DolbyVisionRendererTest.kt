@@ -50,6 +50,55 @@ class DolbyVisionRendererTest {
         assertSame(output, message)
     }
 
+    @Test fun baseOnlyRendererKeepsTheFrameTimestampAndReusesTheBufferAcrossSizes() {
+        val config = ByteArray(24).apply {
+            this[0] = 1
+            this[2] = 14
+            this[3] = 79
+        }
+        val original = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION)
+            .setCodecs("dvhe.07.09").setInitializationData(listOf(byteArrayOf(0, 0, 0, 1, 64, 1), config)).build()
+        val policy = DolbyVisionCompatibility(RuntimeEnvironment.getApplication(),
+            nativeSupport = { true }, hevcSupport = { true })
+        policy.useBaseOnRetry(true)
+        val frame = byteArrayOf(0, 0, 0, 1, 2, 1, 11)
+        val rpu = byteArrayOf(0, 0, 1, 124, 1, 9)
+        val enhancement = byteArrayOf(0, 0, 0, 1, 126, 1, 4)
+        val source = object : SampleStream by stream() {
+            var index = 0
+            override fun readData(holder: FormatHolder, buffer: DecoderInputBuffer, readFlags: Int): Int {
+                if (index++ == 0) {
+                    holder.format = original
+                    return C.RESULT_FORMAT_READ
+                }
+                val bytes = if (index == 2) rpu + frame + enhancement else frame
+                buffer.timeUs = 37_500L
+                buffer.ensureSpaceForWrite(bytes.size)
+                requireNotNull(buffer.data).put(bytes)
+                return C.RESULT_BUFFER_READ
+            }
+        }
+        var enabledStream: SampleStream? = null
+        val wrapper = DolbyVisionRenderer(renderer { name, args ->
+            if (name == "enable") enabledStream = args?.get(2) as SampleStream
+        }, policy)
+        wrapper.enable(RendererConfiguration.DEFAULT, arrayOf(original), source, 0, false, true, 0, 0, MediaPeriodId("test"))
+        val holder = FormatHolder()
+        val buffer = DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DIRECT)
+        val adapted = requireNotNull(enabledStream)
+        assertEquals(C.RESULT_FORMAT_READ, adapted.readData(holder, buffer, 0))
+        assertEquals(MimeTypes.VIDEO_H265, holder.format?.sampleMimeType)
+        repeat(2) {
+            buffer.clear()
+            assertEquals(C.RESULT_BUFFER_READ, adapted.readData(holder, buffer, 0))
+            assertEquals(37_500L, buffer.timeUs)
+            buffer.flip()
+            val data = requireNotNull(buffer.data)
+            assertArrayEquals(frame, ByteArray(data.remaining()).also { data.get(it) })
+        }
+        wrapper.disable()
+    }
+
     private fun renderer(observe: (String, Array<out Any?>?) -> Unit): Renderer {
         val capabilities = Proxy.newProxyInstance(RendererCapabilities::class.java.classLoader, arrayOf(RendererCapabilities::class.java)) { _, method, _ ->
             when (method.name) {

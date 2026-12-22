@@ -136,8 +136,9 @@ def getDependence(ru):
     return getDependenceList(ru)
 
 def getName(ru):
-    result = ru.getName()
-    return result
+    method = getattr(ru, 'getName', None)
+    name = method() if callable(method) else None
+    return name or getattr(ru, 'siteKey', '')
 
 def _optional_last(method, *args):
     # Inspect before invoking: a TypeError inside a plugin must not execute it twice.
@@ -222,8 +223,11 @@ def searchContent(ru,key,quick,pg='1'):
     return formatJo
 
 def localProxy(ru,param):
-    result = ru.localProxy(str2json(param))
-    return result
+    method = getattr(ru, 'localProxy', None)
+    if not callable(method):
+        method = getattr(ru, 'proxy', None)
+    if callable(method):
+        return method(str2json(param))
 
 def destroy(ru):
     try:

@@ -26,7 +26,7 @@ import kotlinx.coroutines.delay
 internal object PlaybackRatings {
     var enabled by mutableStateOf(KV.get("play_rating_enabled", true))
         private set
-    var always by mutableStateOf(KV.get("play_rating_always", false))
+    var always by mutableStateOf(KV.get("play_rating_always", true))
         private set
     fun enable(value: Boolean) {
         if (KV.put("play_rating_enabled", value)) enabled = value

@@ -35,7 +35,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import com.github.avbox.osc.data.AppGraph
 import com.github.avbox.osc.ui.components.toVodInfo
 
-class SearchViewModel(initialTitle: String? = null) : ViewModel(), TmdbPosterCache {
+class SearchViewModel(
+    initialTitle: String? = null,
+    private val sourcePicker: Boolean = false,
+) : ViewModel(), TmdbPosterCache {
 
     override fun tmdbCachedPoster(name: String?, year: Int, altName: String?): String? =
         TmdbPoster.cachedPoster(name, year, altName)
@@ -48,7 +51,10 @@ class SearchViewModel(initialTitle: String? = null) : ViewModel(), TmdbPosterCac
         val state: ResultState,
         val videos: List<Movie.Video>,
         val arrivedAt: Int = Int.MAX_VALUE,
-    )
+        val unfilteredCount: Int = videos.size,
+    ) {
+        internal val shares by lazy { ShareCandidates.fromSource(this) }
+    }
 
     private val rawSourceResults = mutableMapOf<String, List<Movie.Video>>()
 
@@ -58,7 +64,7 @@ class SearchViewModel(initialTitle: String? = null) : ViewModel(), TmdbPosterCac
     val running = _running.asStateFlow()
     private val _searchedTitle = MutableStateFlow("")
     val searchedTitle = _searchedTitle.asStateFlow()
-    private val _exactMatch = MutableStateFlow(false)
+    private val _exactMatch = MutableStateFlow(sourcePicker || SearchSettingsState.exactMatch)
     val exactMatch = _exactMatch.asStateFlow()
     private val _sitesEmpty = MutableStateFlow(false)
     val sitesEmpty = _sitesEmpty.asStateFlow()
@@ -237,7 +243,6 @@ class SearchViewModel(initialTitle: String? = null) : ViewModel(), TmdbPosterCac
         val myToken = token
         val tokenStr = myToken.toString()
         _searchedTitle.value = t
-        _exactMatch.value = SearchSettingsState.exactMatch
         HistoryHelper.setSearchHistory(t)
         _searchHistory.value = readSearchHistory()
         clearSuggest()
@@ -301,25 +306,24 @@ class SearchViewModel(initialTitle: String? = null) : ViewModel(), TmdbPosterCac
         pendingSources.remove(sourceKey)?.complete(Unit)
         val videos = data.movie?.videoList.orEmpty()
         rawSourceResults[sourceKey] = videos
-        updateResult(sourceKey, matchingVideos(videos))
+        updateResult(sourceKey, videos)
     }
 
     fun setExactMatch(enabled: Boolean) {
-        SearchSettingsState.exactMatch = enabled
+        if (!sourcePicker) SearchSettingsState.exactMatch = enabled
         _exactMatch.value = enabled
         _results.value = _results.value.map { result ->
             result.copy(videos = matchingVideos(rawSourceResults[result.sourceKey].orEmpty()))
         }
     }
 
-    private fun matchingVideos(videos: List<Movie.Video>): List<Movie.Video> = videos
-        .filter { !_exactMatch.value || SearchSettings.isExactMatch(it.name, _searchedTitle.value) }
-        .sortedByDescending { it.name?.trim() == _searchedTitle.value }
+    private fun matchingVideos(videos: List<Movie.Video>): List<Movie.Video> =
+        SearchSettings.matches(videos, _searchedTitle.value, _exactMatch.value)
 
     private fun updateResult(sourceKey: String, videos: List<Movie.Video>) {
         _results.value = _results.value.map {
             if (it.sourceKey == sourceKey) {
-                SourceResult(sourceKey, it.sourceName, ResultState.Done, videos, ++arriveSeq)
+                SourceResult(sourceKey, it.sourceName, ResultState.Done, matchingVideos(videos), ++arriveSeq, videos.size)
             } else {
                 it
             }

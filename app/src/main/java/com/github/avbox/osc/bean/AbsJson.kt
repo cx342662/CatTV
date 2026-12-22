@@ -1,6 +1,7 @@
 package com.github.avbox.osc.bean
 
 import com.google.gson.JsonElement
+import com.google.gson.annotations.SerializedName
 import java.io.Serializable
 import java.util.ArrayList
 
@@ -53,6 +54,17 @@ class AbsJson : Serializable {
         @com.google.gson.annotations.SerializedName(value = "vod_douban_id", alternate = ["douban_id", "doubanId"])
         @JvmField
         var vod_douban_id: String? = null
+        @SerializedName(value = "vod_tmdb_id", alternate = ["tmdb_id", "tmdbId"])
+        private var tmdbId: JsonElement? = null
+        @SerializedName(value = "vod_imdb_id", alternate = ["imdb_id", "imdbId"])
+        private var imdbId: JsonElement? = null
+        @SerializedName(value = "vod_tvdb_id", alternate = ["tvdb_id", "tvdbId"])
+        private var tvdbId: JsonElement? = null
+        @SerializedName(value = "vod_season", alternate = ["season_number", "seasonNumber", "season"])
+        private var season: JsonElement? = null
+        @SerializedName(value = "vod_media_type", alternate = ["media_type", "tmdb_type", "mediaType"])
+        private var mediaType: JsonElement? = null
+
         @com.google.gson.annotations.SerializedName(value = "vod_douban_score", alternate = ["douban_score", "doubanScore"])
         @JvmField
         var vod_douban_score: String? = null
@@ -196,6 +208,8 @@ class AbsJson : Serializable {
         @JvmField
         var cate: JsonElement? = null
 
+        private fun JsonElement?.scalar() = this?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+
         fun toXmlVideo(): Movie.Video {
             val video = Movie.Video()
             video.tag = vod_tag
@@ -224,6 +238,15 @@ class AbsJson : Serializable {
             video.doubanScore = vod_douban_score?.trim()?.toDoubleOrNull()
                 ?.takeIf { it > 0.0 && it <= 10.0 }
             video.doubanId = vod_douban_id?.trim()
+            if (tmdbId != null || imdbId != null || tvdbId != null || season != null || mediaType != null) {
+                video.skipMetadata = SkipMetadata(
+                    tmdb = tmdbId.scalar()?.toIntOrNull()?.takeIf { it > 0 },
+                    imdb = SkipMetadata.imdbId(imdbId.scalar()),
+                    tvdb = tvdbId.scalar()?.toIntOrNull()?.takeIf { it > 0 },
+                    season = season.scalar()?.toIntOrNull()?.takeIf { it in 1..999 },
+                    mediaType = mediaType.scalar()?.lowercase()?.takeIf { it == "movie" || it == "tv" },
+                )
+            }
             video.actor = vod_actor
             video.director = vod_director
             val urlBean = Movie.Video.UrlBean()

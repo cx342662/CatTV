@@ -35,7 +35,7 @@ private fun RenderFacts(facts:BadgeFacts,modifier:Modifier,video:Boolean) {
         }
         if(rows.isNotEmpty()) {
             val h=BadgeShelf.opt("height","22").toIntOrNull()?.coerceIn(16,36) ?: 22
-            val count=BadgeShelf.opt("count","8").toIntOrNull()?.coerceIn(1,12) ?: 8
+            val count=BadgeShelf.pageSize
             var page by remember { mutableIntStateOf(0) }
             var pages by remember { mutableIntStateOf(1) }
             val doubleRow=BadgeShelf.flag("doubleRow")
@@ -82,10 +82,12 @@ private fun RenderFacts(facts:BadgeFacts,modifier:Modifier,video:Boolean) {
 internal fun badgePages(widths:List<Int>,available:Int,gap:Int,count:Int,lines:Int=2):List<List<List<Int>>> {
     val pages=mutableListOf<List<List<Int>>>()
     val indices=widths.indices.filter { widths[it]>0 }
+    val limit = count.coerceIn(1, BadgeShelf.MAX_PER_PAGE)
+    val lineLimit = if (lines == 2) maxOf(6, (limit + 1) / 2) else limit
     var start=0
     while(start<indices.size){
-        val candidates=indices.drop(start).take(count)
-        val page=badgeBatches(candidates.map { widths[it] },available,gap,if (lines == 2) minOf(count, 6) else count)
+        val candidates=indices.drop(start).take(limit)
+        val page=badgeBatches(candidates.map { widths[it] },available,gap,lineLimit)
             .take(lines).map { row -> row.map { candidates[it] } }
         pages.add(page)
         start+=page.sumOf { it.size }

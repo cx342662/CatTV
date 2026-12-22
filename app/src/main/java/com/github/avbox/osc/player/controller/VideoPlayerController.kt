@@ -22,6 +22,9 @@ import com.github.avbox.osc.player.BasePlayerView
 import com.github.avbox.osc.player.PlayerKernelView
 import com.github.avbox.osc.player.core.VideoCodecInfo
 import com.github.avbox.osc.player.gesture.VideoGestureHandler
+import com.github.avbox.osc.util.PlaybackClock
+import com.github.avbox.osc.util.WatchTime
+import com.github.avbox.osc.util.HistoryHelper
 import com.github.avbox.osc.player.state.LockVisibility
 import com.github.avbox.osc.player.state.PlayerUiState
 import com.github.avbox.osc.player.core.PlayState
@@ -90,8 +93,6 @@ class VideoPlayerController(
 
     internal fun gestureEnabled(): Boolean = state.gestureSwitch
 
-    internal fun currentSpeed(): Float = playerView?.speed ?: 1f
-
     internal fun enterGestureSeek() {
         if (!state.dragging) {
             state.updateDragging(true)
@@ -142,6 +143,8 @@ class VideoPlayerController(
     internal var videoView: PlayerKernelView? = null
 
     override fun setKernelProvider(view: PlayerKernelView?) {
+        if (videoView !== view) WatchTime.record(watchClock.stop())
+        if (videoView !== view && ::gestureActions.isInitialized) gestureActions.resetBoost()
         videoView = view
         view?.setVideoController(this)
     }
@@ -200,6 +203,7 @@ class VideoPlayerController(
     internal val uiHandler by lazy { Handler(Looper.getMainLooper()) }
 
     private var progressTicking = false
+    private val watchClock = PlaybackClock()
     private val progressRunnable by lazy { Runnable { onProgressTick() } }
 
     private var armedContentGen = -1
@@ -338,7 +342,7 @@ class VideoPlayerController(
         uiHandler.removeCallbacks(idleHideRunnable)
         uiHandler.removeCallbacks(lockHideRunnable)
         actions.cancelKeySeekCommit()
-        config.cancelSpeedRetry()
+        gestureActions.resetBoost()
         uiHandler.removeCallbacks(tapConfirmRunnable)
     }
 
@@ -347,7 +351,13 @@ class VideoPlayerController(
     }
 
     override fun setPlayState(playState: PlayState) {
+        if (playState == PlayState.IDLE || playState == PlayState.ERROR || playState == PlayState.COMPLETED ||
+            playState == PlayState.PREPARING || playState == PlayState.START_ABORT) {
+            if (::gestureActions.isInitialized) gestureActions.resetBoost()
+        }
+        if (playState != PlayState.PLAYING) WatchTime.record(watchClock.stop())
         state.updatePlayState(playState)
+        if (playState == PlayState.PREPARED || playState == PlayState.PLAYING) config.syncSpeed()
         if (playState != PlayState.IDLE && playState != PlayState.ERROR &&
             playState != PlayState.PREPARING
         ) {
@@ -414,6 +424,11 @@ class VideoPlayerController(
                 + " rawDuration=${snapshot?.durationMs} rawPosition=${snapshot?.positionMs}"
                 + " playing=${view?.isPlaying} state=${view?.playState}",
         )
+        val watched = if (view?.isPlaying == true && snapshot != null && snapshot.durationMs > 0 &&
+            state.playState == PlayState.PLAYING && !HistoryHelper.isIncognito()) {
+            watchClock.tick(android.os.SystemClock.elapsedRealtime(), snapshot.positionMs.toLong(), view.speed, armedContentGen)
+        } else watchClock.stop()
+        WatchTime.record(watched)
         if (snapshot != null) {
             if (snapshot.durationMs > 0) state.updateDuration(snapshot.durationMs)
             if (snapshot.positionMs > 0 || snapshot.durationMs > 0) state.updatePosition(snapshot.positionMs)
@@ -436,6 +451,7 @@ class VideoPlayerController(
     }
 
     internal fun stopProgress() {
+        WatchTime.record(watchClock.stop())
         if (!progressTicking) return
         uiHandler.removeCallbacks(progressRunnable)
         progressTicking = false
@@ -572,10 +588,6 @@ class VideoPlayerController(
 
     override fun setExitPaused(paused: Boolean) {
         state.updateExitPaused(paused)
-    }
-
-    override fun resetSpeed() {
-        config.applySpeedWhenReady()
     }
 
     override fun onBackPressed(): Boolean {

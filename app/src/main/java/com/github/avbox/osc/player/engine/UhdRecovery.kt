@@ -2,6 +2,7 @@ package com.github.avbox.osc.player.engine
 
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Tracks
 
 /** Sampling uses decoder counters on the existing one-second playback tick. */
@@ -36,21 +37,41 @@ internal class UhdRecovery {
     }
 
     companion object {
+        private val compatibleDolbyHevc = Regex("""dv(?:he|h1)\.0[78]\.\d{2}""", RegexOption.IGNORE_CASE)
+
+        fun canRefreshDecoder(format: Format): Boolean =
+            isRecoveryCandidate(format) && isUhd(format.width, format.height) &&
+                (format.sampleMimeType == MimeTypes.VIDEO_H265 ||
+                    format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION &&
+                    format.codecs.orEmpty().split(',').any { compatibleDolbyHevc.matches(it.trim()) })
+
         // Audio can start even when every renderer rejected the only video stream.
         fun unsupportedVideo(tracks: Tracks, videoEnabled: Boolean): Format? {
             if (!videoEnabled || !tracks.isTypeSelected(C.TRACK_TYPE_AUDIO) ||
-                tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) || tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)) return null
+                tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) || tracks.isTypeSupported(C.TRACK_TYPE_VIDEO)) return null
+            val exceedsCapabilities = tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)
             var uhd: Format? = null
             for (group in tracks.groups) {
                 if (group.type != C.TRACK_TYPE_VIDEO) continue
                 for (index in 0 until group.length) {
                     val format = group.getTrackFormat(index)
                     if (format.drmInitData != null || group.getTrackSupport(index) == C.FORMAT_UNSUPPORTED_DRM) return null
-                    if (isUhd(format.width, format.height) && format.roleFlags and C.ROLE_FLAG_TRICK_PLAY == 0) uhd = format
+                    // Keep normal selection for streams Exo can still attempt. On a
+                    // Matroska remux with only audio selected, wait for the audio
+                    // clock to advance before recovering the over-limit video.
+                    if (exceedsCapabilities && (group.getTrackSupport(index) != C.FORMAT_EXCEEDS_CAPABILITIES ||
+                            format.containerMimeType != MimeTypes.VIDEO_MATROSKA || !canRefreshDecoder(format))) continue
+                    if (isRecoveryCandidate(format)) uhd = format
                 }
             }
             return uhd
         }
+
+        // A rejected Dolby Vision track may never publish a decoded video size.
+        fun isRecoveryCandidate(format: Format): Boolean =
+            format.drmInitData == null && format.cryptoType == C.CRYPTO_TYPE_NONE &&
+                format.roleFlags and C.ROLE_FLAG_TRICK_PLAY == 0 &&
+                (isUhd(format.width, format.height) || format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION)
 
         fun isUhd(width: Int, height: Int) = maxOf(width, height) >= 3200 && minOf(width, height) >= 1200
         fun lowerRendition(width: Int, height: Int) =

@@ -70,6 +70,12 @@ class ConfigManageActivity : BaseActivity() {
             handleLocalSourceTreeResult(this, uri)
         }
 
+    internal fun importPickedFile(uri: Uri, onResult: (String, String) -> Unit) {
+        com.github.avbox.osc.io.handlePickedConfig(this, uri, onResult) { needTree ->
+            if (needTree) settleUnreachableSource(uri)
+        }
+    }
+
     fun launchLocalConfig(onResult: (name: String, api: String) -> Unit) {
         startLocalConfig(localConfigLauncher) { name, api -> onResult(name, api) }
     }

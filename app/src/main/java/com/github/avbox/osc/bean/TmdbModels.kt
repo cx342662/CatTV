@@ -35,6 +35,7 @@ data class TmdbDetail(
     val badgeCompanyLogos: Map<String,String>? = null,
     val badgeNetworks: Map<String,String>? = null,
     val originalLanguage: String? = null,
+    val imdbId: String? = null,
 )
 
 data class TmdbSeason(
@@ -47,6 +48,7 @@ data class TmdbEpisode(
     val stillPath: String,
     val seasonNumber: Int = 0,
     val episodeNumber: Int = 0,
+    val overview: String? = null,
 )
 
 data class TmdbEpisodeRef(

@@ -40,56 +40,60 @@ fun Modifier.videoGestureLayer(
                     return@awaitEachGesture
                 }
 
-                var firstUp = false
-                var sawMove = false
-                var lastMoveAt = 0L
-                val longPressWon = withTimeoutOrNull(handler.longPressTimeoutMs) {
-                    while (true) {
-                        val e = awaitPointerEvent(PointerEventPass.Final)
-                        val c = e.changes.firstOrNull { it.id == down.id } ?: continue
-                        if (!c.pressed) {
-                            firstUp = true
-                            return@withTimeoutOrNull false
+                try {
+                    var firstUp = false
+                    var sawMove = false
+                    var lastMoveAt = 0L
+                    val longPressWon = withTimeoutOrNull(handler.longPressTimeoutMs) {
+                        while (true) {
+                            val e = awaitPointerEvent(PointerEventPass.Final)
+                            val c = e.changes.firstOrNull { it.id == down.id } ?: continue
+                            if (!c.pressed) {
+                                firstUp = true
+                                return@withTimeoutOrNull false
+                            }
+                            sawMove = true
+                            lastMoveAt = System.currentTimeMillis()
+                            if (!c.isConsumed) handler.onMove(c.position.x, c.position.y, 8f)
+                            if (handler.hasMoved) return@withTimeoutOrNull false
                         }
-                        sawMove = true
-                        lastMoveAt = System.currentTimeMillis()
-                        if (!c.isConsumed) handler.onMove(c.position.x, c.position.y, 8f)
-                        if (handler.hasMoved) return@withTimeoutOrNull false
+                        @Suppress("UNREACHABLE_CODE") true
                     }
-                    @Suppress("UNREACHABLE_CODE") true
-                }
 
-                if (longPressWon == null && !firstUp) {
-                    handler.maybeLongPress()
-                }
+                    if (longPressWon == null && !firstUp) {
+                        handler.maybeLongPress()
+                    }
 
-                if (!firstUp) {
-                    while (true) {
-                        val e = awaitPointerEvent(PointerEventPass.Final)
-                        val c = e.changes.firstOrNull { it.id == down.id } ?: continue
-                        if (!c.pressed) break
-                        sawMove = true
-                        lastMoveAt = System.currentTimeMillis()
-                        if (!c.isConsumed) {
-                            if (handler.onMove(c.position.x, c.position.y, 8f)) c.consume()
+                    if (!firstUp) {
+                        while (true) {
+                            val e = awaitPointerEvent(PointerEventPass.Final)
+                            val c = e.changes.firstOrNull { it.id == down.id } ?: continue
+                            if (!c.pressed) break
+                            sawMove = true
+                            lastMoveAt = System.currentTimeMillis()
+                            if (!c.isConsumed) {
+                                if (handler.onMove(c.position.x, c.position.y, 8f) || handler.isLongPressing) c.consume()
+                            }
                         }
                     }
-                }
 
-                val quietMs = System.currentTimeMillis() - lastMoveAt
-                val cancelled = !handler.isLongPressing && (!sawMove || quietMs > CANCEL_QUIET_MS)
-                if (VERBOSE_GESTURE_LOG) {
-                    AppLog.i(
-                        "echo-gesture: sawMove=" + sawMove + " quietMs=" + quietMs +
-                            " mode=" + handler.currentMode + " cancelled=" + cancelled +
-                            " fromTopBand=" + snapshot.fromTopBand,
-                    )
-                }
+                    val quietMs = System.currentTimeMillis() - lastMoveAt
+                    val cancelled = !handler.isLongPressing && (!sawMove || quietMs > CANCEL_QUIET_MS)
+                    if (VERBOSE_GESTURE_LOG) {
+                        AppLog.i(
+                            "echo-gesture: sawMove=" + sawMove + " quietMs=" + quietMs +
+                                " mode=" + handler.currentMode + " cancelled=" + cancelled +
+                                " fromTopBand=" + snapshot.fromTopBand,
+                        )
+                    }
 
-                val result = handler.endSession(cancelled, System.currentTimeMillis())
+                    val result = handler.endSession(cancelled, System.currentTimeMillis())
 
-                if (result == VideoGestureHandler.EndResult.TAP_PENDING) {
-                    currentTapPending()
+                    if (result == VideoGestureHandler.EndResult.TAP_PENDING) {
+                        currentTapPending()
+                    }
+                } finally {
+                    if (handler.isLongPressing) handler.endSession(true, System.currentTimeMillis())
                 }
             }
         }

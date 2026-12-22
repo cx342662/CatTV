@@ -139,6 +139,7 @@ class PlayerEngine(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stallGuard = VideoStallGuard()
+    private val bufferedStall = BufferedVideoStall()
     private val uhdRecovery = UhdRecovery()
     private var temporaryVideoLimit: Pair<Int, Int>? = null
     private var liveSource = false
@@ -146,42 +147,70 @@ class PlayerEngine(
     @Volatile var audioOutputText: String? = null
         private set
     private val firstFrameWatchdog = FirstFrameWatchdog()
+    private var lastSeekBeforePicture: Long? = null
+    internal var videoRecoveryPositionMs: Long? = null
+        private set
     private var firstFrameHandler: Handler? = null
+    private var decoderRefreshTried = false
+    private var decoderRefreshPending = false
+    private val resumeVideoRenderer = Runnable {
+        if (!decoderRefreshPending) return@Runnable
+        endDecoderRefresh()
+        val exo = internalPlayer ?: return@Runnable
+        if (firstFrameMs < 0 && videoSurfaceReady() && exo.isCurrentMediaItemSeekable) {
+            val resume = lastSeekBeforePicture ?: startPositionMs
+            if (exo.currentPosition > resume + 1000L) exo.seekTo(resume)
+        }
+        scheduleFirstFrameCheck()
+    }
     private val firstFrameCheck = object : Runnable {
         override fun run() {
             val exo = internalPlayer ?: return
-            val selectedVideo = getSelectedVideoFormat() ?: unplayableUhd(exo)
+            val selected = getSelectedVideoFormat()
+            val rejected = if (selected == null) unplayableUhd(exo) else null
+            val selectedVideo = selected ?: rejected
             val format = exo.videoFormat ?: selectedVideo
             val surfaceReady = videoSurfaceReady()
             if (!firstFrameWatchdog.awaitingFrame) {
                 val counters = exo.videoDecoderCounters
-                if (!exo.isPlaying || counters == null || !surfaceReady || format == null) {
+                val waiting = bufferingForVideo(exo)
+                if ((!exo.isPlaying && !waiting) || counters == null || !surfaceReady || format == null) {
                     stallGuard.reset()
+                    bufferedStall.reset()
+                    if ((exo.isPlaying || waiting) && surfaceReady && selectedVideo != null) {
+                        firstFrameHandler?.postDelayed(this, 1000)
+                    }
                     return
                 }
                 counters.ensureUpdated()
                 val now = android.os.SystemClock.elapsedRealtime()
                 val uhd = !liveSource && UhdRecovery.isUhd(format.width, format.height)
-                val bufferedUhd = uhd && exo.totalBufferedDuration >= 3000 && exo.playbackParameters.speed <= 1.05f
+                val bufferedUhd = exo.isPlaying && uhd && exo.totalBufferedDuration >= 3000 && exo.playbackParameters.speed <= 1.05f
                 if (uhdRecovery.sample(now, counters.renderedOutputBufferCount, counters.droppedBufferCount,
                         eligible = bufferedUhd && config.uhdRecovery && temporaryVideoLimit == null) &&
                     tryLowerRendition(exo, format)) return
-                if (stallGuard.sample(now, exo.currentPosition,
+                val blocked = bufferedStall.sample(now, exo.currentPosition, counters.renderedOutputBufferCount,
+                    counters.queuedInputBufferCount, exo.totalBufferedDuration,
+                    eligible = waiting && uhd && config.uhdRecovery && !isoSession && format.drmInitData == null &&
+                        exo.playbackParameters.speed <= 1.05f)
+                if (blocked || stallGuard.sample(now, exo.currentPosition,
                         counters.renderedOutputBufferCount, counters.queuedInputBufferCount, bufferedUhd)) {
                     if (tryLowerRendition(exo, format)) return
+                    if (selected != null && tryRefreshDecoder(exo, selected)) return
                     AppLog.e("video-stall decoder=$videoDecoderName mime=${format.sampleMimeType} rendered=${counters.renderedOutputBufferCount} queued=${counters.queuedInputBufferCount}")
-                    exo.pause()
-                    handlePlayerError(PlaybackException("Video output stalled", VideoStallException(), PlaybackException.ERROR_CODE_DECODING_FAILED))
+                    reportVideoFailure(VideoStallException(), format)
                     return
                 }
                 firstFrameHandler?.postDelayed(this, 1000)
                 return
             }
             val playing = exo.isPlaying
-            val bufferingForPlayback = bufferingForFirstFrame(exo)
+            val bufferingForPlayback = bufferingForVideo(exo)
             val counters = exo.videoDecoderCounters
             counters?.ensureUpdated()
             val queued = counters?.takeIf { it.renderedOutputBufferCount == 0 }?.queuedInputBufferCount ?: 0
+            // An adaptive track group can include several sizes. Prefer the active renderer format.
+            val video = rejected ?: format
             if (firstFrameWatchdog.timedOut(
                     android.os.SystemClock.elapsedRealtime(), exo.currentPosition, playing,
                     hasVideo = selectedVideo != null,
@@ -189,11 +218,14 @@ class PlayerEngine(
                     bufferingForPlayback = bufferingForPlayback,
                     bufferedDurationMs = exo.totalBufferedDuration,
                     queuedVideoInputs = queued,
+                    highSpecWithAudio = video != null && UhdRecovery.isRecoveryCandidate(video) &&
+                        automaticVideoRecovery() && exo.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO),
+                    videoRejected = rejected != null,
                 )) {
                 if (format != null && tryLowerRendition(exo, format, awaitingFirst = true)) return
+                if (selected != null && tryRefreshDecoder(exo, selected)) return
                 AppLog.e("echo-player-first-frame-timeout: mime=${format?.sampleMimeType} codecs=${format?.codecs} size=${format?.width}x${format?.height} position=${exo.currentPosition} buffered=${exo.totalBufferedDuration} queued=$queued state=${exo.playbackState}")
-                exo.pause()
-                handlePlayerError(PlaybackException("Video first-frame timeout", FirstFrameTimeoutException(), PlaybackException.ERROR_CODE_DECODING_FAILED))
+                reportVideoFailure(FirstFrameTimeoutException(), video)
                 return
             }
             if ((playing || bufferingForPlayback) && surfaceReady && selectedVideo != null) {
@@ -204,23 +236,48 @@ class PlayerEngine(
 
     internal fun decoderFallbackFormat(): Format? = internalPlayer?.let { unplayableUhd(it) }
 
-    private fun unplayableUhd(exo: ExoPlayer): Format? {
-        if (!config.uhdRecovery || liveSource || isoSession) return null
-        val params = trackSelector.parameters
-        val enabled = C.TRACK_TYPE_VIDEO !in params.disabledTrackTypes &&
-            params.overrides.keys.none { it.type == C.TRACK_TYPE_VIDEO } &&
-            videoRendererIndices.none { params.getRendererDisabled(it) }
-        return UhdRecovery.unsupportedVideo(exo.currentTracks, enabled)
+    // Give MediaCodec one new output session before reopening a high-bitrate
+    // stream in MPV. Keep the existing MediaSource, audio and subtitle selections.
+    private fun tryRefreshDecoder(exo: ExoPlayer, format: Format): Boolean {
+        val handler = firstFrameHandler ?: return false
+        if (decoderRefreshTried || !automaticVideoRecovery() || !UhdRecovery.canRefreshDecoder(format) ||
+            !exo.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO) || videoRendererIndices.isEmpty()) return false
+        decoderRefreshTried = true
+        decoderRefreshPending = true
+        audioRenderersFactory?.dolbyCompatibility?.useBaseOnRetry(true)
+        firstFrameWatchdog.reset()
+        applyRendererEnablement()
+        // Let the playback thread release its decoder before re-enabling video.
+        if (handler.postDelayed(resumeVideoRenderer, 300L)) return true
+        endDecoderRefresh()
+        return false
     }
 
+    private fun endDecoderRefresh() {
+        firstFrameHandler?.removeCallbacks(resumeVideoRenderer)
+        if (!decoderRefreshPending) return
+        decoderRefreshPending = false
+        applyRendererEnablement()
+    }
+
+    private fun automaticVideoRecovery(): Boolean {
+        if (!config.uhdRecovery || liveSource || isoSession || internalPlayer?.isCurrentMediaItemLive == true) return false
+        val params = trackSelector.parameters
+        if (C.TRACK_TYPE_VIDEO in params.disabledTrackTypes || params.overrides.keys.any { it.type == C.TRACK_TYPE_VIDEO }) return false
+        val mapped = trackSelector.currentMappedTrackInfo
+        return videoRendererIndices.none {
+            params.getRendererDisabled(it) || (mapped != null && it < mapped.rendererCount &&
+                params.hasSelectionOverride(it, mapped.getTrackGroups(it)))
+        }
+    }
+
+    private fun unplayableUhd(exo: ExoPlayer): Format? =
+        UhdRecovery.unsupportedVideo(exo.currentTracks, automaticVideoRecovery())
+
     private fun tryLowerRendition(exo: ExoPlayer, format: Format, awaitingFirst: Boolean = false): Boolean {
-        if (!config.uhdRecovery || liveSource || isoSession || temporaryVideoLimit != null ||
-            !UhdRecovery.isUhd(format.width, format.height) || format.drmInitData != null) return false
+        if (temporaryVideoLimit != null || !UhdRecovery.isUhd(format.width, format.height) ||
+            !UhdRecovery.isRecoveryCandidate(format) || !automaticVideoRecovery()) return false
         val parameters = trackSelector.parameters
-        if (parameters.overrides.keys.any { it.type == C.TRACK_TYPE_VIDEO }) return false
-        val mapped = trackSelector.currentMappedTrackInfo ?: return false
-        if (videoRendererIndices.any { it < mapped.rendererCount &&
-                parameters.hasSelectionOverride(it, mapped.getTrackGroups(it)) }) return false
         val lowerAvailable = exo.currentTracks.groups.any { group ->
             group.type == C.TRACK_TYPE_VIDEO && group.isSelected && group.isAdaptiveSupported &&
                 (0 until group.length).any { i ->
@@ -251,16 +308,17 @@ class PlayerEngine(
     private fun videoSurfaceReady() = outputSurfacePresent && boundSurface?.isValid == true &&
         !videoOutputInvalid && !videoRenderersDisabled
 
-    private fun bufferingForFirstFrame(exo: ExoPlayer) = firstFrameWatchdog.awaitingFrame &&
+    private fun bufferingForVideo(exo: ExoPlayer) =
         exo.playbackState == Player.STATE_BUFFERING && exo.playWhenReady &&
         exo.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
 
     private fun scheduleFirstFrameCheck() {
         firstFrameHandler?.removeCallbacks(firstFrameCheck)
         stallGuard.reset()
+        bufferedStall.reset()
         uhdRecovery.reset()
         val exo = internalPlayer
-        if (exo != null && (exo.isPlaying || bufferingForFirstFrame(exo)) &&
+        if (exo != null && (exo.isPlaying || bufferingForVideo(exo)) &&
             videoSurfaceReady() && (getSelectedVideoFormat() != null || unplayableUhd(exo) != null)) {
             firstFrameHandler?.postDelayed(firstFrameCheck, 1000)
         } else firstFrameWatchdog.resetWindow()
@@ -352,7 +410,7 @@ class PlayerEngine(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             AppLog.i("echo-player-buffer-state: state=$playbackState bufferedMs=${internalPlayer?.totalBufferedDuration} positionMs=${internalPlayer?.currentPosition}")
-            if (firstFrameWatchdog.awaitingFrame) scheduleFirstFrameCheck()
+            scheduleFirstFrameCheck()
             if (playbackState == Player.STATE_READY) {
                 trackSelection.markSubtitleSelectionClosed()
             }
@@ -365,12 +423,12 @@ class PlayerEngine(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (firstFrameWatchdog.awaitingFrame) scheduleFirstFrameCheck()
+            scheduleFirstFrameCheck()
             kernelSignalListener?.invoke()
         }
 
         override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
-            if (firstFrameWatchdog.awaitingFrame) scheduleFirstFrameCheck()
+            scheduleFirstFrameCheck()
             kernelSignalListener?.invoke()
         }
 
@@ -418,6 +476,7 @@ class PlayerEngine(
         }
 
         override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+            if (decoderRefreshPending || output is Surface && (output !== boundSurface || !output.isValid)) return
             if (prepareClockMs >= 0 && renderTimeMs >= prepareClockMs && firstFrameMs < 0) {
                 firstFrameMs = renderTimeMs - prepareClockMs
                 val cpu = android.os.Process.getElapsedCpuTime() - prepareCpuMs
@@ -595,7 +654,12 @@ class PlayerEngine(
     }
 
     private fun resetSessionFlags() {
+        endDecoderRefresh()
+        decoderRefreshTried = false
+        audioRenderersFactory?.dolbyCompatibility?.useBaseOnRetry(false)
         firstFrameWatchdog.reset()
+        lastSeekBeforePicture = null
+        videoRecoveryPositionMs = null
         retriedAsHls = false
         retriedAsBdav = false
         videoEffectsOpen = false
@@ -632,6 +696,7 @@ class PlayerEngine(
         get() = startPositionApplied
 
     fun prepare(): Boolean {
+        endDecoderRefresh()
         val exo = internalPlayer ?: return false
         val source: MediaSource
         var start = startPositionMs
@@ -682,6 +747,7 @@ class PlayerEngine(
     }
 
     fun stop() {
+        endDecoderRefresh()
         firstFrameHandler?.removeCallbacks(firstFrameCheck)
         firstFrameWatchdog.resetWindow()
         internalPlayer?.stop()
@@ -689,6 +755,7 @@ class PlayerEngine(
 
     fun seekTo(positionMs: Long) {
         stallGuard.reset()
+        bufferedStall.reset()
         uhdRecovery.reset()
         firstFrameWatchdog.resetWindow()
         val exo = internalPlayer ?: return
@@ -701,7 +768,10 @@ class PlayerEngine(
             ISO_SEEK_RAP_ENABLED,
         )
         when (action) {
-            IsoSeekAction.ALLOW -> exo.seekTo(positionMs)
+            IsoSeekAction.ALLOW -> {
+                if (firstFrameMs < 0) lastSeekBeforePicture = positionMs.coerceAtLeast(0)
+                exo.seekTo(positionMs)
+            }
             IsoSeekAction.BLOCK -> AppLog.i("echo-iso-seek-blocked:$positionMs")
             IsoSeekAction.REBUILD -> {
                 // A mounted chapter already has a Media3 window, even on discs without CLPI.
@@ -769,6 +839,8 @@ class PlayerEngine(
     }
 
     fun release() {
+        firstFrameHandler?.removeCallbacks(resumeVideoRenderer)
+        decoderRefreshPending = false
         firstFrameHandler?.removeCallbacks(firstFrameCheck)
         firstFrameHandler = null
         activeOutputs.clear()
@@ -889,7 +961,7 @@ class PlayerEngine(
             "echo-surface-bind: valid=" + (surface != null && surface.isValid)
                 + " invalid=" + invalid + " disabled=" + videoRenderersDisabled,
         )
-        if (!invalid && !outputSurfacePresent) firstFrameWatchdog.reset()
+        if (!invalid && (!outputSurfacePresent || boundSurface !== surface)) firstFrameWatchdog.reset()
         boundSurface = if (invalid) null else surface
         internalPlayer?.setVideoSurface(boundSurface)
         outputSurfacePresent = !invalid
@@ -962,7 +1034,12 @@ class PlayerEngine(
     }
 
     val speed: Float
-        get() = speedPlaybackParameters?.speed ?: 1f
+        get() {
+            val exo = internalPlayer
+            // Media3 may have reset its own parameters while replacing the source.
+            if (exo != null && Looper.myLooper() === exo.applicationLooper) return exo.playbackParameters.speed
+            return speedPlaybackParameters?.speed ?: 1f
+        }
 
     val tcpSpeed: Long
         get() = NetworkSpeed.netSpeed(appContext)
@@ -1001,7 +1078,7 @@ class PlayerEngine(
     private fun applyRendererEnablement() {
         val exo = internalPlayer ?: return
         if (videoRendererIndices.isEmpty()) return
-        val disable = videoOutputInvalid
+        val disable = videoOutputInvalid || decoderRefreshPending
         if (disable == videoRenderersDisabled) return
         val rendererCount = exo.rendererCount
         val builder = trackSelector.buildUponParameters()
@@ -1286,12 +1363,26 @@ class PlayerEngine(
         }
     }
 
-    private fun handlePlayerError(error: PlaybackException) {
+    internal fun reportVideoFailure(failure: RuntimeException, videoTrack: Format?) {
+        val exo = internalPlayer ?: return
+        exo.pause()
+        handlePlayerError(PlaybackException(failure.message, failure, PlaybackException.ERROR_CODE_DECODING_FAILED), videoTrack)
+    }
+
+    private fun handlePlayerError(error: PlaybackException, videoTrack: Format? = null) {
         val codeName = error.errorCodeName
         lastErrorKindValue = classifyPlaybackError(error)
         lastErrorTrackKindValue = classifyTrackKind(error)
-        val failedFormat = (error as? ExoPlaybackException)?.rendererFormat
+        val failedFormat = videoTrack ?: (error as? ExoPlaybackException)?.rendererFormat
             ?: if (lastErrorTrackKindValue == ERROR_TRACK_VIDEO) internalPlayer?.videoFormat else null
+        // Before the first picture the audio clock may already be several seconds ahead.
+        // Keep the last user seek (or initial resume point) instead of skipping unseen footage.
+        videoRecoveryPositionMs = if (lastErrorKindValue == ERROR_KIND_DECODE &&
+            lastErrorTrackKindValue == ERROR_TRACK_VIDEO && failedFormat != null &&
+            UhdRecovery.isRecoveryCandidate(failedFormat) && automaticVideoRecovery() && videoSurfaceReady()
+        ) {
+            if (firstFrameMs < 0) lastSeekBeforePicture ?: startPositionMs else currentPosition.coerceAtLeast(0)
+        } else null
         lastErrorFormatIdValue = failedFormat?.id
         lastErrorCodeNameValue = codeName
         lastErrorHttpStatusValue = RetryPolicy.httpStatusForTip(error, SourcePolicy.isLocalProxyUrl(currentPlayPath))

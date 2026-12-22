@@ -55,6 +55,8 @@ private fun Context.openTarget(video: Movie.Video, target: VodCardTarget, onActi
             target.video.pic,
             doubanScore = target.video.doubanScore,
             doubanId = target.video.doubanId,
+            year = target.video.year,
+            altTitle = target.video.en,
         )
     }
 }
@@ -64,7 +66,7 @@ fun Context.openVodCardOrDetail(video: Movie.Video) {
         openVodFolder(video)
         return
     }
-    jumpToDetail(video.id, video.sourceKey, video.name, video.pic, doubanScore = video.doubanScore, doubanId = video.doubanId)
+    jumpToDetail(video.id, video.sourceKey, video.name, video.pic, doubanScore = video.doubanScore, doubanId = video.doubanId, year = video.year, altTitle = video.en)
 }
 
 private fun Context.openVodFolder(video: Movie.Video) {

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.captureToImage
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.avbox.osc.ui.ComposeTestActivity
 import com.github.avbox.osc.R
+import com.github.avbox.osc.player.PlaybackSpeed
 import com.github.avbox.osc.player.state.PlayerActions
 import com.github.avbox.osc.player.state.PlayerUiState
 import com.github.avbox.osc.testing.TestApplication
@@ -83,6 +85,17 @@ class PlayerActionIconsPlacementTest {
 
     @get:Rule
     val rule = createAndroidComposeRule<ComposeTestActivity>()
+
+    @Test
+    @Config(qualifiers = "w720dp-h360dp-land-xhdpi")
+    fun speedLabelMatchesTheRestoredChoiceWithoutRoundingQuarterSteps() {
+        val ui = PlayerUiState()
+        rule.setContent { CinemaBottomActions(ui, NoopPlacementActions()) }
+        for (rate in listOf(1.25, 1.75, .75, 1.0)) {
+            rule.runOnIdle { PlaybackSpeed.sync(org.json.JSONObject().put("sp", rate), ui, null) }
+            rule.onNodeWithText("${rate}x").assertIsDisplayed()
+        }
+    }
 
     @Test
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)

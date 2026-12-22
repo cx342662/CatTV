@@ -9,6 +9,8 @@ import com.github.avbox.osc.base.App
 import com.github.avbox.osc.io.FileUtils
 import com.github.avbox.osc.io.LocalSourceTree
 import com.github.avbox.osc.net.HttpClients
+import com.github.avbox.osc.runtime.node.NodeScriptStore
+import com.github.avbox.osc.runtime.node.NodeSourceRuntime
 import com.github.avbox.osc.util.ApiLineSignal
 import com.github.avbox.osc.boot.BootGuard
 import com.github.avbox.osc.data.PlaybackPorts
@@ -19,6 +21,7 @@ import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.MD5
 import com.github.avbox.osc.util.PermissionHelper
 import com.github.avbox.osc.util.PySourcePack
+import com.github.avbox.osc.util.SourceProbe
 
 import java.io.BufferedReader
 import java.io.File
@@ -83,7 +86,7 @@ class ConfigLoader(private val owner: ApiConfig) {
         val cache = guarded(callback, R.string.toast_config_parse_failed) {
             File(requireNotNull(App.getInstance()) { "app instance not ready" }.getFilesDir().getAbsolutePath() + "/" + MD5.encode(apiUrl))
         } ?: return
-        if (useCache && cache.exists() && isRemoteSource(apiUrl) && !apiUrl.substringBefore('?').endsWith(".js.md5", true)) {
+        if (useCache && cache.exists() && isRemoteSource(apiUrl) && !NodeScriptStore.isChecksumUrl(apiUrl)) {
             try {
                 val json = readConfigFile(cache)
                 if (switchApiCollectionIfNeeded(apiUrl, json)) {
@@ -99,7 +102,8 @@ class ConfigLoader(private val owner: ApiConfig) {
             }
         }
         val resolved = guarded(callback, R.string.toast_config_parse_failed) {
-            ConfigParser.configUrl(apiUrl, Supplier { ApiConfig.localFileBase() })
+            if (apiUrl.startsWith("cattv-local:")) ConfigParser.ConfigUrl(apiUrl, null)
+            else ConfigParser.configUrl(apiUrl, Supplier { ApiConfig.localFileBase() })
         } ?: return
         val configUrl = resolved.url
         val configKey = resolved.key
@@ -141,7 +145,7 @@ class ConfigLoader(private val owner: ApiConfig) {
                     callback.error(localSourceMissingMsg())
                     return
                 }
-                if (cache.exists() && !apiUrl.substringBefore('?').endsWith(".js.md5", true)) {
+                if (cache.exists() && !NodeScriptStore.isChecksumUrl(apiUrl)) {
                     try {
                         val json = readConfigFile(cache)
                         if (switchApiCollectionIfNeeded(apiUrl, json)) {
@@ -165,6 +169,9 @@ class ConfigLoader(private val owner: ApiConfig) {
         configLoadExecutor.execute(Runnable {
             try {
                 val apiUrl = KV.get(KVKeys.API_URL, "")
+                // A Cat source has already checked the remote checksum during boot.
+                // Don't replace an active runtime's local port in the delayed refresh.
+                if (NodeScriptStore.isChecksumUrl(apiUrl)) return@Runnable
                 if (!isRemoteSource(apiUrl)) {
                     AppLog.debugI("echo-config-refresh: skip local")
                     return@Runnable
@@ -507,19 +514,62 @@ class ConfigLoader(private val owner: ApiConfig) {
         fun error(error: String?)
     }
 
+    private fun needsNode(app: android.content.Context): Boolean =
+        !com.github.avbox.osc.BuildConfig.BUNDLED_NODE &&
+            runCatching { com.github.avbox.osc.runtime.node.NodePackage.checked(app) }.isFailure
+
+    private fun fetchLocalCat(apiUrl: String, callback: ConfigFetchCallback) {
+        if (isStaleFetch(apiUrl)) {
+            callback.error("stale")
+            return
+        }
+        val app = requireNotNull(App.getInstance())
+        val digest = NodeScriptStore.localDigest(apiUrl)
+        val script = NodeScriptStore.localFile(File(app.filesDir, "catnode"), apiUrl)
+        if (digest == null || script?.isFile != true) {
+            callback.error(app.getString(R.string.cat_import_missing))
+            return
+        }
+        if (needsNode(app)) {
+            com.github.avbox.osc.runtime.node.NodePrompt.request { installed ->
+                configLoadExecutor.execute {
+                    if (installed) fetchLocalCat(apiUrl, callback)
+                    else callback.error(app.getString(R.string.cat_runtime_required))
+                }
+            }
+            return
+        }
+        val json = try {
+            NodeSourceRuntime.config(app, apiUrl, digest)
+        } catch (_: NodeScriptStore.ChecksumMismatch) {
+            callback.error(app.getString(R.string.cat_import_mismatch))
+            return
+        } catch (error: Exception) {
+            AppLog.e("echo-catnode-local", error)
+            callback.error(app.getString(R.string.cat_import_start_failed))
+            return
+        }
+        callback.success(json)
+    }
+
     private fun fetchConfigAsync(apiUrl: String, requestUrl: String, configKey: String?, kind: String, callback: ConfigFetchCallback) {
         configLoadExecutor.execute(Runnable {
+            if (kind == KIND_VOD && apiUrl.startsWith("cattv-local:")) {
+                fetchLocalCat(apiUrl, callback)
+                return@Runnable
+            }
             var result = ""
             var error: String? = ""
             var response: okhttp3.Response? = null
             var call: okhttp3.Call? = null
             try {
                 val request = com.github.avbox.osc.net.sourceRequest(requestUrl)
-                var client: okhttp3.OkHttpClient? = HttpClients.defaultClient
-                if (client == null) client = com.github.catvod.net.OkHttp.client()
+                val client = if (NodeScriptStore.isChecksumUrl(requestUrl)) NodeScriptStore.checksums
+                    else HttpClients.defaultClient ?: com.github.catvod.net.OkHttp.client()
                 val configCall = client.newCall(request)
                 call = configCall
                 activeFetches[kind] = configCall
+                val started = System.nanoTime()
                 response = configCall.execute()
                 if (!response.isSuccessful) {
                     error = if (response.code == 401) "HTTP 401 · 请检查配置地址中的账号、密码及访问权限" else "HTTP " + response.code
@@ -527,13 +577,13 @@ class ConfigLoader(private val owner: ApiConfig) {
                     error = "empty body"
                 } else {
                     val raw = response.body.string()
-                    result = if (com.github.avbox.osc.runtime.node.NodeSourceRuntime.isChecksumSource(apiUrl, raw)) raw
+                    result = if (NodeSourceRuntime.isChecksumSource(requestUrl, raw)) raw
                         else requireNotNull(ApiConfig.FindResult(raw, configKey)) { "find result failed" }
-                    if (com.github.avbox.osc.runtime.node.NodeSourceRuntime.isChecksumSource(apiUrl, result)) {
+                    if (NodeSourceRuntime.isChecksumSource(requestUrl, result)) {
+                        val measuredAt = System.currentTimeMillis()
+                        val latencyMs = (System.nanoTime() - started) / 1_000_000
                         val app = requireNotNull(App.getInstance())
-                        if (!com.github.avbox.osc.BuildConfig.BUNDLED_NODE &&
-                            runCatching { com.github.avbox.osc.runtime.node.NodePackage.checked(app) }.isFailure
-                        ) {
+                        if (needsNode(app)) {
                             call = null
                             com.github.avbox.osc.runtime.node.NodePrompt.request { installed ->
                                 configLoadExecutor.execute {
@@ -545,9 +595,12 @@ class ConfigLoader(private val owner: ApiConfig) {
                             }
                             return@Runnable
                         }
-                        result = com.github.avbox.osc.runtime.node.NodeSourceRuntime.config(
-                            requireNotNull(App.getInstance()), apiUrl, result,
-                        )
+                        if (configCall.isCanceled()) throw java.io.IOException("Cancelled")
+                        result = NodeSourceRuntime.config(app, requestUrl, result) { download ->
+                            if (!activeFetches.replace(kind, configCall, download)) throw java.io.IOException("Cancelled")
+                            call = download
+                        }
+                        SourceProbe.recordChecksumLoad(apiUrl, latencyMs, measuredAt)
                     }
                     val packedPy = PySourcePack.packUrl(apiUrl, result)
                     if (packedPy != null) result = packedPy
@@ -560,7 +613,7 @@ class ConfigLoader(private val owner: ApiConfig) {
                 error = th.message
                 if (TextUtils.isEmpty(error)) error = th.toString()
             } finally {
-                if (call != null && activeFetches[kind] === call) activeFetches.remove(kind)
+                call?.let { activeFetches.remove(kind, it) }
                 if (response != null) SpiderLoader.closeQuietly(response.body)
             }
             val finalResult = result

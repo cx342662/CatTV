@@ -13,6 +13,7 @@ import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.MovieSort
 import com.github.avbox.osc.bean.SourceBean
 import com.github.avbox.osc.bean.TmdbPosterCache
+import com.github.avbox.osc.runtime.node.NodeScriptStore
 import com.github.avbox.osc.sourcedata.SourceRuntimeState
 import com.github.avbox.osc.sourcedata.SourceViewModel
 import com.github.avbox.osc.boot.BootGuard
@@ -39,6 +40,13 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import com.github.avbox.osc.util.HomeShelf
+import com.github.avbox.osc.util.HomeRow
+import com.github.avbox.osc.util.homeShelves
+import com.github.avbox.osc.util.ShelfPlacement
+import com.github.avbox.osc.sourcedata.placeAnimeFilter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
@@ -46,6 +54,13 @@ import kotlinx.coroutines.sync.withPermit
 import com.github.avbox.osc.data.AppGraph
 import com.github.avbox.osc.ui.components.toVodInfo
 import kotlinx.coroutines.withContext
+
+internal fun homeCategories(sorts: List<MovieSort.SortData>) =
+    sorts.filter { it.id != "my0" }.distinctBy { it.id.orEmpty() }.map { category ->
+        val id = category.id.orEmpty()
+        val shelf = HomeShelf.ANIME.takeIf { id == com.github.avbox.osc.sourcedata.ANIME_ID }
+        HomeRow("category:$id", id, category.name, shelf)
+    }
 
 class HomeViewModel : ViewModel(), TmdbPosterCache {
     val cardLayoutConfig = com.github.avbox.osc.util.HomeCardSettings.config
@@ -217,6 +232,8 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     val currentSource = _currentSource.asStateFlow()
     private val _sources = MutableStateFlow<List<SourceBean>>(emptyList())
     val sources = _sources.asStateFlow()
+    private val _subscriptionIcon = MutableStateFlow("")
+    val subscriptionIcon = _subscriptionIcon.asStateFlow()
     private val _subscribeItems = MutableStateFlow<List<SubscribeSource>>(emptyList())
     val subscribeItems = _subscribeItems.asStateFlow()
     private val _activeSubscribeIndex = MutableStateFlow(-1)
@@ -295,6 +312,10 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     val actionMessages: SharedFlow<String> = _actionMessages.asSharedFlow()
 
     init {
+        scope.launch {
+            cardLayoutConfig.map { homeShelves(it).getValue(HomeShelf.ANIME) }.distinctUntilChanged()
+                .collect { updateAnimePlacement(it) }
+        }
         scope.launch { sortViewModel.sortResult.flow.collect { onSortResult(it) } }
         scope.launch { recViewModel.sortResult.flow.collect { onRecResult(it) } }
         scope.launch {
@@ -368,6 +389,9 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val dir = com.github.avbox.osc.base.App.getInstance()?.filesDir
             items.associateWith { item ->
+                if (NodeScriptStore.isChecksumUrl(item.url)) {
+                    return@associateWith SubscriptionKind.CAT
+                }
                 val body = runCatching {
                     val key = com.github.avbox.osc.util.MD5.encode(item.url)
                     if (dir == null || key.isNullOrBlank()) "" else java.io.File(dir, key)
@@ -426,6 +450,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     fun refreshSubscribes() {
         val items = vodSubscribes()
         val active = KV.get(KVKeys.API_URL, "")
+        _subscriptionIcon.value = ApiConfig.get().getConfigLogo()
         _subscribeItems.value = items
         _activeSubscribeIndex.value = items.indexOfFirst {
             it.url == active || HistoryHelper.isApiLineSourceOf(it.url, active)
@@ -536,6 +561,27 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 
+    private fun visibleSorts(placement: ShelfPlacement) = placeAnimeFilter(
+        _allSorts.value.filter { it.id != "my0" }.distinctBy { it.id.orEmpty() }, placement,
+    )
+
+    private fun updateAnimePlacement(placement: ShelfPlacement) {
+        val original = _partitions.value
+        if (original.isEmpty()) return
+        val visible = visibleSorts(placement)
+        if (visible == _sorts.value) return
+        val existing = original.associateBy { it.sort.id }
+        _sorts.value = visible
+        _partitions.value = visible.map { sort ->
+            existing[sort.id] ?: Partition(sort, PartitionState.Idle, emptyList(), Partition.FIRST_PAGE, 0)
+        }
+        if (visible.none { it.id == _activeSortId.value }) {
+            _activeSortId.value = visible.firstOrNull()?.id
+            _activeSortId.value?.let(::ensureHeroLoaded)
+        }
+        if (placement.visible) ensureHeroLoaded(com.github.avbox.osc.sourcedata.ANIME_ID)
+    }
+
     private fun onSortResult(absXml: AbsSortXml?) {
         val key = loadingSourceKey
         if (key == null) {
@@ -587,7 +633,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
             _rec.value = Rec(PartitionState.Empty, emptyList())
         }
 
-        val visible = adjusted.filter { it.id != "my0" }.distinctBy { it.id.orEmpty() }
+        val visible = visibleSorts(homeShelves(cardLayoutConfig.value).getValue(HomeShelf.ANIME))
         if (visible.isEmpty() && absXml != null && absXml.videoList.isNullOrEmpty()) {
             if (!sortRetried) {
                 sortRetried = true
@@ -610,7 +656,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
             sortsLoaded.value = true
             return
         }
-        CardPreviewCatalog.record(key, visible)
+        CardPreviewCatalog.record(key, adjusted.filter { it.id != "my0" }.distinctBy { it.id.orEmpty() })
         _sorts.value = visible
         val vertical = HomeSettings.layout == HomeSettings.HomeLayout.Vertical
         val active = _activeSortId.value?.takeIf { id -> visible.any { it.id == id } } ?: visible.firstOrNull()?.id

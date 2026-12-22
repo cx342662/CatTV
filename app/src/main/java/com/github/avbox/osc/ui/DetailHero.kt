@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -129,6 +131,39 @@ private val DetailHeroFadeStops = arrayOf(
     1f to 1f,
 )
 
+private val SplitArtworkFade = arrayOf(
+    .58f to 0f, .70f to .08f, .80f to .34f, .89f to .74f, .96f to .96f, 1f to 1f,
+)
+
+internal fun Modifier.detailArtworkFade(tablet: Boolean, split: Boolean, whiteText: Boolean) = drawWithCache {
+    val stops = when {
+        split -> SplitArtworkFade
+        tablet -> com.github.avbox.osc.ui.components.TabletFadeStops
+        else -> DetailHeroFadeStops
+    }
+    val mask = Brush.verticalGradient(*stops.map { (position, alpha) ->
+        position to Color.White.copy(alpha = 1f - alpha)
+    }.toTypedArray())
+    val scrim = if (whiteText) Color.Black else Color.White
+    val shade = if (split) Brush.verticalGradient(
+        .38f to scrim.copy(0f), .72f to scrim.copy(.34f), .9f to scrim.copy(.60f),
+    ) else null
+    onDrawWithContent {
+        drawContent()
+        if (shade != null) drawRect(shade)
+        drawRect(brush = mask, blendMode = BlendMode.DstIn)
+    }
+}
+
+@Composable
+internal fun TabletDetailShade(whiteText: Boolean) {
+    val scrim = if (whiteText) Color.Black else Color.White
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+        .25f to scrim.copy(0f), .52f to scrim.copy(.50f),
+        .73f to scrim.copy(.56f), 1f to scrim.copy(.36f),
+    )))
+}
+
 private const val HERO_TMDB_LOADING_TIMEOUT_MS = 1200L
 
 
@@ -197,6 +232,73 @@ internal fun DetailTopScrim(modifier: Modifier = Modifier, alpha: Float = 1f) {
     )
 }
 
+internal class DetailEntryPreview(target: DetailNavStack.Target?) {
+    private val card = com.github.avbox.osc.ui.components.DisplayedPosters.get(target?.title, target?.picture)
+    private var last = java.lang.ref.WeakReference<Image>(null)
+    val image: Image? get() = last.get() ?: card
+    fun displayed(image: Image) { last = java.lang.ref.WeakReference(image) }
+}
+
+internal val LocalDetailEntry = androidx.compose.runtime.staticCompositionLocalOf<DetailEntryPreview?> { null }
+
+@Composable
+private fun detailImageHeight(): androidx.compose.ui.unit.Dp {
+    val layout = adaptive()
+    val configuration = LocalConfiguration.current
+    if (layout.tablet) return layout.hero.dp
+    val portraitInset = if (configuration.screenHeightDp > configuration.screenWidthDp) 30.dp else 0.dp
+    return ((configuration.screenHeightDp * HERO_IMAGE_HEIGHT_RATIO).dp.coerceAtMost(HeroImageMaxHeight) - portraitInset)
+        .coerceAtLeast(HeroImageMinHeight)
+}
+
+@Composable
+internal fun DetailEntryHero(
+    vm: DetailViewModel,
+    target: DetailNavStack.Target,
+    flat: Boolean,
+    onPosterPic: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val layout = adaptive()
+    val white by com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState()
+    val height = when {
+        layout.split -> tabletDetailHeight(layout.width, layout.height).dp
+        flat -> LocalConfiguration.current.screenHeightDp.dp
+        else -> detailImageHeight()
+    }
+    val textColor = if (white || flat) Color.White else Color.Black
+    Box(Modifier.fillMaxWidth().height(height)) {
+        if (!flat) {
+            DetailHeroPoster(
+                vm = vm, title = target.title, altTitle = target.altTitle, picture = target.picture,
+                year = target.year, onImage = {}, onBackdropPic = onPosterPic, paused = true,
+                modifier = Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .detailArtworkFade(layout.tablet, layout.split, white),
+            )
+        }
+        androidx.compose.material3.FilledIconButton(
+            onClick = onBack,
+            modifier = Modifier.align(Alignment.TopStart)
+                .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility).padding(12.dp),
+            colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                containerColor = Color.Black.copy(alpha = .42f), contentColor = Color.White),
+        ) {
+            androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_arrow_left),
+                contentDescription = stringResource(R.string.common_back))
+        }
+        Column(Modifier.align(if (layout.split) Alignment.BottomStart else Alignment.BottomCenter)
+            .padding(horizontal = 20.dp, vertical = if (flat) 56.dp else 18.dp),
+            horizontalAlignment = if (layout.split) Alignment.Start else Alignment.CenterHorizontally) {
+            if (target.title.isNotBlank()) Text(target.title, color = textColor, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold)
+            androidx.compose.material3.LinearProgressIndicator(
+                modifier = Modifier.padding(top = 12.dp).fillMaxWidth(if (layout.split) .24f else .45f),
+                color = textColor, trackColor = textColor.copy(alpha = .18f))
+        }
+    }
+}
+
 @Composable
 internal fun DetailHero(
     title: String,
@@ -208,8 +310,6 @@ internal fun DetailHero(
     note: String?,
     doubanScore: Double?,
     doubanId: String?,
-    bindingSource: String?,
-    bindingVideoId: String?,
     description: String?,
     collected: Boolean,
     followed: Boolean,
@@ -221,6 +321,7 @@ internal fun DetailHero(
     onCast: () -> Unit,
     onCollect: () -> Unit,
     onFollow: () -> Unit,
+    onMatch: () -> Unit,
     vm: DetailViewModel,
     scrollOffset: () -> Int = { 0 },
     rollPaused: Boolean = false,
@@ -259,11 +360,7 @@ internal fun DetailHero(
     var descriptionExpanded by rememberSaveable(title) { mutableStateOf(false) }
     val configuration = LocalConfiguration.current
     val layout = adaptive()
-    val imageHeight = if (layout.tablet) layout.hero.dp else {
-        val portraitInset = if (configuration.screenHeightDp > configuration.screenWidthDp) 30.dp else 0.dp
-        ((configuration.screenHeightDp * HERO_IMAGE_HEIGHT_RATIO).dp.coerceAtMost(HeroImageMaxHeight) - portraitInset)
-            .coerceAtLeast(HeroImageMinHeight)
-    }
+    val imageHeight = detailImageHeight()
     val flat = !layout.tablet && flatHeroLayout(
         configuration.smallestScreenWidthDp,
         configuration.screenWidthDp,
@@ -306,7 +403,7 @@ internal fun DetailHero(
                     color = captionColor,
                 )
                 DetailHeroInfoBlock(
-            certifications = detail,
+                    certifications = detail,
                     ratings = ratings,
                     metaTail = metaTail,
                     descriptionText = descriptionText,
@@ -319,6 +416,7 @@ internal fun DetailHero(
                     onMusic = onMusic,
                     onCast = onCast,
                     onFollow = onFollow,
+                    onMatch = onMatch,
                     captionColor = captionColor,
                     flat = true,
                     modifier = Modifier.padding(top = HeroContentTopPadding),
@@ -331,11 +429,11 @@ internal fun DetailHero(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(imageHeight),
+                .then(if (layout.split) Modifier.heightIn(min = tabletDetailHeight(layout.width, layout.height).dp) else Modifier.height(imageHeight)),
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .matchParentSize()
                     .graphicsLayer {
                         compositingStrategy = CompositingStrategy.Offscreen
                         if (dual && com.github.avbox.osc.ui.components.homeHeroBackdropSupported) {
@@ -347,17 +445,7 @@ internal fun DetailHero(
                             alpha = 1f
                         }
                     }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                *(if (layout.tablet) com.github.avbox.osc.ui.components.TabletFadeStops else DetailHeroFadeStops)
-                                    .map { (position, alpha) -> position to Color.White.copy(alpha = 1f - alpha) }
-                                    .toTypedArray(),
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    },
+                    .detailArtworkFade(layout.tablet, layout.split, whiteText),
             ) {
                 Box(modifier = Modifier.fillMaxSize().layerBackdrop(glassBackdrop)) {
                     DetailHeroPoster(
@@ -386,15 +474,31 @@ internal fun DetailHero(
                     fallbackColor = circleColor,
                 )
             }
-            Column(
-                modifier = Modifier
-                    .align(if (layout.split) Alignment.BottomStart else Alignment.BottomCenter)
-                    .fillMaxWidth(if (layout.split) .46f else 1f)
-                    .padding(
-                        start = HeroContentHorizontalPadding,
-                        end = HeroContentHorizontalPadding,
-                        bottom = HeroLogoBottomPadding,
-                    ),
+            if (layout.split) {
+                Row(Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                    .padding(start = 18.dp, end = 18.dp, bottom = 8.dp, top = 72.dp),
+                    verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        DetailHeroTitle(vm, title, altTitle, year, .48f, captionColor, startAligned = true)
+                        DetailRatingBadges(ratings, captionColor, compact = true, startAligned = true)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            AgeCertificationBadge(detail, captionColor)
+                            if (metaTail.isNotEmpty()) Text(metaTail, color = captionColor.copy(.9f),
+                                fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (!descriptionText.isNullOrBlank()) Text(descriptionText,
+                            Modifier.widthIn(max = 580.dp).clickable { descriptionExpanded = !descriptionExpanded },
+                            color = captionColor, fontSize = 14.sp, lineHeight = 20.sp,
+                            maxLines = if (descriptionExpanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    TabletPlayButton(vm, onPlay)
+                    DetailActionRow(collected = collected, followed = followed, onCollect = onCollect, onFollow = onFollow,
+                        onMusic = onMusic, onCast = onCast, onMatch = onMatch,
+                        modifier = Modifier.width(194.dp).background(captionColor.copy(.14f), CircleShape))
+                }
+            } else Column(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(start = HeroContentHorizontalPadding, end = HeroContentHorizontalPadding, bottom = HeroLogoBottomPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 DetailHeroTitle(
@@ -407,7 +511,7 @@ internal fun DetailHero(
                 )
             }
         }
-        DetailHeroInfoBlock(
+        if (!layout.split) DetailHeroInfoBlock(
             certifications = detail,
             ratings = ratings,
             metaTail = metaTail,
@@ -421,8 +525,9 @@ internal fun DetailHero(
             onMusic = onMusic,
             onCast = onCast,
             onFollow = onFollow,
+            onMatch = onMatch,
             captionColor = captionColor,
-            modifier = Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = if (layout.split) 1140.dp else if (layout.tablet) 740.dp else androidx.compose.ui.unit.Dp.Infinity).padding(
+            modifier = Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = if (layout.tablet) 740.dp else androidx.compose.ui.unit.Dp.Infinity).padding(
                 start = HeroContentHorizontalPadding,
                 end = HeroContentHorizontalPadding,
                 top = HeroContentTopPadding,
@@ -446,6 +551,11 @@ private fun DetailHeroTopActions(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (adaptive().split) {
+            androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.background(Color.Black.copy(.25f), CircleShape)) {
+                Icon(painterResource(R.drawable.ic_arrow_left), stringResource(R.string.common_back), tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+        }
         com.github.avbox.osc.ui.components.PosterSoundButton()
         Spacer(Modifier.weight(1f))
         com.github.avbox.osc.ui.components.PosterModeSelector()
@@ -469,6 +579,7 @@ private fun DetailHeroInfoBlock(
     onMusic: () -> Unit,
     onCast: () -> Unit,
     onFollow: () -> Unit,
+    onMatch: () -> Unit,
     captionColor: Color,
     flat: Boolean = false,
     modifier: Modifier = Modifier,
@@ -533,15 +644,16 @@ private fun DetailHeroInfoBlock(
         }
             }
             @Composable fun shortcuts(buttonModifier: Modifier) {
-        DetailActionRow(
-            followed = followed,
-            collected = collected,
-            onCollect = onCollect,
-            onMusic = onMusic,
-            onCast = onCast,
-            onFollow = onFollow,
-            modifier = buttonModifier,
-        )
+                DetailActionRow(
+                    followed = followed,
+                    collected = collected,
+                    onCollect = onCollect,
+                    onMusic = onMusic,
+                    onCast = onCast,
+                    onFollow = onFollow,
+                    onMatch = onMatch,
+                    modifier = buttonModifier,
+                )
             }
             val container = Modifier.fillMaxWidth().padding(top = HeroActionSpacing)
             if (tablet) {
@@ -551,20 +663,13 @@ private fun DetailHeroInfoBlock(
                 }
             } else {
                 Row(container, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    play(Modifier.weight(1.25f))
+                    play(Modifier.weight(.82f))
                     shortcuts(Modifier.weight(1f))
                 }
             }
         }
-        if (adaptive().split && !flat) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(.57f).padding(end = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) { information() }
-                Column(Modifier.weight(.43f), horizontalAlignment = Alignment.CenterHorizontally) { actions() }
-            }
-        } else {
-            information()
-            actions()
-        }
+        information()
+        actions()
     }
 }
 
@@ -576,12 +681,13 @@ internal fun DetailActionRow(
     onMusic: () -> Unit,
     onCast: () -> Unit,
     onFollow: () -> Unit,
+    onMatch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val labels = listOf(R.string.detail_short_music, if (collected) R.string.detail_uncollect else R.string.detail_collect, R.string.tab_following)
-    val icons = listOf(R.drawable.ic_detail_music_player, if (collected) R.drawable.ic_tab_collect_filled else R.drawable.ic_tab_collect, R.drawable.ic_tab_following)
-    val actions = listOf(onMusic, onCollect, onFollow)
-    val ink=if(com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState().value) Color.White else Color.Black
+    val labels = listOf(R.string.tablet_match_search, R.string.detail_short_music, if (collected) R.string.detail_uncollect else R.string.detail_collect, R.string.tab_following)
+    val icons = listOf(R.drawable.ic_home_search, R.drawable.ic_detail_music_player, if (collected) R.drawable.ic_tab_collect_filled else R.drawable.ic_tab_collect, R.drawable.ic_tab_following)
+    val actions = listOf(onMatch, onMusic, onCollect, onFollow)
+    val ink = if (com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState().value) Color.White else Color.Black
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         labels.forEachIndexed { index, label ->
             Box(
@@ -589,7 +695,7 @@ internal fun DetailActionRow(
                     .playerPressEffect(onTap = actions[index]),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(painterResource(icons[index]), stringResource(label), tint = if((index==1 && collected)||(index==2 && followed)) Color(0xFFFFB648) else ink, modifier = Modifier.size(22.dp))
+                Icon(painterResource(icons[index]), stringResource(label), tint = if ((index == 2 && collected) || (index == 3 && followed)) Color(0xFFFFB648) else ink, modifier = Modifier.size(22.dp))
             }
         }
     }
@@ -648,7 +754,7 @@ private fun HeroCircleButton(
 
 @Composable
 private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String?, year: Int,
-                            widthFraction: Float, color: Color) {
+                            widthFraction: Float, color: Color, startAligned: Boolean = false) {
     val epoch by TmdbImages.configEpoch.collectAsState()
     LaunchedEffect(vm, title, altTitle, year, epoch) {
         vm.ensureTmdbLogo(title, altTitle, year)
@@ -659,14 +765,14 @@ private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String
     var attempt by remember(urls) { mutableStateOf(0) }
     var ready by remember(urls) { mutableStateOf(false) }
     if (attempt >= urls.size) {
-        DetailHeroTitleText(title, color)
+        DetailHeroTitleText(title, color, startAligned)
         return
     }
     Box(
-        modifier = Modifier.fillMaxWidth(widthFraction).height(HeroLogoHeight),
-        contentAlignment = Alignment.Center,
+        modifier = Modifier.widthIn(max = if (startAligned) 440.dp else androidx.compose.ui.unit.Dp.Infinity).fillMaxWidth(widthFraction).height(if (startAligned) 62.dp else HeroLogoHeight),
+        contentAlignment = if (startAligned) Alignment.CenterStart else Alignment.Center,
     ) {
-        if (!ready) DetailHeroTitleText(title, color)
+        if (!ready) DetailHeroTitleText(title, color, startAligned)
         if (attempt < urls.size) {
             AsyncImage(
                 onSuccess = { ready = true },
@@ -674,6 +780,7 @@ private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String
                 model = urls[attempt],
                 contentDescription = title,
                 contentScale = ContentScale.Fit,
+                alignment = if (startAligned) Alignment.CenterStart else Alignment.Center,
                 modifier = Modifier.fillMaxSize().titleSweep(logo,ready),
             )
         }
@@ -705,13 +812,13 @@ private fun Modifier.titleSweep(id:String, ready:Boolean=true):Modifier {
 }
 
 @Composable
-private fun DetailHeroTitleText(title: String, color: Color) {
+private fun DetailHeroTitleText(title: String, color: Color, startAligned: Boolean = false) {
     Text(
         text = title,
         style = MaterialTheme.typography.headlineSmall,
         fontWeight = FontWeight(800),
         color = color,
-        textAlign = TextAlign.Center,
+        textAlign = if (startAligned) TextAlign.Start else TextAlign.Center,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth().titleSweep(title),
@@ -764,6 +871,7 @@ internal fun DetailHeroPoster(
     paused: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val entry = LocalDetailEntry.current
     val inline by vm.inlinePlayback.collectAsState()
     val videoPoster by com.github.avbox.osc.util.HeroPosterSettings.enabled.collectAsState()
     var videoReady by remember(title, picture, videoPoster) { mutableStateOf(false) }
@@ -772,7 +880,10 @@ internal fun DetailHeroPoster(
             com.github.avbox.osc.ui.components.DetailVideoPoster(vm, Modifier.fillMaxSize()) { videoReady = it }
         }
         if (!videoPoster || !videoReady || paused || inline) {
-            DetailHeroPosterImage(vm, title, altTitle, picture, year, onImage, onBackdropPic, paused, Modifier.fillMaxSize())
+            DetailHeroPosterImage(vm, title, altTitle, picture, year, { image ->
+                entry?.displayed(image)
+                onImage(image)
+            }, onBackdropPic, paused, Modifier.fillMaxSize())
         }
     }
 }
@@ -790,6 +901,7 @@ private fun DetailHeroPosterImage(
     modifier: Modifier,
 ) {
     val epoch by TmdbImages.configEpoch.collectAsState()
+    val entry = LocalDetailEntry.current
     val posterStyleCode by vm.tmdbPosterStyleCode.collectAsState()
     val style = remember(posterStyleCode) { TmdbPosterStyle.of(posterStyleCode) }
     val configuration = LocalConfiguration.current
@@ -911,7 +1023,7 @@ private fun DetailHeroPosterImage(
             val url = fixedUrl ?: picture
             if (!url.isNullOrEmpty()) onBackdropPic(url)
         }
-        if (resolving && !waitExpired && picture.isNullOrBlank()) {
+        if (resolving && !waitExpired && picture.isNullOrBlank() && entry?.image == null) {
             DetailHeroPosterLoading(modifier)
             return
         }
@@ -919,6 +1031,7 @@ private fun DetailHeroPosterImage(
             name = title,
             pic = picture,
             size = sizes.poster,
+            entryImage = remember(title, picture, fixedUrl, entry) { entry?.image },
             visibleHero = true,
             year = year,
             altName = altTitle,
@@ -980,6 +1093,7 @@ private fun DetailHeroPosterImage(
             name = title,
             pic = picture,
             preferredUrl = displayUrls[page % displayUrls.size],
+            entryImage = remember(displayUrls, page, entry) { if (page == pager.currentPage) entry?.image else null },
             tabletHero = adaptive().tablet,
             imageAlignment = if (wide) Alignment.Center else Alignment.TopCenter,
             fadeImage = false,

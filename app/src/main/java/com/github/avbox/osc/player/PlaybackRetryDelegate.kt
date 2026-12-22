@@ -15,6 +15,7 @@ import com.github.avbox.osc.player.engine.iso.IsoBandwidthGuard
 import com.github.avbox.osc.player.engine.iso.IsoSessionSignal
 import com.github.avbox.osc.player.engine.iso.IsoThroughput
 import com.github.avbox.osc.player.engine.iso.stopsIsoBandwidthRetry
+import com.github.avbox.osc.player.thirdparty.PlayerCatalog
 import com.github.avbox.osc.util.KVKeys
 import com.github.avbox.osc.util.KV
 import com.github.avbox.osc.util.AppLog
@@ -171,6 +172,28 @@ class PlaybackRetryDelegate(private val host: Host) {
         return true
     }
 
+    private fun tryVideoRecovery(): Boolean {
+        val view = host.view() ?: return false
+        val player = view.mediaPlayer() as? ExoPlayer ?: return false
+        val position = player.videoRecoveryPositionMs ?: return false
+        val st = host.attemptState()
+        val url = host.webPlayUrl() ?: return false
+        if (view.currentUrl() != url) return false
+        val type = host.playerCfg()?.optInt("pl", 2) ?: return false
+        val recovery = st.recoverVideo(position, url, type) ?: return false
+        if (isoSessionLike(st) || !view.isPageAlive() || !PlayerCatalog.exists(3)) return false
+        val headers = host.webHeaderMap()?.let { HashMap(it) }
+        host.updateAttemptState { recovery }
+        host.cancelPlayTimeout()
+        host.stopParse()
+        host.initParseLoadFound()
+        AppLog.i("video recovery: retry with MPV at positionMs=$position")
+        view.runOnUi { view.toast(PlaybackController.str(R.string.player_video_recovery)) }
+        view.releasePlayer()
+        host.playUrl(url, headers)
+        return true
+    }
+
     private fun tryDecodeFallback(): Boolean {
         if (exoLastErrorTrackKind() == ExoPlayer.ERROR_TRACK_AUDIO) return false
         val st = host.attemptState()
@@ -255,8 +278,13 @@ class PlaybackRetryDelegate(private val host: Host) {
         return true
     }
 
+    internal fun incompatibleDolbyVision(): Boolean =
+        (host.view()?.mediaPlayer() as? MpvPlayer)?.incompatibleDolbyVision == true
+
     fun retryAfterStartedError(): Boolean {
         if (dropRetryIfCastAborted("retryAfterStartedError")) return false
+        // Reopening the same stream on the same output cannot restore P5 colors.
+        if (incompatibleDolbyVision()) return false
         val st = host.attemptState()
         // Let autoRetry request a fresh URL, rather than replaying a rejected one.
         if (st.isAddressError()) return false
@@ -265,7 +293,7 @@ class PlaybackRetryDelegate(private val host: Host) {
         ) {
             return tryAudioTrackFallback()
         }
-        if (exoLastErrorKind() == ExoPlayer.ERROR_KIND_DECODE && tryDecodeFallback()) return true
+        if (exoLastErrorKind() == ExoPlayer.ERROR_KIND_DECODE && (tryVideoRecovery() || tryDecodeFallback())) return true
         if (isoSessionLike(st) && exoLastErrorKind() != ExoPlayer.ERROR_KIND_DECODE) {
             val view = host.view()
             val durationMs = view?.mediaPlayer()?.duration?.takeIf { it > 0L } ?: (view?.duration() ?: 0L)
@@ -364,6 +392,8 @@ class PlaybackRetryDelegate(private val host: Host) {
             host.play(false)
             return true
         }
+        if (st.videoRecoveryPositionMs != null || incompatibleDolbyVision()) return tryNextLineIfEnabled()
+        if (exoLastErrorKind() == ExoPlayer.ERROR_KIND_DECODE && tryVideoRecovery()) return true
         if (retryWithFreshResolve("autoRetry")) return true
         if (retryIsoHttpError()) return true
         if (stopsIsoBandwidthRetry(isoSessionLike(st), st.isoBandwidthSwitchTried)) {
@@ -408,7 +438,7 @@ class PlaybackRetryDelegate(private val host: Host) {
                 val playerType = requireNotNull(host.playerCfg()).optInt("pl", -1)
                 val view = host.view()
                 val cfg = requireNotNull(host.playerCfg())
-                val automaticMpv = cfg.optBoolean("autoKernel", false) && playerType == 2 && com.github.avbox.osc.player.thirdparty.PlayerCatalog.exists(3) && exoErrorKind != ExoPlayer.ERROR_KIND_NETWORK
+                val automaticMpv = cfg.optBoolean("autoKernel", false) && playerType == 2 && PlayerCatalog.exists(3) && exoErrorKind != ExoPlayer.ERROR_KIND_NETWORK
                 val switchSkipped = if (automaticMpv) {
                     !host.commitPlayerCfg({ it.put("pl", 3) }, false)
                 } else true

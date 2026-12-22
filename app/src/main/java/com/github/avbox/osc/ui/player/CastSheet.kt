@@ -5,6 +5,8 @@ package com.github.avbox.osc.ui.player
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -167,101 +169,100 @@ private fun CastSheetContent(sheet: CastSheetState, onDismiss: () -> Unit) {
         }
     }
 
-    PlayerDialog(onDismiss = onDismiss) {
+    PlayerPanel(onDismiss) { _, _ ->
         val dismiss = LocalPlayerSheetDismiss.current
-        SheetPanel(width = playerDim(R.dimen.vs_520)) {
-                Spacer(Modifier.height(playerDim(R.dimen.vs_24)))
-                val target = active
-                if(target != null) {
-                    CastRemote(target,sheet) { active=null; dismiss() }
-                    return@SheetPanel
+        val target = active
+        PlayerPanelHeader(target?.name ?: stringResource(R.string.cast_title))
+        if (target != null) {
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(14.dp)) {
+                CastRemote(target, sheet) { active = null; dismiss() }
+            }
+            return@PlayerPanel
+        }
+        Spacer(Modifier.height(playerDim(R.dimen.vs_15)))
+        Text(
+            text = stringResource(R.string.cast_hint),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = playerTextSize(R.dimen.ts_18),
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = playerDim(R.dimen.vs_30)),
+        )
+        Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
+        Box(
+            Modifier
+                .padding(horizontal = playerDim(R.dimen.vs_30))
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10))) {
+                items(deviceList, key = { it.type.toString() + ":" + it.id }) { device ->
+                    SheetButton(
+                        text = "${device.name}  ${if (device.type == CastDevice.TYPE_DLNA) "DLNA  " else "TVBox  "}${device.id}",
+                        onClick = { castToDevice(device, dismiss) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-                SheetTitle(stringResource(R.string.cast_title))
-                Spacer(Modifier.height(playerDim(R.dimen.vs_15)))
+            }
+            if (!canScan) {
                 Text(
-                    text = stringResource(R.string.cast_hint),
+                    text = stringResource(R.string.cast_permission_hint),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = playerTextSize(R.dimen.ts_18),
+                    fontSize = playerTextSize(R.dimen.ts_20),
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = playerDim(R.dimen.vs_30)),
+                    modifier = Modifier.align(Alignment.Center),
                 )
-                Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
-                Box(
-                    Modifier
-                        .padding(horizontal = playerDim(R.dimen.vs_30))
-                        .fillMaxWidth()
-                        .height(playerDim(R.dimen.vs_200)),
+            } else if (deviceList.isEmpty() && !searchFinished) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10))) {
-                        items(deviceList, key = { it.type.toString() + ":" + it.id }) { device ->
-                            SheetButton(
-                                text = "${device.name}  ${if (device.type == CastDevice.TYPE_DLNA) "DLNA  " else "TVBox  "}${device.id}",
-                                onClick = { castToDevice(device, dismiss) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                    if (!canScan) {
-                        Text(
-                            text = stringResource(R.string.cast_permission_hint),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = playerTextSize(R.dimen.ts_20),
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-                    } else if (deviceList.isEmpty() && !searchFinished) {
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            ContainedLoadingIndicator(Modifier.size(64.dp))
-                            Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
-                            Text(
-                                text = stringResource(R.string.cast_searching),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = playerTextSize(R.dimen.ts_20),
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-                    } else if (deviceList.isEmpty() && searchFinished) {
-                        Text(
-                            text = stringResource(R.string.cast_no_device),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = playerTextSize(R.dimen.ts_20),
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-                    }
+                    ContainedLoadingIndicator(Modifier.size(64.dp))
+                    Spacer(Modifier.height(playerDim(R.dimen.vs_10)))
+                    Text(
+                        text = stringResource(R.string.cast_searching),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = playerTextSize(R.dimen.ts_20),
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
-                Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
-                Row(
-                    Modifier
-                        .padding(horizontal = playerDim(R.dimen.vs_30))
-                        .fillMaxWidth()
-                        .height(playerDim(R.dimen.vs_50)),
-                    horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_20)),
-                ) {
-                    SheetButton(text = stringResource(R.string.common_refresh), onClick = {
-                        tvboxDevices = emptyList()
-                        if (PermissionHelper.isLocalNetworkGranted(context)) {
-                            applyGranted(true)
-                        } else {
-                            val act = activity
-                            if (act != null) {
-                                PermissionHelper.requestLocalNetwork(act) { granted, _ ->
-                                    applyGranted(!granted.isNullOrEmpty())
-                                }
-                            }
-                        }
-                    }, modifier = Modifier.weight(1f))
-                    SheetButton(text = stringResource(R.string.common_cancel), onClick = dismiss, modifier = Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(playerDim(R.dimen.vs_24)))
+            } else if (deviceList.isEmpty() && searchFinished) {
+                Text(
+                    text = stringResource(R.string.cast_no_device),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = playerTextSize(R.dimen.ts_20),
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.align(Alignment.Center),
+                )
             }
+        }
+        Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
+        Row(
+            Modifier
+                .padding(horizontal = playerDim(R.dimen.vs_30))
+                .fillMaxWidth()
+                .height(48.dp),
+            horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_20)),
+        ) {
+            SheetButton(text = stringResource(R.string.common_refresh), onClick = {
+                tvboxDevices = emptyList()
+                if (PermissionHelper.isLocalNetworkGranted(context)) {
+                    applyGranted(true)
+                } else {
+                    val act = activity
+                    if (act != null) {
+                        PermissionHelper.requestLocalNetwork(act) { granted, _ ->
+                            applyGranted(!granted.isNullOrEmpty())
+                        }
+                    }
+                }
+            }, modifier = Modifier.weight(1f))
+            SheetButton(text = stringResource(R.string.common_cancel), onClick = dismiss, modifier = Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(playerDim(R.dimen.vs_24)))
     }
 }
 
@@ -294,7 +295,6 @@ private fun CastRemote(device:CastDevice,sheet:CastSheetState,close:()->Unit) {
             }
         }
     }
-    SheetTitle(device.name.orEmpty())
     Text(clock ?: "正在读取电视进度")
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
         androidx.compose.material3.TextButton(onClick={send("Pause")}) { Text("暂停") }

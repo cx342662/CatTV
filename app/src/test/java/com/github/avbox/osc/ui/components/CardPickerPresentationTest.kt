@@ -105,7 +105,7 @@ class CardPickerPresentationTest {
             }
         }
         for (layout in com.github.avbox.osc.util.referenceHomeCardLayouts + com.github.avbox.osc.util.navigationCardLayouts) {
-            if (tablet && layout !in 20..37 && layout != 5) continue
+            if (tablet && layout !in 20..41 && layout != 5) continue
             compose.runOnIdle { selected.intValue = layout }
             compose.waitForIdle()
             assertTrue(compose.onNodeWithTag("layout").fetchSemanticsNode().boundsInRoot.height > 0f)

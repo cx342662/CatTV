@@ -2,6 +2,7 @@ package com.github.avbox.osc.player.controller
 
 import android.os.SystemClock
 import com.github.avbox.osc.R
+import com.github.avbox.osc.player.PlaybackSpeed
 import com.github.avbox.osc.player.core.DecodeDecision
 import com.github.avbox.osc.player.core.VideoCodecInfo
 import com.github.avbox.osc.player.effect.PictureEffects
@@ -24,7 +25,6 @@ import kotlinx.coroutines.flow.combine
 import org.json.JSONException
 import org.json.JSONObject
 
-private const val SPEED_RETRY_MAX = 30
 private const val DECODE_PENDING_TIMEOUT_MS = 10000L
 
 internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
@@ -35,18 +35,16 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
 
     fun markOrientationManual() { aspectOrientationAutomatic = false }
 
-    private var speedRetryCount = 0
-
     private val pendingDecode = MutableStateFlow<PendingDecode?>(null)
 
-    private val speedRetryRunnable by lazy { Runnable { applySpeedWhenReady() } }
-
-    fun cancelSpeedRetry() {
-        host.uiHandler.removeCallbacks(speedRetryRunnable)
+    fun syncSpeed() {
+        val cfg = host.playerConfig ?: return
+        PlaybackSpeed.sync(cfg, host.state, host.videoView?.mediaPlayer)
     }
 
     fun updatePlayerCfgState() {
         val cfg = host.playerConfig ?: return
+        syncSpeed()
         try {
             val playerType = cfg.getInt("pl")
             host.state.updatePlayerType(playerType)
@@ -58,13 +56,6 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
         } catch (e: JSONException) {
             AppLog.e("VideoPlayerController", e)
         }
-    }
-
-    private val speedOptions = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f)
-
-    private fun speedIndex(value: Float): Int {
-        val idx = speedOptions.indexOfFirst { it == value }
-        return if (idx >= 0) idx else speedOptions.indexOfFirst { it == 1.0f }
     }
 
     private fun sheetPlayerOrder(types: List<Int>): List<Int> {
@@ -112,7 +103,6 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
 
     fun buildParamsSheet(): ParamsSheetState? {
         val cfg = host.playerConfig ?: return null
-        val speed = cfg.optDouble("sp", 1.0).toFloat()
         val playerType = if (cfg.optBoolean("autoKernel", false)) 4 else cfg.optInt("pl", 2)
         val players = sheetPlayerOrder(PlayerCatalog.all())
         val scaleType = cfg.optInt("sc", 0)
@@ -121,11 +111,7 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
             isoSummary = disc?.current?.let(::discSummary),
             onIsoTitle = if (disc != null && disc.titles.size > 1) ({ showDiscTitles(disc) }) else null,
             onIsoChapter = if (disc != null && disc.current.chaptersMs.isNotEmpty()) ({ showDiscChapters(disc) }) else null,
-            speed = ParamsChoice(
-                options = speedOptions.map { "${it}x" },
-                selected = speedIndex(speed),
-                onSelect = { applySpeed(speedOptions[it]) },
-            ),
+            speed = speedChoice(),
             player = ParamsChoice(
                 options = players.map { PlayerCatalog.name(it) },
                 selected = players.indexOf(playerType).coerceAtLeast(0),
@@ -242,10 +228,9 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
             ?: DecodeDecision.decodeDisplayIndex(host.videoCodecFlow.value.kind, configuredExo(cfg))
 
     fun applySpeed(value: Float) {
+        host.gestureActions.resetBoost()
         host.actions.keepControlsAlive()
         host.listener?.updatePlayerCfg { it.put("sp", value.toDouble()) }
-        host.state.updateSpeedOld(value)
-        host.videoView?.setSpeed(value)
     }
 
     fun applyScale(index: Int) {
@@ -276,21 +261,6 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
             it.put("exoSet", 1)
         }
         host.listener?.replay(false)
-    }
-
-    fun applySpeedWhenReady() {
-        if (host.isInPlaybackState()) {
-            speedRetryCount = 0
-            try {
-                host.playerConfig?.let { host.videoView?.setSpeed(it.getDouble("sp").toFloat()) }
-            } catch (e: JSONException) {
-                AppLog.e("VideoPlayerController", e)
-            }
-        } else if (speedRetryCount < SPEED_RETRY_MAX) {
-            speedRetryCount++
-            host.uiHandler.removeCallbacks(speedRetryRunnable)
-            host.uiHandler.postDelayed(speedRetryRunnable, 100)
-        }
     }
 
     fun markTimeStart() {
@@ -352,19 +322,20 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
         ))
     }
 
+    private fun speedChoice() = ParamsChoice(
+        options = PlaybackSpeed.labels,
+        selected = PlaybackSpeed.choices.indexOf(host.state.playbackSpeed),
+        onSelect = { applySpeed(PlaybackSpeed.choices[it]) },
+    )
+
     fun showSpeedDialog() {
-        try {
-            val cfg = host.playerConfig ?: return
-            val speed = cfg.getDouble("sp").toFloat()
-            val speeds = speedOptions.map { "${it}x" }
-            host.state.openSelectDialog(SelectDialogState(
-                tip = host.context.getString(R.string.player_select_speed),
-                items = speeds,
-                defaultIndex = speedIndex(speed),
-                onSelected = { index -> applySpeed(speedOptions[index]) },
-            ))
-        } catch (e: JSONException) {
-            AppLog.e("VideoPlayerController", e)
-        }
+        if (host.playerConfig == null) return
+        val choice = speedChoice()
+        host.state.openSelectDialog(SelectDialogState(
+            tip = host.context.getString(R.string.player_select_speed),
+            items = choice.options,
+            defaultIndex = choice.selected,
+            onSelected = choice.onSelect,
+        ))
     }
 }

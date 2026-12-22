@@ -15,6 +15,12 @@ class NodeSourceRuntimeTest {
     @Test fun recognizesChecksumWithoutTreatingOrdinaryJsAsNode() {
         val hash = "97ef55fda60bb81cde44413eca8affd4"
         assertTrue(NodeSourceRuntime.isChecksumSource("https://example.test/index.js.md5?version=1", hash))
+        assertTrue(NodeSourceRuntime.isChecksumSource("https://example.test/index.JS.MD5#name", "\uFEFF" + hash.uppercase() + "\n"))
+        assertFalse(NodeSourceRuntime.isChecksumSource("https://example.test/index.js?name=.js.md5", hash))
+        assertFalse(NodeSourceRuntime.isChecksumSource("https://example.test/index.js.md5", hash + "extra"))
+        assertEquals("https://example.test/index.js?file=backup.md5",
+            NodeScriptStore.scriptUrl("https://example.test/index.js.md5?file=backup.md5#name"))
+        assertEquals("https://example.test/index.js", NodeScriptStore.scriptUrl("https://example.test/index.js.md5;pk;option"))
         assertFalse(NodeSourceRuntime.isChecksumSource("https://example.test/index.js", hash))
         assertFalse(NodeSourceRuntime.isChecksumSource("https://example.test/index.js.md5", "not a checksum"))
     }

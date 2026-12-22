@@ -27,9 +27,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.avbox.osc.R
+import com.github.avbox.osc.bean.ChartFeed
 import com.github.avbox.osc.api.*
 import com.github.avbox.osc.util.KV
 import com.github.avbox.osc.util.KVKeys
+import com.github.avbox.osc.util.ShelfArea
 import com.github.avbox.osc.ui.components.ImagePalette
 import kotlinx.coroutines.*
 
@@ -102,9 +104,9 @@ private fun image(path:String)="https://image.tmdb.org/t/p/"+(if(path.endsWith("
 
 }
 
-@Composable internal fun BrandStrip(vm:HomeViewModel, openBrand:(String)->Unit){
+@Composable internal fun BrandStrip(vm:HomeViewModel, openBrand:(String)->Unit, customTitle: String? = null){
     val data=catalogState()?:return
-    Text("影视与动画厂牌",Modifier.padding(16.dp),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+    Text(customTitle ?: androidx.compose.ui.res.stringResource(com.github.avbox.osc.R.string.home_brand_group_title),Modifier.padding(16.dp),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
     val limit = if (com.github.avbox.osc.ui.adaptive().tablet) 20 else 8
     LazyRow(contentPadding=PaddingValues(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
         items(data.items.distinctBy { it.id }.take(limit),key={it.id}){b->BrandTile(vm,b,Modifier.width(162.dp).aspectRatio(.94f)){openBrand(b.id)}}
@@ -112,12 +114,22 @@ private fun image(path:String)="https://image.tmdb.org/t/p/"+(if(path.endsWith("
 
 }
 
-@Composable internal fun BrandPage(vm:HomeViewModel,padding:PaddingValues,search:MutableState<Boolean>,active:Boolean,hidden:MutableState<Boolean>,brandId:MutableState<String>){
+@Composable
+internal fun BrandPage(
+    vm: HomeViewModel, padding: PaddingValues, search: MutableState<Boolean>, active: Boolean,
+    hidden: MutableState<Boolean>, brandId: MutableState<String>, homeBackground: State<HomeBackground?>,
+) {
     val data=catalogState()?:return
     val theme=MaterialTheme.colorScheme
     val scope=rememberCoroutineScope()
     val ctx=LocalContext.current
     var config by remember{mutableStateOf(false)}
+    var chart by rememberSaveable { mutableStateOf<ChartFeed?>(null) }
+    chart?.let { feed ->
+        homeBackground.value?.let { background ->
+            ChartSheet(feed, vm, background, dismiss = { chart = null })
+        }
+    }
     var url by remember{mutableStateOf(KV.get(feedKey,""))}
     var error by remember{mutableStateOf("")}
     var busy by remember{mutableStateOf(false)}
@@ -148,7 +160,9 @@ private fun image(path:String)="https://image.tmdb.org/t/p/"+(if(path.endsWith("
     val grid=rememberLazyGridState()
     val results=rememberLazyGridState()
     LaunchedEffect(q){if(searching)results.scrollToItem(0)}
-    val bg by androidx.compose.animation.animateColorAsState(Color((selected?:list.getOrNull(grid.firstVisibleItemIndex)?:data.items.first()).color),label="backdrop")
+    val showCharts = !searching && cat == "全部"
+    val firstBrand = (grid.firstVisibleItemIndex - if (showCharts) 1 else 0).coerceAtLeast(0)
+    val bg by androidx.compose.animation.animateColorAsState(Color((selected?:list.getOrNull(firstBrand)?:data.items.first()).color),label="backdrop")
     Box(Modifier.fillMaxSize().background(theme.surface).background(Brush.verticalGradient(listOf(bg.copy(.32f),theme.surface)))
         .background(Brush.radialGradient(listOf(theme.primary.copy(.09f),Color.Transparent)))){
         val safeTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -170,12 +184,14 @@ private fun image(path:String)="https://image.tmdb.org/t/p/"+(if(path.endsWith("
                         enter = androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(190)),
                         exit = androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(190))
                     ) {
-                        Row(Modifier.fillMaxWidth().padding(bottom=10.dp),
-                            horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f)) {
-                                Pills(listOf("全部")+data.cats,cat){cat=it;scope.launch{grid.scrollToItem(0)}}
+                        Column(Modifier.fillMaxWidth().padding(bottom=10.dp)) {
+                            Row(Modifier.fillMaxWidth(),
+                                horizontalArrangement=Arrangement.spacedBy(8.dp), verticalAlignment=Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    Pills(listOf("全部")+data.cats,cat){cat=it;scope.launch{grid.scrollToItem(0)}}
+                                }
+                                HomeMoreButton("厂牌配置",{config=true})
                             }
-                            HomeMoreButton("厂牌配置",{config=true})
                         }
                     }
                     if(list.isEmpty())Text("未找到匹配的厂牌")
@@ -184,6 +200,12 @@ private fun image(path:String)="https://image.tmdb.org/t/p/"+(if(path.endsWith("
                         val ratio=(if(maxWidth>=800.dp)1.09f else .96f)/LocalDensity.current.fontScale.coerceAtLeast(1f)
                         LazyVerticalGrid(GridCells.Fixed(columns),state=if(searching)results else grid,contentPadding=PaddingValues(bottom=bottom),
                             verticalArrangement=Arrangement.spacedBy(if(columns>=3)16.dp else 12.dp),horizontalArrangement=Arrangement.spacedBy(if(columns>=3)16.dp else 12.dp)){
+                            if (showCharts) {
+                                item("popular-charts", span = { GridItemSpan(maxLineSpan) }) {
+                                    DiscoveryShelf(vm, ChartFeed.allCharts, R.string.discovery_charts, ShelfArea.BRANDS,
+                                        platformStart = ChartFeed.charts.size) { chart = it }
+                                }
+                            }
                             items(list,key={it.id}){b->BrandTile(vm,b,Modifier.fillMaxWidth().aspectRatio(ratio)){if(searching && q.isNotBlank()){history=(listOf(q.trim())+history).distinct().take(10);KV.put(historyKey,history.joinToString("\n"))};id=b.id}}
                         }
                     }

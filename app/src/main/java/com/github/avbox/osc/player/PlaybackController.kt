@@ -712,16 +712,22 @@ class PlaybackController {
         onPlaybackCompleted()
     }
 
+    fun missingRecoveryVideo(): Boolean = (view?.mediaPlayer() as? MpvPlayer)?.missingVideoOutput == true
+
+    fun incompatibleDolbyVision(): Boolean = retry.incompatibleDolbyVision()
+
     fun terminalErrorText(err: String, playbackError: Boolean): String {
         val httpStatus = if (playbackError) errorHttpStatusForTip() else 0
         return when {
             isSourceStub() -> str(R.string.player_source_invalid)
             isIsoBandwidthStopped() -> str(R.string.player_iso_bandwidth_low)
+            playbackError && incompatibleDolbyVision() -> str(R.string.player_dolby_color_unsupported)
             isLastErrorExceedsDecodeCapability() -> str(
                 if (isLastErrorTenBitFormat()) R.string.player_decode_10bit_tip
                 else R.string.player_decode_exceeds_capability,
             )
             httpStatus > 0 -> str(R.string.player_error_play_http, httpStatus)
+            playbackError && missingRecoveryVideo() -> str(R.string.player_video_recovery_failed)
             else -> err
         }
     }
@@ -852,7 +858,9 @@ class PlaybackController {
         }
         // Only Media3 resolves the selected SAF tree. Leave saved kernel preferences intact.
         val directory = com.github.avbox.osc.player.engine.iso.BdmvDirectory.isPlaybackUri(url)
-        if (directory) view.configureKernel(2)
+        val recoveryStart = st.videoRecoveryPositionMs.takeUnless { directory || forceExoPlayer }
+        val useMpv = recoveryStart != null || (!directory && !forceExoPlayer && playerCfg?.optInt("pl", 2) == 3)
+        view.configureKernel(if (useMpv) 3 else 2, videoRecovery = recoveryStart != null)
         val rebuildKernel = view.consumeKernelRebuildRequired()
         val kernelPresent = view.mediaPlayer != null
         val reusePlayer =
@@ -874,9 +882,9 @@ class PlaybackController {
             val base = playTimeoutBasePosition()
             view.skipPositionWhenPlay((if (sameContent) view.resumePositionForReplay(base) else base).toInt())
             view.replay(false)
-        } else {
-            view.start()
-        }
+        } else if (recoveryStart != null) view.startWithPositionOverride(recoveryStart)
+        else view.start()
+        PlaybackSpeed.start(playerCfg, view.mediaPlayer)
         return reusePlayer
     }
 
@@ -1218,6 +1226,10 @@ class PlaybackController {
     fun playDanmu(): String? = music.playDanmu()
 
     fun requestDanmuIfMissing() = fetch.requestDanmuIfMissing()
+
+    fun rematchDanmu(onResult: (Boolean) -> Unit) = fetch.requestDanmuIfMissing(rematch = onResult)
+
+    fun danmuSourceLabel(): Int? = fetch.danmuSourceLabel()
 
     fun rebindDanmu() = fetch.rebindDanmu()
 

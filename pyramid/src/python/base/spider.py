@@ -9,7 +9,33 @@ from abc import abstractmethod, ABCMeta
 from importlib.util import spec_from_file_location, module_from_spec
 from base.localProxy import Proxy
 
+
+class _SpiderNet:
+    @staticmethod
+    def req(url, options=None):
+        options = options or {}
+        binary = options.get('buffer') == 3
+        try:
+            body = options.get('body')
+            if isinstance(body, (list, tuple)):
+                body = bytes(body)
+            elif isinstance(body, str):
+                body = body.encode('utf-8')
+            method = options.get('method') or ('POST' if body is not None else 'GET')
+            timeout_ms = float(options.get('timeout') or 15000)
+            headers = {k: str(v) for k, v in (options.get('headers') or {}).items()}
+            with requests.request(method, url, headers=headers, data=body,
+                                  timeout=timeout_ms / 1000, allow_redirects=bool(options.get('redirect', True))) as rsp:
+                if not binary and 'charset=' not in rsp.headers.get('Content-Type', '').lower():
+                    rsp.encoding = 'utf-8'
+                return {'code': rsp.status_code, 'headers': dict(rsp.headers),
+                        'content': rsp.content if binary else rsp.text, 'error': ''}
+        except (requests.exceptions.RequestException, TypeError, ValueError, OverflowError) as exc:
+            return {'code': 0, 'headers': {}, 'content': b'' if binary else '', 'error': type(exc).__name__}
+
+
 class Spider(metaclass=ABCMeta):
+    net = _SpiderNet()
     _instance = None
 
     def __init__(self):
@@ -48,7 +74,9 @@ class Spider(metaclass=ABCMeta):
         pass
 
     def localProxy(self, param):
-        pass
+        method = getattr(self, "proxy", None)
+        if callable(method):
+            return method(param)
 
     def isVideoFormat(self, url):
         pass

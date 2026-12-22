@@ -3,21 +3,30 @@ package com.github.avbox.osc.player.state
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.github.avbox.osc.bean.DanmuSearchResult
 import com.github.avbox.osc.bean.SourceSubtitle
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.bean.CastVideo
+import com.github.avbox.osc.player.SkipLookup
 import com.github.avbox.osc.player.core.PlayState
 import com.github.avbox.osc.player.effect.PictureEffectUnavailableReason
 import com.github.avbox.osc.player.effect.PicturePreset
 import com.github.avbox.osc.player.effect.PictureProfile
+import com.github.avbox.osc.util.DanmuSettingsConfig
+import com.github.avbox.osc.util.DanmuSettingsState
+import com.github.avbox.osc.util.DanmuStyle
 
 class PlayerUiState {
+    internal var skipLookup: SkipLookup? by mutableStateOf(null)
+        private set
     var skipMarkers: List<Pair<Float, Float>> by mutableStateOf(emptyList())
         private set
-    fun updateSkipMarkers(markers: List<Pair<Float, Float>>) {
-        skipMarkers = markers.filter { it.first.isFinite() && it.second.isFinite() && it.first >= 0f && it.second <= 1f && it.first < it.second }.toList()
+    internal fun updateSkipLookup(value: SkipLookup?, durationMs: Int) {
+        skipLookup = value
+        skipMarkers = if (value is SkipLookup.Found && durationMs > 0) {
+            value.segments.map { it.startMs.toFloat() / durationMs to it.endMs.toFloat() / durationMs }
+        } else emptyList()
     }
-
 
     var playState: PlayState by mutableStateOf(PlayState.IDLE)
         private set
@@ -53,6 +62,10 @@ class PlayerUiState {
     var slideHintBrightness: Boolean by mutableStateOf(true)
         private set
 
+    var boostLockReady by mutableStateOf(false)
+        internal set
+    var boostLocked by mutableStateOf(false)
+        internal set
     var speedBoostVisible: Boolean by mutableStateOf(false)
         private set
     var speedBoostValue: Float by mutableStateOf(3.0f)
@@ -117,6 +130,9 @@ class PlayerUiState {
         private set
     var liveButtonsVisible: Boolean by mutableStateOf(true)
         private set
+    var danmuOffsetMs by androidx.compose.runtime.mutableIntStateOf(0)
+    var danmuCount by androidx.compose.runtime.mutableIntStateOf(0)
+        internal set
     var danmuOpen: Boolean by mutableStateOf(false)
         private set
     var danmuSearchAvailable: Boolean by mutableStateOf(false)
@@ -265,7 +281,7 @@ class PlayerUiState {
     var gestureSwitch: Boolean by mutableStateOf(true)
         private set
 
-    var speedOld: Float by mutableStateOf(1.0f)
+    var playbackSpeed: Float by mutableStateOf(1.0f)
         private set
 
     var isClickBackBtn: Boolean by mutableStateOf(false)
@@ -343,8 +359,8 @@ class PlayerUiState {
         controlsVisible = value
     }
 
-    fun updateSpeedOld(value: Float) {
-        speedOld = value
+    internal fun updatePlaybackSpeed(value: Float) {
+        playbackSpeed = value
     }
 
     fun updateNetSpeedTopRightVisible(value: Boolean) {
@@ -575,17 +591,30 @@ class PictureParamsState(
 )
 
 class DanmuSettingSheetState(
+    val loadedCount: () -> Int = { 0 },
+    val sourceLabel: () -> Int? = { null },
     val onVisibilityChanged: (Boolean) -> Unit = {},
     val onLegacySearch: () -> Unit = {},
     val onLegacyMatch: () -> Unit = {},
     val onOpenSearch: () -> Unit,
     val onReset: () -> Unit = {},
-    val onSettingsApplied: (Boolean) -> Unit = {},
+    val config: () -> DanmuSettingsConfig = { DanmuSettingsState.config },
+    val isTemporarilyClosed: () -> Boolean = { false },
+    val onApiChanged: (String) -> Unit = {},
+    val onStyleChanged: (DanmuStyle) -> Unit = {},
+    val offsetMs: () -> Int = { 0 },
+    val onOffsetChanged: (Int) -> Unit = {},
+    val onOrderChanged: (Int) -> Unit = {},
+    val onRematch: ((Boolean) -> Unit) -> Unit = { it(false) },
+    val onImport: suspend (android.net.Uri) -> Boolean = { false },
 )
 
 class DanmuSearchSheetState(
     val episode: String,
     val searchWord: String,
+    val search: suspend (String, String, Boolean) -> List<DanmuSearchResult> = { _, _, _ -> emptyList() },
+    val fetch: suspend (DanmuSearchResult) -> String = { "" },
+    val hasAlternative: () -> Boolean = { false },
     val onLoad: (String) -> Unit,
 )
 

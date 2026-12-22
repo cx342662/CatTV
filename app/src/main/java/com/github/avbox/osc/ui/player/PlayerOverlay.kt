@@ -90,14 +90,16 @@ fun PlayerOverlay(
     ) {
         if (!shortMode || shortControls || state.overlayPanelOpen || state.tipVisible) {
         val iconBox = playerIconBox(maxWidth - playerEdgePadding() * 2)
+        // Keep the controls' own timer and visibility state intact while the video shows through a drawer.
+        val drawerOpen = state.overlayPanelOpen
         PlayerTipLayer(state)
         PlayerSlideVisibility(
-            visible = !state.previewMode && (state.topLeftVisible || state.topRightVisible),
+            visible = !drawerOpen && !state.previewMode && (state.topLeftVisible || state.topRightVisible),
             fromTop = true,
         ) {
             PlayerTopBar(state, actions, onPictureInPicture = pipAction)
         }
-        if (!state.previewMode && !state.topRightVisible &&
+        if (!drawerOpen && !state.previewMode && !state.topRightVisible &&
             com.github.avbox.osc.player.state.PlaybackSettingsState.config.persistentClock) {
             androidx.compose.ui.viewinterop.AndroidView(
                 modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding()
@@ -115,7 +117,7 @@ fun PlayerOverlay(
                 },
             )
         }
-        val badgeDisplay = if (!state.previewMode && !state.locked && !state.topLeftVisible) {
+        val badgeDisplay = if (!drawerOpen && !state.previewMode && !state.locked && !state.topLeftVisible) {
             playerBadgeDisplay()
         } else null
         if (badgeDisplay?.player == true && !badgeDisplay.followControls
@@ -123,7 +125,7 @@ fun PlayerOverlay(
             PlayerMediaBadges(state, Modifier.padding(start = playerEdgePadding()).statusBarsPadding().padding(top = 12.dp))
         }
         PlayerSlideVisibility(
-            visible = state.controlsVisible,
+            visible = !drawerOpen && state.controlsVisible,
             fromTop = false,
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
@@ -139,9 +141,9 @@ fun PlayerOverlay(
             PlayerLoadingLayer(state)
         }
         PlayerNetSpeedCenter(state)
-        if (!state.previewMode) PlayerSideButtons(state, actions, iconBox)
+        if (!drawerOpen && !state.previewMode) PlayerSideButtons(state, actions, iconBox)
         PlayerFadeVisibility(
-            visible = state.infoOsdVisible,
+            visible = !drawerOpen && state.infoOsdVisible,
             enterMs = PLAYER_OSD_IN_MS,
             exitMs = PLAYER_OSD_OUT_MS,
         ) {
@@ -159,12 +161,12 @@ fun PlayerOverlay(
         state.paramsSheet?.let { sheet ->
             PlayerParamsSheet(
                 sheet = sheet,
+                skipLookup = state.skipLookup,
                 decodeChoice = decodeChoice,
                 tab = state.paramsTab,
                 onTabSelected = state::selectParamsTab,
                 osdVisible = state.infoOsdVisible,
                 onToggleOsd = actions::onInfoOsdClicked,
-                slideFromEnd = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE,
                 onDismiss = state::dismissParamsSheet,
                 onSubtitle = if (cinemaPlayerLayout(state)) actions::onSubtitleClicked else null,
                 onSubtitleSearch = if (cinemaPlayerLayout(state)) actions::onSubtitleLongClicked else null,

@@ -1,6 +1,7 @@
 package com.github.avbox.osc.util
 
 import com.github.avbox.osc.bean.SourceProbeResult
+import com.github.avbox.osc.runtime.node.NodeScriptStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -15,6 +16,19 @@ import kotlin.coroutines.resumeWithException
 object SourceProbe {
     private const val KEY = "config_probe_stats_v1"
     private const val MAX_BYTES = 2097152L
+    // A successful subscription load already measured the checksum endpoint.
+    // Store timings only. Activation always fetches and verifies the current digest.
+    private val loadedChecksums = android.util.LruCache<String, SourceProbeResult>(8)
+
+    internal fun recordChecksumLoad(url: String, latencyMs: Long, measuredAt: Long) {
+        loadedChecksums.put(url, SourceProbeResult(latencyMs, -1, true, measuredAt, "CAT"))
+    }
+
+    internal fun recentChecksum(url: String, previous: SourceProbeResult?, now: Long): SourceProbeResult? =
+        loadedChecksums.get(url)?.takeIf {
+            now - it.measuredAt in 0L until 300_000L && (previous == null || previous.measuredAt < it.measuredAt)
+        }
+
     private val client by lazy {
         OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
             .callTimeout(12, TimeUnit.SECONDS).build()
@@ -24,7 +38,8 @@ object SourceProbe {
         val json = JSONObject(KV.get(KEY, "{}"))
         json.keys().asSequence().mapNotNull { key ->
             val item = json.optJSONObject(key) ?: return@mapNotNull null
-            key to SourceProbeResult(item.optLong("ms"), item.optInt("count"), item.optBoolean("ok"), item.optLong("time"), item.optString("kind"))
+            key to SourceProbeResult(item.optLong("ms"), item.optInt("count"), item.optBoolean("ok"), item.optLong("time"), item.optString("kind"),
+                SourceIcon.resolve(key, item.optString("icon")))
         }.toMap()
     } catch (e: Exception) {
         AppLog.e("SourceProbe", e)
@@ -35,7 +50,7 @@ object SourceProbe {
         val json = JSONObject()
         values.entries.sortedByDescending { it.value.measuredAt }.take(100).forEach { (url, value) ->
             json.put(url, JSONObject().put("ms", value.latencyMs).put("count", value.siteCount)
-                .put("ok", value.success).put("time", value.measuredAt).put("kind", value.kind))
+                .put("ok", value.success).put("time", value.measuredAt).put("kind", value.kind).put("icon", value.icon))
         }
         KV.put(KEY, json.toString())
     }
@@ -44,7 +59,8 @@ object SourceProbe {
         val started = System.nanoTime()
         try {
             val request = com.github.avbox.osc.net.sourceRequest(url.substringBefore(";pk;"))
-            val call = client.newCall(request)
+            val http = if (NodeScriptStore.isChecksumUrl(url)) NodeScriptStore.checksums else client
+            val call = http.newCall(request)
             val response = suspendCancellableCoroutine<Response> { cont ->
                 cont.invokeOnCancellation { call.cancel() }
                 call.enqueue(object : Callback {
@@ -62,8 +78,9 @@ object SourceProbe {
                 require(text.toByteArray().size <= MAX_BYTES) { "Config exceeds probe limit" }
                 val checksum = com.github.avbox.osc.runtime.node.NodeSourceRuntime.isChecksumSource(url, text)
                 val body = if (checksum) text else decode(text)
-                val count = if (checksum) -1 else countSites(body)
-                SourceProbeResult((System.nanoTime() - started) / 1000000, count, true, System.currentTimeMillis(), classify(body))
+                val (count, icon) = if (checksum) -1 to "" else sourceInfo(body, it.request.url.toString())
+                SourceProbeResult((System.nanoTime() - started) / 1000000, count, true, System.currentTimeMillis(),
+                    classify(body), icon)
             }
         } catch (e: CancellationException) {
             throw e
@@ -73,13 +90,15 @@ object SourceProbe {
         }
     }
 
-    internal fun countSites(text: String): Int {
+    internal fun countSites(text: String): Int = sourceInfo(text, "").first
+
+    internal fun sourceInfo(text: String, base: String): Pair<Int, String> {
         val content = text.trim().removePrefix("\uFEFF")
-        if (content.startsWith("#EXTM3U")) return content.lineSequence().count { it.startsWith("#EXTINF:") }
+        if (content.startsWith("#EXTM3U")) return content.lineSequence().count { it.startsWith("#EXTINF:") } to ""
         val json = JSONObject(content)
         val sites = json.optJSONArray("sites")
         val lives = json.optJSONArray("lives")
         require(sites != null || lives != null) { "Not a source configuration" }
-        return sites?.length() ?: lives?.length() ?: 0
+        return (sites?.length() ?: lives?.length() ?: 0) to SourceIcon.of(base, json)
     }
 }

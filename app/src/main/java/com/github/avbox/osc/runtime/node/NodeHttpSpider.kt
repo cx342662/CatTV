@@ -35,7 +35,13 @@ internal class NodeHttpSpider(
             sessionGeneration = generation
         }
         if (initialized) return
-        post("init", JSONObject().put("ext", extend.orEmpty()))
+        // Some Cat servers implement home/category directly and have no /init route.
+        // Treat only that missing route as optional, once per runtime generation.
+        try {
+            post("init", JSONObject().put("ext", extend.orEmpty()))
+        } catch (_: MissingEndpoint) {
+            // Let the requested action report its own status.
+        }
         initialized = true
     }
 

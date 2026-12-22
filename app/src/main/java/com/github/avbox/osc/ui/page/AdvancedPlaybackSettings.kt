@@ -8,6 +8,8 @@ import android.os.Build
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.github.avbox.osc.R
 import com.github.avbox.osc.player.engine.iso.IsoSettings
 import com.github.avbox.osc.player.state.PlaybackSettingsState
 import com.github.avbox.osc.ui.RuntimeActivity
@@ -35,7 +37,8 @@ internal fun AdvancedPlaybackSettings() {
             }
             SettingsCard(SettingsCardPosition.MIDDLE) {
                 SettingsSwitchRow("4K 播放保护", checked = config.uhdRecovery,
-                    subtitle = "持续严重丢帧时，优先使用同一视频的流畅画质。仅限自动选轨的多清晰度点播。",
+                    subtitle = stringResource(if (Build.VERSION.SDK_INT >= 26) R.string.uhd_recovery_description
+                        else R.string.uhd_recovery_adaptive_description),
                     onCheckedChange = { PlaybackSettingsState.uhdRecovery = it })
             }
             if (Build.VERSION.SDK_INT >= 30 && config.playRender == 1) {

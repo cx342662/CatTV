@@ -53,11 +53,17 @@ internal fun CinemaTopActions(actions: PlayerActions, onPip: (() -> Unit)?, danm
 internal fun CinemaBottomActions(state: PlayerUiState, actions: PlayerActions) {
     val host = LocalContext.current as? DetailActivity
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.size(48.dp * playerControlScale()).clickable(onClick = actions::onSpeedClicked), contentAlignment = Alignment.Center) {
-            Text(String.format(java.util.Locale.ROOT, "%.1fx", state.speedOld), color = Color.White, fontSize = 16.sp * playerControlScale())
+        val size = 48.dp * playerControlScale()
+        Box(Modifier.height(size).widthIn(min = size).clickable(onClick = actions::onSpeedClicked), contentAlignment = Alignment.Center) {
+            Text("${state.playbackSpeed}x", color = Color.White, fontSize = 16.sp * playerControlScale(), maxLines = 1)
         }
         CinemaButton(R.drawable.cinema_timer, stringResource(R.string.detail_stop_timer), { host?.showPlaybackStopTimer() })
-        CinemaButton(R.drawable.cinema_list, stringResource(R.string.detail_episodes), actions::onEpisodeClicked)
+        if (com.github.avbox.osc.ui.adaptive().split) {
+            Text(stringResource(R.string.detail_episodes), color = Color.White, fontSize = 16.sp,
+                modifier = Modifier.clickable(onClick = actions::onEpisodeClicked).padding(horizontal = 12.dp, vertical = 14.dp))
+        } else {
+            CinemaButton(R.drawable.cinema_list, stringResource(R.string.detail_episodes), actions::onEpisodeClicked)
+        }
         CinemaButton(R.drawable.cinema_settings, stringResource(R.string.player_menu_more), actions::onParamsClicked)
     }
 }

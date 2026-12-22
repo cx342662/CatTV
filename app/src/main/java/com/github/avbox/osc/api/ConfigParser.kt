@@ -78,7 +78,8 @@ object ConfigParser {
     }
 
     @JvmStatic
-    fun parseSites(infoJson: JsonObject): List<SourceBean> {
+    @JvmOverloads
+    fun parseSites(infoJson: JsonObject, base: String = ""): List<SourceBean> {
         val sites: MutableList<SourceBean> = ArrayList()
         for (opt in infoJson.get("sites").asJsonArray) {
             val obj = opt as JsonObject
@@ -108,13 +109,15 @@ object ConfigParser {
             sb.timeout = DefaultConfig.safeJsonInt(obj, "timeout", 0)
             sb.clickSelector = DefaultConfig.safeJsonString(obj, "click", "")
             sb.style = DefaultConfig.safeJsonString(obj, "style", "")
-            sb.icon = DefaultConfig.safeJsonString(obj, "icon", "")
+            sb.icon = com.github.avbox.osc.util.SourceIcon.first(base) { key ->
+                obj.get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+            }
             sb.hide = DefaultConfig.safeJsonInt(obj, "hide", 0)
             sb.indexs = DefaultConfig.safeJsonInt(obj, "indexs", 0)
             sb.danmaku = DefaultConfig.safeJsonInt(obj, "danmaku", 1)
             sb.header = parseHeaderObject(obj, "header")
             val extPreview = sb.ext
-            AppLog.i("echo-site:" + sb.name + " icon:" + sb.icon
+            AppLog.i("echo-site:" + sb.name
                     + " ext:" + (if (extPreview != null && extPreview.length > 160) extPreview.substring(0, 160) else extPreview))
             sites.add(sb)
         }

@@ -11,7 +11,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
 import com.github.avbox.osc.player.PlaybackStopTimerState
-import com.github.avbox.osc.ui.components.AVBoxBottomSheet
+import com.github.avbox.osc.ui.player.PlayerPanel
+import com.github.avbox.osc.ui.player.PlayerPanelHeader
 import kotlinx.coroutines.delay
 
 @Composable
@@ -26,8 +27,10 @@ internal fun PlaybackStopTimerSheet(onDismiss: () -> Unit, onApply: (Long?) -> U
     var input by remember { mutableStateOf("30") }
     val minutes = input.toLongOrNull()
     val valid = minutes != null && minutes in 1..1440
-    StopTimerPanel(onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    PlayerPanel(onDismiss) { _, _ ->
+        PlayerPanelHeader(stringResource(R.string.detail_stop_timer))
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.secondaryContainer) {
                 val status = if (deadline == 0L) stringResource(R.string.stop_timer_off) else {
                     val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
@@ -56,19 +59,4 @@ internal fun PlaybackStopTimerSheet(onDismiss: () -> Unit, onApply: (Long?) -> U
             Spacer(Modifier.height(8.dp))
         }
     }
-}
-
-@Composable
-private fun StopTimerPanel(onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    if (landscape) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-            Surface(Modifier.widthIn(max = 400.dp).heightIn(max = 320.dp), shape = MaterialTheme.shapes.extraLarge) {
-                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                    Text(stringResource(R.string.detail_stop_timer), Modifier.padding(start = 24.dp, top = 16.dp), style = MaterialTheme.typography.titleMedium)
-                    content()
-                }
-            }
-        }
-    } else AVBoxBottomSheet(onDismissRequest = onDismiss, title = stringResource(R.string.detail_stop_timer)) { content() }
 }

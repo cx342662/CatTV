@@ -35,6 +35,7 @@ data class PlaybackAttemptState(
     val castAborted: Boolean = false,
     val skipEndPending: Boolean = true,
     val recoveredOpenKey: String? = null,
+    val videoRecoveryPositionMs: Long? = null,
 ) {
 
     enum class SwitchIntent { NONE, REUSE, REBUILD }
@@ -42,6 +43,7 @@ data class PlaybackAttemptState(
     data class Transition<T>(val state: PlaybackAttemptState, val value: T)
 
     fun beginSession(): PlaybackAttemptState = copy(
+        videoRecoveryPositionMs = null,
         refreshedHttpKey = null,
         recoveredOpenKey = null,
         playbackStarted = false,
@@ -64,6 +66,7 @@ data class PlaybackAttemptState(
     }
 
     fun beginNewPlay(): PlaybackAttemptState = copy(
+        videoRecoveryPositionMs = null,
         playbackStarted = false,
         playTimeoutBasePosition = 0,
         allowSwitchPlayer = true,
@@ -109,6 +112,7 @@ data class PlaybackAttemptState(
     )
 
     fun onLineSwitched(): PlaybackAttemptState = copy(
+        videoRecoveryPositionMs = null,
         refreshedHttpKey = null,
         recoveredOpenKey = null,
         allowSwitchPlayer = true,
@@ -118,6 +122,24 @@ data class PlaybackAttemptState(
         slowOpenExtended = false,
         switchIntent = if (switchIntent == SwitchIntent.REBUILD) SwitchIntent.REBUILD else SwitchIntent.REUSE,
     )
+
+    // This is an in-memory override for this stream only. Never rewrite the user's player setting.
+    internal fun recoverVideo(positionMs: Long, url: String, playerType: Int): PlaybackAttemptState? {
+        if (playerType != 2 || !allowSwitchPlayer || hasAutoSwitchedPlayer || videoRecoveryPositionMs != null ||
+            (hasAutoSwitchedDecode && autoSwitchedDecodeOld == null) ||
+            castPrepareOnly || castAborted || switchStopPending || isoSession || lastHttpStatus >= 400) return null
+        if (!url.startsWith("https://", true) && !url.startsWith("http://", true) &&
+            !url.startsWith("file://", true) && !url.startsWith("/")) return null
+        return copy(
+            videoRecoveryPositionMs = positionMs.coerceAtLeast(0),
+            hasAutoSwitchedPlayer = true,
+            allowSwitchPlayer = false,
+            hasRetriedAfterStart = true,
+            hasRetriedSameUrlOnBoot = true,
+            usedPreloadedResult = false,
+            playbackStarted = false,
+        )
+    }
 
     // Keep this guard across beginNewPlay(): refreshing an address starts the same episode again.
     internal fun isAddressError(): Boolean = !isoSession && (lastHttpStatus == 403 || lastHttpStatus == 410)

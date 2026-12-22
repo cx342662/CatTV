@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
@@ -387,15 +388,27 @@ internal fun PlayControls(section: Int) {
                     Triple("smart_skip_auto_intro", R.string.settings_smart_skip_auto_intro, smartSkip.autoIntro),
                     Triple("smart_skip_auto_outro", R.string.settings_smart_skip_auto_outro, smartSkip.autoOutro),
                     Triple("smart_skip_prompts", R.string.settings_smart_skip_prompts, smartSkip.prompts),
+                    Triple("smart_skip_tvmaze", R.string.settings_smart_skip_tvmaze, smartSkip.tvmaze),
                 )
                 rows.forEachIndexed { index, row ->
                     SettingsCard(when (index) { 0 -> SettingsCardPosition.FIRST; rows.lastIndex -> SettingsCardPosition.LAST; else -> SettingsCardPosition.MIDDLE }) {
                         SettingsSwitchRow(
                             title = stringResource(row.second),
+                            subtitle = if (row.first == "smart_skip_tvmaze") stringResource(R.string.skip_maze_privacy) else null,
                             leadingIconRes = R.drawable.player_ic_params_time,
                             checked = row.third,
                             onCheckedChange = { com.github.avbox.osc.util.SmartSkipSettings.update(row.first, it) },
                         )
+                        if (row.first == "smart_skip_tvmaze") {
+                            val uriHandler = LocalUriHandler.current
+                            TextButton(onClick = {
+                                try {
+                                    uriHandler.openUri("https://www.tvmaze.com/api")
+                                } catch (_: IllegalArgumentException) {
+                                    android.widget.Toast.makeText(context, R.string.skip_browser_missing, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }) { Text(stringResource(R.string.skip_maze_attribution)) }
+                        }
                     }
                 }
             }

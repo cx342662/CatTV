@@ -35,6 +35,7 @@ data class VodInfo(
     val reverseSort: Boolean = false,
     val doubanScore: Double? = null,
     val doubanId: String? = null,
+    val skipMetadata: SkipMetadata? = null,
 ) : Serializable {
 
     fun reverse() {
@@ -96,6 +97,7 @@ data class VodInfo(
                 note = video.note,
                 doubanScore = video.doubanScore,
                 doubanId = video.doubanId,
+                skipMetadata = video.skipMetadata,
                 actor = video.actor,
                 director = video.director,
                 des = video.des,

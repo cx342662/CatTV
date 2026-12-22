@@ -19,10 +19,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +30,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.avbox.osc.R
 import com.github.avbox.osc.bean.Movie
+import com.github.avbox.osc.bean.ShareEntry
 import com.github.avbox.osc.bean.TmdbPosterCache
 import com.github.avbox.osc.util.SearchSettingsState
 import com.github.avbox.osc.ui.components.AppTopBarScaffold
@@ -65,7 +66,8 @@ private const val SuggestDebounceMs = 120L
 private fun rememberSearchViewModel(): SearchViewModel {
     val activity = LocalContext.current as? android.app.Activity
     val initialTitle = activity?.intent?.getStringExtra("title").orEmpty()
-    return viewModel(initializer = { SearchViewModel(initialTitle) })
+    val sourcePicker = activity?.intent?.getBooleanExtra("sourcePicker", false) == true
+    return viewModel(initializer = { SearchViewModel(initialTitle, sourcePicker) })
 }
 
 @Composable
@@ -73,8 +75,6 @@ fun SearchScreen(vm: SearchViewModel = rememberSearchViewModel()) {
     val context = LocalContext.current
     val activity = context as? android.app.Activity
     val focusManager = LocalFocusManager.current
-    val sourcePicker = activity?.intent?.getBooleanExtra("sourcePicker", false) == true
-    LaunchedEffect(sourcePicker) { if (sourcePicker) vm.setExactMatch(true) }
     val results by vm.results.collectAsState()
     val running by vm.running.collectAsState()
     val hotSearch by vm.hotSearch.collectAsState()
@@ -115,7 +115,11 @@ fun SearchScreen(vm: SearchViewModel = rememberSearchViewModel()) {
         }
     }
 
-    val resultListState = rememberLazyListState()
+    fun changeMode(exact: Boolean) {
+        focusManager.clearFocus()
+        selectedSource = null
+        vm.setExactMatch(exact)
+    }
 
     LaunchedEffect(resultLayout) {
         selectedSource = null
@@ -142,7 +146,7 @@ fun SearchScreen(vm: SearchViewModel = rememberSearchViewModel()) {
                             showSources = true
                         })
                 })
-                FilterChip(selected = exactMatch, onClick = { selectedSource = null; vm.setExactMatch(!exactMatch) }, label = { Text(stringResource(R.string.search_strict_short)) })
+                SearchModeButton(exactMatch, ::changeMode)
             }
         },
         navigationIcon = {
@@ -183,26 +187,28 @@ fun SearchScreen(vm: SearchViewModel = rememberSearchViewModel()) {
                     onRemoveHistory = { word -> vm.removeSearchHistory(word) },
                 )
             } else {
-                SearchResultsContent(
-                    tmdbCache = vm,
-                    results = results,
-                    running = running,
-                    selectedSource = selectedSource,
-                    onSelectSource = {
-                        focusManager.clearFocus()
-                        selectedSource = it
-                    },
-                    resultLayout = resultLayout,
-                    listState = resultListState,
-                    searchedTitle = searchedTitle,
-                    exactMatch = exactMatch,
-                    topPad = topPad,
-                    onCardClick = {
-                        focusManager.clearFocus()
-                        context.openVodCardOrDetail(it)
-                    },
-                    onCardLongClick = { vodMenu.show(it) },
-                )
+                key(searchedTitle, exactMatch) {
+                    SearchResultsContent(
+                        tmdbCache = vm,
+                        results = results,
+                        running = running,
+                        selectedSource = selectedSource,
+                        onSelectSource = {
+                            focusManager.clearFocus()
+                            selectedSource = it
+                        },
+                        resultLayout = resultLayout,
+                        searchedTitle = searchedTitle,
+                        exactMatch = exactMatch,
+                        onShowAll = { changeMode(false) },
+                        topPad = topPad,
+                        onCardClick = {
+                            focusManager.clearFocus()
+                            context.openVodCardOrDetail(it)
+                        },
+                        onCardLongClick = { vodMenu.show(it) },
+                    )
+                }
             }
         }
     }
@@ -232,14 +238,21 @@ private fun SearchResultsContent(
     selectedSource: String?,
     onSelectSource: (String?) -> Unit,
     resultLayout: SearchSettingsState.SearchLayout,
-    listState: LazyListState,
     searchedTitle: String,
     exactMatch: Boolean,
+    onShowAll: () -> Unit,
     topPad: Dp,
     onCardClick: (Movie.Video) -> Unit,
     onCardLongClick: (Movie.Video) -> Unit,
 ) {
     val hits = SearchHits.sources(results)
+    if (hits.isEmpty()) {
+        val hidden = results.sumOf { it.unfilteredCount }
+        if (exactMatch && hidden > 0) {
+            NoExactResults(searchedTitle, hidden, topPad, running, onShowAll)
+            return
+        }
+    }
     if (hits.isEmpty() && !running) {
         SearchEmptyBox(
             topPad = topPad,
@@ -250,6 +263,11 @@ private fun SearchResultsContent(
             },
         )
         return
+    }
+    val shares by key(selectedSource) {
+        produceState<List<ShareEntry>>(emptyList(), hits) {
+            value = ShareCandidates.search(hits, selectedSource)
+        }
     }
     val railState = rememberLazyListState()
     val railResultState = rememberLazyListState()
@@ -271,6 +289,7 @@ private fun SearchResultsContent(
             ProvideTmdbPosterLookup(tmdbCache) {
                 RailResults(
                     hits = hits,
+                    shares = shares,
                     running = running,
                     selectedSource = selectedSource,
                     onSelectSource = onSelectSource,
@@ -285,6 +304,7 @@ private fun SearchResultsContent(
             ProvideTmdbPosterLookup(tmdbCache) {
                 SourcePickerGrid(
                     done = hits,
+                    shares = shares,
                     running = running,
                     selectedSource = selectedSource,
                     onSelectSource = onSelectSource,

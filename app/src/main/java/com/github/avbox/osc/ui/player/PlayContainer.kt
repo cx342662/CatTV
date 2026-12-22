@@ -22,6 +22,8 @@ import com.github.avbox.osc.player.PageHost
 import com.github.avbox.osc.player.PlaybackController
 import com.github.avbox.osc.player.PlaybackEngine
 import com.github.avbox.osc.player.PlaybackHostApi
+import com.github.avbox.osc.bean.VodInfo
+import com.github.avbox.osc.player.SkipSegment
 import com.github.avbox.osc.player.PlaybackPage
 import com.github.avbox.osc.player.PlaybackService
 import com.github.avbox.osc.player.PlaybackSession
@@ -136,7 +138,27 @@ class PlayContainer(
     }
 
     internal fun uiState(): PlayerUiState = playerController.getUiState()
-    internal fun updateSkipMarkers(markers: List<Pair<Float, Float>>) { playerController.getUiState().updateSkipMarkers(markers) }
+
+    internal fun undoSkip(info: VodInfo, position: Long): Boolean {
+        val playing = scheduler.vod() ?: return false
+        if (playing.sourceKey != info.sourceKey || playing.id != info.id ||
+            playing.playFlag != info.playFlag || playing.playIndex != info.playIndex) return false
+        val snapshot = (playerController as? VideoPlayerController)?.progressSnapshot() ?: return false
+        if (kernelView == null || position < 0 || position >= snapshot.durationMs) return false
+        seekFromMediaSession(position)
+        return true
+    }
+
+    internal fun seekSkipSegment(info: VodInfo, segment: SkipSegment): Boolean {
+        val playing = scheduler.vod() ?: return false
+        if (playing.sourceKey != info.sourceKey || playing.id != info.id ||
+            playing.playFlag != info.playFlag || playing.playIndex != info.playIndex) return false
+        val snapshot = (playerController as? VideoPlayerController)?.progressSnapshot() ?: return false
+        if (snapshot.positionMs.toLong() !in segment.startMs until segment.endMs ||
+            segment.endMs > snapshot.durationMs || kernelView == null) return false
+        seekFromMediaSession(segment.endMs)
+        return true
+    }
 
     internal fun setPictureInPictureMode(enabled: Boolean) {
         kernelView?.onWindowModeChanged()

@@ -25,7 +25,7 @@ class KVKeySpec : KVDecoder.TypeRegistry {
         @JvmStatic
         fun typeOfDynamic(key: String): Type? {
             if (key.startsWith(KVKeys.MEDIA_BADGES + "_saved:") ||
-                key.startsWith("custom_hero_") || key.startsWith("douban_title_binding_") || key.startsWith("douban_binding_")
+                key.startsWith("tmdb_binding_") || key.startsWith("custom_hero_") || key.startsWith("douban_title_binding_") || key.startsWith("douban_binding_")
             ) return TYPES[KVKeys.API_URL]
             if (key.startsWith(KVKeys.LIVE_GROUP_INDEX)) return TYPES[KVKeys.LIVE_GROUP_INDEX]
             if (key.startsWith(JS_RUNTIME_PREFIX) || key.startsWith(CACHE_PREFIX)) return TYPES[KVKeys.API_URL]
@@ -57,6 +57,7 @@ class KVKeySpec : KVDecoder.TypeRegistry {
             register(KVKeys.MEDIA_BADGES + "_cards", true)
             register(KVKeys.MEDIA_BADGES + "_hide_partial", true)
             register("home_card_layouts_v1", "")
+            register(KVKeys.HOME_ICON_GAP, 12)
             register("home_category_style_v1", "")
             register("home_art_titles", true)
             register("hero_white_text", true)
@@ -71,6 +72,8 @@ class KVKeySpec : KVDecoder.TypeRegistry {
             register("smart_skip_auto_intro", false)
             register("smart_skip_auto_outro", false)
             register("smart_skip_prompts", true)
+            register("smart_skip_tvmaze", true)
+            register("play_rating_always", true)
             register(KVKeys.API_URL, "")
             register(KVKeys.EPG_URL, "")
             register(KVKeys.API_LINE_SOURCE, "")
@@ -156,6 +159,8 @@ class KVKeySpec : KVDecoder.TypeRegistry {
             register(KVKeys.ISO_TRUEHD_CORE, true)
             register(KVKeys.ISO_PGS, true)
             register(KVKeys.PLAY_CACHE, false)
+            register(KVKeys.DANMU_AUTO_ORDER, 0)
+            register(KVKeys.WATCH_DAYS, "")
             register(KVKeys.DANMU_OPEN, false)
             register(KVKeys.DANMU_RANDOM_COLOR, false)
             register(KVKeys.DANMU_API_USE_DEFAULT, false)
@@ -169,6 +174,16 @@ class KVKeySpec : KVDecoder.TypeRegistry {
             register(KVKeys.LIQUID_GLASS_DISTORTION, 0f)
             register(KVKeys.LIQUID_GLASS_TRANSLUCENCY, 0f)
             register(KVKeys.DANMU_SPEED, 0f)
+            register(KVKeys.DANMU_SCROLLING, false)
+            register(KVKeys.DANMU_TOP, false)
+            register(KVKeys.DANMU_BOTTOM, false)
+            register(KVKeys.DANMU_BOLD, false)
+            register(KVKeys.DANMU_MERGE, false)
+            register(KVKeys.DANMU_STROKE, 0)
+            register(KVKeys.DANMU_VERTICAL_GAP, 0)
+            register(KVKeys.DANMU_HORIZONTAL_GAP, 0)
+            register(KVKeys.DANMU_RESERVE, 0)
+            register(KVKeys.DANMU_COLOR_MODE, "")
             register(KVKeys.DANMU_ALPHA, 0f)
             register(KVKeys.DANMU_SIZE_SCALE, 0f)
             register(KVKeys.SUBTITLE_EXO_POSITION, 0f)
