@@ -55,14 +55,6 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare pinned ARM64 local matching runtime
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release download node-runtime --repo "$GITHUB_REPOSITORY" --pattern node-arm64-v1.ctnode --dir "$RUNNER_TEMP"
-          python3 scripts/prepare_bundled_node.py "$RUNNER_TEMP/node-arm64-v1.ctnode" app/src/main/jniLibs/arm64-v8a/libnode.so
-
       - name: Restore existing CatTV release signing key
         env:
           CATTV_KEYSTORE_BASE64: ${{ secrets.CATTV_KEYSTORE_BASE64 }}
@@ -93,7 +85,7 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease \
             "-PCATTV_VERSION_NAME=$VERSION_NAME" "-PCATTV_VERSION_CODE=$VERSION_CODE" \
-            -PCATTV_APPLICATION_ID=com.cattv.mobile -PCATTV_PLAY_ABI=arm64-v8a -PCATTV_FULL=true --no-daemon --stacktrace
+            -PCATTV_APPLICATION_ID=com.cattv.mobile -PCATTV_PLAY_ABI=arm64-v8a -PCATTV_FULL=false --no-daemon --stacktrace
 
       - name: Verify APK package and ABI
         env:
@@ -127,7 +119,10 @@ jobs:
           grep -q '^lib/arm64-v8a/' "$RUNNER_TEMP/release-files.txt"
           if grep -E '^lib/(armeabi-v7a|x86|x86_64)/' "$RUNNER_TEMP/release-files.txt"; then exit 1; fi
           if grep -q '^assets/media-badges/' "$RUNNER_TEMP/release-files.txt"; then echo "Unexpected embedded badge images"; exit 1; fi
-          grep -Fx 'lib/arm64-v8a/libnode.so' "$RUNNER_TEMP/release-files.txt"
+          if grep -Ei '(^|/)libnode[.]so$|[.]ctnode$' "$RUNNER_TEMP/debug-files.txt" "$RUNNER_TEMP/release-files.txt"; then
+            echo "Node.js must be installed on demand"
+            exit 1
+          fi
           grep -Fx 'lib/arm64-v8a/libcattv_node.so' "$RUNNER_TEMP/release-files.txt"
           if grep -q 'libcattv_motion.so' "$RUNNER_TEMP/release-files.txt"; then exit 1; fi
           unzip -p "$RELEASE_APK" assets/logvar.zip | cmp app/src/main/assets/logvar.zip -
