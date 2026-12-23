@@ -7,6 +7,8 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
         case ali = "阿里云盘"
         case baidu = "百度网盘"
         case uc = "UC 网盘"
+        case pan123 = "123 云盘"
+        case tianyi = "天翼云盘"
     }
     public let provider: Provider
     public let url: URL
@@ -17,6 +19,9 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
         case "pan.quark.cn": return .quark
         case "pan.baidu.com": return .baidu
         case "drive.uc.cn": return .uc
+        case "cloud.189.cn": return .tianyi
+        case "123pan.com", "www.123pan.com", "123684.com", "www.123684.com", "123865.com", "www.123865.com",
+             "123912.com", "www.123912.com", "123pan.cn", "www.123pan.cn": return .pan123
         case "115.com", "www.115.com", "115cdn.com", "www.115cdn.com": return .drive115
         case "alipan.com", "www.alipan.com", "aliyundrive.com", "www.aliyundrive.com": return .ali
         default: return nil
@@ -28,12 +33,20 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
         guard value.utf8.count <= 2048, !value.contains("\\"),
               let link = URLComponents(string: value), let scheme = link.scheme?.lowercased(),
               ["http","https"].contains(scheme), let host = link.host?.lowercased(),
-              let provider = Self.provider(for: host), link.user == nil, link.password == nil, link.port == nil,
-              link.percentEncodedPath.range(of: #"\A/s/[A-Za-z0-9_-]{3,160}(?:/folder/[A-Za-z0-9_-]{1,180})?/?\z"#, options: .regularExpression) != nil else { return nil }
+              let provider = Self.provider(for: host), link.user == nil, link.password == nil, link.port == nil else { return nil }
+        var path = link.percentEncodedPath
+        if provider == .tianyi {
+            if path == "/web/share" {
+                let codes = (link.queryItems ?? []).filter { $0.name == "code" }
+                guard codes.count == 1, let id = codes.first?.value else { return nil }
+                path = "/t/" + id
+            }
+            guard path.range(of: #"\A/t/[A-Za-z0-9_-]{3,160}/?\z"#, options: .regularExpression) != nil else { return nil }
+        } else if path.range(of: #"\A/s/[A-Za-z0-9_-]{3,160}(?:/folder/[A-Za-z0-9_-]{1,180})?/?\z"#, options: .regularExpression) == nil { return nil }
         var clean = URLComponents()
         clean.scheme = "https"
         clean.host = host
-        clean.percentEncodedPath = link.percentEncodedPath
+        clean.percentEncodedPath = path
         let codes = (link.queryItems ?? []).filter { ["pwd", "password"].contains($0.name) }
         if let code = codes.first, let value = code.value,
            value.range(of: #"\A[A-Za-z0-9]{1,16}\z"#, options: .regularExpression) != nil {
@@ -56,6 +69,8 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
         case .quark: roots = ["quark.cn"]
         case .baidu: roots = ["pan.baidu.com", "passport.baidu.com"]
         case .uc: roots = ["drive.uc.cn", "id.uc.cn"]
+        case .tianyi: roots = ["cloud.189.cn", "open.e.189.cn"]
+        case .pan123: roots = ["123pan.com", "123684.com", "123865.com", "123912.com", "123pan.cn"]
         case .drive115: roots = ["115.com", "115cdn.com"]
         case .ali: roots = ["alipan.com", "aliyundrive.com"]
         }

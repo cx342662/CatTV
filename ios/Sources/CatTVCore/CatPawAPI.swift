@@ -8,10 +8,10 @@ public extension SourceSite {
 }
 
 enum CatPawAPI {
-    private static func base(_ url: URL) -> Bool {
+    static func base(_ url: URL) -> Bool {
         ["http","https"].contains(url.scheme?.lowercased() ?? "") && url.host != nil &&
         url.user == nil && url.password == nil && url.query == nil && url.fragment == nil &&
-        url.path.range(of: #"^/(?:[A-Za-z0-9_-]+/)*spider/[A-Za-z0-9_-]{1,96}/3/?$"#, options: .regularExpression) != nil
+        url.path.range(of: #"^/(?:[\p{L}0-9_-]+/)*spider/[\p{L}0-9_-]{1,96}/3/?$"#, options: .regularExpression) != nil
     }
 
     static func sites(_ entries: [[String: Any]], origin: URL?) throws -> [[String: Any]] {

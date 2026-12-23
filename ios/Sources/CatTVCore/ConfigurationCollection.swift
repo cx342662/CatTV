@@ -7,6 +7,7 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
     public var data: Data
     private var huBanHomes: [String: URL]?
     public var catPawDirectory: CatPawDirectory?
+    var cspRoutes: [String: CSPRoute]?
     public init(id: UUID = UUID(), name: String, origin: URL?, data: Data) throws {
         _ = try SourceConfiguration.decode(data, baseURL: origin)
         self.id = id; self.name = name; self.origin = origin; self.data = data
@@ -21,11 +22,28 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
             }
         }
         catPawDirectory?.apply(to: &config)
+        if let routes = cspRoutes {
+            for i in config.sites.indices {
+                let site = config.sites[i]
+                if let resolved = routes[site.key]?.resolved(site) { config.sites[i] = resolved }
+            }
+        }
         return config
     }
 
     public mutating func retainHomeBindings(from previous: ConfigurationDocument) throws {
         guard previous.id == id, previous.origin == origin else { return }
+        if let routes = previous.cspRoutes {
+            let oldSites = try previous.originalCSP()
+            let fresh = try originalCSP()
+            let keep = routes.filter { key, route in
+                guard let current = fresh.first(where: { $0.key == key }),
+                      oldSites.contains(where: { $0.key == key && $0.api == current.api && $0.ext == current.ext })
+                else { return false }
+                return route.resolved(current) != nil
+            }
+            cspRoutes = keep.isEmpty ? nil : keep
+        }
         if let directory = previous.catPawDirectory, let origin,
            CatPawDirectory.sibling(for: try SourceConfiguration.decode(data, baseURL: origin), origin: origin) != nil {
             catPawDirectory = directory

@@ -181,7 +181,8 @@ struct FilmSources: View {
                     }.padding(.vertical, 3)
                 }
             }
-            if unpaired > 0 && routes.choices.isEmpty && item.watchLinks.isEmpty {
+            if unpaired > 0 && routes.choices.isEmpty {
+                NavigationLink("管理 CSP 站点") { CSPCenter().onDisappear { routes.retry() } }
                 Text("另有 \(unpaired) 个站点需要安卓插件。用 CatTV 连接助手打开相同配置，扫码后自动重新找片。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button { scan = true } label: { Label("扫码连接并找片", systemImage: "qrcode.viewfinder") }

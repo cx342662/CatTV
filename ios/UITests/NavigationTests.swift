@@ -91,6 +91,13 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["影视源（97）"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.buttons["source-row-plugin"].waitForExistence(timeout: 8))
         capture(app, name: "all-plugin-sources")
+        let cspCenter = app.descendants(matching: .any).matching(identifier: "source-csp-center").firstMatch
+        XCTAssertTrue(cspCenter.waitForExistence(timeout: 10))
+        cspCenter.tap()
+        XCTAssertTrue(app.navigationBars["CSP 站点"].waitForExistence(timeout: 12))
+        capture(app, name: "csp-center")
+        app.buttons["close-csp-center"].tap()
+        XCTAssertTrue(app.navigationBars["影视源（97）"].waitForExistence(timeout: 12))
         let sourceSearch = app.searchFields.firstMatch
         sourceSearch.tap()
         sourceSearch.typeText("Plugin 95")

@@ -1,0 +1,135 @@
+import Foundation
+
+public struct CSPRoute: Codable, Sendable, Equatable {
+    let api: String
+    let name: String
+    let target: SourceSite
+
+    init(source: SourceSite, target: SourceSite) throws {
+        guard source.isCSP, target.isCSPEndpoint else { throw SourceError.invalidURL }
+        self.api = source.api
+        self.name = source.name
+        self.target = target
+    }
+
+    func resolved(_ site: SourceSite) -> SourceSite? {
+        guard site.isCSP, api == site.api, name == site.name, target.isCSPEndpoint else { return nil }
+        var replacement = target
+        replacement.key = site.key
+        replacement.name = site.name
+        replacement.searchable = .number(site.permitsSearch && target.permitsSearch ? 1 : 0)
+        return replacement
+    }
+}
+
+public extension SourceSite {
+    var isCSPEndpoint: Bool {
+        guard [0,1,4].contains(type), canLoadCatalog, !isCompanion, !isWidgetFeed,
+              let url = URL(string: api), url.user == nil, url.password == nil, url.fragment == nil else { return false }
+        return !isCatPawServer || CatPawAPI.base(url)
+    }
+
+    internal var moduleKey: String? {
+        if isCatPawServer, let url = URL(string: api), CatPawAPI.base(url) {
+            return url.deletingLastPathComponent().lastPathComponent.lowercased()
+        }
+        if isCatPawDirectory, api.hasPrefix("catpaw:") { return String(api.dropFirst(7)).lowercased() }
+        guard isCSP else { return nil }
+        var value = String(api.dropFirst(4)).lowercased()
+        if value.hasSuffix("guard") { value.removeLast(5) }
+        if value == "wexappv7" {
+            let label = name.filter { $0.isLetter }
+            let names = ["师兄":"dashixiong","粉猪":"fenzhu","追剧":"zhuijudaren","柚子":"xiaoyouzi","太奇":"mengtaiqi","黄人":"xiaohuangren"]
+            guard let suffix = names.first(where: { label.hasPrefix($0.key) })?.value else { return nil }
+            return "appv7" + suffix
+        }
+        let names = [
+            "newdouban":"douban","panconfig":"baseset","aipan1me":"pan123ziyuan",
+            "wexaiduboku":"wexduboku","wexaiyueyue":"wexyueyue","wexaiyiys":"yiyingshi",
+            "manjuaihema":"hema","duanjuaihaokan":"baiduduanju","bookyunting":"yunting",
+            "manjuaihongguo":"manjuhongguo","manjuaihuolong":"manjuhuolong",
+            "manjuaiqimao":"manjuqimao","manjuaixifan":"manjuxifan",
+            "duanjuaiqimiao":"duanjuqimiao","duanjuaixingya":"duanjuxingya",
+            "duanjuaiweiguan":"duanjuweiguan","animeaigongheguo":"animegongheguo",
+            "animeaimodu":"animemodu","fakeai115share":"fake115share"
+        ]
+        if let name = names[value] { return name }
+        for prefix in ["ainew","wexai","liveai","ai"] where value.hasPrefix(prefix) && value.count > prefix.count {
+            return String(value.dropFirst(prefix.count))
+        }
+        return value
+    }
+}
+
+public struct CSPMatch: Identifiable, Sendable {
+    public let source: SourceSite
+    public let target: SourceSite
+    public var id: String { source.key }
+}
+
+public enum CSPRouting {
+    public static func matches(sources: [SourceSite], targets: [SourceSite]) -> [CSPMatch] {
+        let candidates = targets.filter(\.isCSPEndpoint)
+        let keys = Dictionary(grouping: candidates, by: \.key)
+        let modules = Dictionary(grouping: candidates.filter { $0.moduleKey != nil }, by: { $0.moduleKey ?? "" })
+        let counts = Dictionary(grouping: sources.filter(\.isCSP), by: { $0.moduleKey ?? "" })
+        var result = [CSPMatch]()
+        for site in sources where site.isCSP {
+            if let options = keys[site.key], options.count == 1, let remote = options.first,
+               remote.name == site.name {
+                result.append(CSPMatch(source: site, target: remote))
+                continue
+            }
+            guard let key = site.moduleKey, !key.isEmpty, counts[key]?.count == 1,
+                  let options = modules[key], options.count == 1, let remote = options.first else { continue }
+            result.append(CSPMatch(source: site, target: remote))
+        }
+        let multiplicity = Dictionary(grouping: result, by: { $0.target.key })
+        return result.filter { multiplicity[$0.target.key]?.count == 1 }
+    }
+
+    public static func direct(_ url: URL, type: Int, name: String) throws -> SourceSite {
+        guard [0,1,4].contains(type), url.user == nil, url.password == nil, url.fragment == nil,
+              url.host != nil, ["http","https"].contains(url.scheme?.lowercased() ?? ""),
+              !["js","py","mjs","dex","jar","zip","apk","so","md5"].contains(url.pathExtension.lowercased()) else {
+            throw SourceError.invalidConfiguration("请填写可访问的点播接口地址。")
+        }
+        var row: [String:Any] = ["api":url.absoluteString, "type":type, "name":name, "key":"endpoint"]
+        if CatPawAPI.base(url) {
+            row["type"] = 4
+            row["ext"] = ["format":"catpaw-http"]
+        }
+        return try JSONDecoder().decode(SourceSite.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+}
+
+public extension ConfigurationDocument {
+    func originalCSP() throws -> [SourceSite] {
+        try SourceConfiguration.validated(data).sites.filter(\.isCSP)
+    }
+
+    func boundEndpoint(for site: SourceSite) -> SourceSite? {
+        guard let route = cspRoutes?[site.key], route.resolved(site) != nil else { return nil }
+        return route.target
+    }
+
+    mutating func bindCSP(_ matches: [CSPMatch]) throws {
+        let originals = try originalCSP()
+        let byKey = Dictionary(uniqueKeysWithValues: originals.map { ($0.key,$0) })
+        var links = cspRoutes ?? [:]
+        for match in matches {
+            guard let source = byKey[match.source.key], source == match.source else {
+                throw SourceError.invalidConfiguration("订阅已变更，请重新匹配。")
+            }
+            links[source.key] = try CSPRoute(source: source, target: match.target)
+        }
+        cspRoutes = links.isEmpty ? nil : links
+    }
+
+    mutating func bindCSP(_ source: SourceSite, to target: SourceSite?) throws {
+        if let target { try bindCSP([CSPMatch(source:source, target:target)]) }
+        else { cspRoutes?.removeValue(forKey: source.key) }
+    }
+
+    mutating func resetCSP() { cspRoutes = nil }
+}

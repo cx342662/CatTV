@@ -43,7 +43,16 @@ struct PluginSourceView: View {
                 }
                 Section("站点依赖") {
                     Text(site.pluginKind)
+                    if let url = site.publicCSPHome {
+                        Link(destination: url) { Label("打开站点网页", systemImage: "safari") }
+                        Text("该站点仅提供网页入口。需要在网页中操作，未接入应用内选集。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     if site.needsPlugin {
+                        NavigationLink("匹配兼容接口") { CSPCenter() }
+                        if let original = library.cspSources.first(where: { $0.key == site.key }) {
+                            NavigationLink("手动绑定点播接口") { CSPEndpointView(site: original, targets: []) }
+                        }
                         Text("请在同一 Wi-Fi 下用 CatTV 连接助手打开相同配置，扫码后直接进入此站点。")
                         Button { scan = true } label: { Label("连接并打开站点", systemImage: "qrcode.viewfinder") }
                             .disabled(library.importing).accessibilityIdentifier("pair-plugin")

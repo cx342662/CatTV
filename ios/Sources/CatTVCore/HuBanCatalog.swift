@@ -51,6 +51,18 @@ struct HuBanCatalog {
     }
 
     private func detailURL(_ address: String) -> URL? {
+        if kind == .pan123ziyuan || kind == .leijing {
+            guard !address.isEmpty, address.utf8.count <= 2048, !address.contains("\\"),
+                  let url = URL(string: address, relativeTo: home)?.absoluteURL,
+                  SourceConfiguration.sameServer(url, as: home), url.fragment == nil,
+                  let query = URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedQuery else { return nil }
+            if kind == .pan123ziyuan {
+                guard url.path == "/", query.range(of: #"^thread-[0-9]{1,12}\.htm$"#, options: .regularExpression) != nil else { return nil }
+            } else {
+                guard url.path == "/thread", query.range(of: #"^topicId=[0-9]{1,12}$"#, options: .regularExpression) != nil else { return nil }
+            }
+            return url
+        }
         guard let url = localURL(address),
               (url.path.range(of: #"\A/(?:index\.php/)?(?:vod/detail/id/|voddetail/|detail/)[a-zA-Z0-9_-]{1,100}(?:\.html)?/?\z"#, options: .regularExpression) != nil ||
                (kind == .jutou && url.path.range(of: #"^/ju/[0-9]{1,12}\.html$"#, options: .regularExpression) != nil))
@@ -70,6 +82,11 @@ struct HuBanCatalog {
                 throw SourceError.invalidConfiguration("请使用较短的片名搜索。")
             }
             switch kind {
+            case .pan123ziyuan:
+                let tail = page == 1 ? "" : "-\(page)"
+                target = URL(string: "/?search-\(encoded)-1\(tail).htm", relativeTo: home)?.absoluteURL
+            case .leijing:
+                target = URL(string: "/search?keyword=\(encoded)&page=\(page)", relativeTo: home)?.absoluteURL
             case .wogg:
                 target = localURL("/vodsearch/\(encoded)----------\(page)---.html")
             case .huajuan where page == 1:
@@ -113,13 +130,19 @@ struct HuBanCatalog {
     }
 
     private func cleanTitle(_ text: String) -> String {
+        if kind == .pan123ziyuan || kind == .leijing {
+            let title = text.replacingOccurrences(of: #"^(?:【[^】]{1,12}】\s*)+|(?:[\s（(]+(?:19|20)\d{2}[）)].*|[ +｜|]+(?:更新至|共\d+集|全\d+集|\d+集|4[Kk]|1080[Pp]?).*)$"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "《》 "))
+            return title.isEmpty ? text : title
+        }
         if kind != .jutou { return text }
         return text.replacingOccurrences(of: #"^【[^】]{1,12}】\s*|[.。 ](?:全集|完结|更新至\d+集)$"#,
                                         with: "", options: .regularExpression)
     }
 
     private func cards(_ doc: Document) throws -> [[String: String]] {
-        let selector = kind == .jutou ? "a[href]" : ".module-item, .module-search-item, .module-card-item, .module-item-pic, .vod-item"
+        let useAnchors = kind == .jutou || kind == .pan123ziyuan || kind == .leijing
+        let selector = useAnchors ? "a[href]" : ".module-item, .module-search-item, .module-card-item, .module-item-pic, .vod-item"
         let list = try doc.select(selector)
         var seen = Set<URL>()
         var rows = [[String: String]]()
@@ -187,7 +210,13 @@ struct HuBanCatalog {
         }
         var shares: [CloudShare] = []
         var seen = Set<String>()
-        for node in try doc.select(".module-row-info, .module-row-text, .module-pan-list, [data-clipboard-text], [data-clipboard], a[href*=/s/]").array().prefix(300) {
+        let selector: String
+        switch kind {
+        case .pan123ziyuan: selector = ".message[isfirst=1], .message[isfirst=1] a[href]"
+        case .leijing: selector = ".topicContent, .topicContent a[href]"
+        default: selector = ".module-row-info, .module-row-text, .module-pan-list, [data-clipboard-text], [data-clipboard], a[href*=/s/], a[href*=/t/], a[href*=/web/share]"
+        }
+        for node in try doc.select(selector).array().prefix(300) {
             let values = try [node.attr("data-clipboard-text"), node.attr("data-clipboard"), node.attr("href"), node.text()]
             for link in CloudShare.extract(values.joined(separator: "\n")) {
                 let key = link.provider.rawValue + link.url.path

@@ -142,7 +142,7 @@ public struct FileLibrary: Sendable {
         return result
     }
 
-    static func fetch(_ request: URLRequest, limit: Int = 8_000_000) async throws -> Data {
+    public static func fetch(_ request: URLRequest, limit: Int = 8_000_000) async throws -> Data {
         let session = Self.session()
         defer { session.invalidateAndCancel() }
         let (stream, response) = try await session.bytes(for: request)

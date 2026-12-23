@@ -141,7 +141,45 @@ final class LibraryModel: ObservableObject {
             }
         } catch is CancellationError {} catch { reportImportFailure(error) }
     }
-    func pairCurrentSubscription(code: String, requiring key: String? = nil) async throws {
+    var cspSources: [SourceSite] {
+        guard let document = collection.active else { return [] }
+        return (try? document.originalCSP()) ?? []
+    }
+
+    func cspMatches(targets: [SourceSite], includeNative: Bool) -> [CSPMatch] {
+        let needed = Set((configuration?.sites ?? []).filter(\.needsPlugin).map(\.key))
+        return CSPRouting.matches(sources: cspSources, targets: targets)
+            .filter { includeNative || needed.contains($0.id) }
+    }
+
+    func loadCSPList(_ input: String) async throws -> [SourceSite] {
+        let url = try ConfigurationImport.address(input)
+        guard url.user == nil, url.password == nil, url.fragment == nil,
+              !CatPawDirectory.recognizes(url) else {
+            throw SourceError.invalidConfiguration("请填写点播配置地址或猫爪服务的 /config 地址。")
+        }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpShouldHandleCookies = false
+        let bytes = try await FileLibrary.fetch(request)
+        let list = try ConfigurationImport.prepare(bytes, origin: url)
+        let sites = try SourceConfiguration.decode(list.data, baseURL: url).sites.filter(\.isCSPEndpoint)
+        guard !sites.isEmpty else { throw SourceError.invalidConfiguration("未找到兼容的点播接口。") }
+        return sites
+    }
+
+    func changeCSP(_ edit: (inout ConfigurationDocument) throws -> Void) throws {
+        guard var document = collection.active, pairedCount == 0, !updatingCatPaw, !importing else {
+            throw SourceError.invalidConfiguration("请等待配置更新完成，并在断开助手后修改接口。")
+        }
+        try edit(&document)
+        let previous = site
+        var next = collection
+        try next.upsert(document)
+        try persist(next)
+        if site != previous || site == nil { resetAndLoad() }
+    }
+
+    func pairCurrentSubscription(code: String, requiring key: String? = nil, all: Bool = false) async throws {
         guard !importing, let document = collection.active, ConfigurationImport.clean(code).hasPrefix("cattv-pair://") else {
             throw SourceError.invalidConfiguration("请扫描 CatTV 连接助手显示的配对码。")
         }
@@ -151,20 +189,24 @@ final class LibraryModel: ObservableObject {
         try Task.checkCancellation()
         let directory = try SourceConfiguration.decode(offer.configuration)
         guard document == collection.active,
-              let routes = try PairedCatalog(document: document, directory: directory, profile: offer.profile),
+              let routes = try PairedCatalog(document: document, directory: directory, profile: offer.profile,
+                                             scope: all ? .all : .missing),
               key.map({ routes.linkedKeys.contains($0) }) ?? true else {
-            throw SourceError.invalidConfiguration("两端的站点列表不一致。请在两端更新同一份配置后重试，当前配置已保留。")
+            throw SourceError.invalidConfiguration("没有匹配到所需站点。请核对两端的订阅，当前配置已保留。")
         }
         paired = routes
         CompanionLink.shared.install(offer)
         companionProfile = offer.profile
         configuration = routes.configuration
+        let previous = site
+        restoreSource()
+        if previous != site || previous == nil { resetAndLoad() }
         importMessage = "已为当前配置连接 \(pairedCount) 个插件站点。"
     }
     func installCompanion(_ offer: CompanionLink.Offer) throws {
         let directory = try SourceConfiguration.decode(offer.configuration)
         if let document = collection.active,
-           let routes = try PairedCatalog(document: document, directory: directory, profile: offer.profile) {
+           let routes = try PairedCatalog(document: document, directory: directory, profile: offer.profile, scope: .missing) {
             paired = routes
             CompanionLink.shared.install(offer)
             companionProfile = offer.profile
@@ -329,7 +371,9 @@ final class LibraryModel: ObservableObject {
         catPawTask = nil
         updatingCatPaw = false
         catPawDocument = document
-        if document.catPawDirectory == nil && !CatPawDirectory.recognizes(origin) {
+        let older = document.catPawDirectory?.schema == nil &&
+            configuration?.sites.contains(where: { $0.api.lowercased().hasPrefix("csp_aipan1me") && $0.needsPlugin }) == true
+        if (document.catPawDirectory == nil || older) && !CatPawDirectory.recognizes(origin) {
             refreshCatPaw()
         } else {
             showCatPawCount()
@@ -361,6 +405,7 @@ final class LibraryModel: ObservableObject {
                 let previous = self.site
                 var next = self.collection
                 try next.upsert(updated)
+                self.catPawDocument = updated
                 try self.persist(next)
                 if previous != self.site || previous == nil { self.resetAndLoad() }
                 self.showCatPawCount()

@@ -67,6 +67,8 @@ struct DriveCenter: View {
                 ForEach([CloudShare.Provider.quark, .uc, .baidu, .ali], id: \.self) { card($0) }
                 Text("扩展网盘").font(.headline).padding(.top, 5)
                 card(.drive115)
+                card(.pan123)
+                card(.tianyi)
                 Text("「登录」打开网盘官网，扫码方式以官网提供为准。「我的文件」使用同一网盘的网页会话。状态仅表示本机是否保留会话，访问权限由网盘确认。")
                     .font(.footnote).foregroundStyle(.secondary)
                 if #unavailable(iOS 17.0) {

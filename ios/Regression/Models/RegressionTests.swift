@@ -607,6 +607,44 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testCSPMatchServerPlayAndRestoreOriginal() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let path = try directory().appendingPathComponent("csp.json")
+        let library = LibraryModel(storage: path)
+        let json = #"{"sites":[{"key":"movies","name":"Test","type":3,"api":"csp_SampleGuard"},{"key":"other","name":"Other","type":3,"api":"csp_UnknownGuard"}]}"#
+        try await library.saveEditor(id: nil, name: "Original", origin: "", text: json)
+        let raw = library.collection.active?.data
+        let targets = try await library.loadCSPList(server.baseURL + "/cat/config")
+        let matches = library.cspMatches(targets: targets, includeNative: false)
+        XCTAssertEqual(matches.map(\.id), ["movies"])
+        try library.changeCSP { try $0.bindCSP(matches) }
+        try await waitUntil { !library.busy }
+        XCTAssertTrue(library.configuration?.sites.last?.needsPlugin == true)
+        XCTAssertEqual(library.cspSources.count, 2)
+        let card = try XCTUnwrap(library.videos.first)
+        let player = PlaybackModel()
+        defer { player.stop() }
+        let routes = FeatureRoutes()
+        await routes.find(card, library: library, playback: player)
+        let match = try XCTUnwrap(routes.selected)
+        let item = try XCTUnwrap(match.videos.first)
+        XCTAssertTrue(match.site.isCatPawServer)
+        let line = try XCTUnwrap(item.lines.first)
+        let episode = try XCTUnwrap(line.episodes.last)
+        player.start(video: item, source: match.site, line: line, episode: episode, resume: { _ in 0 }, progress: { _,_ in })
+        try await waitUntil(seconds: 45) { player.isPlaying && player.elapsedSeconds > 0 }
+        XCTAssertEqual(player.episodeName, "EP2")
+        player.stop()
+        XCTAssertNil(player.player.currentItem)
+        let reopened = LibraryModel(storage: path)
+        XCTAssertTrue(reopened.site?.isCatPawServer == true)
+        try reopened.changeCSP { $0.resetCSP() }
+        XCTAssertEqual(reopened.collection.active?.data, raw)
+        XCTAssertEqual(reopened.configuration?.sites.filter(\.needsPlugin).count, 2)
+    }
+
+    @MainActor
     func testHuBanBindingSearchSharesAndRestore() async throws {
         let server = try FixtureServer()
         defer { server.stop() }

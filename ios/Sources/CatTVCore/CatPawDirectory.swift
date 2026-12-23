@@ -3,6 +3,14 @@ import CryptoKit
 
 enum CatPawSite: String, CaseIterable, Sendable {
     case huajuan, wogg, duoduo, huban, muou, kuaiying, labi, pianku, jutou
+    case pan123ziyuan, leijing, guanying, qwmkv, libvio, shayang, shandian
+
+    var webOnly: Bool {
+        switch self {
+        case .guanying, .qwmkv, .libvio, .shayang, .shandian: return true
+        default: return false
+        }
+    }
 
     var label: String {
         switch self {
@@ -15,6 +23,13 @@ enum CatPawSite: String, CaseIterable, Sendable {
         case .labi: return "蜡笔"
         case .pianku: return "片库"
         case .jutou: return "剧透"
+        case .pan123ziyuan: return "123 云盘分享"
+        case .leijing: return "雷鲸"
+        case .guanying: return "观影"
+        case .qwmkv: return "七味"
+        case .libvio: return "LIBVIO"
+        case .shayang: return "沙洋"
+        case .shandian: return "闪电"
         }
     }
 
@@ -24,6 +39,8 @@ enum CatPawSite: String, CaseIterable, Sendable {
             var value = String(key.dropFirst(name.count))
             if value.hasSuffix("guard") { value.removeLast(5) }
             if value == "panku" { return .pianku }
+            if ["aipan1me", "123pan"].contains(value) { return .pan123ziyuan }
+            if ["aiqwmkv", "qiwei"].contains(value) { return .qwmkv }
             if let site = Self(rawValue: value) { return site }
         }
         return nil
@@ -31,8 +48,9 @@ enum CatPawSite: String, CaseIterable, Sendable {
 }
 
 public extension SourceSite {
-    var isCatPawCandidate: Bool { catPawKind != nil && !canLoadCatalog }
-    var isCatPawDirectory: Bool { !catPawHomes.isEmpty }
+    var isCatPawCandidate: Bool { catPawKind != nil && !canLoadCatalog && publicCSPHome == nil }
+    var isCatPawDirectory: Bool { catPawKind?.webOnly == false && !catPawHomes.isEmpty }
+    var publicCSPHome: URL? { catPawKind?.webOnly == true ? catPawHomes.first : nil }
     var catPawHasEpisodes: Bool { isCatPawDirectory && catPawKind == .pianku }
 
     internal var catPawKind: CatPawSite? {
@@ -53,6 +71,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
     let homes: [String: [URL]]
     let hasCharts: Bool
     let hasDrives: Bool
+    public var schema: Int? = nil
 
     public static func recognizes(_ url: URL) -> Bool {
         let path = url.path.lowercased()
@@ -76,8 +95,9 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         }
         for site in CatPawSite.allCases {
             guard let group = homes[site.rawValue], !group.isEmpty else { continue }
-            sites.append(["key":"catpaw." + site.rawValue,"name":site.label + "｜4K","type":3,
-                          "api":"catpaw:" + site.rawValue,"searchable":1,
+            let name = site.webOnly || site == .pan123ziyuan || site == .leijing ? site.label : site.label + "｜4K"
+            sites.append(["key":"catpaw." + site.rawValue,"name":name,"type":3,
+                          "api":"catpaw:" + site.rawValue,"searchable":site.webOnly || site == .leijing ? 0 : 1,
                           "ext":["catpawHomes":group.map(\.absoluteString)]])
         }
         if hasDrives {
@@ -245,6 +265,6 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         }
         let charts = script.contains("key:\"douban\"") || script.contains("key:'douban'")
         let drives = script.contains("key:\"mypan\"") || script.contains("key:'mypan'")
-        return Self(homes: groups, hasCharts: charts, hasDrives: drives)
+        return Self(homes: groups, hasCharts: charts, hasDrives: drives, schema: 2)
     }
 }

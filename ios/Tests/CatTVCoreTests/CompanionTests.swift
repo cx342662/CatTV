@@ -76,6 +76,11 @@ final class CompanionTests: XCTestCase {
         let document = try ConfigurationDocument(name: "Original", origin: nil, data: bytes)
         let bound = try XCTUnwrap(PairedCatalog(document: document, directory: config, profile: offer.profile))
         XCTAssertEqual(bound.linkedKeys.count, 80)
+        let complete = try XCTUnwrap(PairedCatalog(document: document, directory: config, profile: offer.profile, scope: .all))
+        XCTAssertEqual(complete.linkedKeys.count, 98)
+        XCTAssertTrue(complete.configuration.sites.allSatisfy(\.isCompanion))
+        XCTAssertEqual(complete.document.data, bytes)
+        XCTAssertFalse(complete.configuration.sites[1].permitsSearch)
         XCTAssertEqual(bound.configuration.sites.filter(\.nativePlugin).count, 12)
         XCTAssertEqual(bound.configuration.sites.filter { $0.localAction != nil }.count, 6)
         XCTAssertEqual(bound.configuration.lives?.count, 1)
@@ -85,9 +90,16 @@ final class CompanionTests: XCTestCase {
         XCTAssertNil(try PairedCatalog(document: document, directory: config, profile: digest))
         var other = config
         other.sites[15].name = "Different"
+        let partial = try XCTUnwrap(PairedCatalog(document: document, directory: other, profile: offer.profile, scope: .all))
+        XCTAssertEqual(partial.linkedKeys.count, 97)
+        XCTAssertTrue(partial.configuration.sites[15].needsPlugin)
+        let supplement = try XCTUnwrap(PairedCatalog(document: document, directory: other, profile: offer.profile, scope: .missing))
+        XCTAssertEqual(supplement.linkedKeys.count, 79)
+        XCTAssertEqual(supplement.configuration.sites.filter { $0.localAction != nil }.count, 6)
         XCTAssertNil(try PairedCatalog(document: document, directory: other, profile: offer.profile))
         other = config
         other.sites.removeLast()
+        XCTAssertEqual(try PairedCatalog(document: document, directory: other, profile: offer.profile, scope: .all)?.linkedKeys.count, 97)
         XCTAssertNil(try PairedCatalog(document: document, directory: other, profile: offer.profile))
         let site = try XCTUnwrap(bound.configuration.sites.first)
         XCTAssertTrue(site.isCompanion)

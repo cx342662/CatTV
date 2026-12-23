@@ -65,13 +65,17 @@ public struct SourceConfiguration: Codable, Equatable, Sendable {
         } else { parses = nil }
         lives = try c.decodeIfPresent([JSONValue].self, forKey: .lives)
     }
-    public static func decode(_ data: Data, baseURL: URL? = nil) throws -> Self {
+    static func validated(_ data: Data) throws -> Self {
         let decoder = JSONDecoder()
         decoder.allowsJSON5 = true
-        var configuration = try decoder.decode(Self.self, from: data)
+        let configuration = try decoder.decode(Self.self, from: data)
         guard !configuration.sites.isEmpty || configuration.lives?.isEmpty == false else { throw SourceError.invalidConfiguration("配置没有影视源或直播源") }
         guard configuration.sites.allSatisfy({ !$0.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.api.isEmpty }) else { throw SourceError.invalidConfiguration("影视源缺少 key 或 api") }
         guard Set(configuration.sites.map(\.key)).count == configuration.sites.count else { throw SourceError.invalidConfiguration("影视源 key 重复") }
+        return configuration
+    }
+    public static func decode(_ data: Data, baseURL: URL? = nil) throws -> Self {
+        var configuration = try validated(data)
         if let baseURL {
             if var parsers = configuration.parses {
                 for index in parsers.indices {

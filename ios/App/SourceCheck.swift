@@ -64,6 +64,12 @@ final class SourceCheck: ObservableObject {
         }
     }
 
+    func reset() {
+        cancel()
+        results = [:]
+        total = 0
+    }
+
     func cancel() {
         generation = UUID()
         job?.cancel()

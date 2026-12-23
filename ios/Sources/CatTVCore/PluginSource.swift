@@ -107,6 +107,13 @@ public extension SourceSite {
             } else if case .string(let text) = options, known { raw = text }
             let explicit = raw.flatMap { try? ConfigurationImport.address($0, relativeTo: baseURL) } == candidate
             let inferred = Self.inferredType(candidate)
+            if CatPawAPI.base(candidate), (api == candidate.absoluteString || explicit || known),
+               let native = try? CSPRouting.direct(candidate, type: 4, name: name) {
+                var resolved = native
+                resolved.key = self.key
+                resolved.searchable = self.searchable
+                return resolved
+            }
             let type: Int
             let supportedType = declared.flatMap { [0, 1, 4].contains($0) ? $0 : nil }
             if explicit && (known || supportedType != nil) {

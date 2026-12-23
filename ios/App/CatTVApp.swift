@@ -28,6 +28,7 @@ struct CatTVApp: App {
     }
 }
 private struct SourcePicker: View {
+    @EnvironmentObject private var library: LibraryModel
     let sites: [SourceSite]
     let current: String?
     let updatingCatPaw: Bool
@@ -44,6 +45,7 @@ private struct SourcePicker: View {
         if let platform = site.platform { return platform.rawValue }
         if let action = site.localAction { return action.rawValue }
         if updatingCatPaw && site.isCatPawCandidate { return "正在读取猫源…" }
+        if site.publicCSPHome != nil { return "网页入口" }
         if site.isCatPawServer { return "猫爪服务" }
         if site.isCatPawDirectory { return site.catPawHasEpisodes ? "猫源 · 选集" : "猫源 · 网盘" }
         if site.isHuBan { return site.huBanHome == nil ? "需主页地址" : "网盘目录" }
@@ -69,6 +71,9 @@ private struct SourcePicker: View {
         NavigationStack {
             List {
                 LibraryShortcuts()
+                if !library.cspSources.isEmpty {
+                    NavigationLink("CSP 站点") { CSPCenter() }.accessibilityIdentifier("source-csp-center")
+                }
                 if sites.contains(where: { $0.nativePlugin || $0.localAction != nil }) {
                     Picker("显示范围", selection: $localOnly) {
                         Text("全部站点").tag(false)
@@ -415,6 +420,9 @@ struct ConfigurationView: View {
                 }
             }
             Section("安卓插件助手") {
+                if !library.cspSources.isEmpty {
+                    NavigationLink("CSP 站点") { CSPCenter() }.accessibilityIdentifier("csp-center")
+                }
                 Button("扫描配对码") { addressFocused = false; showScanner = true }.disabled(library.importing)
                 if library.companionProfile != nil {
                     if library.pairedCount > 0 {
@@ -422,7 +430,7 @@ struct ConfigurationView: View {
                     }
                     Button("断开助手", role: .destructive) { playback.stop(); library.disconnectCompanion() }
                 }
-                Text("在同一 Wi-Fi 下，用 CatTV 连接助手打开相同的可信配置，再扫码。站点标识和名称全部一致时，保留原配置并接入缺少的插件。退出应用后需重新配对。请勿分享配对码。")
+                Text("在同一 Wi-Fi 下，用 CatTV 连接助手打开相同的可信配置，再扫码。逐站核对标识和名称，接入匹配的缺少插件站点。退出应用后需重新配对。请勿分享配对码。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("AirPlay") {
