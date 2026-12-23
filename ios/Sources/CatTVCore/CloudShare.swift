@@ -91,7 +91,7 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
     public static func extract(_ text: String) -> [Self] {
         let source = String(text.prefix(160_000)).replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "\\/", with: "/")
-        guard let pattern = try? NSRegularExpression(pattern: #"(?i)https?://[^\s<>"'，；、（）【】？！。|$\\#,]+"#) else { return [] }
+        guard let pattern = try? NSRegularExpression(pattern: #"(?i)https?://[^\s<>"'，；、（）【】？！。|$#,\\]+"#) else { return [] }
         var links: [Self] = []
         var seen = Set<String>()
         pattern.enumerateMatches(in: source, range: NSRange(source.startIndex..., in: source)) { match, _, stop in
