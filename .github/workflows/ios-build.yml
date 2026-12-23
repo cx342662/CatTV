@@ -10,6 +10,8 @@ permissions:
   contents: read
 jobs:
   checks:
+    needs: build
+    if: always() && !cancelled()
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -32,7 +34,7 @@ jobs:
           xcrun simctl bootstatus "$DEVICE_ID" -b
           xcrun simctl ui "$DEVICE_ID" appearance dark
           echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
-          xcodebuild -project ios/CatTV.xcodeproj -scheme CatTVRegression -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath ios/build/regression -resultBundlePath ios/build/Checks.xcresult -parallel-testing-enabled NO -skip-testing:CatTVModelTests/OnlinePlaybackTests CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES test
+          xcodebuild -project ios/CatTV.xcodeproj -scheme CatTVRegression -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE_ID" IPHONEOS_DEPLOYMENT_TARGET=18.4 -derivedDataPath ios/build/regression -resultBundlePath ios/build/Checks.xcresult -parallel-testing-enabled NO -skip-testing:CatTVModelTests/OnlinePlaybackTests CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES test
       - name: Export regression evidence
         if: always()
         run: |
@@ -54,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "Starting external playback checks"
-          xcodebuild -project ios/CatTV.xcodeproj -scheme CatTVRegression -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath ios/build/regression -resultBundlePath ios/build/Online.xcresult -parallel-testing-enabled NO -only-testing:CatTVModelTests/OnlinePlaybackTests CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES test-without-building
+          xcodebuild -project ios/CatTV.xcodeproj -scheme CatTVRegression -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE_ID" IPHONEOS_DEPLOYMENT_TARGET=18.4 -derivedDataPath ios/build/regression -resultBundlePath ios/build/Online.xcresult -parallel-testing-enabled NO -only-testing:CatTVModelTests/OnlinePlaybackTests CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES test-without-building
       - name: Export external playback results
         if: always()
         run: |
@@ -70,6 +72,8 @@ jobs:
           path: ios/build/online
           if-no-files-found: ignore
   ipad:
+    needs: checks
+    if: always() && !cancelled()
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -93,7 +97,7 @@ jobs:
           DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for runtime,devices in d["devices"].items() if "iOS" in runtime for x in devices if x["name"].startswith("iPad") and "mini" not in x["name"].lower()))')
           xcrun simctl bootstatus "$DEVICE_ID" -b
           xcrun simctl ui "$DEVICE_ID" appearance light
-          xcodebuild -project ios/CatTV.xcodeproj -scheme CatTV -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath ios/build/simulator -resultBundlePath ios/build/Tablet.xcresult -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES test
+          xcodebuild -project ios/CatTV.xcodeproj -scheme CatTV -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE_ID" IPHONEOS_DEPLOYMENT_TARGET=18.4 -derivedDataPath ios/build/simulator -resultBundlePath ios/build/Tablet.xcresult -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES test
       - name: Export tablet screenshots
         if: always()
         run: |
@@ -163,12 +167,12 @@ jobs:
           xcrun simctl ui "$DEVICE_ID" appearance light
           echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
       - name: Compile simulator
-        run: xcodebuild -project ios/CatTV.xcodeproj -scheme CatTV -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath ios/build/simulator CODE_SIGNING_ALLOWED=NO build
+        run: xcodebuild -project ios/CatTV.xcodeproj -scheme CatTV -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' IPHONEOS_DEPLOYMENT_TARGET=18.4 -derivedDataPath ios/build/simulator CODE_SIGNING_ALLOWED=NO build
       - name: Test app navigation in simulator
         shell: bash
         run: |
           set -euo pipefail
-          xcodebuild -project ios/CatTV.xcodeproj -scheme CatTV -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE_ID" -derivedDataPath ios/build/simulator -resultBundlePath ios/build/Navigation.xcresult -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES test
+          xcodebuild -project ios/CatTV.xcodeproj -scheme CatTV -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE_ID" IPHONEOS_DEPLOYMENT_TARGET=18.4 -derivedDataPath ios/build/simulator -resultBundlePath ios/build/Navigation.xcresult -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES test
       - name: Export UI screenshots
         if: always()
         shell: bash
