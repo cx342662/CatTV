@@ -20,6 +20,18 @@ final class MediaInfoTests: XCTestCase {
         XCTAssertNil(MediaSeason.number("星海 2160p"))
     }
 
+    func testSameEpisodeNumberDoesNotCrossSeasonsWhenSwitchingLines() throws {
+        let show = try video(#"{"vod_id":"v","vod_name":"测试","vod_play_from":"第一季$$$第二季$$$第2季 备用$$$未知","vod_play_url":"第1集$a$$$第1集$b$$$01$c$$$01$d"}"#)
+        let lines = show.lines
+        let episode = try XCTUnwrap(lines.dropFirst().first?.episodes.first)
+        let season = show.seasonNumber(of: episode, in: lines[1])
+        XCTAssertEqual(season, 2)
+        XCTAssertNil(show.equivalentEpisode(to: episode, season: season, on: lines[0]))
+        XCTAssertEqual(show.equivalentEpisode(to: episode, season: season, on: lines[2])?.address, "c")
+        XCTAssertNil(show.equivalentEpisode(to: episode, season: season, on: lines[3]))
+        XCTAssertNil(show.equivalentEpisode(to: episode, season: nil, on: lines[1]))
+    }
+
     func testEmbeddedSeasonAndTMDBIDSurviveNormalization() throws {
         let input = #"{"list":[{"vodId":"x","vodName":"星海","tmdbId":"92","mediaType":"tv","vodPlayList":[{"seasonNumber":3,"episodes":[{"title":"第3集","url":"a"}]}]}]}"#
         let normalized = try VODResponse.normalize(Data(input.utf8))

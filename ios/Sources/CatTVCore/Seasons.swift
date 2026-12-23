@@ -42,6 +42,12 @@ public extension Video {
         MediaSeason.number(episode.name) ?? MediaSeason.number(line.name) ?? seasonHint ?? MediaSeason.number(name)
     }
 
+    func equivalentEpisode(to episode: Episode, season: Int?, on target: PlaybackLine) -> Episode? {
+        guard let item = target.equivalent(to: episode),
+              seasonNumber(of: item, in: target) == season else { return nil }
+        return item
+    }
+
     var availableSeasons: [Int] {
         var found = Set<Int>()
         for line in lines {

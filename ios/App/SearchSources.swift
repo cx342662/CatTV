@@ -53,7 +53,9 @@ struct SearchSources: View {
         let selected = rows.filter { !draft.contains($0.id) }.count
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                TextField("查找站点，如音乐、短视频", text: $query)
+                TextField("查找站点，如音乐、短视频", text: $query,
+                          prompt: Text("查找站点，如音乐、短视频").foregroundColor(Color(uiColor: .secondaryLabel)))
+                    .foregroundStyle(Color(uiColor: .label))
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                     .padding(13).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
                 HStack(spacing: 24) {
@@ -77,9 +79,10 @@ struct SearchSources: View {
                                     Text(row.title).multilineTextAlignment(.leading).foregroundStyle(Color(uiColor: .label))
                                     Spacer()
                                     Image(systemName: active ? "checkmark.square.fill" : "square")
-                                        .font(.title3).foregroundStyle(active ? Color.accentColor : Color(uiColor: .secondaryLabel))
+                                        .font(.title3).foregroundStyle(active ? Color(uiColor: .systemBlue) : Color(uiColor: .secondaryLabel))
                                 }.frame(minHeight: 50).contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                            }.buttonStyle(.plain).accessibilityLabel(row.title)
+                                .accessibilityAddTraits(active ? .isSelected : [])
                             Divider()
                         }
                     }

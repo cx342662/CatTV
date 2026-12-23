@@ -376,7 +376,7 @@ final class PlaybackModel: ObservableObject {
         }
         if enabled("autoLine") {
             for candidate in playbackLines where !recovery.lines.contains(candidate.id) {
-                guard let same = candidate.equivalent(to: episode) else { continue }
+                guard let same = video.equivalentEpisode(to: episode, season: video.seasonNumber(of: episode, in: line), on: candidate) else { continue }
                 recovery.remaining -= 1
                 recovery.beginLine(candidate.id)
                 self.line = candidate
@@ -401,7 +401,7 @@ final class PlaybackModel: ObservableObject {
             let matches = await alternatives.choices(for: video)
             guard let self, !Task.isCancelled, self.token == expected else { return }
             if self.enabled("autoSource"), let candidate = MatchingEpisode.candidates(matches, session: expected, video: video, episode: episode,
-                                                           excluding: self.recovery.sources).first {
+                                                           season: video.seasonNumber(of: episode, in: line), excluding: self.recovery.sources).first {
                 self.recovery.remaining -= 1
                 self.useMatch(candidate, alternatives: alternatives, history: history, position: position)
                 return
@@ -417,11 +417,12 @@ final class PlaybackModel: ObservableObject {
     }
 
     func matchingEpisodes() async -> [MatchingEpisode] {
-        guard canFindSameEpisode, let alternatives, let video, let source, let currentEpisode else { return [] }
+        guard canFindSameEpisode, let alternatives, let video, let source, let currentEpisode, let line else { return [] }
         let session = token
         let results = await alternatives.choices(for: video)
         guard !Task.isCancelled, session == token else { return [] }
-        return MatchingEpisode.candidates(results, session: session, video: video, episode: currentEpisode, excluding: [source.key])
+        return MatchingEpisode.candidates(results, session: session, video: video, episode: currentEpisode,
+                                           season: video.seasonNumber(of: currentEpisode, in: line), excluding: [source.key])
     }
 
     func switchSource(_ candidate: MatchingEpisode) -> Bool {
@@ -439,7 +440,7 @@ final class PlaybackModel: ObservableObject {
         recovery.beginLine(match.line.id)
         source = match.site
         video = match.video
-        selectedSeason = nil
+        selectedSeason = match.video.seasonNumber(of: match.episode, in: match.line)
         title = match.video.name
         line = match.line
         currentFeature = (alternatives.owner, match.site, match.video)
@@ -874,8 +875,8 @@ final class PlaybackModel: ObservableObject {
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
     }
     func sameEpisode(on target: PlaybackLine) -> Episode? {
-        guard !isLive, selectedFiles == nil, let currentEpisode else { return nil }
-        return target.equivalent(to: currentEpisode)
+        guard !isLive, selectedFiles == nil, let currentEpisode, let line, let video else { return nil }
+        return video.equivalentEpisode(to: currentEpisode, season: video.seasonNumber(of: currentEpisode, in: line), on: target)
     }
     func choose(line: PlaybackLine, episode: Episode) {
         if selectedFiles != nil {
@@ -883,10 +884,11 @@ final class PlaybackModel: ObservableObject {
             return
         }
         guard !isLive, let source, let video, let resume, let onProgress else { return }
-        let switching = activeLineID != line.id && currentEpisode.flatMap { line.equivalent(to: $0) }?.address == episode.address
+        let switching = activeLineID != line.id && sameEpisode(on: line)?.address == episode.address
         let position = retryMessage == nil ? currentSeconds : elapsedSeconds
         start(video: video, source: source, line: line, episode: episode, parser: selectedParser,
-              alternatives: alternatives, resume: resume, progress: onProgress, inheritedPosition: switching && position.isFinite ? position : nil)
+              alternatives: alternatives, resume: resume, progress: onProgress, inheritedPosition: switching && position.isFinite ? position : nil,
+              season: selectedSeason)
     }
     func hasAdjacent(_ direction: Int) -> Bool {
         guard !isLive, !resolving, let line, let currentEpisode,

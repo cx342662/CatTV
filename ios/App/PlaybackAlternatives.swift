@@ -70,12 +70,12 @@ struct MatchingEpisode: Identifiable {
     var id: String { site.key }
 
     static func candidates(_ results: [SearchSourceResult], session: UUID, video: Video, episode: Episode,
-                           excluding: Set<String>) -> [MatchingEpisode] {
+                           season: Int?, excluding: Set<String>) -> [MatchingEpisode] {
         results.compactMap { result in
             guard !excluding.contains(result.id), !result.site.hasBiliPlayer, result.site.platform == nil,
                   let replacement = result.featureMatch(for: video) else { return nil }
-            for line in replacement.lines.compactMap(\.mediaOnly) {
-                if let same = line.equivalent(to: episode) {
+            for line in replacement.playbackLines(season: season).compactMap(\.mediaOnly) {
+                if let same = replacement.equivalentEpisode(to: episode, season: season, on: line) {
                     return MatchingEpisode(session: session, site: result.site, video: replacement, line: line, episode: same)
                 }
             }

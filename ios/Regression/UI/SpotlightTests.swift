@@ -46,6 +46,33 @@ final class SpotlightTests: XCTestCase {
         XCTAssertTrue(app.buttons["save-emby"].waitForExistence(timeout: 12), app.debugDescription)
         capture(app, "emby-servers")
         app.navigationBars["添加 Emby"].buttons["关闭"].tap()
+        let scope = app.buttons["shortcut-scope"]
+        XCTAssertTrue(scope.waitForExistence(timeout: 12))
+        scope.tap()
+        let apply = app.buttons["scope-apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 12), app.debugDescription)
+        let all = apply.label
+        app.buttons["全不选"].tap()
+        XCTAssertNotEqual(all, apply.label)
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(scope.waitForExistence(timeout: 12))
+        scope.tap()
+        XCTAssertTrue(apply.waitForExistence(timeout: 12))
+        XCTAssertEqual(all, apply.label)
+        let row = app.buttons["CI 1"]
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        row.tap()
+        let count = apply.label
+        XCTAssertNotEqual(count, all)
+        capture(app, "scope-sheet")
+        apply.tap()
+        XCTAssertTrue(scope.waitForExistence(timeout: 12))
+        scope.tap()
+        XCTAssertTrue(apply.waitForExistence(timeout: 12))
+        XCTAssertEqual(count, apply.label)
+        app.buttons["全选"].tap()
+        XCTAssertEqual(all, apply.label)
+        apply.tap()
         XCTAssertTrue(app.buttons["source-close"].waitForExistence(timeout: 12))
         app.buttons["source-close"].tap()
         XCTAssertTrue(hero.waitForExistence(timeout: 12))
