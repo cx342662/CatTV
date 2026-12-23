@@ -131,7 +131,8 @@ final class CatPawTests: XCTestCase {
         for (kind, path) in [(CatPawSite.wogg,"/vodsearch/Series----------1---.html"),(.duoduo,"/index.php/vod/search/page/1/wd/Series.html"),(.jutou,"/search/")] {
             let catalog = HuBanCatalog(home: home, kind: kind)
             let p = ["wd":"Series"]
-            XCTAssertEqual(try catalog.request(p).url?.path, path)
+            let target = try XCTUnwrap(catalog.request(p).url)
+            XCTAssertEqual(URLComponents(url: target, resolvingAgainstBaseURL: true)?.percentEncodedPath, path)
             let html = kind == .jutou
                 ? #"<a href="/ju/9.html">【国剧】Series.全集</a>"#
                 : #"<div class="module-search-item"><div class="video-info-header"><a title="Series" href="/voddetail/9.html">HD</a></div></div>"#

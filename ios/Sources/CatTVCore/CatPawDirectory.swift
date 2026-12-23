@@ -31,6 +31,7 @@ enum CatPawSite: String, CaseIterable, Sendable {
 }
 
 public extension SourceSite {
+    var isCatPawCandidate: Bool { catPawKind != nil && !canLoadCatalog }
     var isCatPawDirectory: Bool { !catPawHomes.isEmpty }
     var catPawHasEpisodes: Bool { isCatPawDirectory && catPawKind == .pianku }
 

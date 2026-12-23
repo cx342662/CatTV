@@ -29,6 +29,7 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var companionProfile: String?
     @Published private(set) var updatingCatPaw = false
     @Published private(set) var catPawStatus: String?
+    private let readDirectory: @Sendable (URL) async throws -> CatPawDirectory
     private var catPawDocument: ConfigurationDocument?
     private var catPawTask: Task<Void, Never>?
     private var paired: PairedCatalog?
@@ -96,7 +97,9 @@ final class LibraryModel: ObservableObject {
     private var requestTask: Task<Void, Never>?
     private var requestID = UUID()
     private let storage: URL
-    init(storage: URL = URL.applicationSupportDirectory.appendingPathComponent("CatTV/configurations.json"), catalog: CatalogRepository = CatalogRepository()) {
+    init(storage: URL = URL.applicationSupportDirectory.appendingPathComponent("CatTV/configurations.json"), catalog: CatalogRepository = CatalogRepository(),
+         readDirectory: @escaping @Sendable (URL) async throws -> CatPawDirectory = { try await CatPawDirectory.load($0) }) {
+        self.readDirectory = readDirectory
         self.catalog = catalog
         self.storage = storage
         do {
@@ -343,9 +346,10 @@ final class LibraryModel: ObservableObject {
         catPawDocument = document
         updatingCatPaw = true
         catPawStatus = nil
+        let read = readDirectory
         catPawTask = Task { [weak self] in
             do {
-                let directory = try await CatPawDirectory.load(url)
+                let directory = try await read(url)
                 try Task.checkCancellation()
                 guard let self, self.collection.active == document, self.paired == nil else { return }
                 var updated = document
@@ -413,6 +417,11 @@ final class LibraryModel: ObservableObject {
 
     func select(_ selected: SourceSite?) {
         guard let selected else { return }
+        if selected.isCatPawCandidate,
+           let fresh = configuration?.sites.first(where: { $0.key == selected.key && $0.api == selected.api && $0.canLoadCatalog }) {
+            select(fresh)
+            return
+        }
         if selected.isCompanion && !selected.canLoadCatalog {
             error = "请在配置中心重新扫描该连接助手的二维码。"
             return

@@ -30,6 +30,7 @@ struct CatTVApp: App {
 private struct SourcePicker: View {
     let sites: [SourceSite]
     let current: String?
+    let updatingCatPaw: Bool
     let inspect: (SourceSite) -> Void
     let select: (SourceSite) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -42,6 +43,7 @@ private struct SourcePicker: View {
         if site.isCompanion { return site.canLoadCatalog ? "安卓助手" : "待配对" }
         if let platform = site.platform { return platform.rawValue }
         if let action = site.localAction { return action.rawValue }
+        if updatingCatPaw && site.isCatPawCandidate { return "正在读取猫源…" }
         if site.isCatPawServer { return "猫爪服务" }
         if site.isCatPawDirectory { return site.catPawHasEpisodes ? "猫源 · 选集" : "猫源 · 网盘" }
         if site.isHuBan { return site.huBanHome == nil ? "需主页地址" : "网盘目录" }
@@ -92,6 +94,7 @@ private struct SourcePicker: View {
                             if site.key == current { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("source-row-\(site.key)")
+                        .disabled(updatingCatPaw && site.isCatPawCandidate)
                         .contextMenu {
                             if site.isHuBan {
                                 Button("虎斑网页入口") { inspect(site); dismiss() }
@@ -272,7 +275,7 @@ struct RootView: View {
             else if let selected = pendingSite { pendingSite = nil; library.select(selected) }
         }) {
             SourcePicker(sites: library.configuration?.sites ?? [], current: library.site?.key,
-                         inspect: { configureSite = $0 }) { pendingSite = $0 }
+                         updatingCatPaw: library.updatingCatPaw, inspect: { configureSite = $0 }) { pendingSite = $0 }
         }
         .sheet(item: $library.pluginToInspect) { site in
             if site.localAction == .shares {

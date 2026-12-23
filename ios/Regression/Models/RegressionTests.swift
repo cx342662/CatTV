@@ -535,6 +535,49 @@ final class RegressionTests: XCTestCase {
     func testMPVPlayback() async throws { try await verifyPlayer(.mpv) }
 
     @MainActor
+    func testOldJSONWaitsForCatPawBeforeMatchingThenReopensOffline() async throws {
+        let path = try directory().appendingPathComponent("csp.json")
+        let origin = "https://movies.invalid/old.json"
+        let raw = #"{"sites":[{"key":"one","type":3,"api":"csp_AiNewHuBanGuard"},{"key":"two","type":3,"api":"csp_AiNewWoggGuard"},{"key":"three","type":3,"api":"csp_AiNewPianKuGuard"},{"key":"plugin","type":3,"api":"csp_Unknown"}]}"#
+        let repo = CatalogRepository(directoryReader: { request in
+            guard let url = request.url else { throw SourceError.invalidURL }
+            if url.path == "/voddetail/12.html" {
+                return Data(#"<h1>Series</h1><div class="source-pane"><a href="/vodplay/12-1-1.html">EP1</a></div>"#.utf8)
+            }
+            if url.host == "catalog.invalid" {
+                return Data(#"<div class="vod-item"><a href="/voddetail/12.html" title="Series"></a></div>"#.utf8)
+            }
+            throw SourceError.httpStatus(404)
+        })
+        let library = LibraryModel(storage: path, catalog: repo, readDirectory: { url in
+            XCTAssertEqual(url.absoluteString, "https://movies.invalid/cat/index.js.md5")
+            try await Task.sleep(nanoseconds: 40_000_000)
+            let data = #"{"homes":{"pianku":["https://catalog.invalid/"],"wogg":["https://second.invalid/"]},"hasCharts":false,"hasDrives":false}"#
+            return try JSONDecoder().decode(CatPawDirectory.self, from: Data(data.utf8))
+        })
+        try await library.saveEditor(id: nil, name: "Cat", origin: origin, text: raw)
+        let old = try XCTUnwrap(library.configuration?.sites.first { $0.key == "three" })
+        let card = try JSONDecoder().decode(Video.self, from: Data(#"{"vod_id":"list","vod_name":"Series"}"#.utf8))
+        let routes = FeatureRoutes()
+        let player = PlaybackModel()
+        defer { player.stop() }
+        await routes.find(card, library: library, playback: player)
+        XCTAssertEqual(routes.total, 2)
+        XCTAssertEqual(routes.selected?.site.key, "three")
+        XCTAssertEqual(routes.selected?.videos.first?.firstFeature?.episode.name, "EP1")
+        library.select(old)
+        XCTAssertNil(library.pluginToInspect)
+        XCTAssertEqual(library.site?.key, "three")
+        let restored = LibraryModel(storage: path, catalog: repo, readDirectory: { _ in
+            XCTFail("Loading a saved directory should work offline")
+            throw SourceError.invalidURL
+        })
+        XCTAssertFalse(restored.updatingCatPaw)
+        XCTAssertTrue(restored.site?.catPawHasEpisodes == true)
+        XCTAssertEqual(restored.configuration?.sites.count, 4)
+    }
+
+    @MainActor
     func testCatPawServerImportMatchPlayAndStop() async throws {
         let server = try FixtureServer()
         defer { server.stop() }
