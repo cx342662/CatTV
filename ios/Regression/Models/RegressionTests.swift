@@ -256,6 +256,97 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testStagedTMDBSeasonSelectionAndRestore() async throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [TestSeasonsProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = TMDBClient(token: "unit-fixture", session: session)
+        let raw = #"{"vod_id":"v","vod_name":"星海","vod_year":"2020","vod_play_url":"S02E01$b#S04E01$d"}"#
+        let item = try JSONDecoder().decode(Video.self, from: Data(raw.utf8))
+        let info = MediaInformation(preferences: prefs, client: client)
+        info.attach(item, site: nil, recent: "b")
+        try await waitUntil { !info.busy }
+        XCTAssertNil(info.details)
+        XCTAssertEqual(info.filter, 2)
+        var draft = MatchDraft(item: item, info: info)
+        let hits = try await client.search(item.name)
+        let split = try XCTUnwrap(hits.last)
+        draft.pick(split.id, result: split)
+        let stale = try await client.detail(TMDBRef(kind: .tv, number: 41))
+        draft.accept(stale)
+        XCTAssertNil(draft.preview)
+        let chosen = try await client.detail(split.id)
+        draft.accept(chosen)
+        XCTAssertEqual(draft.options, [0,1,2,3,4])
+        draft.chooseSeason(3)
+        XCTAssertNotNil(draft.note)
+        draft.chooseSeason(4)
+        XCTAssertNil(draft.note)
+        XCTAssertNil(info.choice.ref)
+        XCTAssertEqual(info.filter, 2)
+        info.confirm(draft)
+        try await waitUntil { !info.busy }
+        XCTAssertEqual(info.filter, 4)
+        XCTAssertEqual(info.choice.ref, split.id)
+        let episodes = item.playbackLines(season: info.filter).flatMap(\.episodes)
+        XCTAssertEqual(episodes.map(\.address), ["d"])
+        let episode = try XCTUnwrap(episodes.first)
+        XCTAssertTrue(info.caption(episode).contains("第四季首集"))
+        XCTAssertNil(info.entry(try XCTUnwrap(item.lines.first?.episodes.first)))
+        let restored = MediaInformation(preferences: prefs, client: client)
+        restored.attach(item, site: nil, recent: "b")
+        try await waitUntil { !restored.busy }
+        XCTAssertEqual(restored.filter, 4)
+        XCTAssertEqual(restored.details?.id, split.id)
+        var cancelled = MatchDraft(item: item, info: restored)
+        cancelled.chooseSeason(1)
+        XCTAssertEqual(restored.filter, 4)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        window.rootViewController = UIHostingController(rootView: MatchEditor(item: item, info: restored))
+        window.overrideUserInterfaceStyle = .light
+        window.isHidden = false
+        window.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 600_000_000)
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let capture = XCTAttachment(image: image)
+        capture.name = "tmdb-season-grid"
+        capture.lifetime = .keepAlways
+        add(capture)
+    }
+
+    @MainActor
+    func testManualSeasonKeepsUnmarkedEpisodesAndResets() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let item = try JSONDecoder().decode(Video.self, from: Data(#"{"vod_id":"v","vod_name":"星海","vod_play_url":"01$a#02$b"}"#.utf8))
+        let info = MediaInformation(preferences: prefs, client: TMDBClient(token: ""))
+        info.attach(item, site: nil, recent: nil)
+        var draft = MatchDraft(item: item, info: info)
+        XCTAssertTrue(draft.isSeries)
+        draft.chooseSeason(4)
+        draft.chooseSeason(1000)
+        XCTAssertEqual(draft.options, [4])
+        info.confirm(draft)
+        XCTAssertEqual(info.selected, 4)
+        XCTAssertNil(info.filter)
+        XCTAssertEqual(item.playbackLines(season: info.filter).first?.episodes.count, 2)
+        draft.pick(TMDBRef(kind: .movie, number: 1))
+        XCTAssertFalse(draft.isSeries)
+        XCTAssertNil(draft.selected)
+        info.select(nil, reset: true)
+        XCTAssertNil(info.selected)
+    }
+
+    @MainActor
     func testSearchScopeAndThemeRendering() async throws {
         let suite = UUID().uuidString
         let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -1030,6 +1121,35 @@ final class RegressionTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
         XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
     }
+}
+
+private final class TestSeasonsProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type":"application/json"]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let payload: String
+        switch url.path {
+        case "/3/search/multi":
+            payload = #"{"results":[{"id":41,"media_type":"tv","first_air_date":"2020-08-01","name":"星海"},{"id":42,"media_type":"tv","first_air_date":"2020-08-01","name":"星海（分季版）"}]}"#
+        case "/3/tv/41":
+            payload = #"{"id":41,"name":"星海","seasons":[{"season_number":1}]}"#
+        case "/3/tv/42":
+            payload = #"{"id":42,"name":"星海（分季版）","seasons":[{"season_number":0,"episode_count":3},{"season_number":1,"episode_count":12},{"season_number":2},{"season_number":3,"episode_count":10},{"season_number":4}]}"#
+        case "/3/tv/42/season/4":
+            payload = #"{"season_number":4,"episodes":[{"episode_number":1,"season_number":4,"name":"第四季首集"}]}"#
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(payload.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 private final class ChartTestProtocol: URLProtocol {

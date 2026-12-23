@@ -296,6 +296,15 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(progress.waitForExistence(timeout: 10))
         XCTAssertGreaterThan(episode.frame.minX, app.frame.midX)
         XCTAssertLessThan(progress.frame.midX, app.frame.midX)
+        let match = app.buttons["match-tmdb"]
+        XCTAssertTrue(match.waitForExistence(timeout: 10))
+        match.tap()
+        let fourth = app.buttons["match-season-4"]
+        XCTAssertTrue(fourth.waitForExistence(timeout: 10))
+        fourth.tap()
+        capture(app, name: "ipad-match-season")
+        app.buttons["match-confirm"].tap()
+        XCTAssertTrue(episode.waitForExistence(timeout: 10))
         episode.tap()
         let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label MATCHES %@", "播放进度：[1-9][0-9]*秒"), object: progress)
         XCTAssertEqual(XCTWaiter.wait(for: [playing], timeout: 125), .completed)

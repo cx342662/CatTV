@@ -11,7 +11,7 @@ final class MediaInformation: ObservableObject {
     }
     @Published private(set) var choice = Selection()
     @Published private(set) var details: TMDBItem?
-    @Published private(set) var episodeNames = [Int: String]()
+    @Published private(set) var episodeDetails = [Int: TMDBEpisode]()
     @Published private(set) var seasons = [Int]()
     @Published private(set) var issue: String?
     @Published private(set) var busy = false
@@ -22,11 +22,26 @@ final class MediaInformation: ObservableObject {
     private let preferences: UserDefaults
     static let account = "tmdb.token"
 
-    init(preferences: UserDefaults = .standard) { self.preferences = preferences }
+    private let suppliedClient: TMDBClient?
+
+    init(preferences: UserDefaults = .standard, client: TMDBClient? = nil) {
+        self.preferences = preferences
+        suppliedClient = client
+    }
+
+    func client() -> TMDBClient? {
+        if let suppliedClient { return suppliedClient }
+        return PrivateSettings.load(Self.account).map { TMDBClient(token: $0) }
+    }
 
     var selected: Int? { choice.season }
     var filter: Int? { seasons.isEmpty ? nil : selected }
-    var options: [Int] { Set(seasons + (details?.seasons.map(\.id) ?? [])).sorted() }
+    var options: [Int] {
+        var values = Set(seasons)
+        if let selected { values.insert(selected) }
+        if let details { values.formUnion(details.seasons.map(\.id)) }
+        return values.sorted()
+    }
     var seasonInfo: TMDBItem.Season? { details?.seasons.first { $0.id == selected } }
 
     func attach(_ item: Video, site: SourceSite?, recent: String?) {
@@ -38,20 +53,24 @@ final class MediaInformation: ObservableObject {
         seasons = item.availableSeasons
         choice = preferences.data(forKey: storage).flatMap { try? JSONDecoder().decode(Selection.self, from: $0) } ?? Selection()
         if !choice.manualSeason {
-            let last: Int? = item.lines.lazy.compactMap { line -> Int? in
-                guard let episode = line.episodes.first(where: { $0.address == recent }) else { return nil }
-                return item.seasonNumber(of: episode, in: line)
-            }.first
-            choice.season = last ?? item.seasonHint ?? MediaSeason.number(item.name) ?? (seasons.count == 1 ? seasons.first : nil)
+            choice.season = item.preferredSeason(available: seasons, recent: recent)
         }
         details = nil
         reload()
     }
 
+    func confirm(_ draft: MatchDraft) {
+        choice = draft.selection
+        if draft.isSeries, draft.selected != nil { choice.manualSeason = true }
+        details = draft.preview
+        store()
+        reload()
+    }
+
     func select(_ reference: TMDBRef?, reset: Bool = false) {
-        if choice.ref != reference {
+        if reset || choice.ref != reference {
             choice.manualSeason = false
-            choice.season = video?.seasonHint ?? (seasons.count == 1 ? seasons.first : nil)
+            choice.season = video?.preferredSeason(available: seasons, recent: nil)
         }
         choice.ref = reference
         choice.originalOnly = reference == nil && !reset
@@ -71,8 +90,14 @@ final class MediaInformation: ObservableObject {
         if !key.isEmpty { preferences.set(try? JSONEncoder().encode(choice), forKey: key) }
     }
 
+    func entry(_ episode: Episode) -> TMDBEpisode? {
+        guard let part = MediaSeason.part(episode.name), let selected else { return nil }
+        if let explicit = MediaSeason.number(episode.name), explicit != selected { return nil }
+        return episodeDetails[part]
+    }
+
     func caption(_ episode: Episode) -> String {
-        guard let part = MediaSeason.part(episode.name), let name = episodeNames[part],
+        guard let name = entry(episode)?.name,
               !name.isEmpty, !episode.name.contains(name) else { return episode.name }
         return episode.name + " · " + name
     }
@@ -83,12 +108,11 @@ final class MediaInformation: ObservableObject {
         worker?.cancel()
         issue = nil
         busy = false
-        episodeNames = [:]
-        guard let item = video, !choice.originalOnly, let token = PrivateSettings.load(Self.account) else {
+        episodeDetails = [:]
+        guard let item = video, !choice.originalOnly, let client = client() else {
             details = nil
             return
         }
-        let client = TMDBClient(token: token)
         busy = true
         worker = Task { [weak self] in
             guard let self else { return }
@@ -106,10 +130,10 @@ final class MediaInformation: ObservableObject {
                     guard generation == expected else { return }
                     details = loaded
                 }
-                guard let season = selected, ref.kind == .tv, seasonInfo != nil else { return }
-                let loaded = try await client.episodes(series: ref.number, season: season)
+                guard let season = selected, ref.kind == .tv, seasonInfo != nil || choice.manualSeason else { return }
+                let loaded = try await client.episodeInfo(series: ref.number, season: season)
                 guard generation == expected else { return }
-                episodeNames = loaded
+                episodeDetails = loaded
             } catch {
                 if generation == expected && !Task.isCancelled { issue = ConfigurationImport.errorMessage(error) }
             }
@@ -138,9 +162,12 @@ struct InfoControls: View {
                             Button(MediaSeason.caption(number)) { info.selectSeason(number) }
                         }
                     } label: {
-                        Label(info.selected.map(MediaSeason.caption) ?? "全部季", systemImage: "chevron.up.chevron.down")
+                        Label("选季 · " + (info.selected.map(MediaSeason.caption) ?? "全部季"), systemImage: "chevron.up.chevron.down")
                             .font(.subheadline).frame(minHeight: 38)
                     }.accessibilityIdentifier("season-picker")
+                } else if info.choice.ref?.kind == .tv || info.details?.id.kind == .tv || item.suggestedKind == .tv {
+                    Button("选择季数") { edit = true }.frame(minHeight: 38)
+                        .accessibilityIdentifier("open-season-editor")
                 }
             }.buttonStyle(.plain)
             if let details = info.details {
@@ -153,9 +180,11 @@ struct InfoControls: View {
                 if let season = info.seasonInfo {
                     Text("TMDB · " + season.name + " · 资料共 \(season.count) 集").font(.caption).foregroundStyle(.secondary)
                 }
-                if info.selected != nil && info.seasons.isEmpty {
-                    Text("片源未标季，选季只切换资料，播放列表按源站原样显示。").font(.caption)
-                }
+            } else if let ref = info.choice.ref {
+                Text("TMDB #\(ref.number) · \(ref.kind.label)").font(.caption).foregroundStyle(.secondary)
+            }
+            if info.selected != nil && info.seasons.isEmpty {
+                Text("片源未标季，选季只切换资料，播放列表按源站原样显示。").font(.caption)
             }
             if let issue = info.issue { Text(issue).font(.footnote).foregroundStyle(.secondary) }
             if let number = info.filter, !info.seasons.contains(number) {
@@ -163,94 +192,6 @@ struct InfoControls: View {
             }
         }
         .sheet(isPresented: $edit) { MatchEditor(item: item, info: info) }
-    }
-}
-
-private struct MatchEditor: View {
-    let item: Video
-    @ObservedObject var info: MediaInformation
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-    @State private var results: [TMDBItem] = []
-    @State private var working = false
-    @State private var error: String?
-    @State private var ref: TMDBRef.Kind = .tv
-    @State private var manual = ""
-    @State private var request: Task<Void, Never>?
-
-    private func search() {
-        guard let token = PrivateSettings.load(MediaInformation.account) else {
-            error = "请先在「读取令牌」中配置 TMDB。"
-            return
-        }
-        request?.cancel()
-        working = true
-        error = nil
-        results = []
-        let word = query
-        request = Task {
-            defer { if !Task.isCancelled { working = false } }
-            do {
-                let list = try await TMDBClient(token: token).search(word)
-                try Task.checkCancellation()
-                results = list
-                if list.isEmpty { error = "没有结果，可尝试原名或直接指定编号。" }
-            } catch let problem {
-                if !Task.isCancelled { error = ConfigurationImport.errorMessage(problem) }
-            }
-        }
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("按片名重新匹配") {
-                    TextField("影片或剧集名称", text: $query).onSubmit(search)
-                    Button("搜索 TMDB", action: search).disabled(working || query.isEmpty)
-                    if working { ProgressView() }
-                    if let error { Text(error).foregroundStyle(.secondary) }
-                    ForEach(results) { entry in
-                        Button {
-                            info.select(entry.id)
-                            dismiss()
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(entry.title).font(.headline)
-                                Text("\(entry.id.kind.label) · \(entry.year) · #\(entry.id.number)").font(.caption)
-                                if entry.original != entry.title { Text(entry.original).font(.caption) }
-                                Text(entry.overview).font(.footnote).lineLimit(3)
-                            }.foregroundStyle(Color(uiColor: .label))
-                        }
-                    }
-                }
-                Section("指定 TMDB 编号") {
-                    Picker("类型", selection: $ref) {
-                        Text("剧集").tag(TMDBRef.Kind.tv)
-                        Text("电影").tag(TMDBRef.Kind.movie)
-                    }.pickerStyle(.segmented)
-                    TextField("TMDB ID", text: $manual).keyboardType(.numberPad)
-                    Button("使用此编号") {
-                        guard let number = Int(manual), number > 0 else { return }
-                        info.select(TMDBRef(kind: ref, number: number))
-                        dismiss()
-                    }.disabled((Int(manual) ?? 0) <= 0)
-                    Text("编号可以先保存。联网加载资料需要 TMDB 读取令牌。").font(.footnote).foregroundStyle(.secondary)
-                }
-                Section {
-                    Button("恢复自动匹配") { info.select(nil, reset: true); dismiss() }
-                    Button("仅使用片源资料") { info.select(nil); dismiss() }
-                    NavigationLink("读取令牌") { TMDBSettings() }
-                }
-            }
-            .navigationTitle("修正 TMDB 匹配").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
-            .task {
-                query = MediaSeason.title(item.name)
-                ref = info.choice.ref?.kind ?? item.suggestedKind ?? .tv
-                manual = (info.choice.ref?.number ?? item.tmdbID).map { String($0) } ?? ""
-            }
-            .onDisappear { request?.cancel() }
-        }
     }
 }
 

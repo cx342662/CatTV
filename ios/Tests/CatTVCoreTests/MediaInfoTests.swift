@@ -56,6 +56,42 @@ final class MediaInfoTests: XCTestCase {
         XCTAssertEqual(info.seasons.map(\.id), [0,1,2])
     }
 
+    func testSeasonFromFileOverridesGenericTitleAndGroupHint() throws {
+        let data = #"{"list":[{"vod_id":"a","vod_name":"星海（分季版）","vod_season":"1","vodPlayList":[{"seasonNumber":1,"episodes":[{"title":"第1集","fileName":"[589.3MB]A.Will.Eternal.2026.S04E01.2160p.mkv","url":"a"},{"title":"第2集","filename":"Title.2026.S04.E02.mkv","url":"b"},{"title":"01","season":"第2季","url":"c"}]}]}]}"#
+        let clean = try VODResponse.normalize(Data(data.utf8))
+        let item = try XCTUnwrap(JSONDecoder().decode(CatalogResponse.self, from: clean).videos.first)
+        XCTAssertEqual(item.seasonHint, 1)
+        XCTAssertEqual(MediaSeason.title(item.name), "星海")
+        XCTAssertEqual(item.availableSeasons, [2,4])
+        XCTAssertEqual(item.preferredSeason(available: item.availableSeasons, recent: "a"), 4)
+        XCTAssertNil(item.preferredSeason(available: item.availableSeasons, recent: nil))
+        XCTAssertEqual(item.playbackLines(season: 4).flatMap(\.episodes).map(\.address), ["a","b"])
+        XCTAssertEqual(item.playbackLines(season: 4).flatMap(\.episodes).compactMap { MediaSeason.part($0.name) }, [1,2])
+        XCTAssertEqual(MediaSeason.part("第2季 · 01"), 1)
+        XCTAssertEqual(MediaSeason.part("Title.2026.S04.E02.mkv"), 2)
+        XCTAssertEqual(MediaSeason.fileSeason("https://example.invalid/Title.S04E23.mkv?key=S02E03"), 4)
+        XCTAssertNil(MediaSeason.fileSeason("https://example.invalid/S02E03/media.mp4?key=S02E03"))
+        XCTAssertNil(MediaSeason.fileSeason("https://example.invalid/index.S02E03.html"))
+    }
+
+    func testTMDBSeparatedSeriesNeedsUnambiguousCandidate() throws {
+        let split = try video(#"{"vod_id":"v","vod_name":"星海（分季版）","vod_year":"2020"}"#)
+        let series = try video(#"{"vod_id":"v","vod_name":"星海","media_type":"tv","vod_year":"2020"}"#)
+        func hit(_ id: Int, _ title: String) throws -> TMDBItem {
+            try XCTUnwrap(TMDBItem(["id":id, "name":title, "first_air_date":"2020-08-12", "poster_path":"/art.jpg"], kind: .tv))
+        }
+        let a = try hit(1,"星海")
+        let b = try hit(2,"星海（分季版）")
+        XCTAssertEqual(split.automaticTMDB([a,b]), b.id)
+        XCTAssertNil(series.automaticTMDB([a,b]))
+        XCTAssertNil(split.automaticTMDB([a]))
+        XCTAssertNil(split.automaticTMDB([a,b,try hit(3,"星海(分季版)")]))
+        XCTAssertEqual(b.poster?.absoluteString, "https://image.tmdb.org/t/p/w185/art.jpg")
+        XCTAssertNil(TMDBEpisode(["season_number":2, "episode_number":1], season: 4))
+        XCTAssertNil(TMDBEpisode(["episode_number":1, "still_path":"//example.invalid/art.jpg"], season: 4)?.still)
+        XCTAssertEqual(TMDBEpisode(["episode_number":1, "still_path":"/still.jpg"], season: 4)?.still?.path, "/t/p/w300/still.jpg")
+    }
+
     func testTMDBUsesFixedHostAndHeaderOnly() throws {
         let client = TMDBClient(token: "unit-fixture")
         let request = try client.request("search/multi", search: "星海 & 1")

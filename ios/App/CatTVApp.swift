@@ -729,7 +729,8 @@ struct VideoDetails: View {
         }.fullScreenCover(isPresented: $expanded, onDismiss: presentResolvedShare) { ExpandedPlayer() }
         .fullScreenCover(item: $resolvedShare) { route in DriveSheet(share: route.share, choices: route.shares) }
         .onChange(of: playback.pendingDrive?.share) { _ in presentResolvedShare() }
-        .task(id: video?.id) {
+        .onChange(of: info.selected) { _ in lineIndex = 0 }
+        .task(id: [detailSource.map(LibraryIdentity.source), video?.id]) {
             if let video {
                 let recent = detailSource.flatMap { source in
                     userLibrary.history.first { $0.id == LibraryIdentity.video(source: source, videoID: video.id) }

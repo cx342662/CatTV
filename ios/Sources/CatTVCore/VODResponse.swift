@@ -6,7 +6,7 @@ enum VODResponse {
     private static func canonical(_ row: Row) -> Row {
         var value = row
         let fields = ["tmdbId":"tmdb_id", "vod_tmdb_id":"tmdb_id", "tmdbID":"tmdb_id", "mediaType":"media_type",
-                      "seasonNumber":"season_number", "season":"season_number", "vodId":"vod_id", "vodName":"vod_name", "vodPic":"vod_pic", "vodRemarks":"vod_remarks",
+                      "seasonNumber":"season_number", "season":"season_number", "vod_season":"season_number", "vodId":"vod_id", "vodName":"vod_name", "vodPic":"vod_pic", "vodRemarks":"vod_remarks",
                       "vodContent":"vod_content", "vodYear":"vod_year", "vodActor":"vod_actor", "vodDirector":"vod_director",
                       "vodPlayFrom":"vod_play_from", "vodPlayUrl":"vod_play_url", "vodPlayList":"vod_play_list",
                       "vodPlayListMap":"vod_play_list", "vod_play_url_list":"vod_play_list", "vodList":"vod_list"]
@@ -71,12 +71,7 @@ enum VODResponse {
                             guard let entry = raw as? Row else { continue }
                             let value = string(entry["url"] ?? entry["play_url"] ?? entry["playUrl"] ?? entry["shareUrl"])
                             guard !value.isEmpty else { continue }
-                            let caption = cleanLabel(string(entry["name"] ?? entry["title"] ?? entry["fileName"]))
-                            var title = caption.isEmpty ? "第\(episodes.count + 1)集" : caption
-                            let rawSeason = entry["season_number"] ?? entry["seasonNumber"] ?? group["season_number"] ?? group["seasonNumber"]
-                            if let season = Int(string(rawSeason)), (0...999).contains(season), MediaSeason.number(title) == nil {
-                                title = MediaSeason.caption(season) + " · " + title
-                            }
+                            let title = episodeTitle(entry, group: group, position: episodes.count + 1)
                             episodes.append(title + "$" + value.replacingOccurrences(of: "#", with: "%23").replacingOccurrences(of: "$$$", with: "%24%24%24"))
                         }
                     } else {
@@ -118,6 +113,30 @@ enum VODResponse {
         guard raw.isEmpty || !rows.isEmpty else { throw SourceError.invalidConfiguration("片单中没有可识别的视频条目。") }
         root["list"] = rows
         return try JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes])
+    }
+
+    private static func episodeTitle(_ entry: Row, group: Row, position: Int) -> String {
+        let file = cleanLabel(string(entry["fileName"] ?? entry["filename"]))
+        let caption = [entry["name"], entry["title"], file].map { cleanLabel(string($0)) }.first { !$0.isEmpty }
+        let part = Int(string(entry["episode_number"] ?? entry["episodeNumber"]))
+        let index = part.flatMap { (1...9999).contains($0) ? $0 : nil } ?? position
+        let title = caption ?? "第\(index)集"
+        if MediaSeason.number(title) != nil { return title }
+        let season = rowSeason(entry) ?? MediaSeason.number(file) ?? rowSeason(group)
+        guard let season else { return title }
+        if file != title, let number = MediaSeason.part(file), MediaSeason.number(file) == season,
+           MediaSeason.part(title) != number {
+            return String(format: "S%02dE%02d · ", season, number) + title
+        }
+        return MediaSeason.caption(season) + " · " + title
+    }
+
+    private static func rowSeason(_ item: Row) -> Int? {
+        for key in ["season_number", "seasonNumber", "season", "vod_season"] {
+            let raw = string(item[key])
+            if let season = Int(raw) ?? MediaSeason.number(raw), (0...999).contains(season) { return season }
+        }
+        return nil
     }
 
     private static func cleanLabel(_ text: String) -> String {

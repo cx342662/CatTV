@@ -152,15 +152,28 @@ struct EditionDetail: View {
                 LazyHStack(spacing: 10) {
                     ForEach(visible) { episode in
                         Button { play(line, episode) } label: {
-                            Text(info.caption(episode)).font(.subheadline.weight(.medium))
-                                .lineLimit(1).truncationMode(.middle).frame(maxWidth: 320)
-                                .padding(.horizontal, 15).frame(height: 44)
-                                .background { CatGlassSurface(shape: Capsule()) }
-                                .overlay(Capsule().stroke(.white.opacity(episode.id == selected ? 0.95 : 0.12)))
+                            VStack(spacing: 8) {
+                                let still = info.entry(episode)?.still
+                                if let still {
+                                    AsyncImage(url: still) { phase in
+                                        if let image = phase.image { image.resizable().scaledToFill() }
+                                        else { Image(systemName: "film").foregroundStyle(.secondary) }
+                                    }
+                                    .frame(width: 176, height: 99)
+                                    .background(.white.opacity(0.1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                                    .accessibilityHidden(true)
+                                }
+                                Text(info.caption(episode)).font(.subheadline.weight(.medium))
+                                    .lineLimit(1).truncationMode(.middle).padding(.horizontal, 15)
+                                    .frame(maxWidth: still == nil ? 320 : 176).frame(height: 44)
+                                    .background { CatGlassSurface(shape: Capsule()) }
+                                    .overlay(Capsule().stroke(.white.opacity(episode.id == selected ? 0.95 : 0.12)))
+                            }
                         }.buttonStyle(.plain).accessibilityIdentifier("edition-episode-\(episode.id)")
                     }
                 }.padding(.vertical, 2)
-            }.id(line.id)
+            }.id([line.id, info.filter ?? -1])
         }
         .sheet(isPresented: $showAll, onDismiss: {
             if let episode = deferredEpisode { deferredEpisode = nil; play(line, episode) }

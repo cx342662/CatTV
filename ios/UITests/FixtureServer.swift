@@ -115,7 +115,7 @@ final class FixtureServer: @unchecked Sendable {
                 var list = found ? [record] : []
                 if n == "7" && (search == "CI Route" || detail == "item-7b") {
                     let file = baseURL + "/test.mp4"
-                    let primary = [["fileName": "S01E01.1080p.mp4", "playUrl": file], ["fileName": "S01E02.1080p.mp4", "playUrl": file + "?part=2"], ["fileName": "S02E01.1080p.mp4", "playUrl": file + "?part=3"]]
+                    let primary = [["fileName": "S01E01.1080p.mp4", "playUrl": file], ["fileName": "S01E02.1080p.mp4", "playUrl": file + "?part=2"], ["fileName": "S02E01.1080p.mp4", "playUrl": file + "?part=3"], ["title": "第1集", "fileName": "[589MB] Test.2026.S04E01.2160p.mkv", "playUrl": file + "?part=4"]]
                     let other = [["fileName": "S01E01.720p.mp4", "playUrl": file + "?alternate=1"]]
                     let groups: [[String: Any]] = [["name": "原画", "episodes": primary], ["name": "流畅", "episodes": other]]
                     var edition: [String: Any] = ["vodId": "item-7b", "vodName": "CI Route（臻彩）", "vodYear": 2026,
@@ -188,7 +188,7 @@ final class FixtureServer: @unchecked Sendable {
                 }
                 send(connection, data: try JSONSerialization.data(withJSONObject: output), mime: "application/json", headOnly: method == "HEAD")
             case "/api", "/api.php/provide/vod/", "/api.php/provide/vod":
-                let item: [String: Any] = ["vod_id": "fixture-1", "vod_name": "CI Fixture Video", "vod_pic": baseURL + "/poster.png", "vod_remarks": "CI generated test media", "vod_year": 2026, "vod_content": "<p>CI-only generated media. Not bundled in the app.</p>", "vod_play_from": "Fixture Line$$$Backup", "vod_play_url": "Episode 1$fixture-video$$$Episode 1$fixture-alt#Episode 2$fixture-next"]
+                let item: [String: Any] = ["vod_id": "fixture-1", "vod_name": "CI Fixture Video", "season_number": 4, "media_type": "tv", "vod_pic": baseURL + "/poster.png", "vod_remarks": "CI generated test media", "vod_year": 2026, "vod_content": "<p>CI-only generated media. Not bundled in the app.</p>", "vod_play_from": "Fixture Line$$$Backup", "vod_play_url": "Episode 1$fixture-video$$$Episode 1$fixture-alt#Episode 2$fixture-next"]
                 let isDetail = URLComponents(string: String(parts[1]))?.queryItems?.contains(where: { $0.name == "ids" }) == true
                 let items = isDetail ? [item] : (1...36).map { index in
                     var entry = item

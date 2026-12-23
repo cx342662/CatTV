@@ -10,6 +10,28 @@ public struct TMDBRef: Codable, Equatable, Hashable, Sendable {
     public init(kind: Kind, number: Int) { self.kind = kind; self.number = number }
 }
 
+private enum TMDBArtwork {
+    static func url(_ path: Any?, size: String) -> URL? {
+        guard let value = path as? String, value.utf8.count < 180,
+              value.range(of: #"\A/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)\z"#, options: .regularExpression) != nil else { return nil }
+        return URL(string: "https://image.tmdb.org/t/p/" + size + value)
+    }
+}
+
+public struct TMDBEpisode: Sendable {
+    public let number: Int
+    public let name: String
+    public let still: URL?
+
+    init?(_ row: [String: Any], season: Int) {
+        guard let part = row["episode_number"] as? Int, (1...9999).contains(part) else { return nil }
+        if let actual = row["season_number"] as? Int, actual != season { return nil }
+        number = part
+        name = row["name"] as? String ?? ""
+        still = TMDBArtwork.url(row["still_path"], size: "w300")
+    }
+}
+
 public struct TMDBItem: Identifiable, Sendable {
     public struct Season: Identifiable, Sendable {
         public let id: Int
@@ -22,6 +44,7 @@ public struct TMDBItem: Identifiable, Sendable {
     public let original: String
     public let year: String
     public let overview: String
+    public let poster: URL?
     public let seasons: [Season]
     public var page: URL? { URL(string: "https://www.themoviedb.org/\(id.kind.rawValue)/\(id.number)") }
 
@@ -34,6 +57,7 @@ public struct TMDBItem: Identifiable, Sendable {
         guard !title.isEmpty else { return nil }
         year = String((row[type == .movie ? "release_date" : "first_air_date"] as? String ?? "").prefix(4))
         overview = row["overview"] as? String ?? ""
+        poster = TMDBArtwork.url(row["poster_path"], size: "w185")
         var seen = Set<Int>()
         let groups = row["seasons"] as? [[String: Any]] ?? []
         seasons = groups.compactMap { group -> Season? in
@@ -47,8 +71,9 @@ public struct TMDBItem: Identifiable, Sendable {
 public extension Video {
     var suggestedKind: TMDBRef.Kind? {
         let type = (mediaKind ?? "").lowercased()
+        if !availableSeasons.isEmpty || name.contains("分季版") { return .tv }
         if ["movie", "film"].contains(type) || id.hasPrefix("movie:") { return .movie }
-        if ["tv", "series", "show"].contains(type) || id.hasPrefix("tv:") || !availableSeasons.isEmpty { return .tv }
+        if ["tv", "series", "show"].contains(type) || id.hasPrefix("tv:") { return .tv }
         if genre.contains("剧集") || genre.contains("电视剧") || genre.contains("综艺") { return .tv }
         if genre.contains("电影") { return .movie }
         return nil
@@ -68,6 +93,10 @@ public extension Video {
             if let tmdbID, result.id.number != tmdbID { return false }
             if let release, release >= 1800, Int(result.year) != release { return false }
             return normalized(result.title) == wanted || normalized(result.original) == wanted
+        }
+        if name.contains("分季版") {
+            let separated = matches.filter { $0.title.contains("分季版") || $0.original.contains("分季版") }
+            return separated.count == 1 ? separated.first?.id : nil
         }
         guard matches.count == 1, type != nil || (release ?? 0) >= 1800 else { return nil }
         return matches.first?.id
@@ -142,16 +171,19 @@ public struct TMDBClient: Sendable {
     }
 
     public func episodes(series: Int, season: Int) async throws -> [Int: String] {
+        let entries = try await episodeInfo(series: series, season: season)
+        return entries.mapValues(\.name).filter { !$0.value.isEmpty }
+    }
+
+    public func episodeInfo(series: Int, season: Int) async throws -> [Int: TMDBEpisode] {
         guard series > 0, (0...999).contains(season) else { throw SourceError.invalidURL }
         let item = try await get("tv/\(series)/season/\(season)")
         guard (item["season_number"] as? Int) == season else { return [:] }
-        var names = [Int: String]()
+        var entries = [Int: TMDBEpisode]()
         for row in item["episodes"] as? [[String: Any]] ?? [] {
-            if let number = row["episode_number"] as? Int, let name = row["name"] as? String, !name.isEmpty {
-                names[number] = name
-            }
+            if let entry = TMDBEpisode(row, season: season) { entries[entry.number] = entry }
         }
-        return names
+        return entries
     }
 }
 
