@@ -685,8 +685,6 @@ class PlaybackController {
     }
 
     fun playAdjacentEpisode(forward: Boolean) {
-        st = st.consumeSkipEnd()
-        clearTriedLines()
         val boundaryText = if (forward) R.string.player_last_episode else R.string.player_first_episode
         val currentVod = vod()
         val episodes = currentVod?.seriesMap?.get(currentVod.playFlag)
@@ -699,6 +697,8 @@ class PlaybackController {
             view?.toast(str(boundaryText))
             return
         }
+        st = st.consumeSkipEnd()
+        clearTriedLines()
         updateSelection(currentVod.playFlag, nextIndex)
         setUserPickedLine(false)
         setReusePlayerOnSwitch(true)
@@ -1231,9 +1231,12 @@ class PlaybackController {
 
     fun danmuSourceLabel(): Int? = fetch.danmuSourceLabel()
 
+    fun danmuMatchStatus() = fetch.matchStatus
+
     fun rebindDanmu() = fetch.rebindDanmu()
 
     fun onDanmuChecked(danmu: String?) {
+        if (!danmu.isNullOrBlank()) fetch.clearMatchStatus()
         music.setPlayDanmu(danmu)
     }
 

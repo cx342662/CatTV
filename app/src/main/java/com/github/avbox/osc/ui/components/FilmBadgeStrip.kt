@@ -147,6 +147,17 @@ internal fun FilmImage(rule:MediaBadgeRule,h:Int=24,preview:Boolean=true,video:B
     val studio=rule.group in studioGroups || rule.ids.isNotEmpty()
     val size=if(studio && !preview) studioHeight(h,studioScale ?: BadgeShelf.opt("studioScale","80").toIntOrNull() ?: 80) else h
     val shape=Modifier.height(size.dp).widthIn(max=(size*4).dp)
+    if (url == null && rule.group == "genre") {
+        Surface(modifier = shape, shape = androidx.compose.foundation.shape.RoundedCornerShape(28),
+            color = if (video) androidx.compose.ui.graphics.Color.Black.copy(alpha = .52f) else MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = if (video) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSecondaryContainer) {
+            Box(Modifier.padding(horizontal = (h * .28f).dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                Text(rule.label, fontSize = (h * .52f).sp, lineHeight = (h * .68f).sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        return
+    }
     if(url==null) {
         if(!preview && rule.group in listOf("厂牌","平台","studio","film-studio","company","network","platform")) return
         Text(rule.label,shape,style=MaterialTheme.typography.labelMedium,fontSize=(h*0.55f).sp,lineHeight=(h*0.75f).sp,maxLines=1,overflow=TextOverflow.Ellipsis,

@@ -27,6 +27,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.avbox.osc.R
+import com.github.avbox.osc.ui.LocalPosterEffect
+import com.github.avbox.osc.ui.rememberPosterEntrance
+import com.github.avbox.osc.util.HomeCardSettings
+import com.github.avbox.osc.util.HomeRow
+import com.github.avbox.osc.util.orderedHomeRows
+import com.github.avbox.osc.util.PosterMotion
 import com.github.avbox.osc.bean.ChartFeed
 import com.github.avbox.osc.api.*
 import com.github.avbox.osc.util.KV
@@ -120,6 +126,11 @@ internal fun BrandPage(
     hidden: MutableState<Boolean>, brandId: MutableState<String>, homeBackground: State<HomeBackground?>,
 ) {
     val data=catalogState()?:return
+    val source by vm.currentSource.collectAsState()
+    val layout by HomeCardSettings.config.collectAsState()
+    val effect = remember(source?.key, layout) {
+        orderedHomeRows(layout, source?.key.orEmpty(), listOf(HomeRow(HomeRow.BRANDS))).first().motion
+    }
     val theme=MaterialTheme.colorScheme
     val scope=rememberCoroutineScope()
     val ctx=LocalContext.current
@@ -127,7 +138,9 @@ internal fun BrandPage(
     var chart by rememberSaveable { mutableStateOf<ChartFeed?>(null) }
     chart?.let { feed ->
         homeBackground.value?.let { background ->
-            ChartSheet(feed, vm, background, dismiss = { chart = null })
+            CompositionLocalProvider(LocalPosterEffect provides effect) {
+                ChartSheet(feed, vm, background, dismiss = { chart = null })
+            }
         }
     }
     var url by remember{mutableStateOf(KV.get(feedKey,""))}
@@ -169,8 +182,9 @@ internal fun BrandPage(
         Column(Modifier.fillMaxSize().nestedScroll(scroll).padding(
             start=padding.calculateStartPadding(LocalLayoutDirection.current)+14.dp,
             end=14.dp, top=if(searching || !hidden.value) safeTop else 0.dp)) {
-                if(selected!=null)CollectionGrid(selected,vm,bottom,{hidden.value=false}){id=""}
-                else {
+                if (selected != null) CompositionLocalProvider(LocalPosterEffect provides effect) {
+                    CollectionGrid(selected, vm, bottom, { hidden.value = false }) { id = "" }
+                } else {
                     if(searching){
                         OutlinedTextField(q,{q=it.take(60)},Modifier.fillMaxWidth(),singleLine=true,placeholder={Text("搜索厂牌")},
                             trailingIcon={TextButton({if(q.isEmpty())exitSearch() else q=""}){Text(if(q.isEmpty())"取消" else "清空")}})
@@ -287,8 +301,10 @@ internal fun BrandPage(
     LaunchedEffect(nearEnd,more,busy,failed){
         if(nearEnd && more && !busy && !failed){ more=false; page++ }
     }
+    val entrance = rememberPosterEntrance(PosterMotion.Cascade)
+    val animation = entrance.bind(worksGrid, films.size)
     PullToRefreshBox(busy && page==1,{page=1;refresh++},Modifier.fillMaxSize()){
-        LazyVerticalGrid(GridCells.Adaptive(100.dp),state=worksGrid,contentPadding=PaddingValues(bottom=bottom),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        LazyVerticalGrid(GridCells.Adaptive(100.dp),modifier=animation?.backdrop() ?: Modifier,state=worksGrid,contentPadding=PaddingValues(bottom=bottom),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             item(span={GridItemSpan(maxLineSpan)}){
                 Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
                     TextButton(back){Text("‹ 返回厂牌")}
@@ -301,9 +317,10 @@ internal fun BrandPage(
                     if(films.isEmpty()&&!busy)Text("当前条件下没有作品")
                 }
             }
-            items(films,key={it.type+it.id}){f->
+            itemsIndexed(films,key={_, f -> f.type+f.id}){index, f->
+                val caption = animation?.caption(index) ?: Modifier
                 val site=if(live.isEmpty() || f.poster.isBlank()) siteFilm(vm,f,refresh) else null
-                Column(Modifier.clickable(enabled=!resolving){
+                Column((animation?.card(index) ?: Modifier).clickable(enabled=!resolving){
                     resolving=true
                     scope.launch{
                         try{
@@ -318,9 +335,9 @@ internal fun BrandPage(
                         val pic=if(f.poster.startsWith("/"))image(f.poster) else site?.pic
                         if(!pic.isNullOrBlank())AsyncImage(pic,f.title,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
                     }
-                    site?.doubanScore?.takeIf{it>0 && it<=10}?.let{Text("豆瓣 "+it,style=MaterialTheme.typography.labelSmall)}
-                    Text(f.title,maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
-                    Text(f.year.toString()+if(f.score>0)" · TMDB "+("%.1f".format(f.score)) else "",style=MaterialTheme.typography.labelSmall)
+                    site?.doubanScore?.takeIf{it>0 && it<=10}?.let{Text("豆瓣 "+it,caption,style=MaterialTheme.typography.labelSmall)}
+                    Text(f.title,caption,maxLines=2,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodyMedium)
+                    Text(f.year.toString()+if(f.score>0)" · TMDB "+("%.1f".format(f.score)) else "",caption,style=MaterialTheme.typography.labelSmall)
                 }
             }
             if(busy && page>1)item(span={GridItemSpan(maxLineSpan)}){LinearProgressIndicator(Modifier.fillMaxWidth())}

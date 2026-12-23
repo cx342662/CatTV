@@ -24,6 +24,20 @@ class DanmuEpisodeNumberTest {
         assertEquals(105, DanmuEpisodeNumber.parse("第一百零五话"))
     }
 
+    @Test fun ignoresVideoDimensions() {
+        assertEquals(205, DanmuEpisodeNumber.parse("第205集 1920x1080"))
+        assertEquals(23, DanmuEpisodeNumber.parse("3840 x 2160 S04E23"))
+        assertEquals(-1, DanmuEpisodeNumber.parse("1920x800"))
+        assertEquals(-1, DanmuEpisodeNumber.parse("720 x 480"))
+        assertEquals(12, DanmuEpisodeNumber.parse("2 x 12"))
+    }
+
+    @Test fun seasonBeforeWhitespaceIsNotAnEpisode() {
+        assertEquals(23, DanmuEpisodeNumber.parse("第4季 第23集"))
+        assertEquals(23, DanmuEpisodeNumber.parse("第 4 季 第23集"))
+        assertEquals(-1, DanmuEpisodeNumber.parse("第4季"))
+    }
+
     @Test fun refusesUnlabelledQualityOrMovieYears() {
         assertEquals(-1, DanmuEpisodeNumber.parse("1080P"))
         assertEquals(-1, DanmuEpisodeNumber.parse("2026"))

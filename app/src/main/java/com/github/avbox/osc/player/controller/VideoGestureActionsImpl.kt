@@ -10,6 +10,7 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.player.BasePlayerView
 import com.github.avbox.osc.player.gesture.VERBOSE_GESTURE_LOG
 import com.github.avbox.osc.player.gesture.VideoGestureActions
+import com.github.avbox.osc.player.gesture.VideoPinch
 import com.github.avbox.osc.player.gesture.VideoGestureSession
 import com.github.avbox.osc.player.gesture.isInBottomGestureBand
 import com.github.avbox.osc.player.core.PlayState
@@ -94,6 +95,7 @@ internal class VideoGestureActionsImpl(private val host: VideoPlayerController) 
             paused = paused,
             gestureEnabled = host.gestureEnabled(),
             verticalSlidingDisabled = GestureHelper.isControlDisabled(),
+            volumeOnLeft = GestureHelper.volumeOnLeft(),
             width = width,
             height = height,
             screenWidth = screenWidth,
@@ -101,6 +103,11 @@ internal class VideoGestureActionsImpl(private val host: VideoPlayerController) 
             fromTopBand = downY < height * topBandFraction,
             responsiveVertical = activity is com.github.avbox.osc.ui.DetailActivity && width > height && !host.state.previewMode,
         )
+    }
+
+    override fun onPinch(change: VideoPinch): Float? {
+        if (host.isLocked || host.state.previewMode || !host.gestureEnabled() || !inPlayback()) return null
+        return host.playerView?.pinchVideo(change)
     }
 
     override fun onSwipeDownFullscreen() {

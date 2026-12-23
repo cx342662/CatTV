@@ -18,8 +18,9 @@ internal object LogVar {
     private var idle: Job? = null
     private var binding: ServiceConnection? = null
     private var session: String? = null
-    private val state = kotlinx.coroutines.flow.MutableStateFlow("待启动")
-    val status: kotlinx.coroutines.flow.StateFlow<String> = state
+    enum class Status { IDLE, MISSING, STARTING, RUNNING, FAILED }
+    private val state = kotlinx.coroutines.flow.MutableStateFlow(Status.IDLE)
+    val status: kotlinx.coroutines.flow.StateFlow<Status> = state
     private fun prefs(c:Context) = c.getSharedPreferences("logvar",Context.MODE_PRIVATE)
     val supported: Boolean
         get() = Build.VERSION.SDK_INT >= 24 && android.os.Process.is64Bit() && "arm64-v8a" in Build.SUPPORTED_64_BIT_ABIS
@@ -32,7 +33,7 @@ internal object LogVar {
         binding?.let { runCatching { c.unbindService(it) } }
         binding=null
         session=null
-        state.value="待启动"
+        state.value=Status.IDLE
     }
 
     suspend fun endpoint():String? = withContext(Dispatchers.IO) {
@@ -40,13 +41,13 @@ internal object LogVar {
         guard.withLock {
             if(!enabled(c)) return@withLock null
             if(!BuildConfig.BUNDLED_NODE && runCatching { NodePackage.active(c) }.getOrNull()==null) {
-                state.value="请先安装 Node.js"
+                state.value=Status.MISSING
                 return@withLock null
             }
             try {
                 val key=session ?: UUID.randomUUID().toString().replace("-","")
                 if(binding==null) {
-                    state.value="启动中"
+                    state.value=Status.STARTING
                     val connection=object:ServiceConnection {
                         override fun onServiceConnected(name:ComponentName,binder:IBinder) = Unit
                         override fun onServiceDisconnected(name:ComponentName) {
@@ -68,12 +69,12 @@ internal object LogVar {
                     ready.readText().toInt()
                 }
                 check(port!=null && port in 1024..65535)
-                state.value="运行中"
+                state.value=Status.RUNNING
                 "http://127.0.0.1:$port/$key"
             } catch(e:CancellationException) { throw e }
             catch(_:Exception) {
                 close(c)
-                state.value="启动失败，使用备用接口"
+                state.value=Status.FAILED
                 null
             }
         }

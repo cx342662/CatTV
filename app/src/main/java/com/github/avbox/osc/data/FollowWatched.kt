@@ -15,7 +15,7 @@ object FollowWatched {
 
     val state: StateFlow<Map<String, Set<Int>>> get() = stateFlow
 
-    private fun refreshState() {
+    internal fun refreshState() {
         stateFlow.value = watchedDays(read(), weekStart())
     }
 

@@ -266,7 +266,8 @@ internal fun DetailContent(
     if (followScheduleOpen) {
         FollowReminderSheet(
             initialDays = followRecord?.let { FollowDays.decode(it.updateDays) }?.takeIf { it.isNotEmpty() }
-                ?: setOf(0),
+                ?: emptySet(),
+            detectDays = { vm.suggestedUpdateDays(info) },
             initialHour = followRecord?.updateHour ?: 21,
             onDismissRequest = { followScheduleOpen = false },
             onSave = { days, hour -> vm.saveFollow(days, hour) },

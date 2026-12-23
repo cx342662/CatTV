@@ -11,12 +11,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.media3.ui.SubtitleView
+import com.github.avbox.osc.subtitle.widget.SimpleSubtitleView
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.viewinterop.AndroidView
 import com.github.avbox.osc.player.controller.VideoPlayerController
-import com.github.avbox.osc.player.state.VideoRect
+import com.github.avbox.osc.player.state.SubtitleLayout
 import com.github.avbox.osc.ui.theme.AVBoxTheme
 
 /**
@@ -40,21 +50,9 @@ internal fun PlayerSurfaceHost(controller: VideoPlayerController, onPictureInPic
                 .fillMaxSize()
                 .onSizeChanged { controller.onHostSizeChanged(it.width, it.height) },
         ) {
-            Box(Modifier.videoRectLayout(controller.state.videoRect)) {
-                AndroidView(
-                    factory = { adopt(controller.subtitleView) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter),
-                )
-            }
-            AndroidView(
-                factory = { adopt(controller.exoSubtitleView) },
-                modifier = Modifier.videoRectLayout(controller.state.videoRect),
-            )
-            AndroidView(
-                factory = { context -> tv.home.AssLayer(context).also { controller.subtitleView.assLayer = it } },
-                modifier = Modifier.videoRectLayout(controller.state.videoRect),
+            SubtitleViewport(
+                controller.subtitleView, controller.exoSubtitleView, controller.subtitleLayout,
+                controller.state.previewMode,
             )
             AndroidView(
                 factory = { adopt(controller.lyricView) },
@@ -84,13 +82,44 @@ private fun <T : View> adopt(view: T): T {
     return view
 }
 
-private fun Modifier.videoRectLayout(rect: VideoRect): Modifier = layout { measurable, constraints ->
-    val hostWidth = constraints.maxWidth
-    val hostHeight = constraints.maxHeight
-    if (rect.empty) {
-        val placeable = measurable.measure(constraints)
-        return@layout layout(hostWidth, hostHeight) { placeable.place(0, 0) }
+// These siblings of the video always use the player window, including when
+// the render surface is larger than the screen or translated by a pinch.
+@Composable
+internal fun SubtitleViewport(
+    external: SimpleSubtitleView, internalView: SubtitleView, settings: SubtitleLayout, preview: Boolean,
+) {
+    val safe = if (preview) Modifier else Modifier.windowInsetsPadding(
+        WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility),
+    )
+    BoxWithConstraints(Modifier.fillMaxSize().then(safe)) {
+        val frame = settings.fit(maxWidth.value, maxHeight.value, preview, LocalDensity.current.fontScale)
+        val margin = maxWidth * .025f
+        val gap = maxHeight * frame.bottom
+        val shift = maxWidth * (2f * settings.horizontal.coerceIn(-.4f, .4f))
+        // Reduce the line width symmetrically about the requested new centre so that
+        // long subtitles wrap inside the viewport instead of disappearing at one side.
+        Box(Modifier.fillMaxSize().absolutePadding(
+            left = shift.coerceAtLeast(0.dp), right = (-shift).coerceAtLeast(0.dp),
+        )) {
+            AndroidView(
+                factory = { adopt(external) },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(horizontal = margin).padding(bottom = gap),
+                update = { it.setTextSize(frame.textSp) },
+            )
+            AndroidView(
+                factory = { adopt(internalView) },
+                modifier = Modifier.fillMaxSize(),
+                update = {
+                    it.setFractionalTextSize(frame.internalSize)
+                    it.setBottomPaddingFraction(frame.internalBottom)
+                },
+            )
+            AndroidView(
+                factory = { context -> tv.home.AssLayer(context).also { external.assLayer = it } },
+                modifier = Modifier.fillMaxSize(),
+                update = { it.setVerticalOffset(settings.vertical) },
+            )
+        }
     }
-    val placeable = measurable.measure(Constraints.fixed(rect.width, rect.height))
-    layout(hostWidth, hostHeight) { placeable.place(rect.left, rect.top) }
 }

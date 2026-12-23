@@ -384,7 +384,7 @@ internal class PlayerActionsDelegate(private val host: VideoPlayerController) : 
 
     override fun refreshSystemInfo() {
         val view = host.videoView ?: return
-        host.state.updateSysTime(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
+        host.state.updateSysTime(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()))
         InfoOsdText.readBattery(host.context, host.state)
         val speed = runCatching { view.tcpSpeed }.getOrDefault(0L)
         host.state.updateNetSpeedTopRight(PlayerTextFormat.displaySpeed(speed, true))

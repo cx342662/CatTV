@@ -19,6 +19,14 @@ internal object HomeBackdrop {
         seeds.put(key, seed)
     }
 
+    fun categoryColor(seedArgb: Int, whiteText: Boolean): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(seedArgb, hsv)
+        hsv[1] = if (whiteText) (hsv[1] * .82f).coerceAtMost(.72f) else (hsv[1] * .22f).coerceAtMost(.15f)
+        hsv[2] = if (whiteText) .19f + hsv[2] * .11f else .97f
+        return Color.HSVToColor(hsv)
+    }
+
     fun surfaceOf(seedArgb: Int, isDark: Boolean): Int {
         val hsv = FloatArray(3)
         Color.colorToHSV(seedArgb, hsv)

@@ -139,7 +139,7 @@ fun FloatingNavBar(
 ) {
     val searchScale = if (tabs.size == 1) com.github.avbox.osc.ui.theme.ControlSizeState.scale(4) else 1f
     val tabsCount = tabs.size
-    val actionSlot = actionItem?.let { NavMetrics.actionSlotFor(tabsCount) }
+    val actionSlot = actionItem?.let { if (tabsCount == 4) com.github.avbox.osc.ui.page.DockStyle.order.indexOf(4) else NavMetrics.actionSlotFor(tabsCount) }
     val slotCount = tabsCount + if (actionItem != null) 1 else 0
     val isLightTheme = !isSystemInDarkTheme()
     val isBlurEnabled = config.navbarEnabled
@@ -611,16 +611,11 @@ private fun NavTabItem(
         Icon(
             painter = painterResource(tab.iconRes),
             contentDescription = null,
-            tint = iconColor,
+            tint = com.github.avbox.osc.ui.page.DockStyle.tint.takeUnless { it == androidx.compose.ui.graphics.Color.Unspecified } ?: iconColor,
             modifier = Modifier.size(minOf(24.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(3) * iconScale, (64.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(2) * searchScale - 26.dp).coerceAtLeast(12.dp)))
         )
         if (selected) {
-            Text(
-                text = tab.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = textColor,
-                maxLines = 1
-            )
+            com.github.avbox.osc.ui.page.DockText(tab.label, textColor)
         }
     }
 }

@@ -524,6 +524,14 @@ class ConfigManageViewModel(
         _toastEvent.value = str(R.string.toast_live_follow_vod)
     }
 
+    fun deleteEdited(mode: SubscribeMode, source: SubscribeSource) {
+        val items = if (mode == SubscribeMode.Vod) _vodItems.value else _liveItems.value
+        val entry = items.firstOrNull { parseSubscribe(it) == source } ?: return
+        setSelected(setOf(entry))
+        deleteSelected(mode)
+        closeEdit()
+    }
+
     fun deleteSelected(mode: SubscribeMode) {
         val vod = mode == SubscribeMode.Vod
         val items = if (vod) _vodItems.value else _liveItems.value
@@ -534,6 +542,7 @@ class ConfigManageViewModel(
         val remaining = items.filterNot { it in target }
         KV.put(subscribeKeyOf(mode), ArrayList(remaining))
         val removedUrls = target.map { parseSubscribe(it).url }
+        removedUrls.forEach { SubscriptionIcons.save(it, "") }
         BootGuard.forgetSources(removedUrls)
         _disabledUrls.value = _disabledUrls.value - removedUrls
         val copyUrls = removedUrls.filterNot {

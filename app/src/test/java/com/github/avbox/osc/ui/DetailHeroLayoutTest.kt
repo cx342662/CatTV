@@ -5,6 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DetailHeroLayoutTest {
+    @org.junit.Test fun matchedPosterPrecedesUnrelatedCardAndHonorsUserChoice() {
+        org.junit.Assert.assertEquals("/picked", matchedEntryPath("/picked", listOf("/matched"), "/poster"))
+        org.junit.Assert.assertEquals("/matched", matchedEntryPath("", listOf("", "/matched"), "/poster"))
+        org.junit.Assert.assertEquals("/poster", matchedEntryPath("", null, "/poster"))
+        org.junit.Assert.assertNull(matchedEntryPath("", emptyList(), ""))
+    }
+
 
     @Test
     fun flat_offForPhonePortrait() {

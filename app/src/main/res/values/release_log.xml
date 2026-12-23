@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_log_versions" translatable="false">1.4.4 (213) → 1.4.5 (245)</string>
+    <string name="release_log_title">更新日志</string>
+    <string name="release_log_new">新增</string>
+    <string name="release_log_improved">优化</string>
+    <string name="release_log_fixed">修复</string>
+    <string name="release_log_node">本版内置 Node.js 24.22.1。使用本地弹幕匹配或依赖它的猫源时，无需再单独下载运行组件。</string>
+    <string-array name="release_log_features">
+        <item>开播特效默认使用「水墨挥毫」。可预览猫影、极光、星海等效果并调节时长。已选过的特效会保留。</item>
+        <item>首页导航和播放器按钮支持拖动排序。可调整导航字号、颜色和玻璃效果，也能互换音量与亮度手势。</item>
+        <item>直播支持收藏频道。资源切换页可连接 Emby 和 WebDAV。</item>
+        <item>接口图标库支持分类、搜索、本地图片和 JSON 导入，可单独清理图标缓存。</item>
+        <item>应用更新支持后台检查和下载、三条线路测速及手动下载。升级后可离线查看更新日志。</item>
+    </string-array>
+    <string-array name="release_log_improvements">
+        <item>新增海报入场动效。小海报默认沿用站点封面，缺图时自动补图。可在「首页与展示」开启「小海报刮取」。</item>
+        <item>TMDB 手动匹配可选季。网盘按实际季集号匹配简介、弹幕和字幕，换源和续播也优先对准原集。</item>
+        <item>改进平板海报排列、播放页片名与分辨率布局，以及 ASS 字幕显示。</item>
+    </string-array>
+    <string-array name="release_log_fixes">
+        <item>修复网盘只列出部分剧集或倒序排列时，观看记录和续播可能错集的问题。</item>
+        <item>修复暂停、切换画中画或加载超时后开播封面再次遮住视频的问题。</item>
+        <item>修复部分接口长按编辑异常，以及特殊文件名或无效播放索引引起的闪退。</item>
+    </string-array>
+</resources>

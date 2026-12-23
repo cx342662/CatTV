@@ -24,6 +24,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
+import com.github.avbox.osc.sourcedata.SourceViewModel
 
 internal data class FollowEntry(
     val follow: VodFollow,
@@ -46,6 +53,14 @@ internal class FollowingViewModel(
     private val entries = MutableStateFlow<List<FollowEntry>>(emptyList())
     private val _episodeTotals = MutableStateFlow<Map<String, Int>>(emptyMap())
     val episodeTotals = _episodeTotals.asStateFlow()
+    private val _latest = MutableStateFlow<Map<Int, Int>>(emptyMap())
+    val latest = _latest.asStateFlow()
+    val subscription = AppBootstrap.subscriptionCid
+    private val _checking = MutableStateFlow(false)
+    val checking = _checking.asStateFlow()
+    private val source by lazy { SourceViewModel() }
+    private val checkedAt = mutableMapOf<Int, Long>()
+    private var lastCid: String? = null
     private val _playedPercents = MutableStateFlow<Map<String, Int>>(emptyMap())
     val playedPercents = _playedPercents.asStateFlow()
     private val _today = MutableStateFlow(FollowDays.todayIndex())
@@ -102,9 +117,69 @@ internal class FollowingViewModel(
         }
     }
 
+    internal suspend fun suggestedUpdateDays(record: VodFollow): Set<Int> {
+        val history = items.value.firstOrNull { it.follow.id == record.id }?.history
+        return com.github.avbox.osc.api.FollowSchedule.detect(history, record.name, record.sourceKey, record.vodId)
+    }
+
+    fun scheduleDays(id: Int): Set<Int> =
+        FollowDays.decode(items.value.firstOrNull { it.follow.id == id }?.follow?.updateDays)
+
+    fun updateSchedule(id: Int, days: Set<Int>, hour: Int) {
+        if (days.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) { follows.updateSchedule(id, days, hour) }
+    }
+
     fun refresh() {
         _today.value = FollowDays.todayIndex()
+        viewModelScope.launch(Dispatchers.IO) { FollowWatched.refreshState() }
         historyTick.value++
+    }
+
+    suspend fun checkUpdates(force: Boolean = false) {
+        if (!_checking.compareAndSet(false, true)) return
+        try {
+            val cid = follows.currentCid()
+            if (lastCid != cid) {
+                checkedAt.clear()
+                _latest.value = emptyMap()
+                lastCid = cid
+            }
+            val now = android.os.SystemClock.elapsedRealtime()
+            val candidates = items.value.filter { entry ->
+                val row = entry.follow
+                (row.cid.isNullOrEmpty() || row.cid == cid) && !row.sourceKey.isNullOrBlank() &&
+                    !row.vodId.isNullOrBlank() && !row.vodId.orEmpty().startsWith("push://") &&
+                    (force || checkedAt[row.id]?.let { now - it >= 15 * 60_000L } != false)
+            }.sortedByDescending { today.value in FollowDays.decode(it.follow.updateDays) }
+            for (batch in candidates.chunked(2)) {
+                if (follows.currentCid() != cid) return
+                val results = coroutineScope {
+                    batch.map { entry ->
+                        async {
+                            val row = entry.follow
+                            try {
+                                withTimeoutOrNull(8_000L) {
+                                    withContext(Dispatchers.IO) {
+                                        val video = source.lookupDetail(row.sourceKey.orEmpty(), row.vodId.orEmpty())
+                                        video?.let { FollowListRules.latest(it, entry.history?.playFlag) }
+                                    }
+                                }?.let { row.id to it }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+                if (follows.currentCid() != cid) return
+                batch.forEach { checkedAt[it.follow.id] = now }
+                _latest.value = _latest.value + results
+            }
+        } finally {
+            _checking.value = false
+        }
     }
 
     private suspend fun resolveHistory(follow: VodFollow): VodInfo? =

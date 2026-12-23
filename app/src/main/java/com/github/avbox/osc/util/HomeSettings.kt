@@ -2,6 +2,7 @@ package com.github.avbox.osc.util
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 // 与 WindowSize.LARGE_SCREEN_MIN_WIDTH_DP 同值，放 util 避免 util→ui 依赖
 internal const val TABLET_MIN_WIDTH_DP = 600
@@ -16,7 +17,38 @@ internal fun resolveHomeLayoutVertical(stored: String?, smallestWidthDp: Int): B
     else -> smallestWidthDp >= TABLET_MIN_WIDTH_DP
 }
 
+internal enum class PosterMotion { Auto, Orbit, Cascade, Flip, Fan, Slide, Off }
+
+internal data class PosterEffect(val style: PosterMotion = PosterMotion.Auto, val durationMs: Int = 600) {
+    fun encode() = style.name + "/" + durationMs
+
+    companion object {
+        const val MIN_MS = 400
+        const val MAX_MS = 1600
+
+        fun decode(value: String?): PosterEffect? {
+            if (value.isNullOrBlank()) return null
+            val name = value.substringBefore('/')
+            val style = PosterMotion.entries.firstOrNull { it.name == name } ?: return null
+            val ms = value.substringAfter('/', "").toIntOrNull() ?: return PosterEffect(style)
+            return PosterEffect(style, ms.coerceIn(MIN_MS, MAX_MS))
+        }
+    }
+}
+
+internal fun posterMotionPreference(): PosterEffect =
+    if (KV.initialized) HomeSettings.posterMotion.value else PosterEffect()
+
 object HomeSettings {
+    private const val MOTION_KEY = "poster_grid_entrance"
+    private val motionValue = MutableStateFlow(
+        PosterEffect.decode(KV.get(MOTION_KEY, "")) ?: PosterEffect()
+    )
+    internal val posterMotion: StateFlow<PosterEffect> = motionValue.asStateFlow()
+    internal fun setPosterMotion(value: PosterEffect) {
+        if (KV.put(MOTION_KEY, value.encode())) motionValue.value = value
+    }
+
     val heroCounts = listOf(5, 7, 10)
     private val countValue = MutableStateFlow(KV.get("hero_count", 5).takeIf { it in heroCounts } ?: 5)
     val heroCount: StateFlow<Int> = countValue
@@ -40,6 +72,12 @@ object HomeSettings {
 
     fun heroList(source: String) = KV.get("hero_list_$source", "")
     fun setHeroList(source: String, id: String) = KV.put("hero_list_$source", id)
+
+    private val smallPosterValue = MutableStateFlow(KV.get(KVKeys.HOME_SMALL_POSTERS, false))
+    val smallPosters: StateFlow<Boolean> = smallPosterValue.asStateFlow()
+    fun setSmallPosters(enabled: Boolean) {
+        if (KV.put(KVKeys.HOME_SMALL_POSTERS, enabled)) smallPosterValue.value = enabled
+    }
 
     private val historyValue = MutableStateFlow(KV.get("home_history_visible", true))
     val historyVisible: StateFlow<Boolean> = historyValue

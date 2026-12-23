@@ -113,8 +113,9 @@ class ComposeLiveController(
         if (firstTouch) {
             if (abs(distanceX) < abs(distanceY)) {
                 if (!canChangeBrightnessVolume(e1)) return true
-                val halfScreen = PlayerUtils.getScreenWidth(context, true) / 2
-                if (e2.x > halfScreen) changeVolume = true else changeBrightness = true
+                val areaWidth = width.takeIf { it > 0 } ?: PlayerUtils.getScreenWidth(context, true)
+                changeVolume = GestureHelper.isVolumeSide(e1.x, areaWidth, GestureHelper.volumeOnLeft())
+                changeBrightness = !changeVolume
             }
             firstTouch = false
         }

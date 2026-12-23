@@ -8,11 +8,14 @@ import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.github.avbox.osc.player.state.SubtitleLayout
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.media3.ui.SubtitleView
 import com.github.avbox.osc.R
@@ -63,6 +66,8 @@ class VideoPlayerController(
     }
 
     internal val state: PlayerUiState = PlayerUiState()
+    internal var subtitleLayout by mutableStateOf(SubtitleLayout())
+        private set
 
     val playerView: PlayerKernelView?
         get() = videoView
@@ -251,7 +256,7 @@ class VideoPlayerController(
         )
         updateDanmuBtnState()
         updateDanmuSearchBtnState()
-        initSubtitleInfo()
+        refreshSubtitleLayout()
     }
 
     /**
@@ -264,7 +269,6 @@ class VideoPlayerController(
      */
     private fun initNativeSubtitleViews() {
         val vs5 = resources.getDimensionPixelSize(R.dimen.vs_5)
-        val vs15 = resources.getDimensionPixelSize(R.dimen.vs_15)
         val vs20 = resources.getDimensionPixelSize(R.dimen.vs_20)
 
         subtitleView = SimpleSubtitleView(context).apply {
@@ -275,7 +279,6 @@ class VideoPlayerController(
             gravity = Gravity.CENTER
             setTextColor(0xFFFFFFFF.toInt())
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(vs20, vs15, vs20, vs15)
             visibility = View.VISIBLE
         }
 
@@ -323,6 +326,7 @@ class VideoPlayerController(
 
     /** Compose 宿主尺寸变化时回填，并同步横竖屏状态。 */
     internal fun onHostSizeChanged(w: Int, h: Int) {
+        if (width != w || height != h) videoView?.resetVideoZoom()
         width = w
         height = h
         initOrientationState()
@@ -346,8 +350,14 @@ class VideoPlayerController(
         uiHandler.removeCallbacks(tapConfirmRunnable)
     }
 
-    private fun initSubtitleInfo() {
-        subtitleView.setTextSize(SubtitleHelper.getTextSize(playerActivity()).toFloat())
+    internal fun refreshSubtitleLayout() {
+        subtitleLayout = SubtitleLayout(
+            sizeSp = SubtitleHelper.getTextSize(playerActivity()),
+            horizontal = SubtitleHelper.horizontalPosition / 100f,
+            vertical = SubtitleHelper.verticalPosition / 100f,
+            internalScale = SubtitleHelper.exoSubtitleScale / 100f,
+            internalLift = SubtitleHelper.exoSubtitlePosition / 100f,
+        )
     }
 
     override fun setPlayState(playState: PlayState) {

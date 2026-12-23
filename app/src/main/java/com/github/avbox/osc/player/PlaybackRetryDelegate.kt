@@ -497,8 +497,10 @@ class PlaybackRetryDelegate(private val host: Host) {
             val flag = lineFlags[i]
             val seriesList = seriesMap[flag]
             if (!tried.contains(flag) && seriesList != null && seriesList.isNotEmpty()) {
+                val matched = EpisodeMatcher.retryEpisodeIndex(currentSeries, seriesList, currentIndex)
+                if (matched < 0) continue
                 nextFlag = flag
-                nextIndex = EpisodeMatcher.sameEpisodeIndex(currentSeries, seriesList, currentIndex)
+                nextIndex = matched
                 break
             }
         }

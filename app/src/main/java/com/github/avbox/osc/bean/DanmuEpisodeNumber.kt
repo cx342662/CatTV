@@ -1,14 +1,14 @@
 package com.github.avbox.osc.bean
 
 internal object DanmuEpisodeNumber {
-    private val seasonEpisode = Regex("(?i)(?:s\\d+\\s*e|\\d+\\s*x)\\s*(\\d+)")
-    private val labelled = Regex("(?i)(?:第\\s*|episodes?\\s*|ep\\.?\\s*|e)(\\d+)(?:\\s*[集话話期]|\\b)")
+    private val seasonEpisode = Regex("""(?i)(?:s\d+\s*e|(?<!\d)\d{1,2}\s*x)\s*(\d+)""")
+    private val labelled = Regex("""(?i)(?:第\s*|episodes?\s*|ep\.?\s*|e)(\d+)(?!\s*季)(?:\s*[集话話期]|\b)""")
     private val chinese = Regex("第\\s*([零〇一二两兩三四五六七八九十百]+)\\s*[集话話期]")
-    private val leading = Regex("^\\s*(\\d{1,4})(?=\\s|[.、_:\\-集话話期]|$)")
+    private val leading = Regex("""^\s*(\d{1,4})(?!\s*[xX×]\s*\d)(?=\s|[.、_:\-集话話期]|$)""")
 
-    private val seasonTag = Regex("""(?i)(?:s(\d{1,2})(?=e|\b)|\b(\d{1,2})x(?=\d)|第\s*(\d{1,2})\s*季)""")
+    private val seasonTag = Regex("""(?i)(?:s(\d{1,2})(?=e|\b)|\b(\d{1,2})x(?=\d)|第\s*(\d{1,2}|[零〇一二两兩三四五六七八九十]{1,3})\s*季)""")
     fun season(text: String): Int? = seasonTag.find(text)?.groupValues?.drop(1)
-        ?.firstNotNullOfOrNull { it.toIntOrNull() }
+        ?.firstOrNull { it.isNotEmpty() }?.let { it.toIntOrNull() ?: chineseNumber(it) }
 
     fun acceptsFile(title: String, file: String, episode: String, anime: String, label: String): Boolean {
         val target = parse(episode)
@@ -25,29 +25,28 @@ internal object DanmuEpisodeNumber {
         for (pattern in listOf(seasonEpisode, labelled)) {
             pattern.find(value)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
         }
-        chinese.find(value)?.groupValues?.get(1)?.let { token ->
-            var total = 0
-            var digit = 0
-            for (char in token) {
-                when (char) {
-                    '十', '百' -> { total += digit.coerceAtLeast(1) * if (char == '十') 10 else 100; digit = 0 }
-                    else -> digit = when (char) {
-                        '零', '〇' -> 0
-                        '一' -> 1
-                        '二', '两', '兩' -> 2
-                        '三' -> 3
-                        '四' -> 4
-                        '五' -> 5
-                        '六' -> 6
-                        '七' -> 7
-                        '八' -> 8
-                        '九' -> 9
-                        else -> return -1
-                    }
-                }
-            }
-            return (total + digit).takeIf { it > 0 } ?: -1
-        }
+        chinese.find(value)?.groupValues?.get(1)?.let { return chineseNumber(it) ?: -1 }
         return leading.find(value)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..999 } ?: -1
+    }
+
+    private fun chineseNumber(token: String): Int? {
+        var total = 0
+        var digits = 0
+        for (ch in token) {
+            if (ch == '十' || ch == '百') {
+                total += digits.coerceAtLeast(1) * if (ch == '十') 10 else 100
+                digits = 0
+            } else {
+                val n = when (ch) {
+                    '〇' -> 0
+                    '两', '兩' -> 2
+                    else -> "零一二三四五六七八九".indexOf(ch)
+                }
+                if (n < 0) return null
+                digits = digits * 10 + n
+            }
+            if (total + digits > 9999) return null
+        }
+        return (total + digits).takeIf { it > 0 }
     }
 }

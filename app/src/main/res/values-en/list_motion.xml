@@ -1,0 +1,16 @@
+<resources>
+    <string name="list_motion_title">Poster motion</string>
+    <string name="list_motion_auto">Auto</string>
+    <string name="list_motion_orbit">Orbit</string>
+    <string name="list_motion_cascade">Cascade</string>
+    <string name="list_motion_off">Off</string>
+    <string name="list_motion_flip">Wave flip</string>
+    <string name="list_motion_fan">Fan out</string>
+    <string name="list_motion_slide">Slide in</string>
+    <string name="list_motion_edit">Effect</string>
+    <string name="list_motion_row">Entrance effect for %1$s</string>
+    <string name="list_motion_inherit">Use default</string>
+    <string name="list_motion_replay">Replay</string>
+    <string name="list_motion_duration">Duration</string>
+    <string name="list_motion_none">No effect</string>
+</resources>

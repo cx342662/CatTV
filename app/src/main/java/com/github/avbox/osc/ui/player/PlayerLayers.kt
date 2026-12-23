@@ -268,8 +268,9 @@ private fun BoxScope.SideButton(
 }
 
 @Composable
-fun PlayerSpeedBoostHint(state: PlayerUiState) {
-    PlayerHintVisibility(visible = state.speedBoostVisible && !state.tipVisible) {
+fun PlayerSpeedBoostHint(state: PlayerUiState, showLocked: Boolean) {
+    val visible = showLocked && state.speedBoostVisible && !state.tipVisible
+    PlayerHintVisibility(visible = visible) {
         HintPillLayer {
             Text(
                 text = "%.1fx  ".format(state.speedBoostValue) + stringResource(when {

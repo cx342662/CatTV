@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +40,7 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.player.state.ParamsChoice
 import com.github.avbox.osc.player.state.PlayerActions
 import com.github.avbox.osc.player.state.PlayerUiState
+import com.github.avbox.osc.player.state.PlaybackSettingsState
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.player.gesture.VideoGestureHandler
 import com.github.avbox.osc.player.gesture.VideoGestureSession
@@ -65,9 +68,13 @@ fun PlayerOverlay(
     }
     val pipAction = onPictureInPicture.takeIf { pipSupported }
     val screenWidthPx = context.resources.displayMetrics.widthPixels
+    var pinchScale by remember { mutableStateOf<Float?>(null) }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
+            .videoPinchLayer(
+                gestureHandler, state.gestureSwitch && !state.locked && !state.previewMode && !state.overlayPanelOpen,
+            ) { pinchScale = it }
             .then(if (shortMode && !state.overlayPanelOpen && !state.locked) Modifier.shortDramaGestures(
                 onTap = { shortControls = !shortControls; if (shortControls && !state.controlsVisible) actions.toggleControls() },
                 onEpisode = { direction ->
@@ -88,103 +95,105 @@ fun PlayerOverlay(
                 onTapPending = onTapPending,
             )),
     ) {
-        if (!shortMode || shortControls || state.overlayPanelOpen || state.tipVisible) {
-        val iconBox = playerIconBox(maxWidth - playerEdgePadding() * 2)
-        // Keep the controls' own timer and visibility state intact while the video shows through a drawer.
-        val drawerOpen = state.overlayPanelOpen
-        PlayerTipLayer(state)
-        PlayerSlideVisibility(
-            visible = !drawerOpen && !state.previewMode && (state.topLeftVisible || state.topRightVisible),
-            fromTop = true,
-        ) {
-            PlayerTopBar(state, actions, onPictureInPicture = pipAction)
-        }
-        if (!drawerOpen && !state.previewMode && !state.topRightVisible &&
-            com.github.avbox.osc.player.state.PlaybackSettingsState.config.persistentClock) {
-            androidx.compose.ui.viewinterop.AndroidView(
-                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding()
-                    .padding(end = playerEdgePadding(), top = 12.dp),
-                factory = { context ->
-                    android.widget.TextClock(context).apply {
-                        format12Hour = "HH:mm"
-                        format24Hour = "HH:mm"
-                        setTextColor(android.graphics.Color.WHITE)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                        setShadowLayer(3f * resources.displayMetrics.density, 0f, 1f, android.graphics.Color.BLACK)
-                        isClickable = false
-                        isFocusable = false
-                    }
-                },
-            )
-        }
-        val badgeDisplay = if (!drawerOpen && !state.previewMode && !state.locked && !state.topLeftVisible) {
-            playerBadgeDisplay()
-        } else null
-        if (badgeDisplay?.player == true && !badgeDisplay.followControls
-        ) {
-            PlayerMediaBadges(state, Modifier.padding(start = playerEdgePadding()).statusBarsPadding().padding(top = 12.dp))
-        }
-        PlayerSlideVisibility(
-            visible = !drawerOpen && state.controlsVisible,
-            fromTop = false,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            PlayerBottomBar(state, actions, onPictureInPicture = pipAction)
-        }
-        PlayerSlideHint(state)
-        PlayerSeekHint(state)
-        PlayerFadeVisibility(
-            visible = state.loadingVisible && !state.tipVisible,
-            enterMs = PLAYER_OSD_IN_MS,
-            exitMs = if (state.tipVisible) 0 else PLAYER_OSD_OUT_MS,
-        ) {
-            PlayerLoadingLayer(state)
-        }
-        PlayerNetSpeedCenter(state)
-        if (!drawerOpen && !state.previewMode) PlayerSideButtons(state, actions, iconBox)
-        PlayerFadeVisibility(
-            visible = !drawerOpen && state.infoOsdVisible,
-            enterMs = PLAYER_OSD_IN_MS,
-            exitMs = PLAYER_OSD_OUT_MS,
-        ) {
-            PlayerInfoOsd(state, actions, maxWidth)
-        }
-        PlayerSpeedBoostHint(state)
+        val showControls = !shortMode || shortControls || state.overlayPanelOpen || state.tipVisible
+        val corner = PlaybackSettingsState.config.corner
+        val statusScale = cornerScale(maxWidth, maxHeight)
+        if (showControls) {
+            val iconBox = playerIconBox(maxWidth - playerEdgePadding() * 2)
+            // Keep the controls' own timer and visibility state intact while the video shows through a drawer.
+            val drawerOpen = state.overlayPanelOpen
+            PlayerTipLayer(state)
+            PlayerSlideVisibility(
+                visible = !drawerOpen && !state.previewMode && (state.topLeftVisible || state.topRightVisible),
+                fromTop = true,
+            ) {
+                PlayerTopBar(state, actions, onPictureInPicture = pipAction, cornerScale = statusScale)
+            }
+            if (!drawerOpen && !state.previewMode && !state.topLeftVisible) {
+                val badges = playerBadgeDisplay()
+                androidx.compose.foundation.layout.Column(
+                    Modifier.padding(start = playerEdgePadding()).statusBarsPadding().padding(top = 10.dp)
+                ) {
+                    PlayerPinnedLogo(state)
+                    if (!state.locked && badges?.player == true && !badges.followControls) PlayerMediaBadges(state)
+                }
+            }
+            PlayerSlideVisibility(
+                visible = !drawerOpen && state.controlsVisible,
+                fromTop = false,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                PlayerBottomBar(state, actions, onPictureInPicture = pipAction)
+            }
+            PlayerSlideHint(state)
+            PlayerSeekHint(state)
+            PlayerFadeVisibility(
+                visible = state.loadingVisible && !state.tipVisible,
+                enterMs = PLAYER_OSD_IN_MS,
+                exitMs = if (state.tipVisible) 0 else PLAYER_OSD_OUT_MS,
+            ) {
+                PlayerLoadingLayer(state)
+            }
+            PlayerNetSpeedCenter(state)
+            if (!drawerOpen && !state.previewMode) PlayerSideButtons(state, actions, iconBox)
+            PlayerFadeVisibility(
+                visible = !drawerOpen && state.infoOsdVisible,
+                enterMs = PLAYER_OSD_IN_MS,
+                exitMs = PLAYER_OSD_OUT_MS,
+            ) {
+                PlayerInfoOsd(state, actions, maxWidth)
+            }
+            PlayerSpeedBoostHint(state, corner.lockedSpeed)
 
-        state.selectDialog?.let { dialogState ->
-            PlayerSelectDialog(
-                dialogState = dialogState,
-                onDismiss = state::dismissSelectDialog,
-            )
-        }
+            state.selectDialog?.let { dialogState ->
+                PlayerSelectDialog(
+                    dialogState = dialogState,
+                    onDismiss = state::dismissSelectDialog,
+                )
+            }
 
-        state.paramsSheet?.let { sheet ->
-            PlayerParamsSheet(
-                sheet = sheet,
-                skipLookup = state.skipLookup,
-                decodeChoice = decodeChoice,
-                tab = state.paramsTab,
-                onTabSelected = state::selectParamsTab,
-                osdVisible = state.infoOsdVisible,
-                onToggleOsd = actions::onInfoOsdClicked,
-                onDismiss = state::dismissParamsSheet,
-                onSubtitle = if (cinemaPlayerLayout(state)) actions::onSubtitleClicked else null,
-                onSubtitleSearch = if (cinemaPlayerLayout(state)) actions::onSubtitleLongClicked else null,
-            )
-        }
+            state.paramsSheet?.let { sheet ->
+                PlayerParamsSheet(
+                    sheet = sheet,
+                    skipLookup = state.skipLookup,
+                    corner = corner,
+                    updateCorner = PlaybackSettingsState::updateCorner,
+                    decodeChoice = decodeChoice,
+                    tab = state.paramsTab,
+                    onTabSelected = state::selectParamsTab,
+                    osdVisible = state.infoOsdVisible,
+                    onToggleOsd = actions::onInfoOsdClicked,
+                    onDismiss = state::dismissParamsSheet,
+                    onSubtitle = if (cinemaPlayerLayout(state)) actions::onSubtitleClicked else null,
+                    onSubtitleSearch = if (cinemaPlayerLayout(state)) actions::onSubtitleLongClicked else null,
+                )
+            }
 
-        state.danmuSettingSheet?.let { sheet ->
-            DanmuSettingSheet(sheet, onSubtitle = if (cinemaPlayerLayout(state)) actions::onSubtitleClicked else null) { state.dismissDanmuSettingSheet() }
+            state.danmuSettingSheet?.let { sheet ->
+                DanmuSettingSheet(sheet, onSubtitle = if (cinemaPlayerLayout(state)) actions::onSubtitleClicked else null) { state.dismissDanmuSettingSheet() }
+            }
+            state.danmuSearchSheet?.let { sheet ->
+                DanmuSearchSheet(sheet) { state.dismissDanmuSearchSheet() }
+            }
+            state.subtitleSheet?.let { sheet ->
+                SubtitleSheet(sheet) { state.dismissSubtitleSheet() }
+            }
+            state.subtitleSearchSheet?.let { sheet ->
+                SubtitleSearchSheet(sheet) { state.dismissSubtitleSearchSheet() }
+            }
         }
-        state.danmuSearchSheet?.let { sheet ->
-            DanmuSearchSheet(sheet) { state.dismissDanmuSearchSheet() }
+        if (!state.previewMode && !state.overlayPanelOpen) {
+            val options = if (showControls && state.topRightVisible) corner.copy(clock = true, battery = true) else corner
+            PlayerStatusOverlay(state, options)
         }
-        state.subtitleSheet?.let { sheet ->
-            SubtitleSheet(sheet) { state.dismissSubtitleSheet() }
-        }
-        state.subtitleSearchSheet?.let { sheet ->
-            SubtitleSearchSheet(sheet) { state.dismissSubtitleSearchSheet() }
-        }
+        pinchScale?.let { scale ->
+            Text(
+                context.getString(R.string.player_gesture_percent, (scale * 100).roundToInt()),
+                Modifier.align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = .5f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                color = Color.White, fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 
@@ -306,4 +315,19 @@ internal fun playerIconBox(availableWidth: Dp): Dp {
         playerDim(R.dimen.vs_70),
         (availableWidth - gap * (PILL_MAX_ICONS + 1)) / PILL_MAX_ICONS,
     ).coerceAtLeast(1.dp)
+}
+
+@Composable
+internal fun PlayerPinnedLogo(state: PlayerUiState) {
+    val url = state.featureLogoUrl?.takeIf { it.isNotBlank() } ?: return
+    if (state.previewMode || !com.github.avbox.osc.player.state.PlaybackSettingsState.config.persistentLogo) return
+    var failed by remember(url) { mutableStateOf(false) }
+    if (!failed) coil3.compose.AsyncImage(
+        model = url,
+        contentDescription = state.featureTitle,
+        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+        alignment = Alignment.CenterStart,
+        onError = { failed = true },
+        modifier = Modifier.padding(bottom = 4.dp).size(width = 122.dp, height = 32.dp).alpha(.86f),
+    )
 }

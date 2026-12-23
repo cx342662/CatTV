@@ -1,0 +1,8 @@
+<resources>
+    <string name="player_corner_title">屏显设置</string>
+    <string name="player_corner_hint">常驻显示</string>
+    <string name="player_corner_clock">时间</string>
+    <string name="player_corner_battery">电量</string>
+    <string name="player_corner_progress">迷你进度条</string>
+    <string name="player_locked_speed_hint">倍速手势提示</string>
+</resources>

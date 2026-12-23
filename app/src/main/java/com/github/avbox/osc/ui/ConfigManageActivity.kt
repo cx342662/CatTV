@@ -30,6 +30,12 @@ import com.github.avbox.osc.util.SpiderStorageNotice
 class ConfigManageActivity : BaseActivity() {
 
     companion object {
+        private const val EDIT_URL = "editSubscriptionUrl"
+
+        fun editSubscription(context: Context, url: String) {
+            context.startActivity(Intent(context, ConfigManageActivity::class.java).putExtra(EDIT_URL, url))
+        }
+
         fun start(context: Context, mode: com.github.avbox.osc.ui.page.ConfigMode = com.github.avbox.osc.ui.page.ConfigMode.Vod) {
             context.startActivity(Intent(context, ConfigManageActivity::class.java).putExtra("settingsMode", mode.name))
         }
@@ -120,7 +126,11 @@ class ConfigManageActivity : BaseActivity() {
         findViewById<ComposeView>(R.id.compose_view).setContent {
             AVBoxTheme {
                 SheetHostScaffold {
-                    ConfigManageScreen(initialMode = intent.getStringExtra("settingsMode"), onNavigateBack = { leavePage() })
+                    ConfigManageScreen(
+                        initialMode = intent.getStringExtra("settingsMode"),
+                        initialEditUrl = intent.getStringExtra(EDIT_URL),
+                        onNavigateBack = { leavePage() },
+                    )
                 }
             }
         }

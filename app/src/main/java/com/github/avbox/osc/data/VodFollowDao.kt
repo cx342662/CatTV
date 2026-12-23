@@ -20,6 +20,9 @@ interface VodFollowDao {
     @Query("select * from vodFollow where `cid`=:cid and `sourceKey`=:sourceKey and `vodId`=:vodId")
     suspend fun getVodFollow(cid: String?, sourceKey: String?, vodId: String?): VodFollow?
 
+    @Query("update vodFollow set updateDays = :days, updateHour = :hour where id = :id")
+    suspend fun updateSchedule(id: Int, days: String, hour: Int)
+
     @Query("delete from vodFollow where `id` in (:ids)")
     suspend fun deleteSelected(ids: List<Int>)
 }

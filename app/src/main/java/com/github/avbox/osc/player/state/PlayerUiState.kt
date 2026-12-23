@@ -72,6 +72,7 @@ class PlayerUiState {
         private set
 
     var featureTitle: String by mutableStateOf("")
+    var featureEpisode: Int? by mutableStateOf(null)
     var featureLogoUrl: String? by mutableStateOf(null)
 
     var title: String by mutableStateOf("")
@@ -590,6 +591,8 @@ class PictureParamsState(
     val onCompareChanged: (Boolean) -> Unit,
 )
 
+enum class DanmuMatchStatus { IDLE, SEARCHING, UNAVAILABLE }
+
 class DanmuSettingSheetState(
     val loadedCount: () -> Int = { 0 },
     val sourceLabel: () -> Int? = { null },
@@ -607,6 +610,8 @@ class DanmuSettingSheetState(
     val onOrderChanged: (Int) -> Unit = {},
     val onRematch: ((Boolean) -> Unit) -> Unit = { it(false) },
     val onImport: suspend (android.net.Uri) -> Boolean = { false },
+    val matchStatus: () -> DanmuMatchStatus = { DanmuMatchStatus.IDLE },
+    val onLocalInstalled: () -> Unit = {},
 )
 
 class DanmuSearchSheetState(
@@ -615,6 +620,7 @@ class DanmuSearchSheetState(
     val search: suspend (String, String, Boolean) -> List<DanmuSearchResult> = { _, _, _ -> emptyList() },
     val fetch: suspend (DanmuSearchResult) -> String = { "" },
     val hasAlternative: () -> Boolean = { false },
+    val searchLocal: (suspend (String) -> List<DanmuSearchResult>)? = null,
     val onLoad: (String) -> Unit,
 )
 

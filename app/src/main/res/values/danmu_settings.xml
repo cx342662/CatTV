@@ -54,4 +54,19 @@
     <string name="dm_manual">手动选择</string>
     <string name="dm_platform">平台弹幕</string>
     <string name="dm_media_key_label">MediaRef API 密钥</string>
+    <string name="dm_online_unavailable">在线弹幕服务暂不可用，可重试或在「来源」更换接口</string>
+    <string name="dm_node_download">下载 Node.js，启用本地匹配（约 39 MB）</string>
+    <string name="dm_node_progress">正在安装 Node.js · %1$d%%</string>
+    <string name="dm_node_failed">组件安装失败，请在「运行组件管理」重试或本地导入</string>
+    <string name="dm_logvar_ready">LogVar 待启动</string>
+    <string name="dm_logvar_missing">请先安装 Node.js</string>
+    <string name="dm_logvar_starting">正在启动 LogVar</string>
+    <string name="dm_logvar_running">LogVar 正在运行</string>
+    <string name="dm_logvar_failed">LogVar 启动失败，可重试或在「运行组件管理」检测 Node.js</string>
+    <string name="dm_logvar_hint">本地弹幕需要 Node.js，无需导入猫源</string>
+    <string name="dm_logvar_enable">开启本地弹幕服务 LogVar</string>
+    <string name="dm_logvar_search">仅搜本地弹幕</string>
+    <string name="dm_logvar_unavailable">本地弹幕服务暂不可用，请检查 LogVar 状态</string>
+    <string name="dm_logvar_timeout">本地弹幕搜索超时，请重试</string>
+    <string name="dm_logvar_empty">本地未匹配到弹幕，请检查片名或换用其他来源</string>
 </resources>

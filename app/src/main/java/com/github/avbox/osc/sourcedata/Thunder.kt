@@ -332,8 +332,8 @@ object Thunder {
             return true
         }
         if (url.startsWith("tvbox-torrent:")) {
-            val idx = Integer.parseInt(url.substring(14))
-            val info = torrentFileInfoArrayList?.getOrNull(idx)
+            val idx = url.substringAfter(':').toIntOrNull()
+            val info = idx?.let { torrentFileInfoArrayList?.getOrNull(it) }
             if (info == null) {
                 callback.status(-1, str(R.string.thunder_error_parse))
                 return true
@@ -341,8 +341,8 @@ object Thunder {
             stopCurrentTask()
             threadPool?.execute(object : Runnable {
                 override fun run() {
-                    val torrentName = File(info.torrentPath).name
-                    val cache = cacheRoot + File.separator + torrentName.substring(0, torrentName.lastIndexOf("."))
+                    val torrentName = File(info.torrentPath).nameWithoutExtension
+                    val cache = cacheRoot + File.separator + torrentName
                     val taskId = XLTaskHelper.instance().addTorrentTask(info.torrentPath, cache, info.mFileIndex)
                     if (taskId < 0) {
                         callback.status(-1, str(R.string.thunder_error_download))
@@ -391,13 +391,13 @@ object Thunder {
             return true
         }
         if (url.startsWith("tvbox-oth:")) {
-            stop(false)
-            val idx = Integer.parseInt(url.substring(10))
-            val targetUrl = ed2kList?.getOrNull(idx)
+            val idx = url.substringAfter(':').toIntOrNull()
+            val targetUrl = idx?.let { ed2kList?.getOrNull(it) }
             if (targetUrl == null) {
                 callback.status(-1, str(R.string.thunder_error_parse))
                 return true
             }
+            stop(false)
             task_url = targetUrl
             name = XLTaskHelper.instance().getFileName(task_url)
             localPath = (File(cacheRoot + File.separator + "temp", FileUtils.fileNameWithoutExt(name))).toString() + "/"

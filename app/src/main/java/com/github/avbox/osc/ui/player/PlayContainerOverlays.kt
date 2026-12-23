@@ -97,14 +97,20 @@ internal class PlayContainerOverlays(private val host: PlayContainer) {
         val series = if (vod == null) null else host.scheduler.currentSeries(vod.playFlag, vod.playIndex)
         val uiState = host.playerController.getUiState()
         val key = host.scheduler.progressKey()
+        val seriesKey = DanmakuApi.seriesKey(vod)
+        var selected: com.github.avbox.osc.bean.DanmuSearchResult? = null
+        val label = if (vod == null) "" else com.github.avbox.osc.api.DanmuMatches.episodeLabel(vod, series?.name)
+        val preferred = DanmakuApi.preferredSeries(seriesKey)
         uiState.openDanmuSearchSheet(DanmuSearchSheetState(
-            series?.name ?: "",
-            vod?.name ?: "",
+            label,
+            preferred?.let { com.github.avbox.osc.api.DanmuMatches.seriesTitle(it.name) } ?: vod?.name ?: "",
             search = { name, episode, builtin -> DanmakuApi.searchList(name, episode, builtin) },
-            fetch = { DanmakuApi.loadSearchResult(it) },
+            fetch = { hit -> DanmakuApi.loadSearchResult(hit).also { selected = hit } },
             hasAlternative = { DanmakuApi.hasAlternative() },
+            searchLocal = { DanmakuApi.searchLocalList(it) },
         ) { danmu ->
             if (host.isAttached() && key == host.scheduler.progressKey()) {
+                selected?.let { DanmakuApi.rememberSeries(seriesKey, it) }
                 DanmuSettingsState.open = true
                 checkDanmu(danmu)
             }

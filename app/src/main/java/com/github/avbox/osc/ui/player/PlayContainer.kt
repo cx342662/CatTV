@@ -24,6 +24,7 @@ import com.github.avbox.osc.player.PlaybackEngine
 import com.github.avbox.osc.player.PlaybackHostApi
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.player.SkipSegment
+import com.github.avbox.osc.player.SkipSegmentPolicy
 import com.github.avbox.osc.player.PlaybackPage
 import com.github.avbox.osc.player.PlaybackService
 import com.github.avbox.osc.player.PlaybackSession
@@ -154,10 +155,14 @@ class PlayContainer(
         if (playing.sourceKey != info.sourceKey || playing.id != info.id ||
             playing.playFlag != info.playFlag || playing.playIndex != info.playIndex) return false
         val snapshot = (playerController as? VideoPlayerController)?.progressSnapshot() ?: return false
-        if (snapshot.positionMs.toLong() !in segment.startMs until segment.endMs ||
-            segment.endMs > snapshot.durationMs || kernelView == null) return false
-        seekFromMediaSession(segment.endMs)
-        return true
+        if (kernelView == null || !scheduler.attemptState().skipEndPending) return false
+        val count = playing.seriesMap?.get(playing.playFlag)?.size ?: 0
+        return SkipSegmentPolicy.skip(
+            segment, snapshot.positionMs.toLong(), snapshot.durationMs.toLong(),
+            hasNext = playing.playIndex in 0 until (count - 1),
+            complete = scheduler::onPlaybackCompleted,
+            seek = ::seekFromMediaSession,
+        )
     }
 
     internal fun setPictureInPictureMode(enabled: Boolean) {
@@ -282,6 +287,7 @@ class PlayContainer(
         val e = engine ?: return
         handedOver = true
         danmuLoadController?.setVideoView(null)
+        subtitles.detachSubtitleOutput()
         e.detachForHandover(this)
     }
 
@@ -290,6 +296,7 @@ class PlayContainer(
         endCastPrepare()
         qualitySelectedListener = null
         videoSizeReadyListener = null
+        subtitles.detachSubtitleOutput()
         if (!handedOver) engine?.detach(this)
         overlays.cancelPreloadToast()
         danmuLoadController?.setVideoView(null)

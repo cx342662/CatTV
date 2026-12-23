@@ -83,6 +83,8 @@ internal fun FollowRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onWatchedChange: (Boolean) -> Unit,
+    onEditSchedule: () -> Unit,
+    onCalendar: () -> Unit,
 ) {
     var progressEntered by rememberSaveable { mutableStateOf(false) }
     val days = FollowDays.decode(follow.updateDays)
@@ -96,7 +98,10 @@ internal fun FollowRow(
         )
     }
     val hourText = formatReminderTime(follow.updateHour)
-    val scopedDay = selectedDay?.takeIf { it in days }
+    val scopedDay = selectedDay?.takeIf { it in days } ?: today.takeIf { selectedDay == null && it in days }
+    val eps = totalEpisodes ?: followEpisodeTotal(history)
+    val current = eps?.let { FollowListRules.current(history, it) }
+    val remaining = FollowListRules.behind(history, eps)
     val scheduleText = when {
         days.isEmpty() -> stringResource(R.string.following_no_schedule)
         scopedDay == today -> stringResource(R.string.following_update_today_time, hourText)
@@ -133,6 +138,18 @@ internal fun FollowRow(
                         .fillMaxSize()
                         .clip(RoundedCornerShape(FollowPosterCorner)),
                 )
+                if (!editMode && !watched && remaining != null && remaining > 0) {
+                    Text(
+                        stringResource(R.string.film_behind, remaining),
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp))
+                            .padding(vertical = 3.dp, horizontal = 5.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (editMode) {
                     SelectCircle(
                         selected = selected,
@@ -159,24 +176,35 @@ internal fun FollowRow(
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    val statusText = stringResource(
-                        if (watched) R.string.following_watched else R.string.following_not_watched,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(FollowStatusDotSize)
-                            .clip(CircleShape)
-                            .background(if (watched) SuccessGreen else MaterialTheme.colorScheme.error)
-                            .semantics { contentDescription = statusText },
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    if (days.isNotEmpty()) {
+                        val statusText = stringResource(
+                            if (watched) R.string.following_watched else R.string.following_not_watched,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(FollowStatusDotSize)
+                                .clip(CircleShape)
+                                .background(if (watched) SuccessGreen else MaterialTheme.colorScheme.error)
+                                .semantics { contentDescription = statusText },
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    val editSchedule = stringResource(R.string.film_edit_schedule)
                     AVBoxOptionMenuAction(
-                        options = listOf(
+                        options = if (days.isEmpty()) listOf(editSchedule) else listOf(
                             stringResource(R.string.following_not_watched),
                             stringResource(R.string.following_watched),
+                            editSchedule,
+                            stringResource(R.string.film_calendar),
                         ),
-                        selectedIndex = if (watched) 1 else 0,
-                        onSelect = { index -> onWatchedChange(index == 1) },
+                        selectedIndex = if (days.isEmpty()) -1 else if (watched) 1 else 0,
+                        onSelect = { index ->
+                            when {
+                                days.isEmpty() || index == 2 -> onEditSchedule()
+                                index == 3 -> onCalendar()
+                                else -> onWatchedChange(index == 1)
+                            }
+                        },
                         contentDescription = stringResource(R.string.player_menu_more),
                     )
                 }
@@ -207,11 +235,8 @@ internal fun FollowRow(
                         )
                     }
                 }
-                val eps = followEpisodeTotal(history, totalEpisodes)
-                val episodeFraction = eps?.let { total ->
-                    ((history?.playIndex ?: 0) + 1).coerceIn(1, total).toFloat() / total
-                }
-                val barProgress = playedPercent?.let { it / 100f } ?: episodeFraction ?: 0f
+                val episodeFraction = if (eps != null && current != null) current.toFloat() / eps else null
+                val barProgress = episodeFraction ?: playedPercent?.let { it / 100f } ?: 0f
                 val barColor = MaterialTheme.colorScheme.primary
                 val progressAnim = remember {
                     Animatable(if (progressEntered) barProgress else 0f)
@@ -236,9 +261,10 @@ internal fun FollowRow(
                         drawStopIndicator = {},
                     )
                     val progressText = when {
-                        history != null && eps != null -> stringResource(
+                        eps != null && (current == null || current == 0) -> stringResource(R.string.film_latest, eps)
+                        current != null -> stringResource(
                             R.string.history_episode_progress,
-                            (history.playIndex + 1).coerceIn(1, eps),
+                            current,
                             eps,
                         )
                         playedPercent != null -> stringResource(R.string.history_watched_percent, (barProgress * 100).roundToInt())
@@ -259,9 +285,9 @@ internal fun FollowRow(
     }
 }
 
-private fun followEpisodeTotal(history: VodInfo?, totalEpisodes: Int?): Int? {
+private fun followEpisodeTotal(history: VodInfo?): Int? {
     if (history == null) return null
     val numberedEpisode = history.playNote.isNullOrEmpty() || EpisodeTotals.isNumberedEpisode(history.playNote)
     if (!numberedEpisode) return null
-    return totalEpisodes ?: parseEpisodeTotal(history.note) ?: parseEpisodeTotal(history.state)
+    return parseEpisodeTotal(history.note) ?: parseEpisodeTotal(history.state)
 }

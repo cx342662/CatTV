@@ -10,7 +10,7 @@ internal fun normalizeControlSize(value: Int): Int = ((value.coerceIn(60, 120) +
 
 internal object ControlSizeState {
     private val keys = listOf("control_size_top", "control_size_clover", "control_size_nav_height", "control_size_nav_icon", "control_size_search", "control_size_search_icon")
-    private var current by mutableStateOf(keys.map { if (com.github.avbox.osc.util.AppContextHolder.context() == null) DEFAULT_CONTROL_SIZE else normalize(KV.get(it, DEFAULT_CONTROL_SIZE)) })
+    private var current by mutableStateOf(keys.map { if (!KV.initialized) DEFAULT_CONTROL_SIZE else normalize(KV.get(it, DEFAULT_CONTROL_SIZE)) })
     val values: List<Int> get() = current
     fun scale(index: Int): Float = current[index] / 100f
     fun normalize(value: Int): Int = normalizeControlSize(value)
@@ -21,7 +21,7 @@ internal object ControlSizeState {
         current = current.toMutableList().also { it[index] = next }
     }
     private const val gapKey = com.github.avbox.osc.util.KVKeys.HOME_ICON_GAP
-    var iconGap by mutableStateOf(if (com.github.avbox.osc.util.AppContextHolder.context() == null) 12
+    var iconGap by mutableStateOf(if (!KV.initialized) 12
         else KV.get(gapKey, 12).coerceIn(4, 24))
         private set
 

@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.github.avbox.osc.R
 import com.github.avbox.osc.util.TmdbImages
 import com.github.avbox.osc.player.state.PlayerUiState
+import com.github.avbox.osc.player.state.PlaybackSettingsState
 import com.github.avbox.osc.ui.player.CastSheet
 import com.github.avbox.osc.ui.player.PlayContainer
 import com.github.avbox.osc.ui.player.PlayerSkipOverlay
@@ -157,10 +158,17 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     
     val scope = rememberCoroutineScope()
     val target by vm.entry.collectAsState()
-    val entry = remember(target) { DetailEntryPreview(target) }
-    var backdropPic by remember(target) { mutableStateOf("") }
-    var backdropSeed by remember(target) { mutableStateOf<Int?>(null) }
-    val pendingPic = vm.pendingPicture
+    val wideEntry = layout.tablet || isLandscapeNow
+    val sizes = com.github.avbox.osc.ui.components.rememberHeroImageSizes()
+    val matchedUrl = remember(target, logoEpoch, wideEntry, sizes, pageState) {
+        vm.entryArtwork(target, wideEntry)?.let {
+            com.github.avbox.osc.ui.components.tmdbUrlOf(it, if (wideEntry) sizes.backdrop else sizes.poster)
+        }
+    }
+    val entry = remember(target, matchedUrl) { DetailEntryPreview(target, matchedUrl) }
+    var backdropPic by remember(target, matchedUrl) { mutableStateOf("") }
+    var backdropSeed by remember(target, matchedUrl) { mutableStateOf<Int?>(null) }
+    val pendingPic = vm.pendingPicture.ifBlank { matchedUrl.orEmpty() }
     val backdropSource = backdropPic.ifEmpty { pendingPic }
     val backdropSeedArgb = backdropSeed ?: HomeBackdrop.seedOf(pendingPic)
     val darkTheme = AppThemeState.isDark(isSystemInDarkTheme()) || flatHero
@@ -419,10 +427,31 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                         update = { player ->
                             player.uiState()?.let { state ->
                                 state.featureTitle = titleInfo?.name.orEmpty()
+                                state.featureEpisode = titleInfo?.let { info ->
+                                    val episodes = info.seriesMap?.get(info.playFlag)
+                                    val episode = episodes?.getOrNull(info.playIndex) ?: return@let null
+                                    episodeNumbersFor(listOf(episode)).first().takeIf { it > 0 && (episodes.size > 1 ||
+                                        episode.name.orEmpty().contains("集") || episode.name.orEmpty().contains(Regex("(?i)E[P]?\\d+"))) }
+                                        ?: (info.playIndex + 1).takeIf { episodes.size > 1 }
+                                }
                                 state.featureLogoUrl = logoPath?.takeIf { it.isNotBlank() }?.let(TmdbImages::logoUrl)
                             }
                         },
                         modifier = Modifier.fillMaxSize(),
+                    )
+                    FilmEntrance(
+                        entry, playSignal, playerContainer.uiState(),
+                        visible = !inPictureInPicture && !exitingFullscreen && (inlinePlayer || full || fullBox || enteringFullscreen),
+                        settled = !inTransition && !rotating,
+                        title = titleInfo?.name ?: target?.title.orEmpty(),
+                        picture = backdropSource.ifBlank { titleInfo?.pic.orEmpty() },
+                        logoPath = logoPath,
+                        episode = titleInfo?.let { info ->
+                            info.seriesMap?.get(info.playFlag)?.takeIf { it.size > 1 }
+                                ?.getOrNull(info.playIndex)?.name
+                        }.orEmpty(),
+                        style = PlaybackSettingsState.config.posterTransition,
+                        durationMs = PlaybackSettingsState.config.posterTransitionMs,
                     )
                     if (!inPictureInPicture && PlaybackRatings.enabled) {
                         val metadata by vm.tmdbDetail.collectAsState()

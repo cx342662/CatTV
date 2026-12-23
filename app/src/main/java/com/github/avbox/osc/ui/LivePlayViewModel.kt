@@ -53,7 +53,20 @@ internal data class LiveTimeshiftUi(
     val isBackState: Boolean = false,
 )
 
+internal data class LiveChannelChoice(val groupIndex: Int, val position: Int, val channel: LiveChannelItem)
+
+internal fun LiveChannelListUi.choices(groups: List<LiveChannelGroup>, groupIndex: Int?, favoritesOnly: Boolean) =
+    groups.asSequence()
+        .filter { it.groupIndex !in lockedGroups && (favoritesOnly || it.groupIndex == groupIndex) }
+        .flatMap { group ->
+            group.liveChannels.orEmpty().asSequence().mapIndexedNotNull { index, channel ->
+                if (!favoritesOnly || channel.channelName in favorites) LiveChannelChoice(group.groupIndex, index, channel)
+                else null
+            }
+        }.toList()
+
 internal data class LiveChannelListUi(
+    val favorites: Set<String> = emptySet(),
     val rows: List<LiveListRow> = emptyList(),
     val tappedGroupIndex: Int = 0,
     val playingGroupIndex: Int = 0,
@@ -187,6 +200,25 @@ internal class LivePlayViewModel : ViewModel() {
 
     internal fun setLandscapeNow(landscape: Boolean) {
         updateFrame { it.copy(landscapeNow = landscape) }
+    }
+
+    private val favoritesKey = "live.channel.favorites.v1"
+
+    internal fun loadFavorites() {
+        val names = runCatching {
+            val array = org.json.JSONArray(KV.get(favoritesKey, "[]"))
+            (0 until array.length()).map { array.getString(it) }.toSet()
+        }.getOrDefault(emptySet())
+        updateChannelList { it.copy(favorites = names) }
+    }
+
+    internal fun toggleFavorite(name: String) {
+        if (name.isBlank()) return
+        val old = state.value.channelList.favorites
+        val names = if (name in old) old - name else old + name
+        if (KV.put(favoritesKey, org.json.JSONArray(names).toString())) {
+            updateChannelList { it.copy(favorites = names) }
+        }
     }
 
     internal fun setOverlayVisible(visible: Boolean) {

@@ -283,6 +283,52 @@ class DiscoveryUiTest {
         assertEquals(defaults, orderedHomeRows(saved, "site", defaults))
     }
 
+    @Test fun sectionMotionIsPreviewedThenCommittedOnlyForItsOwnSource() {
+        var saved = ""
+        compose.setContent {
+            TestSurface {
+                Box(Modifier.fillMaxSize().padding(14.dp), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
+                    HomeLayoutDraft("site", defaults, defaults) { rows, reset ->
+                        saved = saveHomeRows("{}", "site", rows, reset)
+                    }
+                }
+            }
+        }
+        fun edit(title: String) = compose.onNodeWithContentDescription(label(R.string.list_motion_row, title)).performClick()
+        fun chip(id: Int) = compose.onNode(hasText(label(id)) and hasAnyAncestor(isDialog()))
+        edit("电影")
+        chip(R.string.list_motion_inherit).assertIsSelected()
+        chip(R.string.list_motion_fan).performClick().assertIsSelected()
+        compose.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.SetProgress))
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(1300f) }
+        compose.onNodeWithText("1300 ms").assertIsDisplayed()
+        chip(R.string.list_motion_replay).performClick()
+        capture("motion-picker", compose.onNode(isDialog()))
+        text(R.string.common_confirm).performClick()
+        edit("电视剧")
+        chip(R.string.list_motion_off).performClick()
+        text(R.string.common_confirm).performClick()
+        edit("电影")
+        chip(R.string.list_motion_fan).assertIsSelected()
+        chip(R.string.list_motion_flip).performClick()
+        text(R.string.common_cancel).performClick()
+        assertTrue(saved.isEmpty())
+        capture("motion-rows")
+        text(R.string.common_save).performClick()
+        val actual = orderedHomeRows(saved, "site", defaults)
+        assertEquals(PosterEffect(PosterMotion.Fan, 1300), actual.first { it.categoryId == "1" }.motion)
+        assertEquals(PosterMotion.Off, actual.first { it.categoryId == "2" }.motion?.style)
+        assertEquals(defaults, orderedHomeRows(saved, "other", defaults))
+        edit("电影")
+        chip(R.string.list_motion_inherit).performClick()
+        text(R.string.common_confirm).performClick()
+        text(R.string.common_save).performClick()
+        assertNull(orderedHomeRows(saved, "site", defaults).first { it.categoryId == "1" }.motion)
+        text(R.string.discovery_reset).performClick()
+        text(R.string.common_save).performClick()
+        assertEquals(defaults, orderedHomeRows(saved, "site", defaults))
+    }
+
     @Test fun dragAcrossGroupsAndHideOnlyCommitsOnSave() {
         var result = ""
         compose.setContent {

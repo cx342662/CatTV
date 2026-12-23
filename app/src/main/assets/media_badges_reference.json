@@ -132,7 +132,8 @@
       "color": "#00000000",
       "borderColor": "#00000000",
       "isExpanded": true
-    }
+    },
+    {"id": "genre", "name": "影视类型", "color": "#00000000", "borderColor": "#00000000", "isExpanded": true}
   ],
   "filters": [
     {
@@ -10079,6 +10080,33 @@
       "tagStyle": "filled and bordered",
       "isEnabled": true,
       "type": "filter"
-    }
+    },
+    {"id": "genre-action", "groupId": "genre", "name": "动作", "aliases": ["动作", "動作", "Action"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-adventure", "groupId": "genre", "name": "冒险", "aliases": ["冒险", "冒險", "Adventure"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-animation", "groupId": "genre", "name": "动画", "aliases": ["动画", "動畫", "Animation", "动漫", "動漫"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-comedy", "groupId": "genre", "name": "喜剧", "aliases": ["喜剧", "喜劇", "Comedy"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-crime", "groupId": "genre", "name": "犯罪", "aliases": ["犯罪", "Crime"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-documentary", "groupId": "genre", "name": "纪录片", "aliases": ["纪录片", "紀錄片", "Documentary", "記錄片"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-drama", "groupId": "genre", "name": "剧情", "aliases": ["剧情", "劇情", "Drama"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-family", "groupId": "genre", "name": "家庭", "aliases": ["家庭", "Family"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-fantasy", "groupId": "genre", "name": "奇幻", "aliases": ["奇幻", "Fantasy"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-history", "groupId": "genre", "name": "历史", "aliases": ["历史", "歷史", "History"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-horror", "groupId": "genre", "name": "恐怖", "aliases": ["恐怖", "Horror"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-music", "groupId": "genre", "name": "音乐", "aliases": ["音乐", "音樂", "Music"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-mystery", "groupId": "genre", "name": "悬疑", "aliases": ["悬疑", "懸疑", "Mystery"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-romance", "groupId": "genre", "name": "爱情", "aliases": ["爱情", "愛情", "Romance"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-science-fiction", "groupId": "genre", "name": "科幻", "aliases": ["科幻", "Science Fiction", "Sci-Fi"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-tv-movie", "groupId": "genre", "name": "电视电影", "aliases": ["电视电影", "電視電影", "TV Movie"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-thriller", "groupId": "genre", "name": "惊悚", "aliases": ["惊悚", "驚悚", "Thriller"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-war", "groupId": "genre", "name": "战争", "aliases": ["战争", "戰爭", "War"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-western", "groupId": "genre", "name": "西部", "aliases": ["西部", "Western"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-action-adventure", "groupId": "genre", "name": "动作冒险", "aliases": ["动作冒险", "動作冒險", "Action & Adventure", "动作与冒险"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-kids", "groupId": "genre", "name": "儿童", "aliases": ["儿童", "兒童", "Kids"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-news", "groupId": "genre", "name": "新闻", "aliases": ["新闻", "新聞", "News"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-reality", "groupId": "genre", "name": "真人秀", "aliases": ["真人秀", "Reality"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-sci-fi-fantasy", "groupId": "genre", "name": "科幻奇幻", "aliases": ["科幻奇幻", "Sci-Fi & Fantasy", "科幻与奇幻"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-soap", "groupId": "genre", "name": "肥皂剧", "aliases": ["肥皂剧", "肥皂劇", "Soap"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-talk", "groupId": "genre", "name": "脱口秀", "aliases": ["脱口秀", "脫口秀", "Talk"], "pattern": "(?!)", "isEnabled": true, "type": "filter"},
+    {"id": "genre-war-politics", "groupId": "genre", "name": "战争政治", "aliases": ["战争政治", "戰爭政治", "War & Politics", "战争与政治"], "pattern": "(?!)", "isEnabled": true, "type": "filter"}
   ]
 }

@@ -1,0 +1,37 @@
+<resources>
+    <string name="film_logo_pin">Keep TMDB title logo visible</string>
+    <string name="film_logo_hint">Show the title logo at the top left even when controls are hidden</string>
+    <string name="film_transition">Poster transition on playback</string>
+    <string name="film_original">Original</string>
+    <string name="film_curtain">Curtain</string>
+    <string name="film_tiles">Mosaic</string>
+    <string name="film_loading">Loading video</string>
+    <string name="film_douban">Douban picks</string>
+    <string name="film_tmdb">TMDB picks</string>
+    <string name="film_no_picks">Recommendations unavailable. Showing source picks for now.</string>
+    <string name="film_check">Check for new episodes</string>
+    <string name="film_today">Today %1$d</string>
+    <string name="film_unseen">To watch %1$d</string>
+    <string name="film_behind">%1$d to watch</string>
+    <string name="film_latest">Up to ep. %1$d</string>
+    <string name="film_no_new">No new episodes to catch up on</string>
+    <string name="film_edit_schedule">Edit schedule</string>
+    <string name="film_calendar">Add to calendar</string>
+    <string name="film_calendar_missing">No calendar app is available</string>
+    <string name="film_broadcast">%1$s airs</string>
+    <string name="film_iris">Iris</string>
+    <string name="film_blinds">Blinds</string>
+    <string name="film_duration">Opening duration</string>
+    <string name="film_screen">Cinema scope</string>
+    <string name="film_focus">Soft dissolve</string>
+    <string name="film_leak">Light leak</string>
+    <string name="film_classic">Classic</string>
+    <string name="film_modern">Cinematic</string>
+    <string name="film_preview">Replay preview</string>
+    <string name="film_signature">CatTV picks</string>
+    <string name="film_cat">Cat silhouette</string>
+    <string name="film_aurora">Aurora</string>
+    <string name="film_warp">Star flight</string>
+    <string name="film_ink">Ink wash</string>
+    <string name="film_shutter">Lens aperture</string>
+</resources>

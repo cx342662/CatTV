@@ -125,3 +125,4 @@ logs/
 .deepseek/
 .iso_forensics/
 .tools/
+/app/src/main/jniLibs/arm64-v8a/libnode.so

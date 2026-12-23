@@ -122,6 +122,13 @@ internal fun rememberHeroPager(count: Int): androidx.compose.foundation.pager.Pa
 }
 
 // Keep the active recommendation set alive across lazy item disposal on tablets.
+// A slow original can take longer than the slideshow interval. Do not cancel
+// it every five seconds, but always move on if a provider never responds.
+internal suspend fun awaitHeroTurn(ready: () -> Boolean) {
+    kotlinx.coroutines.withTimeoutOrNull(12_000L) { snapshotFlow(ready).first { it } }
+    delay(5_000L)
+}
+
 internal class HeroSession {
     val artwork = androidx.compose.runtime.mutableStateMapOf<Movie.Video, String>()
     val captions = mutableMapOf<Movie.Video, Caption>()
@@ -159,11 +166,13 @@ internal fun HeroSpotlight(
     val immersive = dual && fadeToBackdrop
     val lifecycleOwner = LocalLifecycleOwner.current
     val dragging by pagerState.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(lifecycleOwner, pagerState, count, dragging, pagerState.settledPage, immersive) {
+    val completedPages = remember(videos) { androidx.compose.runtime.mutableStateMapOf<Int, Int>() }
+    LaunchedEffect(lifecycleOwner, pagerState, videos, dragging, pagerState.settledPage, immersive) {
         if (count <= 1 || dragging) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                delay(5000)
+                val page = pagerState.settledPage
+                awaitHeroTurn { completedPages[page % count] == page }
                 if (!pagerState.isScrollInProgress && (!immersive || scrollOffset() == 0)) {
                     val next = (pagerState.currentPage + 1).takeIf { it < pagerState.pageCount } ?: count * (HERO_SPOTLIGHT_PAGES_PER_SET / 2)
                     pagerState.animateScrollToPage(next)
@@ -181,6 +190,31 @@ internal fun HeroSpotlight(
     val settledVideo = videos[settledPage % count]
     val captions = session?.captions ?: remember(videos) { mutableMapOf<Movie.Video, HeroSession.Caption>() }
     // Keep the same effects alive as an adjacent poster becomes the current one.
+    val artTitles by com.github.avbox.osc.util.HomeSettings.artTitles.collectAsState()
+    val tablet = com.github.avbox.osc.ui.adaptive().tablet
+    val heroSize = rememberHeroImageSizes().let { if (tablet) it.backdrop else it.poster }
+    val imageWidth = if (tablet) with(androidx.compose.ui.platform.LocalDensity.current) {
+        LocalConfiguration.current.screenWidthDp.dp.roundToPx().coerceIn(640, 1920)
+    } else 480
+    val imageHeight = if (tablet) imageWidth * 9 / 16 else 720
+    val artworkCache = session?.artwork ?: remember(videos, artTitles, tablet) { androidx.compose.runtime.mutableStateMapOf<Movie.Video, String>() }
+    val logoEpoch by com.github.avbox.osc.util.TmdbImages.configEpoch.collectAsState()
+    val logos = remember(videos, artTitles, logoEpoch) { androidx.compose.runtime.mutableStateMapOf<Movie.Video, String>() }
+    val heroArtwork = artworkCache[settledVideo].orEmpty()
+    // Give the visible page the path right away. VodPoster retains the site
+    // artwork while fetching the preview and full image at the display size.
+    LaunchedEffect(settledVideo, artTitles, tablet) {
+        if ((tablet || artTitles) && !artworkCache.containsKey(settledVideo)) {
+            val artwork = loadArtwork(settledVideo)
+            snapshotFlow { pagerState.isScrollInProgress }.first { !it }
+            if (!artworkCache.containsKey(settledVideo)) artworkCache[settledVideo] = artwork
+        }
+    }
+    LaunchedEffect(settledVideo, logos, artTitles, logoEpoch) {
+        if (artTitles && logos[settledVideo] == null) {
+            loadLogo(settledVideo).takeIf { it.isNotBlank() }?.let { logos[settledVideo] = it }
+        }
+    }
     val ratingSlots = remember { kotlinx.coroutines.sync.Semaphore(2) }
     val doubanSlots = remember { kotlinx.coroutines.sync.Semaphore(2) }
     for (index in heroRatingWindow(pagerState.currentPage, count)) {
@@ -206,54 +240,28 @@ internal fun HeroSpotlight(
             }
         }
     }
-    val artTitles by com.github.avbox.osc.util.HomeSettings.artTitles.collectAsState()
-    val tablet = com.github.avbox.osc.ui.adaptive().tablet
-    val heroSize = rememberHeroImageSizes().let { if (tablet) it.backdrop else it.poster }
-    val imageWidth = if (tablet) with(androidx.compose.ui.platform.LocalDensity.current) {
-        LocalConfiguration.current.screenWidthDp.dp.roundToPx().coerceIn(640, 1920)
-    } else 480
-    val imageHeight = if (tablet) imageWidth * 9 / 16 else 720
-    val artworkCache = session?.artwork ?: remember(videos, artTitles, tablet) { androidx.compose.runtime.mutableStateMapOf<Movie.Video, String>() }
-    val logoEpoch by com.github.avbox.osc.util.TmdbImages.configEpoch.collectAsState()
-    val logos = remember(videos, artTitles, logoEpoch) { androidx.compose.runtime.mutableStateMapOf<Movie.Video, String>() }
-    LaunchedEffect(settledVideo, logos, artTitles, logoEpoch) {
-        if (artTitles && logos[settledVideo] == null) {
-            loadLogo(settledVideo).takeIf { it.isNotBlank() }?.let { logos[settledVideo] = it }
-        }
-    }
-    val heroArtwork = artworkCache[settledVideo].orEmpty()
-    val imageContextForArtwork = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(settledVideo, artTitles, tablet) {
-        if ((tablet || artTitles) && !artworkCache.containsKey(settledVideo)) {
-            val artwork = loadArtwork(settledVideo)
-            if (artwork.isNotEmpty()) {
-                val result = coil3.SingletonImageLoader.get(imageContextForArtwork).execute(
-                    coil3.request.ImageRequest.Builder(imageContextForArtwork).data(tmdbUrlOf(artwork, heroSize)).size(imageWidth, imageHeight).build())
-                if (result !is coil3.request.SuccessResult) return@LaunchedEffect
-            }
-            snapshotFlow { pagerState.isScrollInProgress }.first { !it }
-            if (!artworkCache.containsKey(settledVideo)) artworkCache[settledVideo] = artwork
-        }
-    }
     val imageContext = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(settledVideo, artTitles, videos, tablet, logoEpoch) {
+        if (count < 2) return@LaunchedEffect
         delay(800)
         val next = videos[(settledPage + 1) % count]
         val loader = coil3.SingletonImageLoader.get(imageContext)
         val requests = mutableListOf<coil3.request.Disposable>()
         try {
             com.github.avbox.osc.util.VodImages.largePosterUrl(next.pic)?.takeIf { it.isNotBlank() }?.let {
-                requests += loader.enqueue(coil3.request.ImageRequest.Builder(imageContext).data(it).size(imageWidth, imageHeight).build())
+                val preview = com.github.avbox.osc.util.VodImages.heroPreviewUrl(it, next.pic) ?: it
+                requests += loader.enqueue(coil3.request.ImageRequest.Builder(imageContext).data(preview).size(imageWidth, imageHeight).build())
             }
             if ((tablet || artTitles) && !artworkCache.containsKey(next)) {
                 val artwork = loadArtwork(next)
-                val ready = if (artwork.isEmpty()) true else loader.execute(
-                    coil3.request.ImageRequest.Builder(imageContext).data(tmdbUrlOf(artwork, heroSize))
-                        .size(imageWidth, imageHeight).build()) is coil3.request.SuccessResult
-                if (ready) {
-                    snapshotFlow { pagerState.isScrollInProgress }.first { !it }
-                    if (!artworkCache.containsKey(next)) artworkCache[next] = artwork
+                if (artwork.isNotEmpty()) {
+                    val url = tmdbUrlOf(artwork, heroSize)
+                    val preview = com.github.avbox.osc.util.VodImages.heroPreviewUrl(url, null) ?: url
+                    requests += loader.enqueue(coil3.request.ImageRequest.Builder(imageContext)
+                        .data(preview).size(imageWidth, imageHeight).build())
                 }
+                snapshotFlow { pagerState.isScrollInProgress }.first { !it }
+                if (!artworkCache.containsKey(next)) artworkCache[next] = artwork
             }
             if (artTitles) (logos[next] ?: loadLogo(next)).takeIf { it.isNotBlank() }?.let {
                 logos[next] = it
@@ -286,7 +294,8 @@ internal fun HeroSpotlight(
         if (!candidate.isNullOrBlank() && artworkCache[video] == candidate) return candidate
         return pinnedPaths[video] ?: candidate?.takeIf { it.isNotBlank() }?.also { pinnedPaths[video] = it }
     }
-    val settledPath = stablePath(settledVideo, heroArtwork.takeIf { it.isNotEmpty() } ?: settledTmdbPath?.takeIf { it.isNotEmpty() })
+    val overridePath = cardPathFor(settledVideo, tablet, hero = true)
+    val settledPath = if (overridePath != null) overridePath.takeIf { it.isNotBlank() } else stablePath(settledVideo, heroArtwork.takeIf { it.isNotEmpty() } ?: settledTmdbPath?.takeIf { it.isNotEmpty() })
     val settledUrl = settledPath?.let { tmdbUrlOf(it, heroSize) } ?: settledPic
 
     LaunchedEffect(settledPage, settledUrl) {
@@ -324,12 +333,13 @@ internal fun HeroSpotlight(
                     }
                 } else Modifier,
             ),
-            beyondViewportPageCount = 1,
+            beyondViewportPageCount = 0,
         ) { page ->
             val video = videos[page % count]
             val candidatePath = artworkCache[video]?.takeIf { it.isNotEmpty() }
                 ?: if (video.sourceKey == TMDB_SOURCE_KEY) null else LocalTmdbPosterLookup.current(video.name, video.year, video.en)?.takeIf { it.isNotEmpty() }
-            val pagePath = stablePath(video, candidatePath)
+            val override = if (video == settledVideo) overridePath else cardPathFor(video, tablet, hero = true)
+            val pagePath = if (override != null) override.takeIf { it.isNotBlank() } else stablePath(video, candidatePath)
             val pageUrl = pagePath?.let { tmdbUrlOf(it, heroSize) } ?: video.pic
 
             Box(
@@ -376,7 +386,9 @@ internal fun HeroSpotlight(
                     sourceKey = video.sourceKey,
                     tmdbCacheOnly = false,
                     altName = video.en,
+                    onFailure = { completedPages[page % count] = page },
                     onImage = { image ->
+                        completedPages[page % count] = page
                         val pic = pageUrl
                         if (!HomeBackdrop.has(pic)) {
                             scope.launch {

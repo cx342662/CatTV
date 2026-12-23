@@ -1,0 +1,16 @@
+<resources>
+    <string name="list_motion_title">海报入场特效</string>
+    <string name="list_motion_auto">自动</string>
+    <string name="list_motion_orbit">星环汇聚</string>
+    <string name="list_motion_cascade">落卡展开</string>
+    <string name="list_motion_off">关闭</string>
+    <string name="list_motion_flip">波浪翻牌</string>
+    <string name="list_motion_fan">扇形展开</string>
+    <string name="list_motion_slide">两侧滑入</string>
+    <string name="list_motion_edit">动效</string>
+    <string name="list_motion_row">%1$s入场动效</string>
+    <string name="list_motion_inherit">跟随全局</string>
+    <string name="list_motion_replay">重播</string>
+    <string name="list_motion_duration">动画时长</string>
+    <string name="list_motion_none">无动效</string>
+</resources>

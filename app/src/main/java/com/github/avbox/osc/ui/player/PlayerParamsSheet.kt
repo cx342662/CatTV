@@ -38,6 +38,7 @@ import com.github.avbox.osc.util.PlayerUtils
 import com.github.avbox.osc.util.SmartSkipSettings
 import com.github.avbox.osc.player.state.ParamsSheetState
 import com.github.avbox.osc.player.state.ParamsTab
+import com.github.avbox.osc.player.state.PlayerCorner
 import com.github.avbox.osc.ui.components.CapsuleSegmentedButton
 import com.github.avbox.osc.ui.components.SegmentOption
 import com.github.avbox.osc.ui.components.SegmentStyle
@@ -59,6 +60,8 @@ internal fun PlayerParamsSheet(
     onSubtitle: (() -> Unit)? = null,
     onSubtitleSearch: (() -> Unit)? = null,
     skipLookup: SkipLookup? = null,
+    corner: PlayerCorner,
+    updateCorner: (PlayerCorner) -> Unit,
 ) {
     PlayerPanel(onDismiss) { _, height ->
         val dismissThen = LocalPlayerSheetDismissThen.current
@@ -100,6 +103,8 @@ internal fun PlayerParamsSheet(
                                 }
                                 Spacer(Modifier.height(12.dp))
                             }
+                            ScreenSettings(corner, updateCorner)
+                            ParamsGroupDivider()
                             PlaybackParams(sheet, decodeChoice, osdVisible, onToggleOsd, skipLookup)
                         }
                         ParamsTab.Picture -> PictureParams(sheet.picture)
@@ -107,6 +112,27 @@ internal fun PlayerParamsSheet(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScreenSettings(corner: PlayerCorner, change: (PlayerCorner) -> Unit) {
+    ParamsGroupHeader(R.string.player_corner_title, valueText = stringResource(R.string.player_corner_hint))
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SheetButton(stringResource(R.string.player_corner_clock), { change(corner.copy(clock = !corner.clock)) },
+            Modifier.weight(1f), selected = corner.clock)
+        SheetButton(stringResource(R.string.player_corner_battery), { change(corner.copy(battery = !corner.battery)) },
+            Modifier.weight(1f), selected = corner.battery)
+    }
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        SheetButton(stringResource(R.string.player_corner_progress), { change(corner.copy(progress = !corner.progress)) },
+            Modifier.weight(1f), selected = corner.progress)
+        SheetButton(stringResource(R.string.player_locked_speed_hint),
+        { change(corner.copy(lockedSpeed = !corner.lockedSpeed)) },
+        Modifier.weight(1f), selected = corner.lockedSpeed)
     }
 }
 

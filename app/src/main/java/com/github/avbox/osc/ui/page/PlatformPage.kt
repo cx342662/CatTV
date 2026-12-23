@@ -32,6 +32,8 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.avbox.osc.R
+import com.github.avbox.osc.ui.rememberPosterEntrance
+import com.github.avbox.osc.util.PosterMotion
 import com.github.avbox.osc.bean.ChartFeed
 import com.github.avbox.osc.bean.ChartTitle
 import com.github.avbox.osc.bean.PlatformFilter
@@ -141,8 +143,11 @@ internal fun PlatformContent(
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 14.dp)) {
             val wrap = maxWidth < 311.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             val columns = if (maxWidth < 480.dp) 3 else (maxWidth.value / 128).toInt().coerceIn(4, 10)
+            val entrance = rememberPosterEntrance(PosterMotion.Cascade)
             key(state.feed, filter) {
-                LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize(),
+                val grid = rememberLazyGridState()
+                val animation = entrance.bind(grid, rows.size)
+                LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize().then(animation?.backdrop() ?: Modifier), state = grid,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -193,7 +198,10 @@ internal fun PlatformContent(
                             }
                         }
                     }
-                    items(rows, key = { it.id }) { row -> PlatformPoster(row, ink) { open(row) } }
+                    itemsIndexed(rows, key = { _, row -> row.id }) { index, row ->
+                        PlatformPoster(row, ink, animation?.card(index) ?: Modifier,
+                            animation?.caption(index) ?: Modifier) { open(row) }
+                    }
                     if (state.more) item("more", span = { GridItemSpan(maxLineSpan) }) {
                         if (state.appendError) {
                             TextButton(onClick = loadMore) { Text(stringResource(R.string.common_retry), color = ink) }
@@ -213,10 +221,10 @@ internal fun PlatformContent(
 }
 
 @Composable
-private fun PlatformPoster(row: ChartTitle, ink: Color, open: () -> Unit) {
+private fun PlatformPoster(row: ChartTitle, ink: Color, modifier: Modifier, caption: Modifier, open: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     val chip = Modifier.padding(5.dp).background(Color(0xC2101016), RoundedCornerShape(8.dp)).padding(6.dp, 3.dp)
-    Column(Modifier.clip(shape).clickable(role = Role.Button, onClick = open)) {
+    Column(modifier.clip(shape).clickable(role = Role.Button, onClick = open)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(shape).background(ink.copy(.08f))) {
             DiscoveryArtwork(Cover(row.name, row.poster, still = row.still), Modifier.fillMaxSize(), wide = false)
             if (row.year > 0) Text(row.year.toString(), Modifier.align(Alignment.TopStart).then(chip),
@@ -229,7 +237,7 @@ private fun PlatformPoster(row: ChartTitle, ink: Color, open: () -> Unit) {
                     fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Text(row.name, Modifier.padding(top = 6.dp, start = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(row.name, caption.padding(top = 6.dp, start = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
             fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, color = ink)
     }
 }

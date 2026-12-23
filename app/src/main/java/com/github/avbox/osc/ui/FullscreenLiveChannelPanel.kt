@@ -2,6 +2,9 @@ package com.github.avbox.osc.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.res.stringResource
+import com.github.avbox.osc.R
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -50,18 +53,20 @@ internal fun FullscreenLiveChannelPanel(
     onBrowseGroup: (Int) -> Unit,
     onBrowseGroupScrollChanged: (Int, Int) -> Unit,
     onSelectChannel: (Int, Int) -> Unit,
+    onFavorite: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val groups = channelList.rows.mapNotNull { row -> if (row.channel == null) row.group else null }
     // The ViewModel owns category selection and scroll position so the same
     // browse state survives the portrait/fullscreen composable swap.
+    var favoritesOnly by remember { mutableStateOf(false) }
     val selectedGroup = when {
         groups.any { it.groupIndex == channelList.browseGroupIndex } -> channelList.browseGroupIndex
         groups.any { it.groupIndex == channelList.playingGroupIndex } -> channelList.playingGroupIndex
         else -> groups.firstOrNull()?.groupIndex ?: 0
     }
     val groupListState = rememberLazyListState(
-        initialFirstVisibleItemIndex = channelList.browseGroupFirstVisibleIndex.coerceIn(0, (groups.size - 1).coerceAtLeast(0)),
+        initialFirstVisibleItemIndex = channelList.browseGroupFirstVisibleIndex.coerceIn(0, groups.size),
         initialFirstVisibleItemScrollOffset = channelList.browseGroupScrollOffset,
     )
     LaunchedEffect(groupListState) {
@@ -69,13 +74,13 @@ internal fun FullscreenLiveChannelPanel(
             .distinctUntilChanged()
             .collect { (index, offset) -> onBrowseGroupScrollChanged(index, offset) }
     }
-    val group = groups.firstOrNull { it.groupIndex == selectedGroup }
-    val locked = group != null && channelList.lockedGroups.contains(group.groupIndex)
-    val channels = if (locked) emptyList() else group?.liveChannels.orEmpty()
+    val channels = remember(groups, channelList.lockedGroups, channelList.favorites, selectedGroup, favoritesOnly) {
+        channelList.choices(groups, selectedGroup, favoritesOnly)
+    }
     val channelState = rememberLazyListState()
-    LaunchedEffect(selectedGroup, channelList.playingChannelIndex) {
-        if (selectedGroup == channelList.playingGroupIndex) {
-            val current = channels.indexOfFirst { it.channelIndex == channelList.playingChannelIndex }
+    LaunchedEffect(selectedGroup, favoritesOnly, channelList.playingChannelIndex) {
+        if (favoritesOnly || selectedGroup == channelList.playingGroupIndex) {
+            val current = channels.indexOfFirst { it.groupIndex == channelList.playingGroupIndex && it.position == channelList.playingChannelIndex }
             if (current >= 0) channelState.scrollToItem(current)
         } else {
             channelState.scrollToItem(0)
@@ -93,8 +98,14 @@ internal fun FullscreenLiveChannelPanel(
             modifier = Modifier.width(150.dp).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
+            item(key = "favorites") {
+                Text(stringResource(R.string.common_collect),
+                    color = if (favoritesOnly) Color(0xFF171A22) else MainText,
+                    modifier = Modifier.fillMaxWidth().background(if (favoritesOnly) SelectedBackground else Color.Transparent, RoundedCornerShape(7.dp))
+                        .clickable { favoritesOnly = true }.padding(horizontal = 12.dp, vertical = 14.dp))
+            }
             itemsIndexed(groups, key = { _, item -> "overlay_group_${item.groupIndex}" }) { _, item ->
-                val selected = item.groupIndex == selectedGroup
+                val selected = !favoritesOnly && item.groupIndex == selectedGroup
                 var focused by remember { mutableStateOf(false) }
                 Surface(
                     modifier = Modifier
@@ -104,6 +115,7 @@ internal fun FullscreenLiveChannelPanel(
                             // Browsing a category must not expand/collapse the legacy
                             // channel rows. That structural rebuild was resetting the
                             // left category LazyColumn to its first item.
+                            favoritesOnly = false
                             onBrowseGroup(item.groupIndex)
                         }
                         .focusable(),
@@ -127,12 +139,16 @@ internal fun FullscreenLiveChannelPanel(
             modifier = Modifier.weight(1f).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            itemsIndexed(channels, key = { index, channel -> "overlay_channel_${selectedGroup}_${index}_${channel.channelIndex}" }) { index, channel ->
+            if (favoritesOnly && channels.isEmpty()) item {
+                Text(stringResource(R.string.collect_empty), color = DimText, modifier = Modifier.padding(14.dp))
+            }
+            itemsIndexed(channels, key = { _, row -> "channel_${row.groupIndex}_${row.position}" }) { _, (groupIndex, index, channel) ->
                 ChannelPanelRow(
                     item = channel,
-                    selected = selectedGroup == channelList.playingGroupIndex &&
-                        channel.channelIndex == channelList.playingChannelIndex,
-                    onClick = { onSelectChannel(selectedGroup, index) },
+                    selected = groupIndex == channelList.playingGroupIndex && index == channelList.playingChannelIndex,
+                    favorite = channel.channelName in channelList.favorites,
+                    onLongClick = { onFavorite(channel.channelName.orEmpty()) },
+                    onClick = { onSelectChannel(groupIndex, index) },
                 )
             }
         }
@@ -143,6 +159,8 @@ internal fun FullscreenLiveChannelPanel(
 private fun ChannelPanelRow(
     item: LiveChannelItem,
     selected: Boolean,
+    favorite: Boolean,
+    onLongClick: () -> Unit,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -150,7 +168,8 @@ private fun ChannelPanelRow(
         modifier = Modifier
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick,
+                onLongClickLabel = stringResource(if (favorite) R.string.detail_uncollect else R.string.detail_collect))
             .focusable(),
         shape = RoundedCornerShape(7.dp),
         color = if (selected) SelectedBackground else if (focused) FocusedBackground else Color(0x33202020),

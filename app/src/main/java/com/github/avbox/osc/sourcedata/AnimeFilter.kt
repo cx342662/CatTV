@@ -61,9 +61,12 @@ private val animeCache by lazy { android.util.LruCache<String, String>(18) }
 
 internal suspend fun animePage(selection: Map<String,String>, page: Int): AbsXml {
     val type = if (selection["format"] == "movie") "movie" else "tv"
-    val query = animeParams(selection, page)
+    return doubanPage(type, animeParams(selection, page), page)
+}
+
+internal suspend fun doubanPage(type: String, query: Map<String, String>, page: Int, refresh: Boolean = false): AbsXml {
     val key = "$type/$query"
-    val raw = animeCache.get(key) ?: withTimeoutOrNull(6000) {
+    val raw = animeCache.get(key)?.takeUnless { refresh } ?: withTimeoutOrNull(6000) {
         Http.once("https://m.douban.com/rexxar/api/v2/$type/recommend") {
             headers("Referer", "https://m.douban.com/")
             params(query)

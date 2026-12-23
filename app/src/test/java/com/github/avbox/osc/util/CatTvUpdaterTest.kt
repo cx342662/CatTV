@@ -14,13 +14,15 @@ class CatTvUpdaterTest {
     private val url = "https://github.com/cx342662/CatTV/releases/download/v1.4.0/mobile.apk"
 
     @Test fun onlyPublicProjectApksUseProxy() {
-        assertEquals(listOf("https://gh-proxy.com/$url", url), CatTvUpdater.downloadUrls(url, true))
+        assertEquals(listOf("https://gh-proxy.com/$url", "https://gh-proxy.org/$url", url), CatTvUpdater.downloadUrls(url, true))
+        assertEquals(listOf("https://gh-proxy.org/$url", "https://gh-proxy.com/$url", url),
+            CatTvUpdater.downloadUrls(url, true, secondFirst = true))
         assertEquals(listOf(url), CatTvUpdater.downloadUrls(url, false))
         assertEquals(listOf("$url?sig=test"), CatTvUpdater.downloadUrls("$url?sig=test", true))
         assertTrue(runCatching { CatTvUpdater.downloadUrls("https://example.org/app.apk", true) }.isFailure)
     }
 
-    @Test fun proxyFailureRetriesOriginalOnce() = kotlinx.coroutines.runBlocking {
+    @Test fun bothProxiesFailThenRetryOriginalOnce() = kotlinx.coroutines.runBlocking {
         val calls = mutableListOf<String>()
         val result = CatTvUpdater.downloadWithFallback(url,true) {
             calls.add(it)
@@ -28,7 +30,7 @@ class CatTvUpdaterTest {
             "ok"
         }
         assertEquals("ok", result)
-        assertEquals(listOf("https://gh-proxy.com/$url", url), calls)
+        assertEquals(listOf("https://gh-proxy.com/$url", "https://gh-proxy.org/$url", url), calls)
     }
 
     @Test fun cancelledDownloadDoesNotRetry() = kotlinx.coroutines.runBlocking {
@@ -139,5 +141,91 @@ class CatTvUpdaterTest {
         }
         assertTrue(failed.isFailure)
         assertEquals(listOf(api), routes)
+    }
+
+    @Test fun previewOptInAndTestPackagesStaySeparate() = kotlinx.coroutines.runBlocking {
+        val test = "CatTV-1.4.4-243-ARM64-Test.apk"
+        val releases = """[
+            {"tag_name":"v1.4.3","assets":[{"name":"${mobileApk.substringAfterLast('/')}","digest":"sha256:$digest",
+                "size":123,"browser_download_url":"$mobileApk"}]},
+            {"tag_name":"v1.4.4","prerelease":true,"assets":[
+                {"name":"$test","digest":"sha256:$digest","size":456,"browser_download_url":"${url.substringBeforeLast('/')}/$test"},
+                {"name":"mobile_coexist_arm64-v8a.apk","digest":"sha256:$digest","size":123,
+                    "browser_download_url":"${url.substringBeforeLast('/')}/mobile_coexist_arm64-v8a.apk"}]}
+        ]"""
+        val pkg = CatTvUpdater.TEST_PACKAGE
+        assertNull(CatTvUpdater.checkFeeds(pkg, "1.4.4", false, 242) { releases })
+        assertNull(CatTvUpdater.checkFeeds(pkg, "1.4.4", true, 243) { releases })
+        val next = CatTvUpdater.checkFeeds(pkg, "1.4.4", true, 242) { releases }
+        assertEquals(243, next?.buildNumber)
+        assertTrue(next?.assetUrl.orEmpty().endsWith(test))
+        assertEquals("1.4.3", CatTvUpdater.checkFeeds(packageId, "1.4.2") { releases }?.versionName)
+        val preview = CatTvUpdater.checkFeeds(packageId, "1.4.2", true) { releases }
+        assertEquals("1.4.4", preview?.versionName)
+        assertEquals(true, preview?.preview)
+        assertTrue(preview?.assetUrl.orEmpty().endsWith("_coexist_arm64-v8a.apk"))
+    }
+
+    @Test fun probesBoundReadsRejectTruncationAndWebPages() {
+        val sample = java.io.ByteArrayInputStream(byteArrayOf(80, 75, 3, 4) + ByteArray(300000))
+        CatTvUpdater.readSample(sample, 300004)
+        assertEquals(300004 - 256 * 1024, sample.available())
+        for (invalid in listOf("<html>".toByteArray(), byteArrayOf(80, 75, 3, 4))) {
+            assertTrue(runCatching { CatTvUpdater.readSample(invalid.inputStream(), 123) }.isFailure)
+        }
+    }
+
+    @Test fun originSelectedFirstStillFailsOverToBothLines() = kotlinx.coroutines.runBlocking {
+        val tried = mutableListOf<String>()
+        CatTvUpdater.downloadWithFallback(url, false, directFirst = true) {
+            tried.add(it)
+            if (tried.size < 3) error("retry")
+        }
+        assertEquals(CatTvUpdater.lines(CatTvUpdater.UpdateInfo("1.4.0", url, digest, 100)), tried)
+    }
+
+    @Test fun optInSchedulesOneJobAndClearsStaleOffersOnChannelChange() = kotlinx.coroutines.runBlocking {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val prefs = app.getSharedPreferences("mobile_updates", 0)
+        prefs.edit().clear().commit()
+        val checks = UpdateChecks(app)
+        val jobs = app.getSystemService(android.app.job.JobScheduler::class.java)
+        fun scheduled() = jobs.allPendingJobs.filter { it.service.className == UpdateCheckJob::class.java.name }
+        assertFalse(checks.automatic)
+        assertNull(checks.check(true) { error("no check when disabled") })
+        assertTrue(checks.setAutomatic(true))
+        assertTrue(checks.schedule())
+        val job = scheduled().single()
+        assertEquals(86400000L, job.intervalMillis)
+        assertTrue(job.isPersisted)
+        assertEquals(android.app.job.JobInfo.NETWORK_TYPE_ANY, job.networkType)
+        assertTrue(checks.due())
+        val update = CatTvUpdater.UpdateInfo("1.4.5", mobileApk, digest, 12345, "changes")
+        assertEquals(update, checks.check(true) { update })
+        assertFalse(checks.due())
+        assertEquals(update, UpdateChecks(app).cached())
+        assertNull(checks.check(true) { error("should only run once in 24 hours") })
+        assertTrue(checks.due(System.currentTimeMillis() + 86400001L))
+        checks.setChannel(!checks.preview)
+        assertNull(checks.cached())
+        assertTrue(checks.due())
+        assertTrue(checks.setAutomatic(false))
+        assertTrue(scheduled().isEmpty())
+        assertFalse(checks.due())
+        assertEquals(update, checks.check { update })
+        prefs.edit().clear().commit()
+        Unit
+    }
+
+    @Test fun disablingAutomaticChecksDiscardsInFlightJob() = kotlinx.coroutines.runBlocking {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val checks = UpdateChecks(app)
+        checks.setAutomatic(true)
+        val offered = checks.check(true) {
+            checks.setAutomatic(false)
+            CatTvUpdater.UpdateInfo("1.4.5", mobileApk, digest, 12345)
+        }
+        assertNull(offered)
+        assertNull(checks.cached())
     }
 }

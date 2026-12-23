@@ -10,6 +10,8 @@ data class TmdbSearchHit(
     val year: Int,
     val posterPath: String,
     val originalLanguage: String? = null,
+    val selectedSeason: Int? = null,
+    val animation: Boolean = false,
 )
 
 data class TmdbCastMember(
@@ -49,6 +51,7 @@ data class TmdbEpisode(
     val seasonNumber: Int = 0,
     val episodeNumber: Int = 0,
     val overview: String? = null,
+    val airDate: String? = null,
 )
 
 data class TmdbEpisodeRef(

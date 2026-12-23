@@ -64,7 +64,7 @@
     <string name="discovery_offset">第 %1$d 栏后 · %2$s</string>
     <string name="discovery_hidden">已隐藏</string>
     <string name="discovery_edit_layout">编辑布局</string>
-    <string name="discovery_layout_hint">点栏目名修改文字，拖动右侧手柄排序。名称和顺序按片源保存。</string>
+    <string name="discovery_layout_hint">点栏目名改名，点动效预览海报入场，拖动右侧手柄排序。布局按片源保存。</string>
     <string name="discovery_hide">隐藏</string>
     <string name="discovery_reveal">显示</string>
     <string name="discovery_drag">拖动 %1$s 排序</string>

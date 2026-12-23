@@ -39,8 +39,8 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // Release workflow can override the packaged version.
-        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 213
-        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.4.4"
+        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 245
+        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.4.5"
         multiDexEnabled = true
         val defaultTmdbKey = providers.gradleProperty("CATTV_TMDB_DEFAULT_KEY")
             .orElse(providers.environmentVariable("CATTV_TMDB_DEFAULT_KEY")).orNull.orEmpty().trim()
@@ -227,6 +227,7 @@ dependencies {
     }
     implementation(libs.coil.compose)
     implementation(libs.coil.svg)
+    implementation(libs.coil.gif)
     implementation(libs.re2j)
     implementation(libs.coil.network.okhttp)
     implementation(libs.materialkolor)

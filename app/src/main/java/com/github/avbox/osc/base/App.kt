@@ -30,6 +30,12 @@ import me.jessyan.autosize.unit.Subunits
 
 class App : Application() {
 
+    override fun registerActivityLifecycleCallbacks(callback: Application.ActivityLifecycleCallbacks) {
+        val type = callback.javaClass
+        if (isInjectedSearchMonitor(type.name, type.classLoader)) return
+        super.registerActivityLifecycleCallbacks(callback)
+    }
+
     override fun attachBaseContext(base: Context) {
         if (com.github.avbox.osc.util.RuntimeProcess.isNode()) {
             super.attachBaseContext(base)
@@ -163,4 +169,14 @@ class App : Application() {
             return instance
         }
     }
+}
+
+// This extension adds its own clickable view to the video surface on every resume.
+// Keep the explicit Danmaku.onClick action available through the player menu.
+internal fun isInjectedSearchMonitor(name: String, loader: ClassLoader?): Boolean {
+    if (name != "com.github.catvod.spider.Init\$1" || loader == null) return false
+    return runCatching {
+        val button = Class.forName("com.github.catvod.spider.DanmakuSearchButton", false, loader)
+        button.classLoader === loader && button.getDeclaredMethod("startMonitoring").returnType == Void.TYPE
+    }.getOrDefault(false)
 }

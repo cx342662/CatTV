@@ -50,7 +50,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,6 +90,7 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.ui.player.PLAYER_PRESS_SCALE
 import com.github.avbox.osc.ui.player.playerPressEffect
 import com.github.avbox.osc.ui.components.HeroImageSizes
+import com.github.avbox.osc.ui.components.awaitHeroTurn
 import com.github.avbox.osc.ui.components.ImagePalette
 import com.github.avbox.osc.ui.components.LocalTopBarGlassBackdrop
 import com.github.avbox.osc.ui.components.PosterSize
@@ -118,10 +118,6 @@ private const val DetailTopScrimAlpha = 0.32f
 private const val HeroCircleAlpha = 0.6f
 
 private const val HERO_IMAGE_HEIGHT_RATIO = 0.53f
-
-private const val HERO_ROLL_INTERVAL_MS = 5000L
-
-private const val HERO_ROLL_ANIM_MS = 300
 
 private val DetailHeroFadeStops = arrayOf(
     0.60f to 0.05f,
@@ -232,11 +228,24 @@ internal fun DetailTopScrim(modifier: Modifier = Modifier, alpha: Float = 1f) {
     )
 }
 
-internal class DetailEntryPreview(target: DetailNavStack.Target?) {
+internal class DetailEntryPreview(target: DetailNavStack.Target?, val matchedUrl: String? = null) {
     private val card = com.github.avbox.osc.ui.components.DisplayedPosters.get(target?.title, target?.picture)
-    private var last = java.lang.ref.WeakReference<Image>(null)
+    private var last by mutableStateOf(java.lang.ref.WeakReference<Image>(null))
     val image: Image? get() = last.get() ?: card
-    fun displayed(image: Image) { last = java.lang.ref.WeakReference(image) }
+    private var titleArt by mutableStateOf<Pair<String, java.lang.ref.WeakReference<Image>>?>(null)
+
+    fun displayedLogo(path: String, image: Image) {
+        if (logoFor(path) !== image) titleArt = path to java.lang.ref.WeakReference(image)
+    }
+
+    fun logoFor(path: String?): Image? = titleArt?.takeIf { it.first == path }?.second?.get()
+
+    fun displayed(image: Image) {
+        if (last.get() !== image) last = java.lang.ref.WeakReference(image)
+    }
+    var picking by mutableStateOf(false)
+        private set
+    fun pick(value: Boolean) { picking = value }
 }
 
 internal val LocalDetailEntry = androidx.compose.runtime.staticCompositionLocalOf<DetailEntryPreview?> { null }
@@ -402,7 +411,7 @@ internal fun DetailHero(
                     widthFraction = HeroFlatLogoWidthFraction,
                     color = captionColor,
                 )
-                DetailHeroInfoBlock(
+                DetailHeroInfoBlock(vm,
                     certifications = detail,
                     ratings = ratings,
                     metaTail = metaTail,
@@ -511,7 +520,7 @@ internal fun DetailHero(
                 )
             }
         }
-        if (!layout.split) DetailHeroInfoBlock(
+        if (!layout.split) DetailHeroInfoBlock(vm,
             certifications = detail,
             ratings = ratings,
             metaTail = metaTail,
@@ -565,7 +574,7 @@ private fun DetailHeroTopActions(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DetailHeroInfoBlock(
+private fun DetailHeroInfoBlock(vm: DetailViewModel,
     certifications: com.github.avbox.osc.bean.TmdbDetail?,
     ratings: Map<String, Double>,
     metaTail: String,
@@ -634,7 +643,13 @@ private fun DetailHeroInfoBlock(
                 colorFilter = ColorFilter.tint(Color.Black),
                 modifier = Modifier.size(22.dp),
             )
-            Text(
+            val caption = resumeCaption(vm)
+            if (caption != null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.tablet_resume), maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                    Text(caption, maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                }
+            } else Text(
                 text = stringResource(R.string.common_play),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
@@ -761,6 +776,7 @@ private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String
     }
     val logoPath by vm.tmdbLogoPath.collectAsState()
     val logo = logoPath.orEmpty()
+    val entry = LocalDetailEntry.current
     val urls = TmdbImages.logoCandidates(logo)
     var attempt by remember(urls) { mutableStateOf(0) }
     var ready by remember(urls) { mutableStateOf(false) }
@@ -775,7 +791,10 @@ private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String
         if (!ready) DetailHeroTitleText(title, color, startAligned)
         if (attempt < urls.size) {
             AsyncImage(
-                onSuccess = { ready = true },
+                onSuccess = {
+                    ready = true
+                    entry?.displayedLogo(logo, it.result.image)
+                },
                 onError = { attempt++ },
                 model = urls[attempt],
                 contentDescription = title,
@@ -875,6 +894,12 @@ internal fun DetailHeroPoster(
     val inline by vm.inlinePlayback.collectAsState()
     val videoPoster by com.github.avbox.osc.util.HeroPosterSettings.enabled.collectAsState()
     var videoReady by remember(title, picture, videoPoster) { mutableStateOf(false) }
+    if (entry?.picking == true) {
+        val detail by vm.tmdbDetail.collectAsState()
+        val config = LocalConfiguration.current
+        val landscape = adaptive().tablet || config.screenWidthDp > config.screenHeightDp
+        ArtworkPicker(vm, detail, landscape, onDismiss = { entry.pick(false) })
+    }
     Box(modifier) {
         if (videoPoster && !paused && !inline) {
             com.github.avbox.osc.ui.components.DetailVideoPoster(vm, Modifier.fillMaxSize()) { videoReady = it }
@@ -915,8 +940,7 @@ private fun DetailHeroPosterImage(
         vm.loadCustomHeroPoster(detail?.mediaType, detail?.tmdbId ?: 0, wide)
     }
     val selectionKey = "custom_hero_${detail?.mediaType}_${detail?.tmdbId}_$wide"
-    val selectedPath = chosen?.takeIf { it.first == selectionKey }?.second?.takeIf { it.isNotEmpty() }
-    var selectionOpen by remember(title, year) { mutableStateOf(false) }
+    val selectedPath = chosen[selectionKey]?.takeIf { it.isNotEmpty() }
 
     val heroKey = remember(title, altTitle, year, epoch) { listOf<Any?>(title, altTitle, year, epoch) }
     LaunchedEffect(vm, source, title, altTitle, year, epoch) {
@@ -927,10 +951,7 @@ private fun DetailHeroPosterImage(
             HeroImageSource.NONE -> Unit
         }
     }
-    LaunchedEffect(selectionOpen, source, tmdbActive, title, altTitle, year) {
-        if (selectionOpen && source == HeroImageSource.NONE && tmdbActive) vm.ensureTmdbHeroImages(title, altTitle, year)
-    }
-    val selectionModifier = modifier.combinedClickable(onClick = {}, onLongClick = { if (tmdbActive) selectionOpen = true })
+    val selectionModifier = modifier.combinedClickable(onClick = {}, onLongClick = { if (tmdbActive) entry?.pick(true) })
     val posterState by vm.tmdbHeroImages.collectAsState()
     val backdropState by vm.tmdbHeroBackdrops.collectAsState()
     val posterPathState by vm.tmdbPosterPath.collectAsState()
@@ -940,73 +961,7 @@ private fun DetailHeroPosterImage(
         HeroImageSource.NONE -> posterState?.takeIf { it.key == heroKey }?.paths
     }
     val urls = remember(images, source, sizes) { heroUrls(images, source, sizes) }
-    if (selectionOpen) {
-        var choiceBackdrop by remember { mutableStateOf(wide) }
-        var choiceLanguage by remember { mutableIntStateOf(0) }
-        var choiceSeason by remember { mutableStateOf<Int?>(null) }
-        val choices by vm.posterChoices.collectAsState()
-        LaunchedEffect(detail?.tmdbId, detail?.mediaType, choiceSeason) {
-            vm.loadPosterChoices(detail?.mediaType, detail?.tmdbId ?: 0, choiceSeason)
-        }
-        val filtered = choices.filter { choice ->
-            choice.backdrop == choiceBackdrop && when (choiceLanguage) {
-                1 -> choice.language == null
-                2 -> choice.language == "zh"
-                3 -> detail?.originalLanguage != null && choice.language == detail?.originalLanguage
-                else -> true
-            }
-        }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { selectionOpen = false },
-            title = { Text(stringResource(R.string.detail_poster_choose)) },
-            text = {
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.height(400.dp)) {
-                    item {
-                        androidx.compose.foundation.layout.Row {
-                            listOf(R.string.poster_portrait, R.string.poster_backdrop).forEachIndexed { index, label ->
-                                androidx.compose.material3.TextButton(onClick = { choiceBackdrop = index == 1; choiceSeason = null }) {
-                                    Text((if (choiceBackdrop == (index == 1)) "✓ " else "") + stringResource(label))
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        listOf(R.string.poster_language_all, R.string.poster_textless, R.string.poster_chinese, R.string.poster_original).forEachIndexed { index, label ->
-                            androidx.compose.material3.TextButton(onClick = { choiceLanguage = index }) {
-                                Text((if (choiceLanguage == index) "✓ " else "") + stringResource(label))
-                            }
-                        }
-                    }
-                    if (detail?.mediaType == "tv" && !choiceBackdrop) item {
-                        androidx.compose.material3.TextButton(onClick = { choiceSeason = null }) {
-                            Text((if (choiceSeason == null) "✓ " else "") + stringResource(R.string.poster_series))
-                        }
-                        detail?.seasons?.forEach { season ->
-                            androidx.compose.material3.TextButton(onClick = { choiceSeason = season.seasonNumber }) {
-                                Text((if (choiceSeason == season.seasonNumber) "✓ " else "") + stringResource(R.string.poster_season, season.seasonNumber))
-                            }
-                        }
-                    }
-                    if (filtered.isEmpty()) item { Text(stringResource(R.string.poster_no_matching)) }
-                    items(filtered.size) { item ->
-                        val choice = filtered[item]
-                        androidx.compose.material3.TextButton(onClick = {
-                            vm.chooseCustomHeroPoster(detail?.mediaType, detail?.tmdbId ?: 0, choiceBackdrop, choice.path)
-                            selectionOpen = false
-                        }) {
-                            coil3.compose.AsyncImage(model = tmdbUrlOf(choice.path, if (choiceBackdrop) sizes.backdrop else sizes.poster), contentDescription = null, modifier = Modifier.size(72.dp))
-                            Text((if (selectedPath == choice.path) "✓ " else "") + "${item + 1}")
-                        }
-                    }
-                }
-            },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = {
-                vm.chooseCustomHeroPoster(detail?.mediaType, detail?.tmdbId ?: 0, choiceBackdrop, "")
-                selectionOpen = false
-            }) { Text(stringResource(R.string.detail_poster_reset)) } },
-        )
-    }
-
+    val previewUrl = entry?.matchedUrl
     if (urls.isEmpty() || source == HeroImageSource.NONE) {
         val fixedPath = selectedPath ?: if (tmdbActive) posterPathState?.takeIf { it.key == heroKey }?.path else ""
         val resolving = (source != HeroImageSource.NONE && images == null) || fixedPath == null
@@ -1018,24 +973,25 @@ private fun DetailHeroPosterImage(
                 waitExpired = true
             }
         }
-        val fixedUrl = fixedPath?.takeIf { it.isNotEmpty() }?.let { tmdbUrlOf(it, sizes.poster) }
+        val fixedUrl = fixedPath?.takeIf { it.isNotEmpty() }?.let { tmdbUrlOf(it, if (wide && selectedPath != null) sizes.backdrop else sizes.poster) } ?: previewUrl
         LaunchedEffect(fixedUrl, picture) {
             val url = fixedUrl ?: picture
             if (!url.isNullOrEmpty()) onBackdropPic(url)
         }
-        if (resolving && !waitExpired && picture.isNullOrBlank() && entry?.image == null) {
+        if (resolving && fixedUrl == null && !waitExpired && picture.isNullOrBlank() && entry?.image == null) {
             DetailHeroPosterLoading(modifier)
             return
         }
         VodPoster(
             name = title,
-            pic = picture,
+            pic = picture?.takeIf { it.isNotBlank() } ?: previewUrl,
             size = sizes.poster,
             entryImage = remember(title, picture, fixedUrl, entry) { entry?.image },
             visibleHero = true,
             year = year,
             altName = altTitle,
             tmdbPath = fixedPath,
+            preferredUrl = fixedUrl.takeIf { selectedPath != null || previewUrl != null },
             tabletHero = adaptive().tablet,
             imageAlignment = if (wide) Alignment.Center else Alignment.TopCenter,
             modifier = selectionModifier,
@@ -1046,53 +1002,49 @@ private fun DetailHeroPosterImage(
     val seedIndex = remember(title, urls) {
         if (style == TmdbPosterStyle.Random) Random.nextInt(urls.size) else 0
     }
-    var index by remember(title, urls) { mutableIntStateOf(seedIndex) }
-    if (selectedPath == null && style == TmdbPosterStyle.Roll && urls.size > 1 && !paused) {
-        val lifecycleOwner = LocalLifecycleOwner.current
-        LaunchedEffect(lifecycleOwner, urls) {
-            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                while (true) {
-                    delay(HERO_ROLL_INTERVAL_MS)
-                    index = (index + 1) % urls.size
-                }
-            }
-        }
-    }
-    val context = LocalPlatformContext.current
-    androidx.compose.runtime.DisposableEffect(context, index, urls, paused, style) {
-        val disposable = if (!paused && style == TmdbPosterStyle.Roll && urls.size > 1) {
-            val request = ImageRequest.Builder(context).data(urls[(index + 1) % urls.size]).build()
-            SingletonImageLoader.get(context).enqueue(request)
-        } else null
-        onDispose { disposable?.dispose() }
-    }
     val displayUrls = selectedPath?.let { listOf(tmdbUrlOf(it, if (wide) sizes.backdrop else sizes.poster)) } ?: urls
     val pageCount = if (displayUrls.size > 1) Int.MAX_VALUE else 1
     val initialPage = if (displayUrls.size > 1) (Int.MAX_VALUE / 2 / displayUrls.size) * displayUrls.size + seedIndex else 0
     val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = initialPage) { pageCount }
-    var previousAutoIndex by remember(displayUrls) { mutableIntStateOf(index) }
-    LaunchedEffect(index, displayUrls) {
-        if (previousAutoIndex == index) return@LaunchedEffect
-        previousAutoIndex = index
-        if (selectedPath == null && style == TmdbPosterStyle.Roll && displayUrls.size > 1 && !pager.isScrollInProgress) {
-            val next = pager.currentPage + 1
-            if (next < pageCount) pager.animateScrollToPage(next)
+    val completedPages = remember(displayUrls) { androidx.compose.runtime.mutableStateMapOf<Int, Int>() }
+    if (selectedPath == null && style == TmdbPosterStyle.Roll && displayUrls.size > 1 && !paused) {
+        val lifecycleOwner = LocalLifecycleOwner.current
+        val page = pager.settledPage
+        val context = LocalPlatformContext.current
+        LaunchedEffect(lifecycleOwner, displayUrls, page) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    awaitHeroTurn { completedPages[page % displayUrls.size] == page }
+                    if (!pager.isScrollInProgress && pager.currentPage == page && page + 1 < pageCount) {
+                        pager.animateScrollToPage(page + 1)
+                    }
+                }
+            }
+        }
+        LaunchedEffect(context, page, displayUrls) {
+            delay(800)
+            val next = displayUrls[(page + 1) % displayUrls.size]
+            val preview = com.github.avbox.osc.util.VodImages.heroPreviewUrl(next, null) ?: return@LaunchedEffect
+            SingletonImageLoader.get(context).execute(ImageRequest.Builder(context).data(preview).build())
         }
     }
     LaunchedEffect(pager.settledPage, displayUrls) {
         onBackdropPic(displayUrls[pager.settledPage % displayUrls.size])
     }
-    var seedDelivered by remember(title, urls) { mutableStateOf(false) }
+    val loaded = remember(displayUrls) { androidx.compose.runtime.mutableStateMapOf<Int, java.lang.ref.WeakReference<Image>>() }
+    val current = loaded[pager.settledPage % displayUrls.size]?.get()
+    LaunchedEffect(current, pager.settledPage) { current?.let(onImage) }
     androidx.compose.foundation.pager.HorizontalPager(
         state = pager,
-        beyondViewportPageCount = 1,
+        beyondViewportPageCount = 0,
         key = { it },
         modifier = selectionModifier,
     ) { page ->
         VodPoster(
             name = title,
-            pic = picture,
+            pic = picture?.takeIf { it.isNotBlank() } ?: previewUrl,
             preferredUrl = displayUrls[page % displayUrls.size],
+            visibleHero = page == pager.settledPage,
             entryImage = remember(displayUrls, page, entry) { if (page == pager.currentPage) entry?.image else null },
             tabletHero = adaptive().tablet,
             imageAlignment = if (wide) Alignment.Center else Alignment.TopCenter,
@@ -1100,7 +1052,12 @@ private fun DetailHeroPosterImage(
             size = PosterSize.LARGE,
             resolveTmdb = false,
             modifier = Modifier.fillMaxSize().posterParallax(pager, page),
-            onImage = { image -> if (!seedDelivered && page == pager.settledPage) { seedDelivered = true; onImage(image) } },
+            onFailure = { completedPages[page % displayUrls.size] = page },
+            onImage = { image ->
+                val slot = page % displayUrls.size
+                completedPages[slot] = page
+                if (loaded[slot]?.get() !== image) loaded[slot] = java.lang.ref.WeakReference(image)
+            },
         )
     }
 

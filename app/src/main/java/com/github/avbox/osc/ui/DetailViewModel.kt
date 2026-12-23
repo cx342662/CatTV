@@ -39,7 +39,6 @@ import com.github.avbox.osc.util.HistoryHelper
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.LanguageManager
 import com.github.avbox.osc.sourcedata.Thunder
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +68,9 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.github.avbox.osc.ui.components.toVodInfo
+
+internal fun matchedEntryPath(custom: String, images: List<String>?, poster: String?): String? =
+    custom.takeIf { it.isNotBlank() } ?: images?.firstOrNull { it.isNotBlank() } ?: poster?.takeIf { it.isNotBlank() }
 
 internal fun episodeNumbersFor(items: List<VodInfo.VodSeries>): List<Int> =
     items.map { EpisodeMatcher.extractEpisodeNumber(it.name) }
@@ -182,7 +184,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     val tmdbPosterPath = _tmdbPosterPath.asStateFlow()
 
     fun seasonHintFor(name: String?, flag: String?): Int? =
-        TmdbApi.parseSeasonHint(name) ?: TmdbApi.parseSeasonHint(flag)
+        manualMatch(name, vodInfo?.year ?: 0)?.selectedSeason ?: TmdbApi.parseSeasonHint(name) ?: TmdbApi.parseSeasonHint(flag)
 
     fun doubanBinding(source: String?, id: String?, title: String, year: Int): String? {
         val configured = KV.get<String>(DoubanRatings.bindingKey(title, year))
@@ -233,7 +235,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val detail = tmdbDetail.value?.takeIf { tmdbDetailKey?.take(3) == listOf(info.name, info.en, info.year) }
         val manual = manualMatch(info.name, info.year)
         val target = if (manual == null) info else info.copy(skipMetadata = com.github.avbox.osc.bean.SkipMetadata(
-            tmdb = manual.id, mediaType = manual.mediaType, season = info.skipMetadata?.season))
+            tmdb = manual.id, mediaType = manual.mediaType, season = manual.selectedSeason ?: info.skipMetadata?.season))
         return skipMatcher.prepare(target, detail, allowTitleSearch)
     }
 
@@ -306,19 +308,62 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     }
 
     internal fun matchKey(title: String, year: Int) =
-        TmdbPoster.bindingKey(vodInfo?.sourceKey ?: firstsourceKey, vodInfo?.id, title, year)
+        TmdbPoster.bindingKey(vodInfo?.sourceKey ?: firstsourceKey, vodInfo?.id ?: vodId, title, year)
 
     internal fun matchedItem(key: String) = TmdbPoster.binding(key)
+
+    internal suspend fun seasonChoices(hit: TmdbSearchHit) = withContext(Dispatchers.IO) {
+        TmdbPoster.resolveDetail(hit.title, hit.year, match = hit)?.seasons.orEmpty()
+            .map { it.seasonNumber }.filter { it > 0 }.distinct().sorted()
+    }
 
     internal suspend fun searchTmdb(query: String) =
         withContext(Dispatchers.IO) { TmdbPoster.searchForBinding(query) }
 
     internal fun setMatch(key: String, hit: TmdbSearchHit?) {
+        bindingIndex()?.let { index ->
+            val previous = KV.get<String>(index)
+            if (previous != null && previous != key) KV.delete(previous)
+            if (hit == null) {
+                KV.delete(index)
+                KV.delete(index + "_title")
+            } else {
+                KV.put(index + "_title", vodInfo?.name.orEmpty())
+                KV.put(index, key)
+            }
+        }
         TmdbPoster.bind(key, hit)
     }
 
-    private fun manualMatch(title: String?, year: Int): TmdbSearchHit? =
-        if (title.isNullOrBlank() || !TmdbImages.isActive()) null else matchedItem(matchKey(title, year))
+    // List entries may omit the year or use a different title from the detail response.
+    private fun bindingIndex(): String? {
+        val source = vodInfo?.sourceKey ?: firstsourceKey
+        val id = vodInfo?.id ?: vodId
+        if (source.isBlank() || id.isBlank()) return null
+        return "entry_" + TmdbPoster.bindingKey(source, id, "", 0)
+    }
+
+    private fun manualMatch(title: String?, year: Int): TmdbSearchHit? {
+        if (!TmdbImages.isActive()) return null
+        val index = bindingIndex()
+        val saved = index?.let { KV.get<String>(it) }
+        val key = matchKey(title.orEmpty(), year)
+        index?.let { TmdbPoster.indexedBinding(it, title) }?.let { return it }
+        matchedItem(key)?.let {
+            if (index != null && saved != key) KV.put(index, key)
+            return it
+        }
+        return if (TmdbPoster.animated(vodInfo?.type, title)) TmdbPoster.cachedAnimation(title, year) else null
+    }
+
+    internal fun entryArtwork(target: DetailNavStack.Target?, wide: Boolean): String? {
+        if (target == null) return null
+        val match = manualMatch(target.title, target.year) ?: return null
+        val custom = KV.get("custom_hero_" + match.mediaType + "_" + match.id + "_" + wide, "")
+        val paths = if (wide) TmdbPoster.cachedBackdrops(target.title, target.year, target.altTitle, match)
+            else TmdbPoster.cachedImages(target.title, target.year, target.altTitle, match)
+        return matchedEntryPath(custom, paths, match.posterPath)
+    }
 
     fun ensureTmdbDetail(name: String?, altName: String?, year: Int) {
         if (name.isNullOrBlank()) {
@@ -403,16 +448,16 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 
-    private val _customHeroPoster = MutableStateFlow<Pair<String, String>?>(null)
+    private val _customHeroPoster = MutableStateFlow<Map<String, String>>(emptyMap())
     val customHeroPoster = _customHeroPoster.asStateFlow()
     private var customHeroPosterJob: kotlinx.coroutines.Job? = null
-    private val _posterChoices = MutableStateFlow<List<com.github.avbox.osc.bean.TmdbPosterChoice>>(emptyList())
+    private val _posterChoices = MutableStateFlow<List<com.github.avbox.osc.bean.TmdbPosterChoice>?>(null)
     val posterChoices = _posterChoices.asStateFlow()
     private var posterChoicesJob: kotlinx.coroutines.Job? = null
 
     fun loadPosterChoices(mediaType: String?, id: Int, season: Int?) {
         posterChoicesJob?.cancel()
-        _posterChoices.value = emptyList()
+        _posterChoices.value = null
         if (id <= 0 || mediaType.isNullOrBlank()) return
         posterChoicesJob = viewModelScope.launch {
             _posterChoices.value = TmdbPoster.posterChoices(mediaType, id, season)
@@ -421,12 +466,14 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
 
     fun loadCustomHeroPoster(mediaType: String?, id: Int, backdrop: Boolean) {
         customHeroPosterJob?.cancel()
-        _customHeroPoster.value = null
+        _customHeroPoster.value = emptyMap()
         if (id <= 0 || mediaType.isNullOrBlank()) return
         val key = "custom_hero_${mediaType}_${id}_$backdrop"
         customHeroPosterJob = viewModelScope.launch {
-            val path = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { KV.get(key, "") }
-            _customHeroPoster.value = key to path
+            val other = key.substringBeforeLast('_') + "_" + !backdrop
+            _customHeroPoster.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                mapOf(key to KV.get(key, ""), other to KV.get(other, ""))
+            }
         }
     }
 
@@ -436,7 +483,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val key = "custom_hero_${mediaType}_${id}_$backdrop"
         customHeroPosterJob = viewModelScope.launch {
             val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { KV.put(key, path) }
-            if (saved) _customHeroPoster.value = key to path
+            if (saved) {
+                _customHeroPoster.update { it + (key to path) }
+                TmdbImages.notifyConfigChanged()
+            }
             else com.github.avbox.osc.util.AppLog.e("Custom poster could not be saved")
         }
     }
@@ -653,12 +703,12 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         if (vodId.isNotEmpty()) return
         val target = parseTarget(intent) ?: return
         navStack.push(target)
-        val engine = PlaybackService.peek()
-        val playing = engine?.controller()?.vod()
+        val controller = PlaybackService.peek()?.controller()
+        val session = controller?.currentSession()
         if (com.github.avbox.osc.player.state.PlaybackSettingsState.config.backgroundPlayback &&
-            engine?.controller()?.isPlaybackStarted() == true && playing != null &&
-            playing.id == target.vodId && playing.sourceKey == target.sourceKey
+            session != null && session.matchesVideo(target.sourceKey, target.vodId) && controller.isPlaybackStarted()
         ) {
+            val playing = session.vod()
             vodId = target.vodId
             sourceKey = target.sourceKey
             firstsourceKey = target.sourceKey
@@ -963,9 +1013,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             if (detailVideo.pic.isNullOrEmpty() && vodPicture.isNotEmpty()) {
                 detailVideo.pic = vodPicture
             }
-            val keep = vodInfo?.takeIf { it.sourceKey == detailVideo.sourceKey }
+            val keep = vodInfo?.takeIf { it.id == detailVideo.id && it.sourceKey == detailVideo.sourceKey }
             val keepFlag = keep?.playFlag
-            val keepIndex = keep?.playIndex
             val source = ApiConfig.get().getSource(detailVideo.sourceKey ?: sourceKey)
             val isDouban = com.github.avbox.osc.sourcedata.SourceHelper.isDoubanSource(source)
             val matchesNavigation = com.github.avbox.osc.api.DoubanRatingResolver.sameTitle(detailVideo.name, vodName)
@@ -992,26 +1041,16 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                     if (HistoryHelper.isIncognito()) null else AppGraph.historyRepository.getVodInfo(recordKey, recordId)
                 }
                 if (detailToken != detailBuildToken || sourceKey != recordKey || vodId != recordId) return@launch
-                info = if (record != null) {
-                    info.copy(
-                        playIndex = maxOf(record.playIndex, 0),
-                        playFlag = record.playFlag,
-                        playerCfg = record.playerCfg,
-                        reverseSort = record.reverseSort,
-                    )
-                } else {
-                    info.copy(playIndex = 0, playFlag = null, playerCfg = "", reverseSort = false)
-                }
+                val selection = keep?.takeIf { keepFlag != null && !info.seriesMap?.get(keepFlag).isNullOrEmpty() }
+                    ?: record
+                val flag = selection?.playFlag?.takeIf { !info.seriesMap?.get(it).isNullOrEmpty() }
+                    ?: info.seriesMap?.entries?.firstOrNull { it.value.isNotEmpty() }?.key
+                info = info.copy(
+                    playFlag = flag, playerCfg = record?.playerCfg.orEmpty(),
+                    reverseSort = selection?.reverseSort == true,
+                )
                 if (info.reverseSort) info.reverse()
-                if (info.playFlag == null || info.seriesMap?.containsKey(info.playFlag) != true) {
-                    info = info.copy(playFlag = info.seriesMap?.keys?.firstOrNull())
-                }
-                if (keepFlag != null && info.seriesMap?.containsKey(keepFlag) == true) {
-                    info = info.copy(
-                        playFlag = keepFlag,
-                        playIndex = (keepIndex ?: 0).coerceIn(0, (info.seriesMap?.get(keepFlag)?.size ?: 1) - 1),
-                    )
-                }
+                info = info.copy(playIndex = EpisodeMatcher.restoredIndex(selection, info.seriesMap?.get(flag)))
                 val restored = restoredSelection(info)
                 info = info.copy(playFlag = restored.first, playIndex = restored.second)
                 resetEngineState(keepChips = true)
@@ -1350,13 +1389,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         }
         val preferredFlag = info.playFlag
         val preferredList = info.seriesMap?.get(preferredFlag)
-        var matched = findMatchingEpisodeIndex(episode, preferredList)
+        var matched = EpisodeMatcher.matchingEpisodeIndex(episode, preferredList)
         if (matched >= 0) {
             return preferredFlag to matched
         }
         for (flag in info.seriesFlags.orEmpty()) {
             if (flag.name.isNullOrEmpty() || flag.name == preferredFlag) continue
-            matched = findMatchingEpisodeIndex(episode, info.seriesMap?.get(flag.name))
+            matched = EpisodeMatcher.matchingEpisodeIndex(episode, info.seriesMap?.get(flag.name))
             if (matched >= 0) {
                 return flag.name to matched
             }
@@ -1411,7 +1450,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val currentSeries = oldList?.getOrNull(currentIndex)
         val newList = info.seriesMap?.get(flagName)
         val newIndex = if (newList != null && newList.isNotEmpty()) {
-            findSameEpisodeIndex(currentSeries, newList, currentIndex)
+            EpisodeMatcher.sameEpisodeIndex(currentSeries, newList, currentIndex)
         } else {
             info.playIndex
         }
@@ -1456,6 +1495,9 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         }
         _collected.value = !_collected.value
     }
+
+    internal suspend fun suggestedUpdateDays(info: VodInfo) =
+        com.github.avbox.osc.api.FollowSchedule.detect(info, info.name, info.sourceKey, info.id)
 
     fun saveFollow(days: Set<Int>, hour: Int) {
         val info = vodInfo ?: return
@@ -1558,8 +1600,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val newList = info.seriesMap?.get(newFlag) ?: return
         if (newList.isEmpty()) return
         val playingList = playing.seriesMap?.get(newFlag)
-        val playingSeries = playingList?.getOrNull(playing.playIndex.coerceIn(0, playingList.size - 1))
-        val newIndex = findSameEpisodeIndex(playingSeries, newList, playing.playIndex)
+        val playingSeries = playingList?.getOrNull(playing.playIndex)
+        val newIndex = EpisodeMatcher.sameEpisodeIndex(playingSeries, newList, playing.playIndex)
         val cfg = playing.playerCfg ?: info.playerCfg
         commitVodInfo(
             info.copy(
@@ -1620,72 +1662,6 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             copy[flag] = items
         }
         return copy
-    }
-
-    private fun findSameEpisodeIndex(current: VodInfo.VodSeries?, target: List<VodInfo.VodSeries>, fallback: Int): Int {
-        if (target.isEmpty()) return 0
-        if (target.size == 1) return 0
-        if (current == null || current.name.isNullOrEmpty()) {
-            return fallback.coerceIn(0, target.size - 1)
-        }
-        val currentEpisode = extractEpisodeNumber(current.name)
-        var matched = -1
-        var best = 0
-        target.forEachIndexed { i, series ->
-            val score = episodeMatchScore(current.name, currentEpisode, series.name)
-            if (score > best) {
-                best = score
-                matched = i
-            }
-        }
-        return if (matched >= 0) matched else fallback.coerceIn(0, target.size - 1)
-    }
-
-    private fun findMatchingEpisodeIndex(current: VodInfo.VodSeries?, target: List<VodInfo.VodSeries>?): Int {
-        if (target.isNullOrEmpty()) return -1
-        if (target.size == 1) return 0
-        if (current == null || current.name.isNullOrEmpty()) return -1
-        val currentEpisode = extractEpisodeNumber(current.name)
-        var matched = -1
-        var best = 0
-        target.forEachIndexed { i, series ->
-            val score = episodeMatchScore(current.name, currentEpisode, series.name)
-            if (score > best) {
-                best = score
-                matched = i
-            }
-        }
-        return matched
-    }
-
-    private fun episodeMatchScore(currentName: String?, currentEpisode: Int, targetName: String?): Int {
-        if (currentName.isNullOrEmpty() || targetName.isNullOrEmpty()) return 0
-        if (targetName.equals(currentName, ignoreCase = true)) return 100
-        if (currentEpisode >= 0 && extractEpisodeNumber(targetName) == currentEpisode) return 80
-        val currentLower = currentName.lowercase(Locale.ROOT)
-        val targetLower = targetName.lowercase(Locale.ROOT)
-        if (currentEpisode < 0 && currentName.length >= 2 && targetLower.contains(currentLower)) return 70
-        if (currentEpisode < 0 && targetName.length >= 2 && currentLower.contains(targetLower)) return 60
-        return 0
-    }
-
-    private fun extractEpisodeNumber(name: String?): Int {
-        if (name.isNullOrEmpty()) return -1
-        return try {
-            var text = name.replace(Regex("\\[.*?]|\\(.*?\\)"), "")
-            text = text.replace(Regex("\\b(19|20)\\d{2}\\b"), "")
-            text = text.lowercase(Locale.ROOT).replace(Regex("2160p|1080p|720p|480p|4k|h26[45]|x26[45]|mp4"), "")
-
-        val matcher = Regex("(?i)(?:ep|第|e|[\\-\\.\\s])\\s?(\\d{1,4})").find(text) // i18n: keep(选集序号匹配关键字)
-            if (matcher != null) {
-                matcher.groupValues[1].toInt()
-            } else {
-                val number = text.replace(Regex("\\D+"), "")
-                if (number.isNotEmpty()) number.toInt() else -1
-            }
-        } catch (_: Exception) {
-            -1
-        }
     }
 
     override fun onCleared() {

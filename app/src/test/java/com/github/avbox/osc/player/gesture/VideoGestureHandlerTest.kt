@@ -6,6 +6,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoGestureHandlerTest {
+    @Test fun swappedSidesUseInitialTouchAndPlayerWidth() {
+        val r = Recorder()
+        val h = VideoGestureHandler(r)
+        val swapped = session(width = 800, screenWidth = 1100).copy(volumeOnLeft = true)
+        h.beginSession(swapped, 390f, 200f)
+        assertTrue(h.onMove(410f, 300f, 8f))
+        h.endSession(cancelled = false, nowMs = 400L)
+        h.beginSession(swapped, 440f, 300f)
+        assertTrue(h.onMove(440f, 200f, 8f))
+        assertEquals(listOf("volume:100.0", "brightness:-100.0"), r.calls)
+    }
+
+    @Test fun swappingDoesNotEnableDisabledGesturesOrChangeSeek() {
+        val r = Recorder()
+        val h = VideoGestureHandler(r)
+        val swapped = session(verticalSlidingDisabled = true).copy(volumeOnLeft = true)
+        h.beginSession(swapped, 200f, 200f)
+        assertFalse(h.onMove(200f, 300f, 8f))
+        h.endSession(cancelled = false, nowMs = 400L)
+        h.beginSession(swapped, 200f, 200f)
+        assertTrue(h.onMove(450f, 200f, 8f))
+        assertEquals(listOf("seekPreview:250.0"), r.calls)
+    }
+
     @Test fun responsiveVerticalStartsBeforeOldThresholdAndUpdatesDuringMove() {
         val recorder = Recorder()
         val handler = VideoGestureHandler(recorder)

@@ -1,6 +1,8 @@
 package com.github.avbox.osc.ui.page
 
 import com.github.avbox.osc.data.VodFollow
+import com.github.avbox.osc.bean.Movie
+import com.github.avbox.osc.bean.VodInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -78,6 +80,37 @@ class FollowListRulesTest {
         val items = listOf(entry(recordId = 1, days = "", addedTime = 100L))
         assertEquals(1, FollowListRules.visible(items, null).size)
         assertEquals(0, FollowListRules.visible(items, 3).size)
+    }
+
+    @Test fun updatesUseTheActiveLineAndIgnoreTrailers() {
+        fun line(name: String, labels: List<String>) = Movie.Video.UrlBean.UrlInfo().apply {
+            flag = name
+            beanList = labels.map { Movie.Video.UrlBean.UrlInfo.InfoBean(it, "") }.toMutableList()
+        }
+        val video = Movie.Video().apply {
+            urlBean = Movie.Video.UrlBean().apply {
+                infoList = mutableListOf(
+                    line("A", listOf("第12集", "第11集", "预告13")),
+                    line("B", listOf("EP16", "EP15", "4K", "20261221")),
+                )
+            }
+        }
+        assertEquals(12, FollowListRules.latest(video, "A"))
+        assertEquals(16, FollowListRules.latest(video, null))
+        val history = VodInfo(playNote = "第9集", playIndex = 1, reverseSort = true)
+        assertEquals(3, FollowListRules.behind(history, 12))
+        assertEquals(0, FollowListRules.behind(history, 9))
+        assertEquals(null, FollowListRules.behind(history.copy(playNote = "预告片"), 12))
+        assertEquals(12, FollowListRules.behind(null, 12))
+        assertEquals(8, FollowListRules.latest(Movie.Video().apply { note = "更新至08集" }, null))
+    }
+
+    @Test fun nextAiringUsesFutureLocalTimeAndCanCrossWeekOrYear() {
+        val now = java.time.ZonedDateTime.parse("2026-12-31T20:15:00+08:00")
+        assertEquals(now.withHour(21).withMinute(0), FollowListRules.nextAiring(setOf(3), 21, now))
+        assertEquals(now.plusDays(1).withHour(19).withMinute(0), FollowListRules.nextAiring(setOf(3, 4), 19, now))
+        assertEquals(now.plusWeeks(1).withMinute(0), FollowListRules.nextAiring(setOf(3), 20, now))
+        assertEquals(null, FollowListRules.nextAiring(emptySet(), 18, now))
     }
 
     private fun follow(recordId: Int, days: String, hour: Int): VodFollow = VodFollow().apply {

@@ -1,13 +1,14 @@
-name: Publish CatTV Android 1.4.4
+name: Publish CatTV Android 1.4.5
 
 on:
   push:
     branches:
-      - release/mobile-v1.4.4
+      - release/mobile-v1.4.5
     paths:
       - "app/**"
       - "pyramid/**"
       - "scripts/prepare_bundled_node.py"
+      - "docs/mobile-1.4.5.md"
       - ".github/workflows/mobile-panconfig-lifecycle.yml"
   workflow_dispatch:
 
@@ -15,12 +16,12 @@ permissions:
   contents: write
 
 env:
-  VERSION_NAME: "1.4.4"
-  VERSION_CODE: "213"
+  VERSION_NAME: "1.4.5"
+  VERSION_CODE: "245"
 
 jobs:
   test-and-build:
-    if: github.ref == 'refs/heads/release/mobile-v1.4.4'
+    if: github.ref == 'refs/heads/release/mobile-v1.4.5'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout mobile fix branch
@@ -55,6 +56,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Prepare pinned ARM64 local matching runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download node-runtime --repo "$GITHUB_REPOSITORY" --pattern node-arm64-v1.ctnode --dir "$RUNNER_TEMP"
+          python3 scripts/prepare_bundled_node.py "$RUNNER_TEMP/node-arm64-v1.ctnode" app/src/main/jniLibs/arm64-v8a/libnode.so
+
       - name: Restore existing CatTV release signing key
         env:
           CATTV_KEYSTORE_BASE64: ${{ secrets.CATTV_KEYSTORE_BASE64 }}
@@ -85,7 +94,7 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease \
             "-PCATTV_VERSION_NAME=$VERSION_NAME" "-PCATTV_VERSION_CODE=$VERSION_CODE" \
-            -PCATTV_APPLICATION_ID=com.cattv.mobile -PCATTV_PLAY_ABI=arm64-v8a -PCATTV_FULL=false --no-daemon --stacktrace
+            -PCATTV_APPLICATION_ID=com.cattv.mobile -PCATTV_PLAY_ABI=arm64-v8a -PCATTV_FULL=true --no-daemon --stacktrace
 
       - name: Verify APK package and ABI
         env:
@@ -119,11 +128,15 @@ jobs:
           grep -q '^lib/arm64-v8a/' "$RUNNER_TEMP/release-files.txt"
           if grep -E '^lib/(armeabi-v7a|x86|x86_64)/' "$RUNNER_TEMP/release-files.txt"; then exit 1; fi
           if grep -q '^assets/media-badges/' "$RUNNER_TEMP/release-files.txt"; then echo "Unexpected embedded badge images"; exit 1; fi
-          if grep -Ei '(^|/)libnode[.]so$|[.]ctnode$' "$RUNNER_TEMP/debug-files.txt" "$RUNNER_TEMP/release-files.txt"; then
-            echo "Node.js must be installed on demand"
-            exit 1
-          fi
-          grep -Fx 'lib/arm64-v8a/libcattv_node.so' "$RUNNER_TEMP/release-files.txt"
+          if grep -Ei '[.]ctnode$|/index[.]config[.]js$' "$RUNNER_TEMP/debug-files.txt" "$RUNNER_TEMP/release-files.txt"; then exit 1; fi
+          for file in "$APK" "$RELEASE_APK"; do
+            unzip -p "$file" lib/arm64-v8a/libnode.so > "$RUNNER_TEMP/packed-node.so"
+            test "$(stat -c '%s' "$RUNNER_TEMP/packed-node.so")" -gt 80000000
+            readelf -h "$RUNNER_TEMP/packed-node.so" | grep 'AArch64'
+            unzip -t "$file" lib/arm64-v8a/libcattv_node.so
+            unzip -p "$file" assets/licenses/Node-LICENSE.txt | cmp app/src/main/assets/licenses/Node-LICENSE.txt -
+          done
+          unzip -p "$APK" lib/arm64-v8a/libnode.so | cmp "$RUNNER_TEMP/packed-node.so" -
           if grep -q 'libcattv_motion.so' "$RUNNER_TEMP/release-files.txt"; then exit 1; fi
           unzip -p "$RELEASE_APK" assets/logvar.zip | cmp app/src/main/assets/logvar.zip -
           python3 scripts/check_ffmpeg_registry.py "$RELEASE_APK"
@@ -132,7 +145,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: CatTV-mobile-1.4.4-verification-arm64
+          name: CatTV-mobile-1.4.5-verification-arm64
           path: |
             app/build/outputs/apk/*-signature.txt
             app/build/outputs/apk/release-badging.txt
@@ -150,11 +163,17 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/release/AVBox_release.apk "dist/CatTV_${VERSION_NAME}_${VERSION_CODE}_coexist_arm64-v8a.apk"
           python3 - <<'PY'
-          import hashlib, json, os, pathlib
+          import hashlib, json, os, pathlib, xml.etree.ElementTree as ET
           version = os.environ['VERSION_NAME']
           apk, = pathlib.Path('dist').glob('*.apk')
           url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/v{version}/{apk.name}"
           notes = pathlib.Path(f'docs/mobile-{version}.md').read_text(encoding='utf-8')
+          log = ET.parse('app/src/main/res/values/release_log.xml').getroot()
+          if not log.find("string[@name='release_log_versions']").text.endswith(f"{version} ({os.environ['VERSION_CODE']})"):
+              raise SystemExit('Changelog version mismatch')
+          for item in [log.find("string[@name='release_log_node']"), *log.findall("string-array/item")]:
+              if item.text not in notes:
+                  raise SystemExit('In-app changelog and release notes differ')
           if url not in notes or ('https://gh-proxy.com/' + url) not in notes:
               raise SystemExit('Release notes must match the update URL')
           data = dict(version=version, versionCode=int(os.environ['VERSION_CODE']),

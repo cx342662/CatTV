@@ -27,6 +27,12 @@ internal fun ResourceSwitchCenter(
     onDismiss: () -> Unit, onManage: () -> Unit, onCat: () -> Unit, startInterfaces: Boolean = false,
     group: Set<SubscribeSource>? = null, groupTitle: String? = null,
 ) {
+    var media by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    if (media != null) {
+        PersonalMedia(media == "emby") { media = null }
+        return
+    }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val subscriptions by vm.subscribeItems.collectAsStateWithLifecycle()
     val active by vm.activeSubscribeIndex.collectAsStateWithLifecycle()
     var interfaces by remember { mutableStateOf(startInterfaces) }
@@ -101,14 +107,21 @@ internal fun ResourceSwitchCenter(
                 IconButton(onClick=onDismiss){ Text("×",style=MaterialTheme.typography.headlineSmall) }
             }
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(false to "站点", true to "接口").forEach { (value, label) ->
-                    val selected = interfaces == value
-                    Box(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                val drives = androidx.compose.ui.res.stringResource(com.github.avbox.osc.R.string.media_drives)
+                listOf("站点", "接口", drives, "Emby").forEachIndexed { index, label ->
+                    val selected = index == (if (interfaces) 1 else 0)
+                    Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(24.dp))
                         .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                        .clickable { interfaces = value; query = "" }, contentAlignment = Alignment.Center) {
-                        Text(label, color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface)
+                        .clickable {
+                            when (index) {
+                                2 -> media = "drives"
+                                3 -> media = "emby"
+                                else -> { interfaces = index == 1; query = "" }
+                            }
+                        }, contentAlignment = Alignment.Center) {
+                        Text(label, style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }
@@ -143,7 +156,10 @@ internal fun ResourceSwitchCenter(
                         else -> ""
                     }
                     ResourceRow(sub.displayTitle(), sub == subscriptions.getOrNull(active), latency,
-                        subscriptionIcon(sub.url, stats, local)) {
+                        subscriptionIcon(sub.url, stats, local), edit = {
+                            onDismiss()
+                            com.github.avbox.osc.ui.ConfigManageActivity.editSubscription(context, sub.url)
+                        }, small = false) {
                         if (sub != subscriptions.getOrNull(active) && !vm.isSubscribeDisabled(sub)) { vm.switchSubscribe(sub); onDismiss() }
                     }
                 } else itemsIndexed(sites) { _, site ->
@@ -170,12 +186,12 @@ internal fun ResourceSwitchCenter(
 }
 
 @Composable
-private fun ResourceRow(name: String, selected: Boolean, latency: String, icon: String?, edit: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun ResourceRow(name: String, selected: Boolean, latency: String, icon: String?, edit: (() -> Unit)? = null, small: Boolean = true, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clip(RoundedCornerShape(14.dp))
         .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
         .combinedClickable(onClick = onClick, onLongClick = edit).padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        SourceAvatar(name, icon, small = edit != null)
+        SourceAvatar(name, icon, small = small)
         Column(Modifier.weight(1f)) {
         Text(name, style = MaterialTheme.typography.bodyMedium,
             maxLines = 2, overflow = TextOverflow.Ellipsis,

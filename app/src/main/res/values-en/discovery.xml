@@ -64,7 +64,7 @@
     <string name="discovery_offset">After row %1$d · %2$s</string>
     <string name="discovery_hidden">Hidden</string>
     <string name="discovery_edit_layout">Edit layout</string>
-    <string name="discovery_layout_hint">Tap a name to edit it. Drag the handles to reorder. Names and order are saved per source.</string>
+    <string name="discovery_layout_hint">Tap a name to rename it or Effect to preview the posters. Drag to reorder. Layouts are saved per source.</string>
     <string name="discovery_hide">Hide</string>
     <string name="discovery_reveal">Show</string>
     <string name="discovery_drag">Drag %1$s to reorder</string>

@@ -48,8 +48,8 @@ class SubtitleViewModel : ViewModel() {
         }
     }
 
-    fun getSubtitleUrl(subtitle: SourceSubtitle, subtitleLoader: SubtitleLoader) {
-        subtitleUrlFromAssrt(subtitle, subtitleLoader, null)
+    fun getSubtitleUrl(subtitle: SourceSubtitle, failed: Runnable? = null, subtitleLoader: SubtitleLoader) {
+        subtitleUrlFromAssrt(subtitle, subtitleLoader, failed)
     }
 
     fun pickEpisodeSubtitle(releaseUrl: String?, episodeName: String?, fileNameHint: String?,
@@ -143,59 +143,21 @@ class SubtitleViewModel : ViewModel() {
         }
     }
 
-    private val regexShooterFileOnclick = Pattern.compile("onthefly\\(\"(\\d+)\",\"(\\d+)\",\"([\\s\\S]*)\"\\)")
-
     private suspend fun fetchSubtitleFiles(subtitle: SourceSubtitle): Pair<List<SourceSubtitle>?, Boolean> {
         val url = subtitle.url ?: return null to true
         return try {
-            val content = Http.get(url)
+            val html = Http.get(url)
             withContext(Dispatchers.IO) {
-                try {
-                    val data = ArrayList<SourceSubtitle>()
-                    val doc = Jsoup.parse(content)
-                    val items = doc.select("#detail-filelist .waves-effect")
-                    if (items.size > 0) {
-                        for (item in items) {
-                            val onclick = item.attr("onclick")
-                            if (TextUtils.isEmpty(onclick)) continue
-                            val matcher = regexShooterFileOnclick.matcher(onclick)
-                            if (matcher.find()) {
-                                val fileName = matcher.group(3)
-                                if (!isSupportedSubtitleFile(fileName)) continue
-                                val downloadUrl = String.format("https://secure.assrt.net/download/%s/-/%s/%s", matcher.group(1), matcher.group(2), matcher.group(3))
-                                val one = SourceSubtitle()
-                                val name = item.selectFirst("#filelist-name")
-                                one.name = if (name == null) fileName else name.text()
-                                one.url = downloadUrl
-                                one.isZip = false
-                                data.add(one)
-                            }
-                        }
-                        data to false
-                    } else {
-                        val item = doc.selectFirst(".download a#btn_download")
-                        if (item == null) {
-                            null to false
-                        } else {
-                            val href = item.attr("href")
-                            if (TextUtils.isEmpty(href) || !isSupportedSubtitleFile(href)) {
-                                null to false
-                            } else {
-                                val downloadUrl = "https://assrt.net" + href
-                                val one = SourceSubtitle()
-                                val title = href.substring(href.lastIndexOf("/") + 1)
-                                one.name = URLDecoder.decode(title)
-                                one.url = downloadUrl
-                                one.isZip = false
-                                data.add(one)
-                                data to false
-                            }
-                        }
+                val files = SubtitleArchive.parse(html, url) { link ->
+                    val cache = requireNotNull(com.github.avbox.osc.util.AppContextHolder.context()).cacheDir
+                    val request = Request.Builder().url(link).header("Referer", url).build()
+                    val client = HttpClients.defaultClient ?: OkHttpClient()
+                    client.newCall(request).execute().use { response ->
+                        check(response.isSuccessful)
+                        SubtitleArchive.extract(requireNotNull(response.body).byteStream(), cache)
                     }
-                } catch (th: Throwable) {
-                    AppLog.e("SubtitleViewModel", th)
-                    null to true
                 }
+                files to false
             }
         } catch (e: CancellationException) {
             throw e
@@ -210,16 +172,11 @@ class SubtitleViewModel : ViewModel() {
         return subtitleTitle.lowercase(Locale.ROOT).contains(searchWord.lowercase(Locale.ROOT))
     }
 
-    private fun isSupportedSubtitleFile(fileName: String?): Boolean {
-        if (fileName.isNullOrEmpty()) return false
-        val lower = fileName.lowercase(Locale.ROOT)
-        return lower.endsWith(".srt") ||
-            lower.endsWith(".ass") ||
-            lower.endsWith(".stl") ||
-            lower.endsWith(".ttml")
-    }
-
     private fun subtitleUrlFromAssrt(subtitle: SourceSubtitle, subtitleLoader: SubtitleLoader, onFailed: Runnable?) {
+        if (subtitle.url?.startsWith("/") == true) {
+            subtitleLoader.loadSubtitle(subtitle)
+            return
+        }
         val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/94.0.4606.54 Safari/537.36"
         val request = Request.Builder()
             .url(requireNotNull(subtitle.url) { "subtitle url missing" })
@@ -243,13 +200,13 @@ class SubtitleViewModel : ViewModel() {
             }
 
             override fun onResponse(call: Call, response: Response) {
-                val location = response.header("location")
-                if (TextUtils.isEmpty(location)) {
-                    if (onFailed != null) onFailed.run()
-                    return
+                val target = response.use {
+                    if (it.isSuccessful) it.request.url else it.header("location")?.let { value -> it.request.url.resolve(value) }
                 }
-                subtitle.url = location
-                subtitleLoader.loadSubtitle(subtitle)
+                if (target == null) onFailed?.run() else {
+                    subtitle.url = target.toString()
+                    subtitleLoader.loadSubtitle(subtitle)
+                }
             }
         })
     }

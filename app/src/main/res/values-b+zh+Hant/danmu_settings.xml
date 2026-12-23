@@ -54,4 +54,19 @@
     <string name="dm_manual">手動選擇</string>
     <string name="dm_platform">平台彈幕</string>
     <string name="dm_media_key_label">MediaRef API 金鑰</string>
+    <string name="dm_online_unavailable">線上彈幕服務暫時無法使用，可重試或在「來源」更換介面</string>
+    <string name="dm_node_download">下載 Node.js 啟用本機配對（約 39 MB）</string>
+    <string name="dm_node_progress">正在安裝 Node.js · %1$d%%</string>
+    <string name="dm_node_failed">元件安裝失敗，請在「執行元件管理」重試或從本機匯入</string>
+    <string name="dm_logvar_ready">LogVar 待啟動</string>
+    <string name="dm_logvar_missing">請先安裝 Node.js</string>
+    <string name="dm_logvar_starting">正在啟動 LogVar</string>
+    <string name="dm_logvar_running">LogVar 正在執行</string>
+    <string name="dm_logvar_failed">LogVar 啟動失敗，可重試或在「執行元件管理」檢查 Node.js</string>
+    <string name="dm_logvar_hint">本機彈幕需要 Node.js，無需匯入貓源</string>
+    <string name="dm_logvar_enable">開啟本機彈幕服務 LogVar</string>
+    <string name="dm_logvar_search">僅搜尋本機彈幕</string>
+    <string name="dm_logvar_unavailable">本機彈幕服務暫時無法使用，請檢查 LogVar 狀態</string>
+    <string name="dm_logvar_timeout">本機彈幕搜尋逾時，請重試</string>
+    <string name="dm_logvar_empty">本機找不到相符的彈幕，請檢查片名或嘗試其他來源</string>
 </resources>

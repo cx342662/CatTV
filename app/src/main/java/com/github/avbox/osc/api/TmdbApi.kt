@@ -325,6 +325,7 @@ object TmdbApi {
                     .toIntOrNull() ?: 0,
                 posterPath = item.stringOrNull("poster_path").orEmpty(),
                 originalLanguage = item.stringOrNull("original_language"),
+                animation = item.arrayOrNull("genre_ids")?.any { it.isJsonPrimitive && it.asString == "16" } == true,
             )
         }
     }
@@ -396,6 +397,7 @@ object TmdbApi {
                     seasonNumber = item.intOrNull("season_number") ?: root.intOrNull("season_number") ?: 0,
                     episodeNumber = number,
                     overview = item.stringOrNull("overview"),
+                    airDate = item.stringOrNull("air_date"),
                 ),
                 number,
             )

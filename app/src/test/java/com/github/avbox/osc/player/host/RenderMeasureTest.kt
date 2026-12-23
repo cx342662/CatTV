@@ -44,8 +44,13 @@ class RenderMeasureTest {
     }
 
     @Test
-    fun original_usesVideoSize() {
-        assertArrayEquals(intArrayOf(1920, 1080), measure(scaleType = RenderMeasure.SCALE_ORIGINAL))
+    fun originalKeepsSmallVideoNativeAndFitsLargerFramesEvenAfterRotation() {
+        val original = RenderMeasure.SCALE_ORIGINAL
+        assertArrayEquals(intArrayOf(1000, 562), measure(scaleType = original))
+        assertArrayEquals(intArrayOf(640, 360), measure(scaleType = original, videoWidth = 640, videoHeight = 360))
+        assertArrayEquals(intArrayOf(1920, 804), measure(1920, 1280, original, 3840, 1608))
+        assertArrayEquals(intArrayOf(720, 1280), measure(1600, 720, original, 2160, 3840, 90))
+        assertArrayEquals(intArrayOf(720, 405), measure(720, 1600, original, 3840, 2160))
     }
 
     @Test

@@ -13,6 +13,7 @@ data class UiSettingsConfig(
     val collectColumns: Int,
     val hideStatusBar: Boolean,
     val gestureControlDisabled: Boolean,
+    val volumeOnLeft: Boolean,
     val incognito: Boolean,
     val longPressSpeed: Int,
     val musicAutoOpenPage: Boolean,
@@ -32,6 +33,7 @@ object UiSettingsState {
         collectColumns = KV.get(KVKeys.COLLECT_COLUMNS, 3),
         hideStatusBar = KV.get(KVKeys.HIDE_STATUS_BAR, false),
         gestureControlDisabled = KV.get(KVKeys.GESTURE_CONTROL_DISABLED, false),
+        volumeOnLeft = KV.get(KVKeys.GESTURE_VOLUME_LEFT, false),
         incognito = KV.get(KVKeys.INCOGNITO, false),
         longPressSpeed = KV.get(KVKeys.LONG_PRESS_SPEED, KVKeys.LONG_PRESS_SPEED_DEFAULT),
         musicAutoOpenPage = KV.get(KVKeys.MUSIC_AUTO_OPEN_PAGE, true),
@@ -82,6 +84,12 @@ object UiSettingsState {
         set(value) {
             KV.put(KVKeys.GESTURE_CONTROL_DISABLED, value)
             current = current.copy(gestureControlDisabled = value)
+        }
+
+    var volumeOnLeft: Boolean
+        get() = current.volumeOnLeft
+        set(value) {
+            if (KV.put(KVKeys.GESTURE_VOLUME_LEFT, value)) current = current.copy(volumeOnLeft = value)
         }
 
     var incognito: Boolean

@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -40,7 +41,7 @@ import kotlinx.coroutines.CancellationException
 import java.util.Locale
 
 @Composable
-internal fun TabletPlayButton(vm: DetailViewModel, onPlay: () -> Unit) {
+internal fun resumeCaption(vm: DetailViewModel): String? {
     val resume by vm.resumeMs.collectAsState()
     val snapshot by vm.vodUi.collectAsState()
     val info = snapshot?.info
@@ -49,19 +50,26 @@ internal fun TabletPlayButton(vm: DetailViewModel, onPlay: () -> Unit) {
     val episode = remember(list, index, info?.reverseSort) {
         if (list.size > 1) episodeLabels(episodeNumbersFor(list), info?.reverseSort == true).getOrNull(index) else null
     }
+    if (resume <= 0) return null
+    val seconds = resume / 1000
+    val time = if (seconds >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+        else String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
+    return if (episode != null) stringResource(R.string.detail_episode_cover_number, episode) + " · " + time else time
+}
+
+@Composable
+internal fun TabletPlayButton(vm: DetailViewModel, onPlay: () -> Unit) {
+    val label = resumeCaption(vm)
+    val resume = label != null
     Column(Modifier.width(154.dp).heightIn(min = 48.dp).clip(CircleShape)
         .background(Color(0xFFE4F0FF)).clickable(onClick = onPlay).padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Icon(painterResource(R.drawable.player_ic_play), null, Modifier.size(18.dp), tint = Color.Black)
-            Text(stringResource(if (resume > 0) R.string.tablet_resume else R.string.common_play), color = Color.Black,
+            Text(stringResource(if (resume) R.string.tablet_resume else R.string.common_play), color = Color.Black,
                 fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 1)
         }
-        if (resume > 0) {
-            val seconds = resume / 1000
-            val time = if (seconds >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-                else String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
-            val label = if (episode != null) stringResource(R.string.detail_episode_cover_number, episode) + " · " + time else time
+        if (label != null) {
             Text(label, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, color = Color(0xFF253344))
         }
     }
@@ -73,7 +81,7 @@ internal fun TitleMatchDialog(vm: DetailViewModel, title: String, year: Int, dis
     val epoch by TmdbImages.configEpoch.collectAsStateWithLifecycle()
     val current = remember(key, epoch) { vm.matchedItem(key) }
     TitleMatchDialogContent(key, title, year, current, remember(epoch) { TmdbImages.isActive() }, vm::searchTmdb,
-        { vm.setMatch(key, it) }, dismiss, epoch)
+        { vm.setMatch(key, it) }, dismiss, epoch, vm::seasonChoices)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -82,6 +90,7 @@ internal fun TitleMatchDialogContent(
     key: String, title: String, year: Int, current: TmdbSearchHit?, enabled: Boolean,
     searchTitle: suspend (String) -> List<TmdbSearchHit>, choose: (TmdbSearchHit?) -> Unit, dismiss: () -> Unit,
     epoch: Int = 0,
+    seasons: suspend (TmdbSearchHit) -> List<Int> = { emptyList() },
 ) {
     var query by rememberSaveable(key) { mutableStateOf(title) }
     var submitted by rememberSaveable(key) { mutableStateOf(title.trim()) }
@@ -119,20 +128,55 @@ internal fun TitleMatchDialogContent(
         val hits = results
         val showResults = enabled && submitted.isNotEmpty() && query.trim() == submitted
         val selected = if (showResults) hits?.firstOrNull { it.matchId == selection } else null
+        var season by rememberSaveable(selection) { mutableStateOf(current?.takeIf { it.matchId == selection }?.selectedSeason) }
+        val options by produceState<List<Int>>(emptyList(), selected, attempt) {
+            value = emptyList()
+            if (selected?.mediaType == "tv") {
+                try { value = seasons(selected) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { value = emptyList() }
+            }
+        }
         CompositionLocalProvider(LocalContentColor provides colors.ink) {
             BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()) {
-                val compact = maxHeight < 360.dp
+                var picker by remember(selection) { mutableStateOf(false) }
+                if (picker) {
+                    var draft by remember { mutableStateOf(season?.toString().orEmpty()) }
+                    AlertDialog(onDismissRequest = { picker = false },
+                        title = { Text(stringResource(R.string.match_pick_season)) },
+                        text = {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                item {
+                                    OutlinedTextField(draft, { if (it.length <= 4 && it.all(Char::isDigit)) draft = it },
+                                        label = { Text(stringResource(R.string.media_season)) }, singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+                                }
+                                items(options) { number ->
+                                    FilterChip(selected = draft == number.toString(), onClick = { season = number; picker = false },
+                                        label = { Text(stringResource(R.string.match_season_number, number)) }, modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        },
+                        dismissButton = { TextButton({ picker = false }) { Text(stringResource(R.string.common_cancel)) } },
+                        confirmButton = { TextButton(enabled = draft.isBlank() || (draft.toIntOrNull() ?: 0) > 0,
+                            onClick = { season = draft.toIntOrNull(); picker = false }) { Text(stringResource(android.R.string.ok)) } })
+                }
                 val actions: @Composable () -> Unit = {
                     FlowRow(
                         Modifier.fillMaxWidth().padding(vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        if (selected?.mediaType == "tv") {
+                            FilledTonalButton(onClick = { picker = true }) {
+                                Text(season?.let { stringResource(R.string.match_season_number, it) } ?: stringResource(R.string.match_pick_season))
+                            }
+                        }
                         if (current != null) {
                             MatchButton(R.string.tablet_match_auto, colors) { save(null) }
                         }
                         if (enabled) {
                             MatchButton(R.string.tablet_match_confirm, colors, enabled = selected != null, primary = true) {
-                                selected?.let { save(it) }
+                                selected?.let { save(it.copy(selectedSeason = season)) }
                             }
                         }
                     }
@@ -185,11 +229,12 @@ internal fun TitleMatchDialogContent(
                                     focus.clearFocus()
                                     selection = hit.matchId
                                 }
+
                             }
                         }
-                        if (compact) item { actions() }
+
                     }
-                    if (!compact) actions()
+                    actions()
                 }
             }
         }
@@ -202,7 +247,7 @@ private val TmdbSearchHit.matchId: String get() = mediaType + id
 private fun MatchSearchField(query: String, edit: (String) -> Unit, colors: DetailSheetColors, search: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextField(
-            value = query, onValueChange = edit, singleLine = true, modifier = Modifier.weight(1f),
+            value = query, onValueChange = edit, singleLine = true, modifier = Modifier.weight(1f).testTag("match-query"),
             shape = RoundedCornerShape(14.dp),
             placeholder = { Text(stringResource(R.string.tablet_match_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(painterResource(R.drawable.ic_home_search), null, Modifier.size(22.dp)) },

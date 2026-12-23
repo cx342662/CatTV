@@ -32,7 +32,7 @@ object EpisodeTotals {
 
     fun isNumberedEpisode(name: String?): Boolean = episodeIndexOf(name) != null
 
-    private fun episodeIndexOf(name: String?): Int? {
+    internal fun episodeIndexOf(name: String?): Int? {
         val text = name?.trim().orEmpty()
         if (text.isEmpty()) return null
         INDEX_PATTERNS.forEach { pattern ->

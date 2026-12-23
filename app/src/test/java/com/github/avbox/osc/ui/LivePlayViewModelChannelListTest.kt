@@ -9,6 +9,16 @@ import org.junit.Test
 
 class LivePlayViewModelChannelListTest {
 
+    @Test
+    fun favoritesKeepOriginalPositionAndSkipLockedGroups() {
+        val groups = listOf(group(0, channelNames = listOf("A", "B")),
+            group(1, channelNames = listOf("B")), group(2, channelNames = listOf("C")))
+        val list = LiveChannelListUi(favorites = setOf("B", "C"), lockedGroups = setOf(1))
+        assertEquals(listOf(0 to 1, 2 to 0), list.choices(groups, 0, true).map { it.groupIndex to it.position })
+        assertEquals(listOf("A", "B"), list.choices(groups, 0, false).map { it.channel.channelName })
+        assertTrue(list.copy(favorites = emptySet()).choices(groups, 0, true).isEmpty())
+    }
+
     private fun group(groupIndex: Int, password: String = "", channelNames: List<String>): LiveChannelGroup {
         val group = LiveChannelGroup()
         group.groupIndex = groupIndex

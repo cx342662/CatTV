@@ -13,6 +13,8 @@ interface FollowRepository {
 
     suspend fun upsert(sourceKey: String?, vodInfo: VodInfo, days: Set<Int>, hour: Int)
 
+    suspend fun updateSchedule(id: Int, days: Set<Int>, hour: Int)
+
     suspend fun deleteSelected(ids: List<Int>)
 }
 
@@ -42,6 +44,10 @@ internal class RoomFollowRepository(
         record.updateDays = FollowDays.encode(days)
         record.updateHour = hour.coerceIn(0, 23)
         dao.insert(record)
+    }
+
+    override suspend fun updateSchedule(id: Int, days: Set<Int>, hour: Int) {
+        follows().updateSchedule(id, FollowDays.encode(days), hour.coerceIn(0, 23))
     }
 
     override suspend fun deleteSelected(ids: List<Int>) {

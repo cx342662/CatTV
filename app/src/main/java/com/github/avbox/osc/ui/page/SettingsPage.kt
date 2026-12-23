@@ -6,7 +6,6 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.collectAsState
-import androidx.compose.foundation.clickable
 import android.content.ContentResolver
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,14 +21,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import com.github.avbox.osc.ui.panel
 import com.github.avbox.osc.ui.LayoutPreference
 import com.github.avbox.osc.ui.HomePosterPreference
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -53,7 +50,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.avbox.osc.R
-import com.github.avbox.osc.util.CatTvUpdater
 import com.github.avbox.osc.io.FileUtils
 import com.github.avbox.osc.net.HttpClients
 import com.github.avbox.osc.ui.ConfigManageActivity
@@ -76,7 +72,7 @@ import com.github.avbox.osc.util.SearchSettingsState
 import com.github.avbox.osc.api.TmdbPoster
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import com.github.avbox.osc.util.UpdateDownloadService
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -210,12 +206,9 @@ fun SettingsPage(
         )
     }
 
-    var updateBusy by remember { mutableStateOf(false) }
-    var pendingUpdate by remember { mutableStateOf<CatTvUpdater.UpdateInfo?>(null) }
+    val transfer by UpdateDownloadService.state.collectAsState()
 
-
-
-    CatSettingsHub(versionName, navStart, navBottom) { section ->
+    CatSettingsHub(versionName, navStart, navBottom) { section, openUpdates ->
         when (section) {
             0 -> ResourceControls()
             1 -> LiveControls()
@@ -300,8 +293,8 @@ fun SettingsPage(
                     onDismissRequest = { choosingPosters.value = false },
                     title = { androidx.compose.material3.Text("首页海报排列数") },
                     text = {
-                        Column {
-                            HomePosterPreference.options.forEach { key ->
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            HomePosterPreference.choices().forEach { key ->
                                 val label = HomePosterPreference.label(key)
                                 androidx.compose.material3.TextButton(onClick = {
                                     HomePosterPreference.select(key)
@@ -456,30 +449,16 @@ fun SettingsPage(
                 SupportEntry()
                 SettingsCard(SettingsCardPosition.LAST) {
                     SettingsRow(
-                        title = stringResource(R.string.settings_update),
-                        subtitle = stringResource(if (updateBusy) R.string.update_check_in_progress else R.string.settings_update_subtitle),
-                        enabled = !updateBusy,
-                        iconRes = R.drawable.ic_settings_update,
-                        onClick = {
-                            if (updateBusy) return@SettingsRow
-                            updateBusy = true
-                            updateScope.launch {
-                                try {
-                                    val info = CatTvUpdater.checkForUpdate(context)
-                                    if (info == null) {
-                                        Toast.makeText(context, "当前已经是最新版本，或尚未发布可更新版本", Toast.LENGTH_LONG).show()
-                                    } else {
-                                        pendingUpdate = info
-                                    }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    Toast.makeText(context, R.string.update_check_failed, Toast.LENGTH_LONG).show()
-                                } finally {
-                                    updateBusy = false
-                                }
+                        title = stringResource(R.string.upd_title),
+                        subtitle = transfer?.let {
+                            when {
+                                it.failed -> stringResource(R.string.update_failed)
+                                it.ready != null -> stringResource(R.string.update_ready)
+                                else -> stringResource(R.string.settings_update_download_progress, it.progress)
                             }
-                        },
+                        } ?: stringResource(R.string.settings_update_subtitle),
+                        iconRes = R.drawable.ic_settings_update,
+                        onClick = openUpdates,
                     )
                 }
             }
@@ -493,116 +472,6 @@ fun SettingsPage(
     if (aboutSheet) {
         AboutSheet(versionName = versionName, onStatement = { aboutSheet = false; disclaimer = true }, onDismiss = { aboutSheet = false })
     }
-
-    pendingUpdate?.let { UpdatePrompt(it) { pendingUpdate = null } }
-}
-
-@Composable
-internal fun StartupUpdatePrompt() {
-    val context = LocalContext.current
-    var pending by remember { mutableStateOf<CatTvUpdater.UpdateInfo?>(null) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        if (context.packageName != "com.cattv.mobile") return@LaunchedEffect
-        val prefs = context.getSharedPreferences("mobile_updates", android.content.Context.MODE_PRIVATE)
-        val elapsed = System.currentTimeMillis() - prefs.getLong("last_success", 0L)
-        if (elapsed in 0L until 24L * 60 * 60 * 1000) return@LaunchedEffect
-        kotlinx.coroutines.delay(2500)
-        try {
-            pending = CatTvUpdater.checkForUpdate(context)
-            prefs.edit().putLong("last_success", System.currentTimeMillis()).apply()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Offline startup should not interrupt browsing.
-        }
-    }
-    pending?.let { UpdatePrompt(it) { pending = null } }
-}
-
-@Composable
-private fun UpdatePrompt(info: CatTvUpdater.UpdateInfo, dismiss: () -> Unit) {
-    val context = LocalContext.current
-    val updateScope = rememberCoroutineScope()
-    var updateBusy by remember { mutableStateOf(false) }
-    var updateProgress by remember { mutableStateOf<Int?>(null) }
-    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
-    info.let { update ->
-        val progress = updateProgress
-        var accelerated by remember(update) { mutableStateOf(true) }
-        var currentRoute by remember(update) { mutableStateOf(update.assetUrl) }
-        val downloadUrl = if (progress == null) CatTvUpdater.downloadUrls(update.assetUrl, accelerated).first() else currentRoute
-        AVBoxAlertDialog(
-            onDismissRequest = { dismiss() },
-            dismissible = progress == null,
-            title = { Text("发现 CatTV 新版本 ${update.versionName}") },
-            text = {
-                Column(
-                    modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (progress == null) {
-                        Text(stringResource(R.string.settings_update_notes), style = MaterialTheme.typography.titleSmall)
-                        Text(update.releaseNotes.ifBlank { stringResource(R.string.settings_update_notes_fallback) }, style = MaterialTheme.typography.bodyMedium)
-                    } else {
-                        Text(
-                            if (progress == 100) stringResource(R.string.settings_update_verifying)
-                            else stringResource(R.string.settings_update_download_progress, progress),
-                        )
-                        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-                    }
-                    if (progress == null && CatTvUpdater.downloadUrls(update.assetUrl, true).size > 1) {
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Text("使用 gh-proxy.com 加速下载", Modifier.weight(1f))
-                            androidx.compose.material3.Switch(checked = accelerated, onCheckedChange = { accelerated = it })
-                        }
-                    }
-                    Text(stringResource(R.string.settings_update_source), style = MaterialTheme.typography.labelLarge)
-                    androidx.compose.foundation.text.selection.SelectionContainer {
-                        Text(downloadUrl, style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = {
-                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("CatTV", downloadUrl))
-                        Toast.makeText(context, context.getString(R.string.settings_update_copied), Toast.LENGTH_SHORT).show()
-                    }) { Text(stringResource(R.string.settings_update_copy_url)) }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    if (progress == null) dismiss()
-                    else updateDownloadJob?.cancel()
-                }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
-            confirmButton = {
-                if (progress == null) {
-                    TextButton(onClick = {
-                        if (updateBusy) return@TextButton
-                        updateBusy = true
-                        updateProgress = 0
-                        updateDownloadJob = updateScope.launch {
-                            try {
-                                CatTvUpdater.downloadAndInstall(context, update, accelerated, { currentRoute = it }) { updateProgress = it }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "更新失败：${e.message ?: "请稍后重试"}", Toast.LENGTH_LONG).show()
-                            } finally {
-                                dismiss()
-                                updateProgress = null
-                                updateDownloadJob = null
-                                updateBusy = false
-                            }
-                        }
-                    }) {
-                        Text(stringResource(R.string.common_confirm))
-                    }
-                }
-            },
-        )
-    }
-
 }
 
 @Composable

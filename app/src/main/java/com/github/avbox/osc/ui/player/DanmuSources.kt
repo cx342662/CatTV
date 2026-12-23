@@ -12,10 +12,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.github.avbox.osc.BuildConfig
 import com.github.avbox.osc.R
 import com.github.avbox.osc.player.state.DanmuSettingSheetState
 import com.github.avbox.osc.runtime.node.LogVar
+import com.github.avbox.osc.runtime.node.NodePackage
+import com.github.avbox.osc.runtime.node.NodeTasks
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun DanmuSources(sheet: DanmuSettingSheetState) {
@@ -38,13 +43,14 @@ internal fun DanmuSources(sheet: DanmuSettingSheetState) {
         val context = LocalContext.current
         var localEnabled by remember { mutableStateOf(LogVar.enabled(context)) }
         val localStatus by LogVar.status.collectAsState()
-        DanmuRow("LogVar", if (localEnabled) localStatus else stringResource(R.string.dm_local)) {
+        DanmuRow("LogVar", if (localEnabled) logVarLabel(localStatus) else stringResource(R.string.dm_local)) {
             Switch(checked = localEnabled, onCheckedChange = {
                 localEnabled = it
                 LogVar.setEnabled(context, it)
                 if (it && config.open) sheet.onVisibilityChanged(true)
             })
         }
+        if (localEnabled) LocalDanmuDownload(sheet.onLocalInstalled)
     }
     HorizontalDivider()
     Text(stringResource(R.string.dm_source_site), style = MaterialTheme.typography.titleSmall)
@@ -52,6 +58,71 @@ internal fun DanmuSources(sheet: DanmuSettingSheetState) {
         DanmuButton(stringResource(R.string.common_search), { dismissThen(sheet.onLegacySearch) }, Modifier.weight(1f))
         DanmuButton(stringResource(R.string.danmu_match_entry), { dismissThen(sheet.onLegacyMatch) }, Modifier.weight(1f))
     }
+}
+
+@Composable
+private fun logVarLabel(status: LogVar.Status) = stringResource(when (status) {
+    LogVar.Status.IDLE -> R.string.dm_logvar_ready
+    LogVar.Status.MISSING -> R.string.dm_logvar_missing
+    LogVar.Status.STARTING -> R.string.dm_logvar_starting
+    LogVar.Status.RUNNING -> R.string.dm_logvar_running
+    LogVar.Status.FAILED -> R.string.dm_logvar_failed
+})
+
+@Composable
+internal fun LocalDanmuRecovery(onSearch: () -> Unit) {
+    if (!LogVar.supported) return
+    val app = LocalContext.current.applicationContext
+    var enabled by remember(app) { mutableStateOf(LogVar.enabled(app)) }
+    if (!enabled) {
+        DanmuButton(stringResource(R.string.dm_logvar_enable), {
+            LogVar.setEnabled(app, true)
+            enabled = true
+        }, Modifier.fillMaxWidth())
+        return
+    }
+    LocalDanmuDownload(onSearch, offerSearch = true)
+}
+
+@Composable
+internal fun LocalDanmuDownload(onInstalled: () -> Unit, offerSearch: Boolean = false) {
+    val app = LocalContext.current.applicationContext
+    if (!LogVar.enabled(app) || (BuildConfig.BUNDLED_NODE && !offerSearch)) return
+    val status by NodeTasks.status.collectAsState()
+    val busy = status.first != null
+    val missing by produceState<Boolean?>(null, app, busy) {
+        if (!busy) value = !BuildConfig.BUNDLED_NODE && withContext(Dispatchers.IO) {
+            runCatching { NodePackage.active(app) }.getOrNull() == null
+        }
+    }
+    if (missing == null) return
+    if (offerSearch) {
+        val localStatus by LogVar.status.collectAsState()
+        val label = when {
+            missing == true -> stringResource(R.string.dm_logvar_hint)
+            localStatus == LogVar.Status.MISSING -> logVarLabel(LogVar.Status.IDLE)
+            else -> logVarLabel(localStatus)
+        }
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+        if (missing == false) {
+            DanmuButton(stringResource(R.string.dm_logvar_search), onInstalled,
+                Modifier.fillMaxWidth(), selected = true, enabled = !busy)
+        }
+    }
+    if (missing != true) return
+    DanmuButton(
+        text = if (busy) stringResource(R.string.dm_node_progress, status.first ?: 0)
+            else stringResource(R.string.dm_node_download),
+        onClick = {
+            NodeTasks.run(app) { installed ->
+                if (installed) onInstalled()
+                else Toast.makeText(app, R.string.dm_node_failed, Toast.LENGTH_LONG).show()
+            }
+        },
+        modifier = Modifier.fillMaxWidth(), enabled = !busy,
+    )
 }
 
 @Composable

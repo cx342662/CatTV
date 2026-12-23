@@ -178,7 +178,7 @@ class PlaybackStarter(private val host: Host) {
             } else if (kernelPresent) {
                 host.view()?.releasePlayer()
             }
-            ImgUtil.clearMemoryCache()
+            ImgUtil.trimForPlayback()
         }
         host.setSubtitleCacheKey(
             vod.sourceKey + "-" + vod.id + "-" + vod.playFlag + "-"

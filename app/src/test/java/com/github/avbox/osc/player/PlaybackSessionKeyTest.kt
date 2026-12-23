@@ -46,4 +46,15 @@ class PlaybackSessionKeyTest {
 
         assertEquals(first.playbackKey(), again.playbackKey())
     }
+
+    @Test fun sharedVideoIdDoesNotTransferPlaybackBetweenSources() {
+        val info = info(false, 0, listOf(VodInfo.VodSeries("EP01", "one"))).copy(sourceKey = "cached")
+        val session = PlaybackSession(info, "siteA", false)
+        assertEquals(true, session.matchesVideo("siteA", info.id))
+        assertEquals(false, session.matchesVideo("siteB", info.id))
+        assertEquals(false, session.matchesVideo("cached", info.id))
+        assertEquals(false, session.matchesVideo("siteA", "another"))
+        assertEquals(false, session.matchesVideo("siteA", null))
+        assertEquals(true, PlaybackSession(info, null, false).matchesVideo("cached", info.id))
+    }
 }

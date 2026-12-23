@@ -19,7 +19,7 @@ internal object NodePackage {
     const val base = "https://github.com/cx342662/CatTV/releases/download/node-runtime/"
     private val fields = "name version nodeVersion abi minSdk minCatTV maxCatTV jni url size sha256 elfSize elfSha256 notes".split(" ")
     private val http by lazy {
-        OkHttpClient.Builder().followSslRedirects(false).readTimeout(35, TimeUnit.SECONDS)
+        OkHttpClient.Builder().followSslRedirects(false).connectTimeout(7, TimeUnit.SECONDS).readTimeout(18, TimeUnit.SECONDS)
             .callTimeout(10, TimeUnit.MINUTES).build()
     }
 
@@ -94,53 +94,85 @@ internal object NodePackage {
         error("组件描述过长")
     }
 
-    private fun <T> fetch(url: String, read: (InputStream) -> T): T {
-        require(url.startsWith(base))
-        fun open(address: String, binary: Boolean = false): okhttp3.Response {
-            val request = Request.Builder().url(address).header("Cache-Control", "no-cache")
-                .header("Accept", if (binary) "application/octet-stream" else "*/*").build()
-            val result = http.newCall(request).execute()
-            if (!result.isSuccessful || !result.request.url.isHttps) {
+    private class Release {
+        private val api = "https://api.github.com/repos/cx342662/CatTV/releases/"
+        private var viaApi = false
+        private val assets by lazy {
+            request(api + "tags/node-runtime").use {
+                JSONObject(it.peekBody(524288L).string()).getJSONArray("assets")
+            }
+        }
+
+        private fun request(address: String, offset: Long = 0L, binary: Boolean = false): okhttp3.Response {
+            val builder = Request.Builder().url(address).header("Cache-Control", "no-cache")
+                .header("Accept", if (binary) "application/octet-stream" else "*/*")
+                .header("Accept-Encoding", "identity")
+            if (offset > 0L) builder.header("Range", "bytes=" + offset + "-")
+            val result = http.newCall(builder.build()).execute()
+            if (!result.request.url.isHttps || (!result.isSuccessful && result.code != 416)) {
                 result.close()
-                throw java.io.IOException("下载失败 HTTP ${result.code}")
+                throw IOException("下载失败 HTTP " + result.code)
             }
             return result
         }
-        val response = try { open(url) } catch (_: java.io.IOException) {
-            val api = "https://api.github.com/repos/cx342662/CatTV/releases/"
-            try {
-                val id = open(api + "tags/node-runtime").use {
-                    val assets = JSONObject(it.peekBody(524288L).string()).getJSONArray("assets")
-                    (0 until assets.length()).map { i -> assets.getJSONObject(i) }
-                        .firstOrNull { asset -> asset.optString("name") == url.removePrefix(base) }
-                        ?.getLong("id") ?: error("官方发布中未找到对应组件")
-                }
-                open(api + "assets/$id", true)
-            } catch (e: java.io.IOException) {
-                throw java.io.IOException("GitHub 两条线路均连接失败，请切换网络或在运行组件管理中导入 .ctnode", e)
-            }
+
+        fun open(url: String, offset: Long = 0L): okhttp3.Response {
+            require(url.startsWith(base))
+            if (!viaApi) return request(url, offset)
+            val id = (0 until assets.length()).map { assets.getJSONObject(it) }
+                .firstOrNull { it.optString("name") == url.removePrefix(base) }
+                ?.getLong("id") ?: throw IOException("官方发布中未找到对应组件")
+            return request(api + "assets/" + id, offset, true)
         }
-        return response.use { read(it.body.byteStream().buffered()) }
+
+        fun <T> retry(block: () -> T): T {
+            for (i in 0..3) {
+                try {
+                    return block()
+                } catch (e: IOException) {
+                    if (i == 3) throw IOException("下载失败，请重试续传或导入 .ctnode（" + e.message + "）", e)
+                } catch (e: org.json.JSONException) {
+                    if (i == 3) throw IOException("官方组件描述异常，请稍后重试", e)
+                }
+                viaApi = !viaApi
+                if (i > 0) Thread.sleep(400L * i)
+            }
+            error("Download exhausted")
+        }
     }
 
+    @Synchronized
     fun download(c: Context, updateOnly: Boolean, progress: (Int) -> Unit) {
-        val m = fetch(base + "node.json") { input ->
-            val json = ByteArrayOutputStream().apply {
-                while (size() <= 8192) {
-                    val byte = input.read()
-                    if (byte < 0) break
-                    write(byte)
-                }
-            }.toByteArray()
-            require(json.size <= 8192) { "组件描述过长" }
-            JSONObject(json.toString(Charsets.UTF_8))
+        check(!BuildConfig.BUNDLED_NODE)
+        val release = Release()
+        val m = release.retry {
+            release.open(base + "node.json").use {
+                val bytes = it.peekBody(8193L).bytes()
+                if (it.code != 200 || bytes.size > 8192) throw IOException("组件描述异常")
+                JSONObject(bytes.toString(Charsets.UTF_8))
+            }
         }
         verify(c, m)
         if (updateOnly && !needsDownload(c, m)) return
-        fetch(m.getString("url")) { install(c, it, m.getString("signature"), progress) }
+        val dir = root(c)
+        val partial = File(dir, "download-" + m.getString("sha256") + ".part")
+        dir.listFiles()?.filter { it != partial && it.name.startsWith("download-") && it.name.endsWith(".part") }
+            ?.forEach { it.delete() }
+        val download = NodeDownload(partial, m.getLong("size"), progress)
+        for (attempt in 0..1) {
+            release.retry { download.receive { offset -> release.open(m.getString("url"), offset) } }
+            progress(100)
+            try {
+                partial.inputStream().buffered().use { install(c, it, m.getString("signature")) {} }
+                return
+            } catch (e: IllegalArgumentException) {
+                if (attempt > 0) throw e
+            } finally {
+                partial.delete()
+            }
+        }
     }
 
-    // Even the current version may need repair after a truncated or damaged installation.
     internal fun needsDownload(c: Context, candidate: JSONObject): Boolean {
         val current = runCatching { active(c) }.getOrNull() ?: return true
         val version = candidate.getInt("version")

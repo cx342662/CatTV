@@ -26,11 +26,11 @@ import kotlinx.coroutines.sync.withPermit
 object TmdbPoster {
 
     private const val CACHE_KEY_PREFIX = "cache_tmdb_"
-    private const val HITS_CACHE_PREFIX = "cache_tmdb_hits_"
+    private const val HITS_CACHE_PREFIX = "cache_tmdb_hits_genre_"
     private const val IMAGES_CACHE_PREFIX = "cache_tmdb_images_v2_"
     private const val LOGOS_CACHE_PREFIX = "cache_tmdb_logos2_"
     private const val DETAIL_CACHE_PREFIX = "cache_tmdb_detail6_"
-    private const val EPISODES_CACHE_PREFIX = "cache_tmdb_episodes2_"
+    private const val EPISODES_CACHE_PREFIX = "cache_tmdb_episodes3_"
     private const val SEASON_CACHE_PREFIX = "cache_tmdb_season_"
     private const val STILLS_CACHE_PREFIX = "cache_tmdb_stills_"
     private const val PERSON_CACHE_PREFIX = "cache_tmdb_person2_"
@@ -118,6 +118,59 @@ object TmdbPoster {
             alt.isEmpty() || alt == primary -> listOf(primary)
             else -> listOf(primary, alt)
         }
+    }
+
+    internal fun cardBinding(source: String?, id: String?, title: String, year: Int): TmdbSearchHit? {
+        if (source.isNullOrBlank() || id.isNullOrBlank() || !isActive()) return null
+        val index = "entry_" + bindingKey(source, id, "", 0)
+        return binding(bindingKey(source, id, title, year)) ?: indexedBinding(index, title)
+    }
+
+    internal fun indexedBinding(index: String, title: String?): TmdbSearchHit? {
+        val saved = KV.get<String>(index)?.let(::binding) ?: return null
+        val owner = KV.get(index + "_title", "").ifBlank { saved.title }
+        return saved.takeIf { !title.isNullOrBlank() &&
+            TmdbApi.normalizeForMatch(owner) == TmdbApi.normalizeForMatch(title) }
+    }
+
+    internal fun animated(type: String?, name: String?): Boolean =
+        listOf("动漫", "动画", "动画版", "国漫", "番剧", "動漫", "動畫", "anime", "animation").any {
+            type.orEmpty().contains(it, true) || name.orEmpty().contains(it, true)
+        }
+
+    internal fun cardHit(hits: List<TmdbSearchHit>, title: String, year: Int, anime: Boolean): TmdbSearchHit? =
+        if (anime) {
+            val candidates = hits.filter { it.animation }
+            bestHit(candidates, title, year) ?: bestHit(candidates,
+                title.replace(Regex("[（(【]?动[画漫]版[）)】]?$"), "").trim(), year)
+        } else bestHit(hits, title, year)
+
+    internal fun cachedAnimation(title: String?, year: Int): TmdbSearchHit? {
+        if (title.isNullOrBlank()) return null
+        return cachedHits(title)?.let { cardHit(it, title, year, true) }
+    }
+
+    internal suspend fun cardPath(video: com.github.avbox.osc.bean.Movie.Video, wide: Boolean, hero: Boolean, type: String?): String? {
+        if (!isActive()) return null
+        val title = video.name.orEmpty()
+        val manual = cardBinding(video.sourceKey, video.id, title, video.year)
+        val anime = animated(type, title)
+        if (manual == null && (video.id.orEmpty().startsWith("msearch:tmdb:") || (hero && !anime))) return null
+        val hit = manual ?: nameCandidates(title, video.en).firstNotNullOfOrNull { candidate ->
+            val hits = ensureHits(candidate) ?: return@firstNotNullOfOrNull null
+            val best = cardHit(hits, candidate, video.year, anime) ?: if (anime) null else cachedAliasHit(candidate)
+            // A bare title alone cannot disambiguate animation and live action.
+            if (!anime && type.isNullOrBlank() && best != null &&
+                hits.any { it.animation != best.animation && it.title == best.title } &&
+                (video.year <= 0 || best.year != video.year)) return ""
+            best
+        } ?: return if (anime) "" else null
+        fun custom(horizontal: Boolean) = KV.get("custom_hero_" + hit.mediaType + "_" + hit.id + "_" + horizontal, "")
+        if (wide) {
+            custom(true).takeIf { it.isNotBlank() }?.let { return it }
+            cachedBackdrops(title, video.year, video.en, hit)?.firstOrNull { it.startsWith("/") }?.let { return it }
+        }
+        return custom(false).ifBlank { hit.posterPath }
     }
 
     fun cachedPoster(name: String?, year: Int, altName: String? = null): String? {
@@ -325,7 +378,13 @@ object TmdbPoster {
         val byNumber = episodeNumbers?.let {
             TmdbApi.mapEpisodesByNumber(detail.seasons, episodeCount, seasonHint, it)
         }
-        val refs = byNumber ?: TmdbApi.mapEpisodes(detail.seasons, episodeCount, seasonHint)
+        val numbered = episodeNumbers?.let {
+            partialEpisodeRefs(detail.seasons, match?.selectedSeason ?: seasonHint, it)
+        }
+        val refs = numbered ?: if (match?.selectedSeason != null) {
+            val season = detail.seasons.firstOrNull { it.seasonNumber == match.selectedSeason } ?: return emptyList()
+            TmdbApi.mapEpisodes(listOf(season), episodeCount, null)
+        } else byNumber ?: TmdbApi.mapEpisodes(detail.seasons, episodeCount, seasonHint)
         if (refs == null) {
             AppLog.i(
                 "echo-tmdb episodes skip q=$query reason=map count=$episodeCount hint=$seasonHint " +
@@ -334,7 +393,7 @@ object TmdbPoster {
             return null
         }
         val seasonCache = kotlinx.coroutines.coroutineScope {
-            refs.map { it.seasonNumber }.distinct()
+            refs.map { it.seasonNumber }.filter { it >= 0 }.distinct()
                 .associateWith { season -> async { ensureSeason(best.id, season) } }
                 .mapValues { (_, request) -> request.await() }
         }
@@ -453,8 +512,8 @@ object TmdbPoster {
         val normalized = match?.let { it.mediaType + ":" + it.id } ?: TmdbApi.normalizeForMatch(name)
         if (normalized.isEmpty()) return null
         val numbers = episodeNumbers?.joinToString(",").orEmpty()
-        return EPISODES_CACHE_PREFIX + "numbered_v3_" + MD5.encode(
-            normalized + "|" + episodeCount + "|" + (seasonHint ?: 0) + "|" + numbers,
+        return EPISODES_CACHE_PREFIX + "numbered_v4_" + MD5.encode(
+            normalized + (match?.selectedSeason?.let { "/S" + it } ?: "") + "|" + episodeCount + "|" + (seasonHint ?: 0) + "|" + numbers,
         )
     }
 
@@ -571,6 +630,22 @@ object TmdbPoster {
         return decodeFreshImages(raw)
     }
 
+    internal suspend fun scheduleDates(tvId: Int, season: Int): List<String> {
+        if (!isActive() || onBackoff()) return emptyList()
+        val key = seasonKey(tvId, season)
+        val stamp = key + "_schedule_time"
+        if (System.currentTimeMillis() - KV.get(stamp, 0L) in 0 until 6 * 3600_000L) {
+            readCached(key)?.let { return decodeEpisodesValue(it).orEmpty().mapNotNull { row -> row.airDate } }
+        }
+        val raw = requestShared(key) { fetchSeason(tvId, season) } ?: return emptyList()
+        val dates = decodeEpisodesValue(raw).orEmpty().mapNotNull { it.airDate }
+        if (dates.isNotEmpty()) {
+            writeCached(key, raw)
+            KV.put(stamp, System.currentTimeMillis())
+        }
+        return dates
+    }
+
     private suspend fun ensureSeason(tvId: Int, seasonNumber: Int): List<TmdbEpisode> {
         val key = seasonKey(tvId, seasonNumber)
         val cachedRaw = readCached(key)
@@ -641,7 +716,14 @@ object TmdbPoster {
 
     private suspend fun requestShared(key: String, fetch: suspend () -> String?): String? {
         val deferred = synchronized(inflight) {
-            inflight.getOrPut(key) { scope.async { fetch() } }
+            inflight[key] ?: scope.async { fetch() }.also { task ->
+                // The pager can lose a waiter on every swipe. Keep the request shared
+                // with the details screen until the producer itself has finished.
+                inflight[key] = task
+                task.invokeOnCompletion {
+                    synchronized(inflight) { if (inflight[key] === task) inflight.remove(key) }
+                }
+            }
         }
         return try {
             deferred.await()
@@ -650,8 +732,6 @@ object TmdbPoster {
         } catch (e: Exception) {
             AppLog.e("TmdbPoster", e)
             null
-        } finally {
-            synchronized(inflight) { if (inflight[key] === deferred) inflight.remove(key) }
         }
     }
 
@@ -879,5 +959,16 @@ object TmdbPoster {
         } catch (e: Exception) {
             AppLog.e("TmdbPoster", e)
         }
+    }
+}
+
+internal fun partialEpisodeRefs(seasons: List<com.github.avbox.osc.bean.TmdbSeason>, hint: Int?, numbers: List<Int>): List<com.github.avbox.osc.bean.TmdbEpisodeRef>? {
+    if (numbers.isEmpty() ||
+        numbers.max() <= numbers.size) return null
+    val regular = seasons.filter { it.seasonNumber > 0 && it.episodeCount > 0 }
+    val target = if (hint != null) regular.find { it.seasonNumber == hint }
+        else regular.singleOrNull() ?: regular.singleOrNull { it.episodeCount >= numbers.max() }
+    return numbers.map { number ->
+        com.github.avbox.osc.bean.TmdbEpisodeRef(target?.seasonNumber?.takeIf { number > 0 } ?: -1, number)
     }
 }

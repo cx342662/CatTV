@@ -153,6 +153,20 @@ object ImgUtil {
         drawableCache.evictAll()
     }
 
+    // Keep Coil's bounded memory cache for the trip back to the list. Leave space
+    // for decoder buffers on low-RAM devices or when the heap is already tight.
+    fun trimForPlayback() {
+        val context = AppContextHolder.context() ?: return
+        val runtime = Runtime.getRuntime()
+        val lowRam = context.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true
+        if (shouldTrimPosters(lowRam, runtime.totalMemory() - runtime.freeMemory(), runtime.maxMemory())) {
+            clearMemoryCache()
+        }
+    }
+
+    internal fun shouldTrimPosters(lowRam: Boolean, used: Long, limit: Long): Boolean =
+        lowRam || limit - used < maxOf(32L * 1024 * 1024, limit / 5)
+
     @JvmStatic
     fun clearMemoryCache() {
         clearCache()

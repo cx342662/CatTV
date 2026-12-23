@@ -7,6 +7,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TmdbPosterTest {
+    @Test fun animationCardsRejectLiveActionNamesakes() {
+        val hits = TmdbApi.parseSearchHits("""{"results":[
+            {"id":1,"name":"雪中悍刀行","media_type":"tv","genre_ids":[18],"poster_path":"/drama.jpg"},
+            {"id":2,"name":"雪中悍刀行","media_type":"tv","genre_ids":[16],"poster_path":"/anime.jpg"}
+        ]}""")
+        assertTrue(TmdbPoster.animated("国产动漫", "雪中悍刀行"))
+        assertEquals(2, TmdbPoster.cardHit(hits, "雪中悍刀行", 0, true)?.id)
+        assertNull(TmdbPoster.cardHit(hits.take(1), "雪中悍刀行", 0, true))
+    }
+
 
     private fun hit(
         id: Int = 1,

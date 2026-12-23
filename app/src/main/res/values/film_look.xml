@@ -1,0 +1,37 @@
+<resources>
+    <string name="film_logo_pin">TMDB 艺术字常驻</string>
+    <string name="film_logo_hint">有片名艺术字时，收起控制栏后仍显示在左上角</string>
+    <string name="film_transition">开播特效</string>
+    <string name="film_original">原样</string>
+    <string name="film_curtain">斜幕</string>
+    <string name="film_tiles">星格</string>
+    <string name="film_loading">正在加载视频</string>
+    <string name="film_douban">豆瓣推荐</string>
+    <string name="film_tmdb">TMDB 推荐</string>
+    <string name="film_no_picks">暂时无法获取推荐，已切回片源内容</string>
+    <string name="film_check">检查新集</string>
+    <string name="film_today">今天 %1$d</string>
+    <string name="film_unseen">待追 %1$d</string>
+    <string name="film_behind">待追 %1$d 集</string>
+    <string name="film_latest">更新至 %1$d 集</string>
+    <string name="film_no_new">暂时没有待追的新集</string>
+    <string name="film_edit_schedule">修改追更时间</string>
+    <string name="film_calendar">添加到系统日历</string>
+    <string name="film_calendar_missing">未找到可添加日程的日历应用</string>
+    <string name="film_broadcast">%1$s 更新</string>
+    <string name="film_iris">圆幕扩散</string>
+    <string name="film_blinds">百叶开合</string>
+    <string name="film_duration">开播动画时长</string>
+    <string name="film_screen">银幕开场</string>
+    <string name="film_focus">柔焦叠化</string>
+    <string name="film_leak">胶片漏光</string>
+    <string name="film_classic">经典</string>
+    <string name="film_modern">电影感</string>
+    <string name="film_preview">重播预览</string>
+    <string name="film_signature">CatTV 精选</string>
+    <string name="film_cat">猫影开场</string>
+    <string name="film_aurora">极光流幕</string>
+    <string name="film_warp">星海穿梭</string>
+    <string name="film_ink">水墨挥毫</string>
+    <string name="film_shutter">镜头光圈</string>
+</resources>

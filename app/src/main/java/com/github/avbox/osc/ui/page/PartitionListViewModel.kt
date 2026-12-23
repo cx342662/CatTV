@@ -209,6 +209,10 @@ class PartitionListViewModel : ViewModel(), TmdbPosterCache {
 
     private fun applyResult(page: Int, abs: AbsXml?) {
         val videos = abs?.movie?.videoList ?: emptyList()
+        videos.forEach {
+            if (it.sourceKey.isNullOrBlank()) it.sourceKey = sourceKey
+            if (it.type.isNullOrBlank()) it.type = sort?.name
+        }
         val maxPage = abs?.movie?.pagecount ?: 0
         val cur = _ui.value
         _ui.value = when {

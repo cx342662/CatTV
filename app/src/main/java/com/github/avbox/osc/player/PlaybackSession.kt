@@ -18,6 +18,10 @@ class PlaybackSession(vod: VodInfo, sourceKey: String?, userPickedLine: Boolean)
 
     fun sourceKey(): String = sourceKey
 
+    internal fun matchesVideo(expectedSource: String, expectedId: String?): Boolean =
+        !expectedId.isNullOrBlank() && vod.id == expectedId &&
+            sourceKey.ifBlank { vod.sourceKey.orEmpty() } == expectedSource
+
     fun userPickedLine(): Boolean = userPickedLine
 
     fun vodKey(): String = sourceKey + "|" + vod.id + "|" + vod.playFlag + "|"

@@ -25,6 +25,14 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
         return try { instance.getPropertyString(name)?.takeIf { it.isNotBlank() } }
         catch (_: Exception) { null }
     }
+    // MPV decodes text independently of sub-visibility. Keep bitmap tracks on its native renderer.
+    internal val subtitles = MpvSubtitleOutput { visible -> mpv?.setPropertyBoolean("sub-visibility", visible) }
+
+    internal fun displaySubtitleText(sink: (String) -> Unit, delayMs: Int) {
+        mpv?.setPropertyDouble("sub-delay", delayMs / 1000.0)
+        subtitles.attach(sink, technicalProperty("sub-text").orEmpty())
+    }
+
     private var motion: MpvMotion? = null
 
     private fun stopMotion() {
@@ -166,6 +174,13 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
                     signal()
                 }
             }
+            override fun eventProperty(property: String) {
+                if (property != "sub-text") return
+                main.post {
+                    if (mpv !== instance || generation != token || !activeLoad) return@post
+                    subtitles.update(technicalProperty("sub-text").orEmpty())
+                }
+            }
             override fun eventProperty(property: String, value: Boolean) {
                 main.post {
                     if (mpv !== instance || generation != token || !activeLoad || !playState.isInPlaybackState) return@post
@@ -180,6 +195,7 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
         observer = listener
         instance.addObserver(listener)
         instance.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("sub-text", MPVLib.MpvFormat.MPV_FORMAT_NONE)
         surface?.takeIf { it.isValid }?.let(instance::attachSurface)
     }
 
@@ -251,6 +267,7 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
     }
     private fun signal() { playerEventListener?.onKernelPlayStateChanged() }
     override fun setDataSource(path: String, headers: Map<String, String>?) {
+        subtitles.reset()
         recoveryCheck?.cancel()
         colorCheck?.cancel()
         fileVideo = null
@@ -309,6 +326,7 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
         return true
     }
     override fun stop(): Boolean {
+        subtitles.reset()
         recoveryCheck?.cancel()
         colorCheck?.cancel()
         stopMotion()
@@ -324,6 +342,7 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
     override val isPlaying get() = mpv?.getPropertyBoolean("pause") == false && playState.isInPlaybackState
     override fun seekTo(time: Long) { mpv?.command(arrayOf("seek", (time.coerceAtLeast(0) / 1000.0).toString(), "absolute+exact")) }
     override fun release() {
+        subtitles.reset()
         stopMotion()
         activeLoad = false
         requestedPlay = false

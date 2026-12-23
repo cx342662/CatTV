@@ -66,6 +66,8 @@ import com.github.avbox.osc.bean.ChartFeed
 import com.github.avbox.osc.util.ShelfPlacement
 import com.github.avbox.osc.util.discoverySlots
 import com.github.avbox.osc.util.homeShelves
+import com.github.avbox.osc.ui.LocalPosterEffect
+import com.github.avbox.osc.util.posterMotionPreference
 import com.github.avbox.osc.util.HomeRow
 import com.github.avbox.osc.util.HomeShelf
 import com.github.avbox.osc.util.ShelfArea
@@ -178,9 +180,6 @@ internal fun HomePage(
         com.github.avbox.osc.ui.components.CardCollectionEntry(partition.sort.id.orEmpty(),
             partition.sort.name.orEmpty(), pictures, partition.videos.size, partition.sort.topicLogo)
     } }
-    val openCollection: (com.github.avbox.osc.ui.components.CardCollectionEntry) -> Unit = { entry ->
-        sorts.firstOrNull { it.id == entry.key }?.let { PartitionListActivity.startForPartition(context, it) }
-    }
     val vodMenu = rememberVodCardMenuState(
         lookupCollected = vm::isVideoCollected,
         onCollectToggle = vm::toggleVideoCollect,
@@ -190,7 +189,10 @@ internal fun HomePage(
     val showFilter by HomeSettings.filterVisible.collectAsStateWithLifecycle()
     val sourceKey = currentSource?.key.orEmpty()
     val selected = remember(sourceKey) { androidx.compose.runtime.mutableStateOf(HomeSettings.heroList(sourceKey)) }
-    val choices = partitions.mapNotNull { part ->
+    val choices = listOf(
+        HERO_DOUBAN to stringResource(R.string.film_douban),
+        HERO_TMDB to stringResource(R.string.film_tmdb),
+    ) + partitions.mapNotNull { part ->
         val id = part.sort.id.orEmpty()
         if (id.isBlank() || part.sort.name.isNullOrBlank()) null else id to part.sort.name.orEmpty()
     }.distinctBy { it.first }
@@ -198,7 +200,25 @@ internal fun HomePage(
     LaunchedEffect(sourceKey, chosen?.sort?.id, chosen?.state) {
         if (chosen != null && chosen.state == HomeViewModel.PartitionState.Idle) vm.ensureHeroLoaded(selected.value)
     }
-    val custom = chosen?.videos?.takeIf { it.isNotEmpty() }
+    val homeLayout by HomeSettings.layoutFlow.collectAsStateWithLifecycle()
+    val cardConfig by vm.cardLayoutConfig.collectAsStateWithLifecycle()
+    val showHero = homeLayout == HomeSettings.HomeLayout.Horizontal &&
+        com.github.avbox.osc.util.homeHeroVisible(cardConfig) && currentSource != null
+    val selection = selected.value
+    var heroRefresh by remember(sourceKey, selection) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val epoch by com.github.avbox.osc.util.TmdbImages.configEpoch.collectAsStateWithLifecycle()
+    val external = androidx.compose.runtime.key(sourceKey, selection, tablet, epoch) {
+        if (showHero && (selection == HERO_TMDB || selection == HERO_DOUBAN)) {
+            val refresh = heroRefresh
+            val picks by androidx.compose.runtime.produceState<List<Movie.Video>>(emptyList(), vm, refresh) {
+                val result = vm.heroRecommendations(selection, tablet, epoch, refresh > 0)
+                if (result.isNotEmpty()) value = result
+                else if (value.isEmpty()) Toast.makeText(context, R.string.film_no_picks, Toast.LENGTH_SHORT).show()
+            }
+            picks
+        } else emptyList()
+    }
+    val custom = external.takeIf { it.isNotEmpty() } ?: chosen?.videos?.takeIf { it.isNotEmpty() }
     val heroVideos = (custom ?: rec.videos).take(limit)
     val recommendations = if (custom != null || rec.videos.size <= limit) rec.videos else rec.videos.drop(limit)
     val heroSession = if (tablet) {
@@ -207,7 +227,7 @@ internal fun HomePage(
             com.github.avbox.osc.ui.components.HeroSession()
         }
     } else null
-    val heroPager = androidx.compose.runtime.key(currentSource?.key, chosen?.sort?.id, heroVideos.size) {
+    val heroPager = androidx.compose.runtime.key(currentSource?.key, selection, heroVideos.firstOrNull()?.id, heroVideos.size) {
         com.github.avbox.osc.ui.components.rememberHeroPager(heroVideos.size.coerceAtLeast(1))
     }
     val historyVisible by HomeSettings.historyVisible.collectAsStateWithLifecycle()
@@ -223,9 +243,7 @@ internal fun HomePage(
         latest = newest
         selectedChart = feed
     }
-    val homeLayout by HomeSettings.layoutFlow.collectAsStateWithLifecycle()
     val wideHome = com.github.avbox.osc.ui.adaptive().split && homeLayout == HomeSettings.HomeLayout.Horizontal
-    val cardConfig by vm.cardLayoutConfig.collectAsStateWithLifecycle()
     val preferredStyle = com.github.avbox.osc.util.CategoryPreferences.style
     val categoryStyle = remember(cardConfig, preferredStyle) {
         com.github.avbox.osc.util.categoryDisplayStyle(cardConfig, preferredStyle)
@@ -237,6 +255,15 @@ internal fun HomePage(
     val defaultRows = remember(allSorts) { defaultHomeRows(homeCategories(allSorts)) }
     val homeRows = remember(defaultRows, cardConfig, sourceKey, shelfSettings) {
         orderedHomeRows(cardConfig, sourceKey, defaultRows, shelfSettings)
+    }
+    val categoryEffect = homeRows.firstOrNull { it.shelf == HomeShelf.CATEGORIES }?.motion
+    val recommendedEffect = homeRows.firstOrNull { it.key == HomeRow.RECOMMENDED }?.motion
+    fun openCategory(sort: MovieSort.SortData) {
+        val effect = homeRows.firstOrNull { it.categoryId == sort.id.orEmpty() }?.motion
+        PartitionListActivity.startForPartition(context, sort, effect?.encode())
+    }
+    val openCollection: (com.github.avbox.osc.ui.components.CardCollectionEntry) -> Unit = { entry ->
+        sorts.firstOrNull { it.id == entry.key }?.let { openCategory(it) }
     }
     val byCategory = remember(partitions) { partitions.associateBy { it.sort.id.orEmpty() } }
     var editingLayout by rememberSaveable(sourceKey) { mutableStateOf(false) }
@@ -271,15 +298,15 @@ internal fun HomePage(
             } },
             fallback = remember(rec.videos) { rec.videos.mapNotNull { it.pic }.filter { it.isNotBlank() }.distinct() },
             showAll = { showBrowsePanel = true },
-            onOpenSort = { sort -> PartitionListActivity.startForPartition(context, sort) },
+            onOpenSort = { sort -> PartitionListActivity.startForPartition(context, sort, categoryEffect?.encode()) },
             modifier = categoryModifier,
             customTitle = homeRows.firstOrNull { it.shelf == HomeShelf.CATEGORIES }?.customTitle,
         )
     }
 
-    var backdropSeed by remember(sourceKey, chosen?.sort?.id) { mutableStateOf<Int?>(null) }
-    var sitePic by remember(sourceKey, chosen?.sort?.id) { mutableStateOf<String?>(null) }
-    var backdropPic by remember(sourceKey, chosen?.sort?.id) { mutableStateOf("") }
+    var backdropSeed by remember(sourceKey, selection) { mutableStateOf<Int?>(null) }
+    var sitePic by remember(sourceKey, selection) { mutableStateOf<String?>(null) }
+    var backdropPic by remember(sourceKey, selection) { mutableStateOf("") }
     val dualAtmosphere by com.github.avbox.osc.util.HomeSettings.dualAtmosphere.collectAsStateWithLifecycle()
     val heroBackdropEnabled = homeLayout == HomeSettings.HomeLayout.Horizontal &&
         homeHeroBackdropSupported && com.github.avbox.osc.util.homeHeroVisible(cardConfig)
@@ -315,6 +342,9 @@ internal fun HomePage(
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.material3.LocalContentColor provides foreground,
         LocalAnimeArtwork provides animeArtwork,
+        com.github.avbox.osc.ui.components.LocalCardTypes provides remember(rec.videos, partitions) {
+            recommendationHints(rec.videos, partitions.flatMap { it.videos })
+        },
     ) {
     MaterialTheme(colorScheme = homeScheme) {
     val window = LocalConfiguration.current
@@ -417,7 +447,8 @@ internal fun HomePage(
             HomeMoreButton(stringResource(R.string.search_settings), { showSearchSettings = true }) {
                 HomeQuickMenu(showSearchSettings, { showSearchSettings = false }, quickMenuScheme, choices, selected.value,
                     editLayout = if (!ordinary && currentSource != null) ({ editingLayout = true }) else null) { id ->
-                    if (HomeSettings.setHeroList(sourceKey, id)) selected.value = id
+                    if (id == selection) heroRefresh++
+                    else if (HomeSettings.setHeroList(sourceKey, id)) selected.value = id
                 }
             }
         },
@@ -487,7 +518,10 @@ internal fun HomePage(
                     .pullToRefresh(
                         isRefreshing = false,
                         state = pullState,
-                        onRefresh = { vm.reload() },
+                        onRefresh = {
+                            heroRefresh++
+                            vm.reload()
+                        },
                     ),
                 contentPadding = PaddingValues(
                     start = 0.dp,
@@ -565,11 +599,22 @@ internal fun HomePage(
                 }
                 shortcuts()
                 fun androidx.compose.foundation.lazy.LazyListScope.recommended(customTitle: String?) {
+                    val openAll: () -> Unit = {
+                        PartitionListActivity.startForSearch(
+                            context, rec.videos, customTitle ?: context.getString(R.string.home_recommend),
+                            (recommendedEffect ?: posterMotionPreference()).encode(),
+                        )
+                    }
                     if (rec.state == HomeViewModel.PartitionState.Ready && rec.videos.isNotEmpty() && vm.cardLayout("@recommendations", cardConfig) >= 0) {
                         item(key = "custom_recommendations") {
                             ProvideTmdbPosterLookup(vm) {
                                 Column(Modifier.padding(start = navStart, top = 12.dp, bottom = 12.dp)) {
-                                    Text(customTitle ?: stringResource(R.string.home_recommend), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+                                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text(customTitle ?: stringResource(R.string.home_recommend), Modifier.weight(1f),
+                                            style = MaterialTheme.typography.titleLarge)
+                                        HomeMoreArrow(openAll)
+                                    }
                                     com.github.avbox.osc.ui.components.HomeCardCollection(
                                         vm.cardLayout("@recommendations", cardConfig), rec.videos,
                                         { vm.cardPlayedPercent(it, cardPercents) }, { handleCardClick(vm, it, context) }, { vodMenu.show(it) },
@@ -590,9 +635,7 @@ internal fun HomePage(
                                     title = customTitle ?: stringResource(R.string.home_recommend),
                                     state = rec.state,
                                     videos = if (wideHome) rec.videos else recommendations,
-                                    onOpenAll = if (wideHome) ({
-                                        PartitionListActivity.startForSearch(context, rec.videos, customTitle ?: context.getString(R.string.home_recommend))
-                                    }) else null,
+                                    onOpenAll = openAll.takeIf { rec.videos.isNotEmpty() },
                                     onLoadMore = {},
                                     onCardClick = { video -> handleCardClick(vm, video, context) },
                                     onCardLongClick = { video -> vodMenu.show(video) },
@@ -639,7 +682,7 @@ internal fun HomePage(
                                 onCardClick = { video -> handleCardClick(vm, video, context) },
                                 onCardLongClick = { video -> vodMenu.show(video) },
                                 onOpenAll = {
-                                    PartitionListActivity.startForPartition(context, p.sort)
+                                    openCategory(p.sort)
                                 },
                                 onRetry = { vm.retryPartition(p) },
                                 modifier = Modifier.padding(start = navStart),
@@ -685,7 +728,17 @@ internal fun HomePage(
             editingLayout = false
         }
     }
-    selectedChart?.let { ChartSheet(it, vm, background, dismiss = { selectedChart = null }, latest = latest) }
+    selectedChart?.let { feed ->
+        val shelf = when {
+            latest -> HomeShelf.PLATFORMS
+            feed.network > 0 -> HomeShelf.STREAMING
+            else -> HomeShelf.POPULAR
+        }
+        val effect = homeRows.firstOrNull { it.shelf == shelf }?.motion
+        androidx.compose.runtime.CompositionLocalProvider(LocalPosterEffect provides effect) {
+            ChartSheet(feed, vm, background, dismiss = { selectedChart = null }, latest = latest)
+        }
+    }
     if (showBrowsePanel) {
         com.github.avbox.osc.ui.components.HomeBrowsePanel(
             sorts = sorts,
@@ -699,7 +752,7 @@ internal fun HomePage(
                     it.topicLogo = sort.topicLogo
                 }
                 showBrowsePanel = false
-                PartitionListActivity.startForPartition(context, request)
+                PartitionListActivity.startForPartition(context, request, categoryEffect?.encode())
             },
         )
     }

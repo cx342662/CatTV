@@ -42,6 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import com.github.avbox.osc.ui.components.HomeBackdrop
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -59,6 +62,9 @@ import com.github.avbox.osc.ui.components.FilterSheet
 import com.github.avbox.osc.ui.components.LoadState
 import com.github.avbox.osc.ui.components.LoadStateBox
 import com.github.avbox.osc.ui.components.ProvideTmdbPosterLookup
+import com.github.avbox.osc.util.PosterEffect
+import com.github.avbox.osc.util.PosterMotion
+import com.github.avbox.osc.util.posterMotionPreference
 import com.github.avbox.osc.ui.components.AppTopBarScaffold
 import com.github.avbox.osc.ui.components.VodCard
 import com.github.avbox.osc.ui.components.VodCardMenu
@@ -89,8 +95,13 @@ class PartitionListActivity : BaseActivity() {
 
     private var mode by mutableStateOf(MODE_PARTITION)
     private var entryMode by mutableStateOf(MODE_PARTITION)
+    private var rowEffect by mutableStateOf<PosterEffect?>(null)
+    private var searchVideosJson by mutableStateOf<String?>(null)
+    private var categorySurface by mutableStateOf<Color?>(null)
 
     companion object {
+        private const val EXTRA_MOTION = "poster_motion"
+        private const val EXTRA_CATEGORY_COLOR = "category_color"
         private const val EXTRA_MODE = "mode"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_SORT = "sort_json"
@@ -100,8 +111,13 @@ class PartitionListActivity : BaseActivity() {
         const val MODE_SEARCH = "search"
         const val MODE_FOLDER = "folder"
 
-        fun startForPartition(context: Context, sort: MovieSort.SortData) {
+        fun startForPartition(context: Context, sort: MovieSort.SortData, motion: String? = null) {
             context.startActivity(Intent(context, PartitionListActivity::class.java).apply {
+                val seed = HomeBackdrop.seedOf(HomeCanvas.poster) ?: HomeBackdrop.seedOf(HomeCanvas.fallback)
+                val surface = seed?.let { HomeBackdrop.categoryColor(it, HomeCanvas.ink == Color.White) }
+                    ?: HomeCanvas.surface.toArgb()
+                putExtra(EXTRA_MOTION, motion)
+                putExtra(EXTRA_CATEGORY_COLOR, surface)
                 putExtra(EXTRA_MODE, MODE_PARTITION)
                 putExtra(EXTRA_TITLE, sort.name ?: "")
                 putExtra(EXTRA_SORT, Gson().toJson(sort))
@@ -118,11 +134,12 @@ class PartitionListActivity : BaseActivity() {
             })
         }
 
-        fun startForSearch(context: Context, videos: List<Movie.Video>, title: String) {
+        fun startForSearch(context: Context, videos: List<Movie.Video>, title: String, motion: String? = null) {
             CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                 val videosJson = Gson().toJson(videos)
                 withContext(Dispatchers.Main) {
                     context.startActivity(Intent(context, PartitionListActivity::class.java).apply {
+                        putExtra(EXTRA_MOTION, motion)
                         putExtra(EXTRA_MODE, MODE_SEARCH)
                         putExtra(EXTRA_TITLE, title)
                         putExtra(EXTRA_VIDEOS, videosJson)
@@ -147,13 +164,14 @@ class PartitionListActivity : BaseActivity() {
         entryMode = intent.getStringExtra(EXTRA_MODE) ?: MODE_PARTITION
         mode = entryMode
         openFromIntent(intent)
-        val searchVideosJson = intent.getStringExtra(EXTRA_VIDEOS)
         findViewById<ComposeView>(R.id.compose_view).setContent {
             AVBoxTheme {
                 SheetHostScaffold {
                     PartitionListScreen(
                         mode = mode,
+                        categorySurface = categorySurface,
                         videosJson = searchVideosJson,
+                        rowEffect = rowEffect,
                         onBack = { goBack() },
                         vm = vm,
                     )
@@ -173,12 +191,17 @@ class PartitionListActivity : BaseActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_PARTITION
+        entryMode = intent.getStringExtra(EXTRA_MODE) ?: MODE_PARTITION
+        mode = entryMode
         openFromIntent(intent)
     }
 
     private fun openFromIntent(intent: Intent?) {
         val data = intent ?: return
+        rowEffect = PosterEffect.decode(data.getStringExtra(EXTRA_MOTION))
+        searchVideosJson = data.getStringExtra(EXTRA_VIDEOS)
+        categorySurface = if (entryMode == MODE_PARTITION)
+            Color(data.getIntExtra(EXTRA_CATEGORY_COLOR, HomeCanvas.surface.toArgb())) else null
         if ((data.getStringExtra(EXTRA_MODE) ?: MODE_PARTITION) == MODE_SEARCH) {
             vm.setStaticTitle(data.getStringExtra(EXTRA_TITLE) ?: "")
             return
@@ -193,12 +216,16 @@ class PartitionListActivity : BaseActivity() {
 }
 
 @Composable
-private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () -> Unit, vm: PartitionListViewModel) {
+private fun PartitionListScreen(
+    mode: String, categorySurface: Color?, videosJson: String?, rowEffect: PosterEffect?,
+    onBack: () -> Unit, vm: PartitionListViewModel,
+) {
     val context = LocalContext.current
     var filterOpen by remember { mutableStateOf(false) }
     val ui by vm.ui.collectAsState()
     val title by vm.title.collectAsState()
     val level by vm.level.collectAsState()
+    val entrance = rememberPosterEntrance(PosterMotion.Orbit, rowEffect ?: posterMotionPreference())
     val vodMenu = rememberVodCardMenuState(
         lookupCollected = vm::isVideoCollected,
         onCollectToggle = vm::toggleVideoCollect,
@@ -218,15 +245,19 @@ private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () ->
     }
 
     val layout by com.github.avbox.osc.util.HomeSettings.layoutFlow.collectAsState()
-    val ordinary = layout == com.github.avbox.osc.util.HomeSettings.HomeLayout.Vertical
+    val ordinary = categorySurface == null && layout == com.github.avbox.osc.util.HomeSettings.HomeLayout.Vertical
     val poster = remember { HomeCanvas.poster.ifBlank { HomeCanvas.fallback.orEmpty() } }
     val fallback = remember { HomeCanvas.fallback }
-    val ink = if (ordinary) Color.White else HomeCanvas.ink
+    val ink = when {
+        categorySurface != null -> if (categorySurface.luminance() < .4f) Color.White else Color.Black
+        ordinary -> Color.White
+        else -> HomeCanvas.ink
+    }
     MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(onSurface = ink, onSurfaceVariant = ink)) {
     AppTopBarScaffold(
         topScrimEnabled = false,
         modifier = if (ordinary) Modifier.background(HomeCanvas.mist) else Modifier,
-        containerColor = if (ordinary) Color.Transparent else HomeCanvas.surface,
+        containerColor = categorySurface ?: if (ordinary) Color.Transparent else HomeCanvas.surface,
         titleContent = {
             Text(
                 text = title,
@@ -254,7 +285,7 @@ private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () ->
             }
         },
     ) { topPad, _ ->
-        if (!ordinary && poster.isNotBlank()) {
+        if (categorySurface == null && !ordinary && poster.isNotBlank()) {
             com.github.avbox.osc.ui.components.AmbientPoster(poster, Modifier.fillMaxSize(), home = true, fallback = fallback)
             Box(Modifier.fillMaxSize().background(if (ink == Color.White) Color.Black.copy(alpha = .45f) else Color.White.copy(alpha = .62f)))
         }
@@ -262,6 +293,7 @@ private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () ->
             mode == PartitionListActivity.MODE_SEARCH -> ProvideTmdbPosterLookup(vm) {
                 VideoGrid(
                     videos = searchVideos,
+                    entrance = if (rowEffect != null) entrance else null,
                     onCardClick = { video -> context.openVodCardOrDetail(video) },
                     onCardLongClick = { video -> vodMenu.show(video) },
                     onLoadMore = {},
@@ -293,6 +325,9 @@ private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () ->
             else -> ProvideTmdbPosterLookup(vm) {
                 VideoGrid(
                     videos = ui.videos,
+                    fileList = remember(mode, ui.videos) {
+                        isDiskFileList(ui.videos, mode == PartitionListActivity.MODE_FOLDER)
+                    },
                     topic = title,
                     topicLogo = vm.sort?.topicLogo,
                     topicCover = vm.sort?.topicCover,
@@ -302,6 +337,7 @@ private fun PartitionListScreen(mode: String, videosJson: String?, onBack: () ->
                     enableLoadMore = true,
                     topPadding = topPad - 20.dp,
                     resetKey = level,
+                    entrance = entrance,
                 )
             }
         }
@@ -359,6 +395,8 @@ private fun VideoGrid(
     enableLoadMore: Boolean = false,
     topPadding: Dp = 0.dp,
     resetKey: Any? = null,
+    entrance: PosterEntrance? = null,
+    fileList: Boolean = false,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val layout = adaptive()
@@ -383,28 +421,30 @@ private fun VideoGrid(
         }
     }
     val layoutMode by com.github.avbox.osc.util.HomeSettings.layoutFlow.collectAsState()
-    val gridColumns = com.github.avbox.osc.ui.libraryColumns(
-        (maxWidth - 32.dp).value.toInt(),
-
-    )
+    val gridColumns = if (fileList) diskFileColumns(maxWidth.value.toInt()) else libraryColumns((maxWidth - 32.dp).value.toInt())
     val gridState = rememberLazyGridState()
     LaunchedEffect(resetKey) {
         if (resetKey != null) gridState.scrollToItem(0)
     }
+    val animation = if (fileList) null else entrance?.bind(gridState, videos.size, headers = if (showTopic) 1 else 0)
     LazyVerticalGrid(
         columns = GridCells.Fixed(gridColumns),
         state = gridState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topPadding + 28.dp, bottom = 48.dp),
+        contentPadding = PaddingValues(top = topPadding + 28.dp, bottom = 48.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(if (fileList) 8.dp else 16.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp).then(animation?.backdrop() ?: Modifier),
     ) {
         if (showTopic) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
             cover(Modifier.height(minOf(maxWidth * .34f, 300.dp)))
         }
-        itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { _, video ->
-            VodCard(
+        itemsIndexed(videos, key = { i, video -> "${i}_${video.id}_${video.name}" }) { index, video ->
+            if (fileList) {
+                DiskFileRow(video, { onCardClick(video) }, { onCardLongClick(video) })
+            } else VodCard(
                 video = video,
+                modifier = animation?.card(index) ?: Modifier,
+                caption = animation?.caption(index) ?: Modifier,
                 onClick = { onCardClick(video) },
                 onLongClick = { onCardLongClick(video) },
                 style = VodCardStyle.Stacked, compactGrid = layoutMode == com.github.avbox.osc.util.HomeSettings.HomeLayout.Vertical,

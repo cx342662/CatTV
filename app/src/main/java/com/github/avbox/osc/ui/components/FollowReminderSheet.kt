@@ -44,12 +44,26 @@ private const val ReminderSheetHeightFraction = 0.6f
 fun FollowReminderSheet(
     initialDays: Set<Int>,
     initialHour: Int,
+    detectDays: (suspend () -> Set<Int>)? = null,
     onDismissRequest: () -> Unit,
     onSave: (days: Set<Int>, hour: Int) -> Unit,
 ) {
     val dismissAnimated = LocalSheetDismiss.current
     var selectedDays by rememberSaveable { mutableStateOf(initialDays) }
     var selectedHour by rememberSaveable { mutableStateOf(initialHour) }
+    var detected by remember { mutableStateOf<Set<Int>?>(null) }
+    var edited by rememberSaveable { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val result = try {
+            detectDays?.invoke().orEmpty()
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            emptySet()
+        }
+        detected = result
+        if (!edited && selectedDays.isEmpty()) selectedDays = result
+    }
     var timeMenuOpen by rememberSaveable { mutableStateOf(false) }
 
     val separator = stringResource(R.string.follow_days_separator)
@@ -85,6 +99,23 @@ fun FollowReminderSheet(
         },
     ) {
         ReminderSectionTitle(titleRes = R.string.follow_update_day)
+        if (detectDays != null) {
+            val suggestion = detected.orEmpty()
+            val label = when {
+                detected == null -> R.string.follow_detecting
+                suggestion.isEmpty() -> R.string.follow_no_schedule
+                suggestion == selectedDays -> R.string.follow_detected
+                else -> R.string.follow_apply_schedule
+            }
+            androidx.compose.material3.TextButton(
+                onClick = { selectedDays = suggestion; edited = true },
+                enabled = suggestion.isNotEmpty() && suggestion != selectedDays,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            ) {
+                Text(stringResource(label) + if (suggestion.isEmpty()) "" else
+                    "  " + joinedDaysText(dayLabels, suggestion, separator))
+            }
+        }
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
@@ -96,6 +127,7 @@ fun FollowReminderSheet(
                     label = stringResource(nameRes),
                     selected = index in selectedDays,
                     onClick = {
+                        edited = true
                         selectedDays = if (index in selectedDays) {
                             if (selectedDays.size > 1) selectedDays - index else selectedDays
                         } else {
@@ -190,6 +222,7 @@ fun FollowReminderSheet(
         }
 
         Button(
+            enabled = selectedDays.isNotEmpty(),
             onClick = {
                 onSave(selectedDays, selectedHour)
                 dismissAnimated()

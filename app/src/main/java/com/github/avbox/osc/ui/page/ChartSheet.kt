@@ -25,6 +25,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.avbox.osc.R
+import com.github.avbox.osc.ui.PosterEntrance
+import com.github.avbox.osc.ui.PosterAnimation
+import com.github.avbox.osc.ui.rememberPosterEntrance
+import com.github.avbox.osc.ui.LocalPosterEffect
+import com.github.avbox.osc.util.PosterMotion
 import com.github.avbox.osc.bean.ChartFeed
 import com.github.avbox.osc.bean.PlatformFilter
 import com.github.avbox.osc.bean.ChartTitle
@@ -150,10 +155,11 @@ internal fun chartAlternative(home: HomeViewModel, vm: ChartViewModel, feed: Cha
         LaunchedEffect(match.sort, match.state) {
             if (match.state == HomeViewModel.PartitionState.Idle) home.ensureHeroLoaded(match.sort.id.orEmpty())
         }
+        val motion = LocalPosterEffect.current
         return ChartAlternative(
             match.sort.name, match.videos,
             loading = match.state == HomeViewModel.PartitionState.Idle || match.state == HomeViewModel.PartitionState.Loading,
-            openAll = { PartitionListActivity.startForPartition(context, match.sort) },
+            openAll = { PartitionListActivity.startForPartition(context, match.sort, motion?.encode()) },
         )
     }
     if (feed.type == null && rec.videos.isNotEmpty()) {
@@ -188,14 +194,16 @@ internal fun ChartContent(
                     ))
             }
         }
+        val entrance = rememberPosterEntrance(PosterMotion.Orbit)
         key(state.feed, state.epoch) {
-            ChartResults(state, alternative, Modifier.weight(1f).padding(horizontal = 16.dp), refresh, loadMore, configure, find, play)
+            ChartResults(entrance, state, alternative, Modifier.weight(1f).padding(horizontal = 16.dp), refresh, loadMore, configure, find, play)
         }
     }
 }
 
 @Composable
 private fun ChartResults(
+    entrance: PosterEntrance,
     state: ChartState, alternative: ChartAlternative, modifier: Modifier, refresh: () -> Unit, loadMore: () -> Unit,
     configure: () -> Unit, find: (ChartTitle) -> Unit, play: (Movie.Video) -> Unit,
 ) {
@@ -215,7 +223,9 @@ private fun ChartResults(
         })
         else -> null
     }
-    LazyVerticalGrid(GridCells.Adaptive(98.dp), modifier,
+    val grid = rememberLazyGridState()
+    val animation = entrance.bind(grid, posters.size + alternative.videos.size)
+    LazyVerticalGrid(GridCells.Adaptive(98.dp), modifier.then(animation?.backdrop() ?: Modifier), state = grid,
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)) {
         item("status", span = { GridItemSpan(maxLineSpan) }) {
@@ -237,15 +247,15 @@ private fun ChartResults(
             val year = title.year.takeIf { it > 0 }?.toString()
             ChartPoster(
                 title.name, listOfNotNull(year, type).joinToString(" · "), if (ranked) index + 1 else null,
-                title.rating, { find(title) },
+                title.rating, { find(title) }, animation, index,
             ) {
                 DiscoveryArtwork(Cover(title.name, title.poster, still = title.still), Modifier.fillMaxSize(), wide = false)
             }
         }
-        itemsIndexed(alternative.videos, key = { i, _ -> "site$i" }) { _, item ->
+        itemsIndexed(alternative.videos, key = { i, _ -> "site$i" }) { index, item ->
             val description = listOfNotNull(item.year.takeIf { it > 0 }?.toString(), item.note?.takeIf(String::isNotBlank))
                 .joinToString(" · ")
-            ChartPoster(item.name.orEmpty(), description, null, 0.0, { play(item) }) {
+            ChartPoster(item.name.orEmpty(), description, null, 0.0, { play(item) }, animation, posters.size + index) {
                 VodPoster(item.name, item.pic, Modifier.fillMaxSize(), year = item.year, sourceKey = item.sourceKey)
             }
         }
@@ -290,10 +300,11 @@ internal fun ChartNotice(status: ChartStatus, refresh: () -> Unit, configure: ()
 @Composable
 private fun ChartPoster(
     name: String, subtitle: String, rank: Int?, rating: Double,
-    onClick: () -> Unit, poster: @Composable () -> Unit,
+    onClick: () -> Unit, animation: PosterAnimation?, index: Int, poster: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick)) {
+    val caption = animation?.caption(index) ?: Modifier
+    Column((animation?.card(index) ?: Modifier).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp)).background(colors.surfaceVariant)) {
             poster()
             if (rank != null) Text(rank.toString(),
@@ -307,9 +318,9 @@ private fun ChartPoster(
                     .padding(horizontal = 6.dp, vertical = 2.dp), color = Color(0xFFFFDF90),
                 style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
         }
-        Text(name, Modifier.padding(top = 6.dp), color = colors.onSurface, fontWeight = FontWeight.SemiBold,
+        Text(name, caption.padding(top = 6.dp), color = colors.onSurface, fontWeight = FontWeight.SemiBold,
             style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (subtitle.isNotBlank()) Text(subtitle, color = colors.onSurfaceVariant,
+        if (subtitle.isNotBlank()) Text(subtitle, caption, color = colors.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
     }
 }

@@ -44,6 +44,7 @@ internal fun WeekdayChip(
     modifier: Modifier = Modifier,
     badgeCount: Int = 0,
     todayOutline: Boolean = false,
+    date: String? = null,
 ) {
     Box(modifier = modifier) {
         Surface(
@@ -61,20 +62,25 @@ internal fun WeekdayChip(
             },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-            )
+            val ink = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+            androidx.compose.foundation.layout.Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = if (date == null) 12.dp else 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ink,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                )
+                if (date != null) Text(
+                    text = date,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (todayOutline && !selected) MaterialTheme.colorScheme.primary else ink,
+                    maxLines = 1,
+                )
+            }
         }
         if (badgeCount > 0) {
             Box(

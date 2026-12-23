@@ -6,6 +6,62 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VodImagesTest {
+    @Test fun visibleHeroUsesSmallPublicPreviewWithoutRewritingPrivateUrls() {
+        val base = KVKeys.TMDB_IMAGE_BASE_DEFAULT
+        val url = "$base/original/hero.jpg"
+        assertEquals("$base/w342/hero.jpg", VodImages.heroPreviewUrl(url, null))
+        assertEquals("https://image.tmdb.org/t/p/w342/bg.png",
+            VodImages.heroPreviewUrl("https://image.tmdb.org/t/p/w1280/bg.png", null))
+        assertNull(VodImages.heroPreviewUrl("$base/w342/hero.jpg", null))
+        assertNull(VodImages.heroPreviewUrl("$url?token=private", null))
+        assertNull(VodImages.heroPreviewUrl("$url@Cookie=private", null))
+        assertEquals("site", VodImages.heroPreviewUrl("https://custom.test/t/p/original/a.jpg", "site"))
+    }
+
+    @Test fun bundledImageMirrorUsesOnlyPublicArtworkFallback() {
+        fun host(url: String) = VodImages.alternateImageHost(okhttp3.Request.Builder().url(url).build().url)
+        val base = KVKeys.TMDB_IMAGE_BASE_DEFAULT
+        assertEquals("image.tmdb.org", host("$base/original/hero.jpg"))
+        assertNull(host("$base/original/hero.jpg?token=a"))
+        assertNull(host("$base/original/hero.jpg@Cookie=secret"))
+        assertNull(host("$base/user/profile"))
+    }
+
+    @Test fun stalledDefaultMirrorFallsBackButPrivateRequestsStayOnTheirHost() {
+        val attempts = mutableListOf<String>()
+        val client = okhttp3.OkHttpClient.Builder()
+            .addInterceptor { chain -> chain.proceed(VodImages.posterRequest(chain.request())) }
+            .addInterceptor { chain -> VodImages.retryPoster(chain) }
+            .addInterceptor { chain ->
+                val request = chain.request()
+                attempts += request.url.host
+                if (request.url.host != "image.tmdb.org") throw java.net.SocketTimeoutException()
+                assertTrue(chain.connectTimeoutMillis() <= 4000)
+                assertTrue(chain.readTimeoutMillis() <= 7000)
+                assertNull(request.header("Cookie"))
+                okhttp3.Response.Builder().protocol(okhttp3.Protocol.HTTP_1_1)
+                    .request(request).code(200).message("OK").build()
+            }.build()
+        val url = KVKeys.TMDB_IMAGE_BASE_DEFAULT + "/original/poster.jpg"
+        client.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { assertTrue(it.isSuccessful) }
+        assertEquals(listOf("img.amodb.dev", "image.tmdb.org"), attempts)
+        listOf("?token=a", "@Cookie=secret", "@Referer=https://site.test/").forEach { suffix ->
+            attempts.clear()
+            val request = okhttp3.Request.Builder().url(url + suffix).build()
+            val result = runCatching { client.newCall(request).execute().use { it.code } }
+            assertTrue(result.exceptionOrNull() is java.net.SocketTimeoutException)
+            assertEquals(listOf("img.amodb.dev"), attempts)
+        }
+    }
+
+    @Test fun preservePostersUnlessMemoryIsTight() {
+        val mb = 1024L * 1024
+        assertEquals(false, ImgUtil.shouldTrimPosters(false, 120 * mb, 256 * mb))
+        assertTrue(ImgUtil.shouldTrimPosters(true, 120 * mb, 256 * mb))
+        assertTrue(ImgUtil.shouldTrimPosters(false, 210 * mb, 256 * mb))
+        assertTrue(ImgUtil.shouldTrimPosters(false, 100 * mb, 128 * mb))
+    }
+
     @Test fun animePostersKeepTheSameImageAcrossHostsAndSizes() {
         val original = "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p2937733578.jpg"
         val primary = original.replace("img3", "img9")

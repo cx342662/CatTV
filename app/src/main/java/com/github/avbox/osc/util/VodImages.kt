@@ -2,6 +2,9 @@ package com.github.avbox.osc.util
 
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.google.gson.Gson
 import com.google.gson.JsonObject
@@ -9,6 +12,9 @@ import java.io.File
 import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
 import okhttp3.Cache
+import okhttp3.Call
+import okhttp3.Dispatcher
+import okhttp3.Request
 import okhttp3.Dns
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -29,7 +35,7 @@ object VodImages {
         SingletonImageLoader.setSafe { appContext ->
             ImageLoader.Builder(appContext)
                 .components {
-                    add(com.github.avbox.osc.util.CoilBridge.okhttpFetcher { picClient() })
+                    add(CoilBridge.okhttpFetcher { posterCalls })
                 }
                 .crossfade(true)
                 .build()
@@ -43,7 +49,29 @@ object VodImages {
         return dir
     }
 
-    private fun picClient(): OkHttpClient = sharedPicClient
+    // Only used between Coil and the call factory. Never send this header to a server.
+    private const val HERO_HEADER = "X-CatTV-Visible-Poster"
+    private val heroHeaders = NetworkHeaders.Builder().set(HERO_HEADER, "1").build()
+
+    internal fun ImageRequest.Builder.visiblePoster() = httpHeaders(heroHeaders)
+
+    private val posterCalls = object : Call.Factory {
+        override fun newCall(request: Request): Call {
+            if (request.header(HERO_HEADER) == null) return sharedPicClient.newCall(request)
+            return heroClient.newCall(request.newBuilder().removeHeader(HERO_HEADER).build())
+        }
+    }
+
+    // Share connections and disk cache, but avoid queueing the visible hero behind
+    // rows of thumbnails, episode stills, logos and next-page prefetches.
+    private val heroClient by lazy {
+        sharedPicClient.newBuilder()
+            .dispatcher(Dispatcher().apply { maxRequests = 4; maxRequestsPerHost = 3 })
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val sharedPicClient: OkHttpClient by lazy { OkHttpClient.Builder()
         .dns { hostname -> (dnsProvider?.invoke() ?: Dns.SYSTEM).lookup(hostname) }
@@ -60,6 +88,7 @@ object VodImages {
         if (!url.isHttps || url.port != 443 || !url.encodedPath.startsWith("/t/p/") ||
             url.query != null || url.username.isNotEmpty() || url.password.isNotEmpty()) return null
         return when (url.host) {
+            "img.amodb.dev" -> if (publicPosterPath.matches(url.encodedPath)) "image.tmdb.org" else null
             "images.tmdb.org" -> "image.tmdb.org"
             "image.tmdb.org" -> "images.tmdb.org"
             else -> null
@@ -68,6 +97,21 @@ object VodImages {
 
     // Use the same small image and cache key for the anime row, grid, prefetch and category.
     // Only switch hosts for public artwork, never for header overrides or signed URLs.
+    private val publicPosterPath = Regex("""/t/p/(?:original|[wh]\d+)/[\w-]+\.(?:jpg|jpeg|png|webp)""")
+    private val largePublicArt = Regex(
+        """(https://(?:img\.amodb\.dev|images?\.tmdb\.org)/t/p/)(?:original|w780|w1280)(/[\w-]+\.(?:jpg|jpeg|png|webp))"""
+    )
+
+    /** Only resize public image paths. Never rewrite private mirrors, tokens or site headers. */
+    internal fun heroPreviewUrl(url: String?, site: String?): String? {
+        val large = url?.let(largePublicArt::matchEntire)
+        if (large != null) {
+            return large.groupValues[1] + "w342" + large.groupValues[2]
+        }
+        val thumb = thumbnailUrl(url)
+        return thumb?.takeIf { it != url } ?: site?.takeIf { it.isNotBlank() && it != url }
+    }
+
     internal fun isPublicPoster(url: String) = smallDouban.matches(url) || publicLargePoster.matches(url)
 
     internal fun animePosterUrls(raw: String?): List<String> {
@@ -84,7 +128,7 @@ object VodImages {
         url.takeIf { smallDouban.matches(it) && "/s_ratio_poster/" in it }
             ?.replace("/s_ratio_poster/", "/m_ratio_poster/")
 
-    private fun retryPoster(chain: Interceptor.Chain): okhttp3.Response {
+    internal fun retryPoster(chain: Interceptor.Chain): okhttp3.Response {
         val request = chain.request()
         if(request.method=="GET" && request.url.host.endsWith(".doubanio.com")){
             val medium = mediumPosterFallback(request.url.toString())
@@ -107,12 +151,13 @@ object VodImages {
         }
         val host = alternateImageHost(request.url)
         if (host == null || request.method != "GET" || request.header("Authorization") != null ||
-            request.header("Cookie") != null) return chain.proceed(request)
+            request.header("Cookie") != null || HeaderMarker.containsMatchIn(chain.call().request().url.toString())
+        ) return chain.proceed(request)
         val attempt = chain.withConnectTimeout(4, TimeUnit.SECONDS).withReadTimeout(7, TimeUnit.SECONDS)
         try {
             val result = attempt.proceed(request)
             if (result.code !in 500..599 && result.code != 408 &&
-                !result.header("Content-Type").orEmpty().startsWith("text/html")) return result
+                !result.header("Content-Type").orEmpty().startsWith("text/html", true)) return result
             result.close()
         } catch (error: java.io.IOException) {
             if (chain.call().isCanceled()) throw error

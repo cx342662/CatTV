@@ -55,7 +55,6 @@ import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
 import com.github.avbox.osc.ui.components.AppTopBarScaffold
 import com.github.avbox.osc.ui.components.CapsuleSegmentedButton
-import com.github.avbox.osc.ui.components.PhoneMockupPreview
 import com.github.avbox.osc.ui.components.SegmentOption
 import com.github.avbox.osc.ui.components.SettingsCard
 import com.github.avbox.osc.ui.components.SettingsCardPosition
@@ -134,17 +133,6 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
             Spacer(Modifier.height(topPad - 20.dp))
 
             SettingsCard(SettingsCardPosition.SINGLE) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PhoneMockupPreview()
-                }
-            }
-
-            SettingsCard(SettingsCardPosition.SINGLE) {
                 Row(Modifier.fillMaxWidth().clickable { iconsOpen = true }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     IconArtwork(activeIcon, Modifier.size(42.dp))
@@ -201,6 +189,7 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
             }
 
             SettingsGroup(title = stringResource(R.string.theme_app_effects)) {
+                SettingsCard(SettingsCardPosition.MIDDLE) { DockEditor() }
                 SettingsCard(SettingsCardPosition.FIRST) {
                     Column(
                         modifier = Modifier
@@ -274,8 +263,6 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                         onCheckedChange = { LiquidGlassState.dispersion = it },
                     )
                 }
-            }
-
             SettingsCard(SettingsCardPosition.SINGLE) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.control_size_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -293,6 +280,7 @@ fun ThemeSettingsScreen(onNavigateBack: () -> Unit) {
                 }
             }
 
+            }
             Spacer(Modifier.height(36.dp))
         }
     }
@@ -638,7 +626,7 @@ private val iconArt = listOf(R.drawable.launcher_choice_default, R.drawable.laun
     R.drawable.launcher_choice_glow)
 
 @Composable
-private fun IconArtwork(index: Int, modifier: Modifier) {
+internal fun IconArtwork(index: Int, modifier: Modifier) {
     Box(modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(23))
         .background(if (index == 5) Color.Black else Color.White)) {
         androidx.compose.foundation.Image(painterResource(iconArt[index]), null, Modifier.fillMaxSize().graphicsLayer {

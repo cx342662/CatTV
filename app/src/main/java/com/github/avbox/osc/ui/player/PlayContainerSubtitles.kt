@@ -16,6 +16,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import com.github.avbox.osc.R
 import com.github.avbox.osc.data.AppGraph
 import com.github.avbox.osc.player.ExoPlayer
+import com.github.avbox.osc.player.MpvPlayer
 import com.github.avbox.osc.player.core.KernelPlayer
 import com.github.avbox.osc.player.core.TrackInfo
 import com.github.avbox.osc.player.state.PlaybackSettingsState
@@ -39,6 +40,14 @@ internal class PlayContainerSubtitles(private val host: PlayContainer) {
     private val exoCues: MutableList<Cue> = ArrayList()
 
     private var exoInternalSubtitle: Boolean = false
+
+    private val mpvText: (String) -> Unit = { text ->
+        onExoCues(if (text.isBlank()) emptyList() else listOf(Cue.Builder().setText(text).build()))
+    }
+
+    fun detachSubtitleOutput() {
+        (host.kernelView?.mediaPlayer as? MpvPlayer)?.subtitles?.detach(mpvText)
+    }
 
     private var subtitleDecisionSeq: Int = 0
 
@@ -64,7 +73,7 @@ internal class PlayContainerSubtitles(private val host: PlayContainer) {
             val uiState = host.playerController.getUiState()
             val mediaPlayer = view.mediaPlayer
             val hasInternal = host.playerController.getSubtitleView().hasInternal || hasExoInternalSubtitle(mediaPlayer)
-            val exoInternal = mediaPlayer is ExoPlayer && exoInternalSubtitle
+            val exoInternal = exoInternalSubtitle
             uiState.openSubtitleSheet(SubtitleSheetState(
                 exoInternal,
                 hasInternal,
@@ -187,14 +196,11 @@ internal class PlayContainerSubtitles(private val host: PlayContainer) {
     fun selectMyInternalSubtitle() {
         val view = host.kernelView ?: return
         val mediaPlayer = view.mediaPlayer
-        var trackInfo: TrackInfo? = null
-        if (mediaPlayer is ExoPlayer) {
-            trackInfo = mediaPlayer.getTrackInfo()
-        }
-        if (trackInfo == null) {
+        if (mediaPlayer !is ExoPlayer && mediaPlayer !is MpvPlayer) {
             Toast.makeText(host.context, host.context.getString(R.string.player_no_internal_subtitle), Toast.LENGTH_SHORT).show()
             return
         }
+        val trackInfo = mediaPlayer.getTrackInfo()
         val bean = trackInfo.subtitle
         if (bean.size < 1) return
         val names = ArrayList<String>()
@@ -215,17 +221,12 @@ internal class PlayContainerSubtitles(private val host: PlayContainer) {
                     for (subtitle in bean) {
                         subtitle.selected = TrackSelectorDelegate.isSameTrack(subtitle, value)
                     }
-                    if (mediaPlayer is ExoPlayer) {
-                        host.playerController.getSubtitleView().setVisibility(View.GONE)
-                        host.playerController.getSubtitleView().destroy()
-                        host.playerController.getSubtitleView().clearSubtitleCache()
-                        host.playerController.getSubtitleView().isInternal = false
-                        exoInternalSubtitle = true
-                        mediaPlayer.setTrack(value)
-                        mediaPlayer.setInternalSubtitleDelay(SubtitleHelper.timeDelay)
-                        host.playerController.getExoSubtitleView().setVisibility(View.VISIBLE)
-                        applyExoSubtitleSettings()
-                    }
+                    host.playerController.getSubtitleView().setVisibility(View.GONE)
+                    host.playerController.getSubtitleView().destroy()
+                    host.playerController.getSubtitleView().clearSubtitleCache()
+                    host.playerController.getSubtitleView().isInternal = false
+                    mediaPlayer.setTrack(value)
+                    showInternalSubtitle(mediaPlayer)
                 } catch (e: Exception) {
                     AppLog.e("echo-switch-internal-subtitle-error:" + e.message)
                 }
@@ -234,12 +235,13 @@ internal class PlayContainerSubtitles(private val host: PlayContainer) {
     }
 
     private fun hasExoInternalSubtitle(mediaPlayer: KernelPlayer?): Boolean {
-        if (mediaPlayer !is ExoPlayer) return false
+        if (mediaPlayer !is ExoPlayer && mediaPlayer !is MpvPlayer) return false
         val trackInfo = mediaPlayer.getTrackInfo()
         return !trackInfo.subtitle.isEmpty()
     }
 
     private fun hideExoInternalSubtitle() {
+        (host.kernelView?.mediaPlayer as? MpvPlayer)?.subtitles?.hide()
         if (exoInternalSubtitle) host.playerController.getSubtitleView().assLayer?.clear()
         exoInternalSubtitle = false
         exoCues.clear()
@@ -263,9 +265,7 @@ internal class PlayContainerSubtitles(private val host: PlayContainer) {
         applyExoSubtitleStyle()
         val scale = SubtitleHelper.exoSubtitleScale / 100f
         val position = SubtitleHelper.exoSubtitlePosition
-        host.playerController.getExoSubtitleView().setFractionalTextSize(0.0533f * scale)
-        host.playerController.getExoSubtitleView().setBottomPaddingFraction(limit(0.08f + position / 100f, 0f, 0.9f))
-
+        val lift = (position - SubtitleHelper.verticalPosition) / 100f
         val displayCues = ArrayList<Cue>()
         for (cue in exoCues) {
             if (cue.bitmap == null) {
@@ -279,8 +279,14 @@ internal class PlayContainerSubtitles(private val host: PlayContainer) {
             if (cue.bitmapHeight != Cue.DIMEN_UNSET) {
                 builder.setBitmapHeight(limit(cue.bitmapHeight * scale, 0f, 1f))
             }
-            if (cue.line != Cue.DIMEN_UNSET) {
-                builder.setLine(limit(cue.line - position / 100f, 0f, 1f), cue.lineType)
+            if (cue.line != Cue.DIMEN_UNSET && cue.lineType == Cue.LINE_TYPE_FRACTION) {
+                val height = (cue.bitmapHeight * scale).coerceIn(0f, 1f)
+                val anchor = when (cue.lineAnchor) {
+                    Cue.ANCHOR_TYPE_END -> height
+                    Cue.ANCHOR_TYPE_MIDDLE -> height / 2f
+                    else -> 0f
+                }
+                builder.setLine((cue.line - lift).coerceIn(anchor, (1f - height) + anchor), cue.lineType)
             }
             displayCues.add(builder.build())
         }
@@ -360,6 +366,9 @@ internal class PlayContainerSubtitles(private val host: PlayContainer) {
                     applyExoSubtitleSettings()
                 }
                 mediaPlayer.restoreTracks()
+            } else if (mediaPlayer is MpvPlayer) {
+                trackInfo = mediaPlayer.getTrackInfo()
+                host.playerController.getSubtitleView().hasInternal = trackInfo.subtitle.isNotEmpty()
             }
             val cached = cachedPaths.await()
             if (seq != subtitleInitSeq) return@launch
@@ -418,18 +427,22 @@ internal class PlayContainerSubtitles(private val host: PlayContainer) {
             host.playerController.getSubtitleView().setSubtitlePath(playSubtitle)
             return
         }
-        if (!host.playerController.getSubtitleView().hasInternal) return
+        // MPV may discover an embedded track after the initial track snapshot.
+        if (mediaPlayer !is MpvPlayer && !host.playerController.getSubtitleView().hasInternal) return
         ensureInternalSubtitleTrackSelected(mediaPlayer, trackInfo)
         showInternalSubtitle(mediaPlayer)
     }
 
     private fun showInternalSubtitle(mediaPlayer: KernelPlayer?) {
-        if (mediaPlayer is ExoPlayer) {
+        if (mediaPlayer !is ExoPlayer && mediaPlayer !is MpvPlayer) return
+        exoInternalSubtitle = true
+        host.playerController.getExoSubtitleView().setVisibility(View.VISIBLE)
+        if (mediaPlayer is MpvPlayer) {
+            mediaPlayer.displaySubtitleText(mpvText, SubtitleHelper.timeDelay)
+        } else if (mediaPlayer is ExoPlayer) {
             mediaPlayer.setInternalSubtitleDelay(SubtitleHelper.timeDelay)
-            exoInternalSubtitle = true
-            host.playerController.getExoSubtitleView().setVisibility(View.VISIBLE)
-            applyExoSubtitleSettings()
         }
+        applyExoSubtitleSettings()
     }
 
     private fun ensureInternalSubtitleTrackSelected(mediaPlayer: KernelPlayer?, trackInfo: TrackInfo?) {
@@ -531,14 +544,8 @@ internal class PlayContainerSubtitles(private val host: PlayContainer) {
     }
 
     fun applySubtitleTextSize() {
-        if (host.playerController == null || host.playerController.getSubtitleView() == null) return
-        listOf(host.playerController.getSubtitleView(), host.playerController.getExoSubtitleView()).forEach { subtitle ->
-            subtitle.post {
-                subtitle.translationX = subtitle.width * SubtitleHelper.horizontalPosition / 100f
-                subtitle.translationY = subtitle.height * SubtitleHelper.verticalPosition / 100f
-            }
-        }
-        val size = SubtitleHelper.getTextSize(host.attachedActivity)
-        host.playerController.getSubtitleView().setTextSize(if (host.playerController.getUiState().previewMode) size * 0.6f else size.toFloat())
+        val controller = host.playerController as? com.github.avbox.osc.player.controller.VideoPlayerController ?: return
+        controller.refreshSubtitleLayout()
+        if (exoInternalSubtitle) applyExoSubtitleSettings()
     }
 }

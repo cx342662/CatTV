@@ -157,6 +157,15 @@ internal fun PreferenceControls(section: Int) {
                         onCheckedChange = { UiSettingsState.gestureControlDisabled = it },
                     )
                 }
+                SettingsCard(SettingsCardPosition.MIDDLE) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.gesture_swap_sides),
+                        subtitle = stringResource(if (uiConfig.volumeOnLeft) R.string.gesture_volume_left else R.string.gesture_volume_right),
+                        checked = uiConfig.volumeOnLeft,
+                        enabled = !uiConfig.gestureControlDisabled,
+                        onCheckedChange = { UiSettingsState.volumeOnLeft = it },
+                    )
+                }
                 SettingsCard(SettingsCardPosition.FIRST) {
                     SettingsSwitchRow(
                         title = stringResource(R.string.settings_auto_switch_line),

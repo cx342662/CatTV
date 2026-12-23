@@ -22,7 +22,8 @@ internal object LayoutPreference {
 
 internal object HomePosterPreference {
     private const val KEY = "home_poster_columns"
-    val options = listOf(0, 2, 3, 4, 5, 6)
+    val options = listOf(0) + (2..12)
+    @Composable fun choices() = if (adaptive().tablet) options else options.take(6)
     var count by mutableIntStateOf(
         if (KV.initialized) KV.get(KEY, "0").toIntOrNull()?.takeIf { it in options } ?: 0 else 0
     )

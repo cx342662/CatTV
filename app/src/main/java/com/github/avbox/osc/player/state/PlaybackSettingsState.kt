@@ -7,6 +7,23 @@ import com.github.avbox.osc.player.effect.anime4k.Anime4kTier
 import com.github.avbox.osc.util.KVKeys
 import com.github.avbox.osc.util.KV
 
+// Values are persisted. Keep previous choices stable when changing the order in the picker.
+internal enum class OpeningStyle(val id: Int) {
+    Original(0), Curtain(1), Tiles(2), Iris(3), Blinds(4), Cinema(5), Focus(6), Leak(7),
+    Cat(8), Aurora(9), Warp(10), Ink(11), Shutter(12);
+
+    companion object {
+        val default = Ink
+        fun stored(id: Int) = entries.firstOrNull { it.id == id } ?: default
+    }
+}
+
+internal val DEFAULT_POSTER_TRANSITION = OpeningStyle.default.id
+internal const val DEFAULT_OPENING_MS = 900
+internal val openingDurations = listOf(400, 680, DEFAULT_OPENING_MS, 1200)
+
+data class PlayerCorner(val clock: Boolean = false, val battery: Boolean = true, val progress: Boolean = true, val lockedSpeed: Boolean = false)
+
 data class PlaybackSettingsConfig(
     val playType: Int,
     val playRender: Int,
@@ -27,7 +44,11 @@ data class PlaybackSettingsConfig(
     val anime4kDeblur: Boolean,
     val subtitleTextStyle: Int,
     val nativeAss: Boolean = true,
-    val persistentClock: Boolean = false,
+    val corner: PlayerCorner = PlayerCorner(),
+    val persistentLogo: Boolean = false,
+    val cinemaLayout: String = "",
+    val posterTransition: Int = DEFAULT_POSTER_TRANSITION,
+    val posterTransitionMs: Int = DEFAULT_OPENING_MS,
     val assCompat: Boolean = false,
     val pcmOnly: Boolean = false,
     val seamlessFrameRate: Boolean = false,
@@ -57,7 +78,17 @@ object PlaybackSettingsState {
         anime4kTier = Anime4kTier.byName(KV.get(KVKeys.ANIME4K_TIER, Anime4kTier.default.name)).name,
         kernelPrewarm = KV.get(KVKeys.KERNEL_PREWARM, KVKeys.KERNEL_PREWARM_DEFAULT),
         nativeAss = KV.get(KVKeys.NATIVE_ASS, true),
-        persistentClock = KV.get("player.clock.persistent", false),
+        corner = PlayerCorner(
+            clock = KV.get("player.clock.persistent", false),
+            battery = KV.get("player.battery.persistent", true),
+            progress = KV.get("player.progress.persistent", true),
+            lockedSpeed = KV.get("player.boost.locked.visible", false),
+        ),
+        persistentLogo = KV.get("player.logo.persistent", false),
+        cinemaLayout = KV.get("player.cinema.layout", ""),
+        posterTransition = OpeningStyle.stored(KV.get("player.poster.transition", DEFAULT_POSTER_TRANSITION)).id,
+        posterTransitionMs = KV.get("player.poster.transition.ms", DEFAULT_OPENING_MS)
+            .takeIf { it in openingDurations } ?: DEFAULT_OPENING_MS,
         assCompat = KV.get("player.ass.compat", false),
         pcmOnly = KV.get(KVKeys.EXO_PCM_ONLY, false),
         seamlessFrameRate = KV.get(KVKeys.EXO_SEAMLESS_FRAMERATE, false),
@@ -175,12 +206,45 @@ object PlaybackSettingsState {
             current = current.copy(kernelPrewarm = value)
         }
 
-    var persistentClock: Boolean
-        get() = current.persistentClock
+    var persistentLogo: Boolean
+        get() = current.persistentLogo
         set(value) {
-            KV.put("player.clock.persistent", value)
-            current = current.copy(persistentClock = value)
+            if (KV.put("player.logo.persistent", value)) current = current.copy(persistentLogo = value)
         }
+
+    var cinemaLayout: String
+        get() = current.cinemaLayout
+        set(value) {
+            if (KV.put("player.cinema.layout", value)) current = current.copy(cinemaLayout = value)
+        }
+
+    var posterTransition: Int
+        get() = current.posterTransition
+        set(value) {
+            if (OpeningStyle.entries.any { it.id == value } && KV.put("player.poster.transition", value)) {
+                current = current.copy(posterTransition = value)
+            }
+        }
+
+    var posterTransitionMs: Int
+        get() = current.posterTransitionMs
+        set(value) {
+            if (value in openingDurations && KV.put("player.poster.transition.ms", value)) {
+                current = current.copy(posterTransitionMs = value)
+            }
+        }
+
+    fun updateCorner(value: PlayerCorner) {
+        val old = current.corner
+        fun save(key: String, previous: Boolean, next: Boolean): Boolean =
+            if (previous == next || KV.put(key, next)) next else previous
+        current = current.copy(corner = PlayerCorner(
+            clock = save("player.clock.persistent", old.clock, value.clock),
+            battery = save("player.battery.persistent", old.battery, value.battery),
+            progress = save("player.progress.persistent", old.progress, value.progress),
+            lockedSpeed = save("player.boost.locked.visible", old.lockedSpeed, value.lockedSpeed),
+        ))
+    }
 
     var assCompat: Boolean
         get() = current.assCompat

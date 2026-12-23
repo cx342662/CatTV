@@ -28,6 +28,7 @@ internal class LiveEpgActions(
 )
 
 internal class LiveChannelListActions(
+    val onFavorite: (String) -> Unit,
     val onToggleGroup: (Int) -> Unit,
     val onBrowseGroup: (Int) -> Unit,
     val onBrowseGroupScrollChanged: (Int, Int) -> Unit,

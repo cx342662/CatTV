@@ -18,6 +18,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import com.github.avbox.osc.R
 import com.github.avbox.osc.bean.SourceProbeResult
@@ -26,14 +31,19 @@ import com.github.avbox.osc.bean.SourceProbeResult
 internal fun SourceAvatar(name: String, icon: String?, small: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     var failed by remember(icon) { mutableStateOf(false) }
-    Box(Modifier.size(if (small) 30.dp else 36.dp).clip(CircleShape).background(colors.secondaryContainer),
+    var visible by remember { mutableStateOf(false) }
+    Box(Modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }.size(if (small) 30.dp else 36.dp).clip(CircleShape).background(colors.secondaryContainer),
         contentAlignment = Alignment.Center) {
-        if (icon.isNullOrBlank() || failed) {
+        if (icon != null && icon.startsWith("emoji:")) {
+            Text(icon.removePrefix("emoji:"), style = MaterialTheme.typography.titleMedium)
+        } else if (icon.isNullOrBlank() || failed) {
             val text = name.trim().ifEmpty { "?" }
             Text(text.substring(0, text.offsetByCodePoints(0, 1)), color = colors.onSecondaryContainer,
                 style = MaterialTheme.typography.titleSmall, maxLines = 1)
         } else {
-            AsyncImage(model = icon, contentDescription = null, modifier = Modifier.fillMaxSize(),
+            val state by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+            if (visible && state.isAtLeast(Lifecycle.State.RESUMED))
+                AsyncImage(imageLoader = IconFeed.images(LocalContext.current), model = icon, contentDescription = null, modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Fit, onError = { failed = true })
         }
     }
@@ -51,7 +61,9 @@ internal fun OrderSourcesButton(onClick: () -> Unit) {
 
 internal fun subscriptionIcon(
     url: String, remote: Map<String, SourceProbeResult>, local: Map<String, LocalSubscription>,
-): String = remote[url]?.icon.orEmpty().ifBlank { local[url]?.icon.orEmpty() }
+): String = SubscriptionIcons.selected(url).ifBlank {
+    remote[url]?.icon.orEmpty().ifBlank { local[url]?.icon.orEmpty() }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.avbox.osc.R
+import com.github.avbox.osc.player.state.DanmuMatchStatus
 import com.github.avbox.osc.player.state.DanmuSettingSheetState
 import com.github.avbox.osc.testing.TestApplication
 import com.github.avbox.osc.ui.ComposeTestActivity
@@ -48,11 +49,14 @@ class DanmuSettingsPanelTest {
     @get:Rule val compose = createAndroidComposeRule<ComposeTestActivity>()
     private val cfg = mutableStateOf(DanmuSettingsConfig(true, DanmuStyle(), ""))
     private val offset = mutableIntStateOf(0)
+    private val lookup = mutableStateOf(DanmuMatchStatus.IDLE)
+    private val loaded = mutableIntStateOf(137)
     private var searched = false
     private var rematched = false
     private val sheet = DanmuSettingSheetState(
         config = { cfg.value },
-        loadedCount = { 137 },
+        loadedCount = { loaded.intValue },
+        matchStatus = { lookup.value },
         sourceLabel = { R.string.dm_builtin },
         onOpenSearch = { searched = true },
         onStyleChanged = { cfg.value = cfg.value.copy(style = it) },
@@ -92,6 +96,88 @@ class DanmuSettingsPanelTest {
         File(File(dir).apply { mkdirs() }, "danmu-$name.png").outputStream().use {
             image.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+    }
+
+    private fun arm64() {
+        org.robolectric.shadows.ShadowVMRuntime.setIs64Bit(true)
+        org.robolectric.util.ReflectionHelpers.setStaticField(
+            android.os.Build::class.java, "SUPPORTED_64_BIT_ABIS", arrayOf("arm64-v8a"),
+        )
+    }
+
+    @Test fun installedRuntimeCanRetryLocalSearchAfterOnlineError() {
+        val path = System.getenv("CATTV_NODE_TEST_FILE")
+        org.junit.Assume.assumeTrue(!com.github.avbox.osc.BuildConfig.BUNDLED_NODE && path != null)
+        arm64()
+        val app = compose.activity.applicationContext
+        File(requireNotNull(path)).inputStream().buffered().use {
+            com.github.avbox.osc.runtime.node.NodePackage.install(app, it, null) {}
+        }
+        val calls = mutableListOf<String>()
+        val sheet = com.github.avbox.osc.player.state.DanmuSearchSheetState(
+            episode = "第1集", searchWord = "云初令",
+            search = { name, _, _ -> calls += name; error("HTTP 502") },
+            searchLocal = { name ->
+                calls += "local $name"
+                listOf(com.github.avbox.osc.bean.DanmuSearchResult("云初令 第1集", "1", true))
+            },
+        ) {}
+        val colors = scheme(false)
+        compose.setContent {
+            MaterialTheme(colorScheme = colors, typography = AVBoxTypography) {
+                Box(Modifier.size(800.dp, 360.dp)) {
+                    Image(painterResource(R.drawable.card_sample_b2), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    DanmuSearchSheet(sheet) {}
+                }
+            }
+        }
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithText(compose.activity.getString(R.string.dm_logvar_search)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("HTTP 502").assertIsDisplayed()
+        text(R.string.dm_node_download).assertDoesNotExist()
+        text(R.string.dm_logvar_search).performScrollTo().assertIsDisplayed()
+        screenshot("local")
+        text(R.string.dm_logvar_search).performClick()
+        compose.onNodeWithText("云初令 第1集").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf("云初令", "local 云初令"), calls) }
+    }
+
+    @Test fun missingLocalRuntimeOffersAnOptionalDownloadOnlyOnSupportedDevices() {
+        arm64()
+        loaded.intValue = 0
+        lookup.value = DanmuMatchStatus.UNAVAILABLE
+        display(800, 360)
+        val button = R.string.dm_node_download
+        if (com.github.avbox.osc.BuildConfig.BUNDLED_NODE) {
+            text(button).assertDoesNotExist()
+            return
+        }
+        compose.waitUntil(4000) {
+            compose.onAllNodesWithText(compose.activity.getString(button)).fetchSemanticsNodes().isNotEmpty()
+        }
+        text(button).assertIsDisplayed().assertIsEnabled()
+        text(R.string.dm_online_unavailable).assertIsDisplayed()
+        screenshot("recovery")
+        assertNull(com.github.avbox.osc.runtime.node.NodeTasks.status.value.first)
+        compose.runOnIdle { loaded.intValue = 54 }
+        text(button).assertDoesNotExist()
+        text(R.string.dm_online_unavailable).assertDoesNotExist()
+    }
+
+    @Test fun offlineIsDistinctFromSearchingAndNoMatch() {
+        loaded.intValue = 0
+        lookup.value = DanmuMatchStatus.SEARCHING
+        display(800, 360)
+        text(R.string.dm_busy).assertIsDisplayed()
+        text(R.string.dm_empty).assertDoesNotExist()
+        compose.runOnIdle { lookup.value = DanmuMatchStatus.UNAVAILABLE }
+        text(R.string.dm_online_unavailable).assertIsDisplayed()
+        text(R.string.dm_empty).assertDoesNotExist()
+        text(R.string.dm_rematch).performScrollTo().performClick()
+        text(R.string.toast_danmu_not_found).assertDoesNotExist()
+        compose.runOnIdle { lookup.value = DanmuMatchStatus.IDLE }
+        text(R.string.dm_empty).assertIsDisplayed()
     }
 
     @Test fun landscapePanelStaysAtEndAndControlsAreIndependent() {

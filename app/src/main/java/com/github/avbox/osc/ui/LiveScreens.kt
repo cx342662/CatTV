@@ -5,6 +5,7 @@ package com.github.avbox.osc.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
@@ -227,6 +228,7 @@ private fun LiveReadyContent(state: LivePlayUiState, actions: LivePlayActions) {
                 channelList = state.channelList,
                 onSelectGroup = actions.list.onBrowseGroup,
                 onSelectChannel = actions.list.onSelectChannel,
+                onFavorite = actions.list.onFavorite,
                 onBrowseGroupScrollChanged = actions.list.onBrowseGroupScrollChanged,
                 modifier = Modifier.weight(1f),
             )
@@ -238,6 +240,7 @@ private fun LiveReadyContent(state: LivePlayUiState, actions: LivePlayActions) {
 private fun HomeChannelListSection(
     channelList: LiveChannelListUi,
     onSelectGroup: (Int) -> Unit,
+    onFavorite: (String) -> Unit,
     onSelectChannel: (Int, Int) -> Unit,
     onBrowseGroupScrollChanged: (Int, Int) -> Unit,
     modifier: Modifier,
@@ -247,10 +250,12 @@ private fun HomeChannelListSection(
         ?: channelList.playingGroupIndex.takeIf { index -> groups.any { it.groupIndex == index } }
         ?: groups.firstOrNull()?.groupIndex
     val selectedGroup = groups.firstOrNull { it.groupIndex == selectedGroupIndex }
-    val locked = selectedGroup != null && channelList.lockedGroups.contains(selectedGroup.groupIndex)
-    val channels = if (locked) emptyList() else selectedGroup?.liveChannels.orEmpty()
+    var favoritesOnly by remember { mutableStateOf(false) }
+    val channels = remember(groups, channelList.lockedGroups, channelList.favorites, selectedGroupIndex, favoritesOnly) {
+        channelList.choices(groups, selectedGroupIndex, favoritesOnly)
+    }
     val groupListState = rememberLazyListState(
-        initialFirstVisibleItemIndex = channelList.browseGroupFirstVisibleIndex.coerceIn(0, (groups.size - 1).coerceAtLeast(0)),
+        initialFirstVisibleItemIndex = channelList.browseGroupFirstVisibleIndex.coerceIn(0, groups.size),
         initialFirstVisibleItemScrollOffset = channelList.browseGroupScrollOffset,
     )
     LaunchedEffect(groupListState) {
@@ -268,10 +273,22 @@ private fun HomeChannelListSection(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 16.dp),
         ) {
+            item(key = "home_favorites") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().clickable { favoritesOnly = true },
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (favoritesOnly) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                ) {
+                    Text(stringResource(R.string.common_collect), fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
+                }
+            }
             itemsIndexed(groups, key = { _, group -> "home_group_${group.groupIndex}" }) { _, group ->
-                val selected = group.groupIndex == selectedGroup?.groupIndex
+                val selected = !favoritesOnly && group.groupIndex == selectedGroup?.groupIndex
                 Surface(
                     modifier = Modifier.fillMaxWidth().clickable {
+                        favoritesOnly = false
                         onSelectGroup(group.groupIndex)
                     },
                     shape = RoundedCornerShape(9.dp),
@@ -295,13 +312,18 @@ private fun HomeChannelListSection(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 16.dp),
         ) {
-            itemsIndexed(channels, key = { index, item -> "home_channel_${selectedGroup?.groupIndex}_${index}_${item.channelIndex}" }) { index, item ->
-                val selected = selectedGroup?.groupIndex == channelList.playingGroupIndex &&
-                    item.channelIndex == channelList.playingChannelIndex
+            if (favoritesOnly && channels.isEmpty()) item {
+                Text(stringResource(R.string.collect_empty), modifier = Modifier.padding(14.dp))
+            }
+            itemsIndexed(channels, key = { _, row -> "home_channel_${row.groupIndex}_${row.position}" }) { _, (group, index, item) ->
+                val selected = group == channelList.playingGroupIndex && index == channelList.playingChannelIndex
+                val favorite = item.channelName in channelList.favorites
                 Surface(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        selectedGroup?.let { onSelectChannel(it.groupIndex, index) }
-                    },
+                    modifier = Modifier.fillMaxWidth().combinedClickable(
+                        onClick = { onSelectChannel(group, index) },
+                        onLongClick = { onFavorite(item.channelName.orEmpty()) },
+                        onLongClickLabel = stringResource(if (favorite) R.string.detail_uncollect else R.string.detail_collect),
+                    ),
                     shape = RoundedCornerShape(9.dp),
                     color = if (selected) MaterialTheme.colorScheme.primaryContainer
                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -421,6 +443,7 @@ private fun PlayerArea(state: LivePlayUiState, actions: LivePlayActions, modifie
                 onBrowseGroup = actions.list.onBrowseGroup,
                 onBrowseGroupScrollChanged = actions.list.onBrowseGroupScrollChanged,
                 onSelectChannel = actions.list.onSelectChannel,
+                onFavorite = actions.list.onFavorite,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .fillMaxWidth(0.52f)

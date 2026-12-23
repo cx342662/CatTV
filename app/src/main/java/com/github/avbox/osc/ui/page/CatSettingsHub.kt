@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.avbox.osc.R
@@ -37,6 +38,11 @@ private val indexEntries = listOf(
     3 to R.string.preload_play_cache,
     3 to R.string.preload_cache_size,
     5 to R.string.settings_play_prefer_aac,
+    4 to R.string.film_transition,
+    4 to R.string.film_logo_pin,
+    4 to R.string.settings_player_clock,
+    7 to R.string.list_motion_title,
+    7 to R.string.home_small_posters,
     4 to R.string.settings_swipe_fullscreen,
     4 to R.string.settings_rotate_fullscreen,
     4 to R.string.settings_short_drama,
@@ -49,6 +55,8 @@ private val indexEntries = listOf(
     4 to R.string.settings_history_merge,
     4 to R.string.settings_incognito,
     4 to R.string.settings_gesture_disable,
+    4 to R.string.gesture_swap_sides,
+    4 to R.string.cinema_layout,
     4 to R.string.settings_auto_switch_line,
     4 to R.string.settings_m3u8_purify,
     4 to R.string.settings_danmu_switch,
@@ -92,18 +100,22 @@ private val indexEntries = listOf(
     6 to R.string.settings_language,
     7 to R.string.settings_collect_columns
 )
+private const val ICON_LIBRARY = 17
+private const val APP_UPDATE = 18
 private val extraTitles = listOf("站点", "频道与换台", "分级与徽章")
 private val titles = listOf("点播","直播","TMDB","播放器","播放偏好","字幕与音轨","外观与主题","首页与展示","备份与同步","网络设置","存储与缓存","高级设置","关于 CatTV")
-private val groups = mapOf("资源与服务" to listOf(0,1,2),"播放与观看" to listOf(3,4,5,14),"个性化" to listOf(6,7,15),"系统与数据" to listOf(8,9,10,11,16,12))
+private val groups = mapOf("资源与服务" to listOf(0,1,2),"播放与观看" to listOf(3,4,5,14),"个性化" to listOf(6,7,15,ICON_LIBRARY),"系统与数据" to listOf(8,9,10,11,16,APP_UPDATE,12))
 private val terms = listOf("资源配置 接口 订阅 猫源 解析","频道 换台 台标 网速 时间 直播源","影视元数据 TMDB 刮削 徽章 图片","搜索 线程 内核 解码 渲染 比例 缓冲 预加载 隧道 MPV","倍速 长按 手势 全屏 旋转 弹幕 线路 跳过 片头 片尾 画中画 无痕 历史合并 后台","字幕位置 横向 纵向 AAC","语言 动画 状态栏 毛玻璃 字体颜色 应用图标 主题设置 界面布局模式 平板","历史观看 海报排列数 评分 默认启动页 导航 收藏 轮播 艺术字","导入 导出 恢复","加密 DNS DoH","清理缓存","运行组件 Node.js Python QuickJS","版本 检查更新")
 @Composable
-internal fun CatSettingsHub(version: String, start: Dp, bottom: Dp, detail: @Composable (Int) -> Unit) {
+internal fun CatSettingsHub(version: String, start: Dp, bottom: Dp, detail: @Composable (Int, () -> Unit) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var selected by rememberSaveable { mutableIntStateOf(-1) }
     val context = LocalContext.current
     var target by rememberSaveable { mutableStateOf("") }
     val scroll = rememberScrollState()
     val holder = rememberSaveableStateHolder()
+    val libraryTitle = stringResource(R.string.sub_icon_library)
+    val updateTitle = stringResource(R.string.upd_title)
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().padding(start = start + 16.dp, end = 16.dp, bottom = bottom + 12.dp)) {
         val split = maxWidth >= 780.dp && maxWidth > maxHeight && com.github.avbox.osc.ui.adaptive().tablet
         BackHandler(!split && selected >= 0) { selected = -1 }
@@ -119,8 +131,11 @@ internal fun CatSettingsHub(version: String, start: Dp, bottom: Dp, detail: @Com
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                     placeholder = { Text("搜索设置") }, shape = RoundedCornerShape(24.dp),
                     trailingIcon = { if (query.isNotEmpty()) TextButton({ query = "" }) { Text("清除") } })
-                val labels = titles + extraTitles + "联系与反馈"
-                val keywords = terms + listOf("搜索 解析 接口 站点数量 延迟", "直播 网速 时间 换台", "徽章 分级", "QQ 群 频道 交流 联系 反馈")
+                val labels = titles + extraTitles + "联系与反馈" + libraryTitle + updateTitle
+                val keywords = terms + listOf("搜索 解析 接口 站点数量 延迟", "直播 网速 时间 换台", "徽章 分级", "QQ 群 频道 交流 联系 反馈",
+                    listOf(R.string.icon_cache_clear, R.string.sub_icon_import, R.string.sub_icon_import_json, R.string.icon_assign).joinToString(" ") { context.getString(it) },
+                    listOf(R.string.upd_channel, R.string.upd_auto, R.string.upd_check, R.string.upd_retest, R.string.release_log_title,
+                        R.string.update_background).joinToString(" ") { context.getString(it) })
                 val matches = labels.indices.filter { it != 13 && (labels[it] + keywords[it]).contains(query.trim(), true) }
                 val hits = if (query.isBlank()) emptyList() else indexEntries.map { it.first to context.getString(it.second) }
                     .filter { it.second.contains(query.trim(), true) }.distinct()
@@ -165,15 +180,32 @@ internal fun CatSettingsHub(version: String, start: Dp, bottom: Dp, detail: @Com
                 Spacer(Modifier.height(8.dp))
             }
             if (split || selected >= 0) {
-                val id = if (selected < 0 || selected == 13) 3 else if (selected == 16) 16 else selected % titles.size
+                val id = when (selected) {
+                    -1, 13 -> 3
+                    16, ICON_LIBRARY, APP_UPDATE -> selected
+                    else -> selected % titles.size
+                }
                 Column(Modifier.weight(if (split) .61f else 1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 12.dp)) {
                         if (!split) TextButton({ selected = -1 }) { Text("‹ 返回") }
-                        Text(if (id == 16) "联系与反馈" else extraTitles.getOrNull(id) ?: titles[id], style = MaterialTheme.typography.headlineSmall)
+                        val title = when (id) {
+                            ICON_LIBRARY -> libraryTitle
+                            APP_UPDATE -> updateTitle
+                            16 -> "联系与反馈"
+                            else -> extraTitles.getOrNull(id) ?: titles[id]
+                        }
+                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                        if (id == ICON_LIBRARY) IconCacheButton()
                     }
                     holder.SaveableStateProvider(id) {
-                        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            if (id == 16) ContactPage() else CompositionLocalProvider(LocalSettingsTarget provides target) { detail(id) }
+                        if (id == ICON_LIBRARY) IconLibrarySettings() else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            when (id) {
+                                APP_UPDATE -> AppUpdateScreen()
+                                16 -> ContactPage()
+                                else -> CompositionLocalProvider(LocalSettingsTarget provides target) {
+                                    detail(id) { target = ""; selected = APP_UPDATE }
+                                }
+                            }
                             Spacer(Modifier.height(84.dp))
                         }
                     }
@@ -300,7 +332,22 @@ internal fun SubtitleControls() {
 internal fun HomeDisplayControls() {
     val history by HomeSettings.historyVisible.collectAsState()
     val layout by HomeSettings.layoutFlow.collectAsState()
+    val motion by HomeSettings.posterMotion.collectAsState()
+    val smallPosters by HomeSettings.smallPosters.collectAsState()
+    var editMotion by rememberSaveable { mutableStateOf(false) }
+    if (editMotion) DefaultPosterEffectPicker(motion) { editMotion = false }
     SettingsGroup("首页海报") {
+        SettingsSwitchRow(
+            title = stringResource(R.string.home_small_posters),
+            subtitle = stringResource(R.string.home_small_posters_hint),
+            checked = smallPosters,
+            onCheckedChange = HomeSettings::setSmallPosters,
+        )
+        SettingsRow(
+            title = stringResource(R.string.list_motion_title),
+            valueText = stringResource(motion.style.label()),
+            onClick = { editMotion = true },
+        )
         SettingsSwitchRow("沉浸式海报", layout == HomeSettings.HomeLayout.Horizontal, { HomeSettings.layout = if (it) HomeSettings.HomeLayout.Horizontal else HomeSettings.HomeLayout.Vertical })
         SettingsSwitchRow("历史观看显示", history, HomeSettings::setHistoryVisible)
     }

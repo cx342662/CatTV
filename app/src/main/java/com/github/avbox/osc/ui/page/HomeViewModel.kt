@@ -48,6 +48,12 @@ import com.github.avbox.osc.util.homeShelves
 import com.github.avbox.osc.util.ShelfPlacement
 import com.github.avbox.osc.sourcedata.placeAnimeFilter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import com.github.avbox.osc.api.TmdbCharts
+import com.github.avbox.osc.bean.ChartFeed
+import com.github.avbox.osc.sourcedata.doubanPage
+import com.github.avbox.osc.util.TmdbImages
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -62,7 +68,74 @@ internal fun homeCategories(sorts: List<MovieSort.SortData>) =
         HomeRow("category:$id", id, category.name, shelf)
     }
 
+internal const val HERO_DOUBAN = "@cattv:hero-douban"
+internal const val HERO_TMDB = "@cattv:hero-tmdb"
+
+internal fun recommendationHints(recs: List<Movie.Video>, categories: List<Movie.Video>): Map<Movie.Video, String> {
+    if (recs.isEmpty() || categories.isEmpty()) return emptyMap()
+    val byId = categories.filterNot { it.id.isNullOrBlank() }.groupBy { it.sourceKey to it.id }
+    val byTitle = categories.groupBy { it.sourceKey to it.name?.trim() }
+    return buildMap {
+        recs.forEach { card ->
+            val exact = byId[card.sourceKey to card.id].orEmpty()
+            val candidates = exact.ifEmpty {
+                if (card.name.isNullOrBlank()) emptyList() else
+                    byTitle[card.sourceKey to card.name?.trim()].orEmpty().filter {
+                        (it.year == 0 || card.year == 0 || it.year == card.year) &&
+                            ((!card.note.isNullOrBlank() && card.note == it.note) ||
+                                (card.year > 0 && card.year == it.year))
+                    }
+            }
+            val type = candidates.mapNotNull { it.type?.takeIf(String::isNotBlank) }.distinct().singleOrNull()
+            if (type != null && (card.type.isNullOrBlank() || exact.isNotEmpty())) put(card, type)
+        }
+    }
+}
+
+internal fun mergeHeroPicks(pages: List<List<Movie.Video>>): List<Movie.Video> =
+    (0 until (pages.maxOfOrNull { it.size } ?: 0)).flatMap { index ->
+        pages.mapNotNull { it.getOrNull(index) }
+    }.filterNot { it.pic.isNullOrBlank() }.distinctBy { it.id }
+
 class HomeViewModel : ViewModel(), TmdbPosterCache {
+    private val heroCharts = TmdbCharts()
+
+    internal suspend fun heroRecommendations(id: String, wide: Boolean, epoch: Int, refresh: Boolean): List<Movie.Video> =
+        withContext(Dispatchers.IO) {
+            when {
+                id == HERO_TMDB && TmdbImages.isActive() ->
+                    heroCharts.load(ChartFeed.WEEK, 1, epoch, refresh)?.page?.items.orEmpty().mapNotNull { row ->
+                        val image = when {
+                            (wide || row.poster.isEmpty()) && row.still.isNotEmpty() -> TmdbImages.backdropUrl(row.still)
+                            row.poster.isNotEmpty() -> TmdbImages.imageUrl(row.poster, true)
+                            else -> return@mapNotNull null
+                        }
+                        Movie.Video().apply {
+                            this.id = "msearch:tmdb:" + row.type + ":" + row.id
+                            name = row.name
+                            year = row.year
+                            pic = image
+                        }
+                    }
+                id == HERO_DOUBAN -> {
+                    val params = mapOf("start" to "0", "count" to "20", "sort" to "U", "tags" to "")
+                    val pages = listOf("movie", "tv").map { type ->
+                        async {
+                            try {
+                                doubanPage(type, params, 1, refresh).movie?.videoList.orEmpty()
+                            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                        }
+                    }.awaitAll()
+                    mergeHeroPicks(pages)
+                }
+                else -> emptyList()
+            }
+        }
+
     val cardLayoutConfig = com.github.avbox.osc.util.HomeCardSettings.config
     fun cardLayout(section: String, config: String): Int = com.github.avbox.osc.util.homeCardLayout(config, currentSource.value?.key.orEmpty(), section)
     internal fun cardPresentation(section: String, config: String) = com.github.avbox.osc.util.cardPresentation(config, currentSource.value?.key.orEmpty(), section)
@@ -109,6 +182,11 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         TmdbPoster.cachedDetail(video.name, video.year, video.en)?.overview.orEmpty().replace('\n', ' ').trim()
 
     suspend fun heroArtwork(video: Movie.Video, wide: Boolean = false): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val cached = TmdbPoster.cachedDetail(video.name, video.year, video.en)
+        cached?.let { item ->
+            val saved = KV.get("custom_hero_" + item.mediaType + "_" + item.tmdbId + "_" + wide, "")
+            if (saved.isNotBlank()) return@withContext saved
+        }
         if (wide) {
             val backdrops = TmdbPoster.cachedBackdrops(video.name, video.year, video.en)
                 ?: TmdbPoster.resolveBackdrops(video.name, video.year, video.en)
@@ -118,7 +196,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
                 ?: TmdbPoster.resolveImages(video.name, video.year, video.en)
             posters.firstOrNull { it.isNotBlank() }?.let { return@withContext it }
         }
-        val detail = TmdbPoster.cachedDetail(video.name, video.year, video.en)?.let { TmdbPoster.refreshMissingRating(it) }
+        val detail = cached
             ?: TmdbPoster.resolveDetail(video.name, video.year, video.en)
             ?: return@withContext ""
         val choices = TmdbPoster.posterChoices(detail.mediaType ?: return@withContext "", detail.tmdbId, null)
@@ -678,6 +756,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
 
     private fun loadRec(absXml: AbsSortXml?) {
         val videos = absXml?.videoList ?: emptyList()
+        videos.forEach { if (it.sourceKey.isNullOrBlank()) it.sourceKey = loadingSourceKey }
         _rec.value = if (videos.isEmpty()) Rec(PartitionState.Empty, videos) else Rec(PartitionState.Ready, videos)
     }
 
@@ -732,6 +811,11 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         }
         val videos = absXml?.movie?.videoList ?: emptyList()
         AppLog.i("echo--list-result: src=${loadingSourceKey} sort=$sortId pg=$page n=${videos.size}")
+        val category = _partitions.value.firstOrNull { it.sort.id == sortId }?.sort?.name
+        videos.forEach {
+            if (it.sourceKey.isNullOrBlank()) it.sourceKey = loadingSourceKey
+            if (it.type.isNullOrBlank()) it.type = category
+        }
         val maxPage = absXml?.movie?.pagecount ?: 0
         _partitions.value = _partitions.value.map { p ->
             if (p.sort.id != sortId) {

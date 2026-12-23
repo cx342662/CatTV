@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.github.avbox.osc.api.AppBootstrap
 import com.github.avbox.osc.api.ApiConfig
 import com.github.avbox.osc.api.TmdbPoster
+import com.github.avbox.osc.bean.DiskFileLabel
 import com.github.avbox.osc.bean.TmdbPosterCache
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.event.UiChange
@@ -30,6 +31,21 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
+
+internal data class HistoryEpisode(val number: Int?, val total: Int?, val season: Int?)
+
+internal fun historyEpisode(item: VodInfo, cachedCount: Int?): HistoryEpisode {
+    val label = item.playNote.orEmpty().trim()
+    val file = if (label.isNotEmpty()) DiskFileLabel.parse(label, null) else null
+    val explicit = (file?.episode ?: EpisodeTotals.episodeIndexOf(label))?.takeIf { it > 0 }
+    if (label.isNotEmpty() && explicit == null) return HistoryEpisode(null, null, null)
+    val available = cachedCount ?: item.seriesMap?.get(item.playFlag)?.size
+    val declared = parseEpisodeTotal(item.note) ?: parseEpisodeTotal(item.state)
+    val count = maxOf(available ?: 0, declared ?: 0).takeIf { it > 1 }
+    val position = count?.let { if (item.reverseSort) it - item.playIndex else item.playIndex + 1 }
+    val number = explicit ?: position?.takeIf { it > 0 }
+    return HistoryEpisode(number, count?.takeIf { number != null && number <= it }, file?.season)
+}
 
 class HistoryViewModel(
     private val history: HistoryRepository = AppGraph.historyRepository,

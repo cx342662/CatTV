@@ -25,6 +25,15 @@ class PlayContainerControlListener(private val container: PlayContainer) : VodCo
             DanmuSettingSheetState(
                 loadedCount = { container.playerController.getUiState().danmuCount },
                 sourceLabel = container.scheduler::danmuSourceLabel,
+                matchStatus = container.scheduler::danmuMatchStatus,
+                onLocalInstalled = {
+                    if (container.isAttached() && episode == container.scheduler.progressKey() &&
+                        DanmuSettingsState.config.open && container.danmuLoadController?.temporarilyClosed != true &&
+                        container.scheduler.playDanmu().isNullOrBlank() &&
+                        com.github.avbox.osc.runtime.node.LogVar.enabled(container.context)) {
+                        container.scheduler.rematchDanmu {}
+                    }
+                },
                 onVisibilityChanged = { enabled ->
                     display(enabled)
                     if (enabled) container.scheduler.requestDanmuIfMissing()

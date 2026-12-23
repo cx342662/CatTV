@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import com.github.avbox.osc.player.gesture.VideoPinch
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
@@ -25,7 +27,6 @@ import com.github.avbox.osc.player.gesture.VideoGestureHandler
 import com.github.avbox.osc.player.gesture.VideoGestureSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +41,11 @@ class VideoGestureLayerWiringTest {
 
     private class Recorder : VideoGestureActions {
         val calls = mutableListOf<String>()
+        var scale = 1f
+        override fun onPinch(change: VideoPinch): Float {
+            scale = change.scale(scale)
+            return scale
+        }
         override fun inPlayback(): Boolean = true
         override fun onSingleTap() { calls += "singleTap" }
         override fun onDoubleTapTogglePlay() { calls += "doubleTap" }
@@ -70,6 +76,29 @@ class VideoGestureLayerWiringTest {
                 edge = false,
             )
         }
+
+    @Test
+    fun twoFingersScaleWithoutTogglingPlaySeekingOrAdjustingVolume() {
+        val r = Recorder()
+        val handler = VideoGestureHandler(r)
+        rule.setContent {
+            Box(Modifier.fillMaxSize().testTag("overlay")
+                .videoPinchLayer(handler, true) {}
+                .videoGestureLayer(handler, alwaysClaim(), { handler.markSingleTapConfirmed() }))
+        }
+        rule.onNodeWithTag("overlay").performTouchInput {
+            down(0, center - Offset(50f, 0f))
+            down(1, center + Offset(50f, 0f))
+            moveTo(0, center - Offset(100f, 0f))
+            moveTo(1, center + Offset(100f, 0f))
+            up(1)
+            moveTo(0, center + Offset(50f, 20f))
+            up(0)
+        }
+        rule.waitForIdle()
+        assertEquals(2f, r.scale, .001f)
+        assertTrue(r.calls.isEmpty())
+    }
 
     @Test
     fun childConsumedTouchIsNotHandledByGestureLayer() {
@@ -142,38 +171,31 @@ class VideoGestureLayerWiringTest {
         assertTrue("空白区单击应派发 singleTap,实际: ${r.calls}", r.calls.contains("singleTap"))
     }
 
-    @Ignore("Robolectric 虚拟时钟下无法稳定表达两次注入的双击时序;判定逻辑由状态机用例覆盖,时序由真机走查覆盖")
     @Test
     fun doubleTapReachesTheLayerAndSuppressesSingleTap() {
         val r = Recorder()
         val handler = VideoGestureHandler(r)
+        var pending = 0
         rule.setContent {
             Box(
-                Modifier
-                    .fillMaxSize()
-                    .testTag("overlay")
-                    .videoGestureLayer(
-                        handler = handler,
-                        sessionProvider = alwaysClaim(),
-                        onTapPending = { handler.markSingleTapConfirmed() },
-                    ),
+                Modifier.fillMaxSize().testTag("overlay")
+                    .videoPinchLayer(handler, true) {}
+                    .videoGestureLayer(handler, alwaysClaim(), onTapPending = { pending++ }),
             )
         }
-        val c = androidx.compose.ui.geometry.Offset(400f, 300f)
         rule.onNodeWithTag("overlay").performTouchInput {
-            down(c)
+            down(center)
+            advanceEventTime(25)
             up()
-        }
-        rule.onNodeWithTag("overlay").performTouchInput {
-            down(c)
-            up()
-        }
-        rule.waitForIdle()
-        rule.onNodeWithTag("overlay").performTouchInput {
-            down(c)
+            advanceEventTime(80)
+            down(center)
+            advanceEventTime(25)
             up()
         }
         rule.waitForIdle()
+        assertEquals(1, pending)
+        rule.mainClock.advanceTimeBy(handler.doubleTapTimeoutMs)
+        rule.runOnIdle { assertEquals(false, handler.markSingleTapConfirmed()) }
         assertTrue("双击应派发 doubleTap,实际: ${r.calls}", r.calls.contains("doubleTap"))
         assertTrue(
             "双击不该再派发单击,实际: ${r.calls}",

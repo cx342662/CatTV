@@ -45,7 +45,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
 import com.github.avbox.osc.bean.VodInfo
-import com.github.avbox.osc.data.EpisodeTotals
 import com.github.avbox.osc.ui.components.VodPoster
 import com.github.avbox.osc.ui.theme.cardContainer
 import com.github.avbox.osc.util.TimeAgoUnit
@@ -115,11 +114,13 @@ internal fun HistoryRow(
                     .fillMaxHeight(),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                val numberedEpisode = item.playNote.isNullOrEmpty() || EpisodeTotals.isNumberedEpisode(item.playNote)
+                val progress = remember(item, totalEpisodes) { historyEpisode(item, totalEpisodes) }
+                val current = progress.number
                 val episodeLabel = when {
-                    item.playNote.isNullOrEmpty() -> item.note ?: ""
-                    numberedEpisode -> stringResource(R.string.history_episode_num, item.playIndex + 1)
-                    else -> item.playNote
+                    current != null && progress.season != null ->
+                        stringResource(R.string.detail_episode_season_metadata, progress.season, current)
+                    current != null -> stringResource(R.string.history_episode_num, current)
+                    else -> item.playNote.orEmpty().ifBlank { item.note.orEmpty() }
                 }
                 val watchedLabel = playedPercent?.let { stringResource(R.string.history_see_percent, it) }
                 Text(
@@ -142,14 +143,8 @@ internal fun HistoryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val eps = if (numberedEpisode) {
-                    totalEpisodes ?: parseEpisodeTotal(item.note) ?: parseEpisodeTotal(item.state)
-                } else {
-                    null
-                }
-                val episodeFraction = eps?.let { total ->
-                    (item.playIndex + 1).coerceIn(1, total).toFloat() / total
-                }
+                val eps = progress.total
+                val episodeFraction = if (current != null && eps != null) current.toFloat() / eps else null
                 val barProgress = playedPercent?.let { it / 100f } ?: episodeFraction ?: 0f
                 val barColor = MaterialTheme.colorScheme.primary
                 val progressAnim = remember {
@@ -174,12 +169,12 @@ internal fun HistoryRow(
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                         drawStopIndicator = {},
                     )
-                    if (eps != null) {
+                    if (current != null && eps != null) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = stringResource(
                                 R.string.history_episode_progress,
-                                (item.playIndex + 1).coerceIn(1, eps),
+                                current,
                                 eps,
                             ),
                             style = MaterialTheme.typography.labelSmall,

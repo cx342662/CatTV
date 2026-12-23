@@ -11,6 +11,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TmdbApiTest {
+    @Test fun partialDiskOrder() {
+        val seasons = listOf(TmdbSeason(1, 180))
+        for (numbers in listOf((166..172).toList(), listOf(172,169,166))) {
+            for (hint in listOf(null, 1)) {
+                assertEquals(numbers, partialEpisodeRefs(seasons,hint,numbers)?.map { it.episodeNumber })
+            }
+        }
+    }
     @Test fun personTimelineIncludesMoviesSeriesAndCrew() {
         val person = TmdbApi.parsePerson("""{"combined_credits":{"cast":[{"id":1,"media_type":"movie","title":"甲","release_date":"2023-02-01"},{"id":2,"media_type":"tv","name":"乙","first_air_date":"2025-01-01","character":"小乙"}],"crew":[{"id":1,"media_type":"movie","title":"甲","job":"Director"}]}}""")!!
         assertEquals(listOf("乙", "甲", "甲"), person.works.map { it.title })

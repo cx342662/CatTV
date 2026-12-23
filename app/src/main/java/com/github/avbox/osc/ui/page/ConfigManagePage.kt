@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -92,7 +93,7 @@ private fun badgeText(name: String, url: String, emptyText: String): String = wh
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) {
+fun ConfigManageScreen(initialMode: String? = null, initialEditUrl: String? = null, onNavigateBack: () -> Unit) {
     val context = LocalContext.current
     val vm: ConfigManageViewModel = viewModel(factory = ConfigManageViewModel.defaultFactory())
     val mode = ConfigMode.entries.firstOrNull { it.name == initialMode } ?: ConfigMode.Vod
@@ -160,8 +161,14 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
         return
     }
 
+    var editRequested by rememberSaveable(initialEditUrl) { mutableStateOf(initialEditUrl != null) }
     LaunchedEffect(mode) {
         vm.onModeChanged()
+        if (editRequested && isVod) {
+            editRequested = false
+            vm.vodItems.value.asSequence().map { parseSubscribe(it) }
+                .firstOrNull { it.url == initialEditUrl }?.let { vm.openEdit(it) }
+        }
         repoSheetOpen = false
     }
 
@@ -188,6 +195,7 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
         )
     }
     AppTopBarScaffold(
+        collapseEnabled = !isVod,
         titleContent = {},
         navigationIcon = {
             TopBarActionBox(
@@ -234,7 +242,7 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (!isTmdb) {
-                            if (isVod && currentItems.isNotEmpty()) {
+                            if (currentItems.isNotEmpty()) {
                                 TopBarActionBox(
                                     iconRes = R.drawable.ic_episode_grid_all,
                                     contentDescription = stringResource(R.string.config_manage_multiple),
@@ -299,7 +307,7 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
             if (isVod) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     if (context is ConfigManageActivity) MixedPanel(vm,context)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.subscription_count, visibleVod.size),
                             Modifier.weight(1f).padding(start = 8.dp, bottom = 6.dp),
                             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -327,6 +335,7 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
                 }
             }
             AnimatedContent(
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 targetState = mode,
                 transitionSpec = {
                     val toRight = targetState.ordinal > initialState.ordinal
@@ -433,8 +442,8 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
                                     }
                                 },
                                 onLongClick = {
-                                    if (vodMode) vm.openEdit(item)
-                                    else vm.longPressSelect(value)
+                                    if (manageMode) vm.toggleSelected(value)
+                                    else vm.openEdit(item)
                                 },
                                 onCheckedChange = { checked ->
                                     if (checked) {
@@ -471,7 +480,12 @@ fun ConfigManageScreen(initialMode: String? = null, onNavigateBack: () -> Unit) 
                 addDialogOpen = false
                 vm.closeEdit()
             },
-            onSave = { name, url ->
+            onDelete = editing?.let { target ->
+                { vm.deleteEdited(if (isVod) SubscribeMode.Vod else SubscribeMode.Live, target) }
+            },
+            onSave = { name, url, icon ->
+                if (icon != null) SubscriptionIcons.save(url, icon)
+                if (editing != null && editing.url != url) SubscriptionIcons.save(editing.url, "")
                 if (editing != null) vm.commitEdit(isVod, editing, name, url) else vm.commitAdd(isVod, name, url)
                 addDialogOpen = false
             },
@@ -604,7 +618,7 @@ private fun FollowVodCard(
 }
 
 @Composable
-private fun SubscribeCard(
+internal fun SubscribeCard(
     item: SubscribeSource,
     icon: String,
     probeResult: com.github.avbox.osc.bean.SourceProbeResult?,
@@ -666,7 +680,7 @@ private fun SubscribeCard(
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.align(Alignment.CenterVertically).clip(CircleShape)
-                                .clickable(enabled = !probing, onClick = onRetest).padding(vertical = 5.dp, horizontal = 3.dp),
+                                .combinedClickable(onLongClick = onLongClick, onClick = { if (!probing) onRetest() }).padding(vertical = 5.dp, horizontal = 3.dp),
                         )
                     }
                 }
@@ -715,17 +729,25 @@ private fun DisabledSourceTag() {
 }
 
 @Composable
-private fun AddSubscribeDialog(
+internal fun AddSubscribeDialog(
     localVm: ConfigManageViewModel?,
     onPython: (() -> Unit)?,
     title: String,
     urlSupportingText: String,
     initialName: String,
     initialUrl: String,
+    pickerSurface: @Composable (Modifier) -> Modifier = {
+        it.glassSurface(CircleShape, MaterialTheme.colorScheme.surfaceBright)
+    },
+    initialIcon: String? = SubscriptionIcons.selected(initialUrl).takeIf { it.isNotBlank() },
     onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit,
+    onDelete: (() -> Unit)?,
+    onSave: (String, String, String?) -> Unit,
     onPickFile: (onPicked: (name: String, api: String) -> Unit) -> Unit,
 ) {
+    var icon by remember(initialUrl) { mutableStateOf(initialIcon) }
+    var library by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf(initialName) }
     var url by remember { mutableStateOf(initialUrl) }
     val activity = LocalContext.current as? ConfigManageActivity
@@ -760,9 +782,7 @@ private fun AddSubscribeDialog(
                 )
                 if (onPython != null) TextButton(onClick = onPython) { Text("批量导入 PY") }
                 Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .glassSurface(CircleShape, MaterialTheme.colorScheme.surfaceBright)
+                    modifier = pickerSurface(Modifier.size(40.dp))
                         .clickable(onClick = pick),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -793,14 +813,36 @@ private fun AddSubscribeDialog(
                     label = { Text(stringResource(R.string.config_field_url)) },
                     supportingText = urlHint,
                 )
+                TextButton(onClick = { library = true }) {
+                    SourceAvatar(name.ifBlank { url }, icon)
+                    Text(stringResource(R.string.sub_icon_library))
+                }
             }
         },
         confirmButton = {
             val dismissThen = LocalSheetDismissThen.current
-            TextButton(
-                onClick = { dismissThen { onSave(name.trim(), url.trim()) } },
-                enabled = url.isNotBlank(),
-            ) { Text(stringResource(R.string.common_save)) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                if (onDelete != null) {
+                    TextButton(onClick = { deleting = true }) {
+                        Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
+                    }
+                } else Spacer(Modifier.width(1.dp))
+                TextButton(
+                    onClick = { dismissThen { onSave(name.trim(), url.trim(), icon) } },
+                    enabled = url.isNotBlank(),
+                ) { Text(stringResource(R.string.common_save)) }
+            }
         },
     )
+    if (library) SubscriptionIconPicker(icon, { library = false }) { icon = it; library = false }
+    if (deleting && onDelete != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deleting = false },
+            text = { Text(stringResource(R.string.sub_delete_confirm, initialName.ifBlank { initialUrl })) },
+            confirmButton = { TextButton(onClick = { deleting = false; onDelete() }) {
+                Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
+            } },
+            dismissButton = { TextButton(onClick = { deleting = false }) { Text(stringResource(R.string.common_cancel)) } },
+        )
+    }
 }

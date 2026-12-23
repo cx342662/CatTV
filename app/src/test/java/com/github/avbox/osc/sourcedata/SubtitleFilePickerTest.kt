@@ -76,4 +76,15 @@ class SubtitleFilePickerTest {
         assertEquals(0, SubtitleFilePicker.pick(listOf("Show.S01E01.ass"), "正片", "Show.S01E01.srt"))
         assertEquals(-1, SubtitleFilePicker.pick(listOf("Show.S01E01.ass", "Show.S01E02.ass"), "正片", "Other.S01E01.srt"))
     }
+
+    @Test fun staleHintDoesNotPickAnOlderEpisodeWhenCurrentFileIsMissing() {
+        assertEquals(-1, SubtitleFilePicker.pick(listOf(EP1, EP2), "第3集", EP1))
+        assertEquals(-1, SubtitleFilePicker.pick(listOf(EP1), "第3集", EP1))
+    }
+
+    @Test fun sameNumberInDifferentSeasonsDoesNotSelectTheWrongSubtitle() {
+        val second = "Show.S02E02.1080p.ass"
+        assertEquals(1, SubtitleFilePicker.pick(listOf(EP2, second), "S02E02", EP1))
+        assertEquals(-1, SubtitleFilePicker.pick(listOf(EP2), "S02E02", EP2))
+    }
 }

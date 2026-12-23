@@ -113,6 +113,7 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
                         val scale = (SubtitleHelper.exoSubtitleScale - 5).coerceAtLeast(50)
                         sizeText = "$scale%"
                         SubtitleHelper.exoSubtitleScale = scale
+                        sheet.onTextSizeChange()
                     } else {
                         val cur = (sizeText.toIntOrNull() ?: 16) - 2
                         val next = cur.coerceAtLeast(12)
@@ -136,6 +137,7 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
                         val scale = (SubtitleHelper.exoSubtitleScale + 5).coerceAtMost(200)
                         sizeText = "$scale%"
                         SubtitleHelper.exoSubtitleScale = scale
+                        sheet.onTextSizeChange()
                     } else {
                         val cur = (sizeText.toIntOrNull() ?: 16) + 2
                         val next = cur.coerceAtMost(60)
@@ -158,6 +160,7 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
                         if (exo) {
                             val position = (SubtitleHelper.exoSubtitlePosition + 0.5f).coerceAtMost(80.0f)
                             SubtitleHelper.exoSubtitlePosition = position
+                            sheet.onTextSizeChange()
                             posText = if (position == 0.0f) "0" else "$position%"
                         } else {
                             sheet.onSelectStyle(0)
@@ -187,6 +190,7 @@ fun SubtitleSheet(sheet: SubtitleSheetState, onDismiss: () -> Unit) {
                         if (exo) {
                             val position = (SubtitleHelper.exoSubtitlePosition - 0.5f).coerceAtLeast(-80.0f)
                             SubtitleHelper.exoSubtitlePosition = position
+                            sheet.onTextSizeChange()
                             posText = if (position == 0.0f) "0" else "$position%"
                         } else {
                             sheet.onSelectStyle(1)
@@ -288,7 +292,13 @@ fun SubtitleSearchSheet(sheet: SubtitleSearchSheetState, onDismiss: () -> Unit) 
                     loading = false
                     val result = data
                     val list = result?.subtitleList
-                    if (result == null || list == null) {
+                    if (result == null || list == null || (list.isEmpty() && mode == "zipfiles")) {
+                        if (mode == "zipfiles") {
+                            mode = "search"
+                            items = zipCache.toList()
+                            release = null
+                            canLoadMore = false
+                        }
                         Toast.makeText(context, context.getString(R.string.toast_subtitle_not_found), Toast.LENGTH_SHORT).show()
                         return@post
                     }
@@ -393,7 +403,9 @@ fun SubtitleSearchSheet(sheet: SubtitleSearchSheetState, onDismiss: () -> Unit) 
                                     viewModel.searchResultSubtitleUrls(item)
                                 } else {
                                     val releaseUrl = release?.url.orEmpty()
-                                    viewModel.getSubtitleUrl(item) { subtitle ->
+                                    viewModel.getSubtitleUrl(item, Runnable {
+                                        mainHandler.post { Toast.makeText(context, R.string.toast_subtitle_not_found, Toast.LENGTH_SHORT).show() }
+                                    }) { subtitle ->
                                         mainHandler.post {
                                             if (subtitle.url != null) sheet.onLoadSubtitle(subtitle, releaseUrl)
                                         }

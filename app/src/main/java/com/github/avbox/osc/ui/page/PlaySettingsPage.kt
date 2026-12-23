@@ -14,6 +14,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -27,6 +28,8 @@ import com.github.avbox.osc.player.PlaybackService
 import com.github.avbox.osc.player.controller.PlayerTextFormat
 import com.github.avbox.osc.player.effect.anime4k.Anime4kTier
 import com.github.avbox.osc.player.state.PlaybackSettingsState
+import com.github.avbox.osc.player.state.openingDurations
+import com.github.avbox.osc.player.state.OpeningStyle
 import com.github.avbox.osc.player.thirdparty.PlayerCatalog
 import com.github.avbox.osc.ui.components.AVBoxAlertDialog
 import com.github.avbox.osc.ui.components.AppTopBarScaffold
@@ -36,6 +39,7 @@ import com.github.avbox.osc.ui.components.SettingsCard
 import com.github.avbox.osc.ui.components.SettingsCardPosition
 import com.github.avbox.osc.ui.components.SettingsGroup
 import com.github.avbox.osc.ui.components.SettingsOptionMenuRow
+import com.github.avbox.osc.ui.components.SettingsRow
 import com.github.avbox.osc.ui.components.SettingsSliderRow
 import com.github.avbox.osc.ui.components.SettingsSwitchRow
 import com.github.avbox.osc.ui.components.TopBarActionBox
@@ -320,11 +324,42 @@ internal fun PlayControls(section: Int) {
     if (section == 4 || section == -1) {
         SettingsGroup(title = "播放行为") {
                 SettingsCard(SettingsCardPosition.MIDDLE) {
+                    var buttons by rememberSaveable { mutableStateOf(false) }
+                    SettingsRow(title = stringResource(R.string.cinema_layout), valueText = "", onClick = { buttons = true })
+                    if (buttons) CinemaLayoutPicker(config.cinemaLayout) { buttons = false }
+                    var editOpening by rememberSaveable { mutableStateOf(false) }
+                    val opening = OpeningStyle.stored(config.posterTransition)
+                    SettingsRow(
+                        title = stringResource(R.string.film_transition),
+                        valueText = stringResource(opening.labelRes()),
+                        onClick = { editOpening = true },
+                    )
+                    if (editOpening) {
+                        OpeningPicker(opening, config.posterTransitionMs, dismiss = { editOpening = false }) { style, ms ->
+                            PlaybackSettingsState.posterTransition = style.id
+                            PlaybackSettingsState.posterTransitionMs = ms
+                            editOpening = false
+                        }
+                    }
+                    if (config.posterTransition != 0) {
+                        val labels = openingDurations.map { it.toString() + " ms" }
+                        val index = openingDurations.indexOf(config.posterTransitionMs).coerceAtLeast(0)
+                        SettingsOptionMenuRow(
+                            stringResource(R.string.film_duration), labels, index,
+                            { PlaybackSettingsState.posterTransitionMs = openingDurations[it] }, valueText = labels[index],
+                        )
+                    }
                     SettingsSwitchRow(
                         title = stringResource(R.string.settings_player_clock),
                         subtitle = stringResource(R.string.settings_player_clock_hint),
-                        checked = config.persistentClock,
-                        onCheckedChange = { PlaybackSettingsState.persistentClock = it },
+                        checked = config.corner.clock,
+                        onCheckedChange = { PlaybackSettingsState.updateCorner(config.corner.copy(clock = it)) },
+                    )
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.film_logo_pin),
+                        subtitle = stringResource(R.string.film_logo_hint),
+                        checked = config.persistentLogo,
+                        onCheckedChange = { PlaybackSettingsState.persistentLogo = it },
                     )
                     SettingsSwitchRow(
                         title = stringResource(R.string.settings_detail_play_fullscreen),

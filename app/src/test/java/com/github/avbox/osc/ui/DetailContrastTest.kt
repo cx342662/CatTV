@@ -38,6 +38,26 @@ class DetailContrastTest {
     @Test fun whitePosterCaptionsOnLightTheme() = checkSheet(dark = false, whiteText = true)
     @Test fun blackPosterCaptionsOnDarkTheme() = checkSheet(dark = true, whiteText = false)
 
+    @Test fun lightSources() = checkSources(lightColorScheme(), Color.White)
+    @Test fun darkSources() = checkSources(darkColorScheme(), Color.Black)
+
+    private fun checkSources(scheme: ColorScheme, inherited: Color) {
+        val source = com.github.avbox.osc.bean.SourceBean().apply { key = "test"; name = "Sample 4K" }
+        val model = com.github.avbox.osc.api.SearchSourcesState.Ui(listOf(source), emptySet())
+        compose.setContent {
+            MaterialTheme(colorScheme = scheme) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides inherited) {
+                    SearchSourcePreferences(model, {}, {})
+                }
+            }
+        }
+        compose.waitForIdle()
+        val bitmap = compose.onNode(isDialog()).captureToImage().asAndroidBitmap()
+        for (text in listOf(label(R.string.search_sources_menu), "Sample 4K")) {
+            assertLegible(bitmap, compose.onNodeWithText(text, useUnmergedTree = true), text)
+        }
+    }
+
     private fun checkSheet(dark: Boolean, whiteText: Boolean) {
         val scheme = if (dark) darkColorScheme() else lightColorScheme()
         var caption: Color? = null
@@ -82,7 +102,7 @@ class DetailContrastTest {
         }
         val title = compose.onNode(hasText(show.title) and hasAnyAncestor(isSelected()), useUnmergedTree = true)
         assertLegible(bitmap, title, "result")
-        val field = compose.onNode(hasSetTextAction())
+        val field = compose.onNodeWithTag("match-query")
         assertLegible(bitmap, field, "input", skipLeadingIcon = true)
         field.performClick()
         assertLegible(compose.onRoot().captureToImage().asAndroidBitmap(), field, "focused input", skipLeadingIcon = true)

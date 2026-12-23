@@ -1,16 +1,10 @@
 package com.github.avbox.osc.data
 
 import com.github.avbox.osc.bean.VodInfo
-import com.github.avbox.osc.util.AppLog
+import com.github.avbox.osc.bean.DiskFileLabel
 import java.util.ArrayList
-import java.util.Locale
-import java.util.regex.Pattern
 
 object EpisodeMatcher {
-
-    private fun isEmpty(text: String?): Boolean {
-        return text == null || text.length == 0
-    }
 
     @JvmStatic
     fun lineFlagsInDisplayOrder(vod: VodInfo?): List<String> {
@@ -51,74 +45,68 @@ object EpisodeMatcher {
 
     @JvmStatic
     fun sameEpisodeIndex(currentSeries: VodInfo.VodSeries?, targetList: List<VodInfo.VodSeries>?, fallbackIndex: Int): Int {
-        if (targetList == null || targetList.isEmpty()) {
-            return 0
-        }
-        if (targetList.size == 1) {
-            return 0
-        }
-        if (currentSeries == null || currentSeries.name.isNullOrEmpty()) {
-            return Math.max(0, Math.min(fallbackIndex, targetList.size - 1))
-        }
-        val currentEpisode = extractEpisodeNumber(currentSeries.name)
-        var matchedIndex = -1
-        var bestScore = 0
-        for (i in targetList.indices) {
-            val score = episodeMatchScore(currentSeries.name, currentEpisode, targetList[i].name)
-            if (score > bestScore) {
-                bestScore = score
-                matchedIndex = i
+        if (targetList.isNullOrEmpty()) return 0
+        val matched = matchingEpisodeIndex(currentSeries, targetList)
+        return if (matched >= 0) matched else fallbackIndex.coerceIn(targetList.indices)
+    }
+
+    internal fun matchingEpisodeIndex(current: VodInfo.VodSeries?, targets: List<VodInfo.VodSeries>?): Int {
+        val name = current?.name?.takeIf { it.isNotBlank() } ?: return -1
+        if (targets.isNullOrEmpty()) return -1
+        val exact = targets.indexOfFirst { name.equals(it.name, ignoreCase = true) }
+        if (exact >= 0) return exact
+        val label = DiskFileLabel.forMatching(name)
+        var best = 0
+        var index = -1
+        for (i in targets.indices) {
+            val score = score(name, label, targets[i].name)
+            if (score > best) {
+                best = score
+                index = i
+                if (best == 90 || best == 80 && label.season == null) break
             }
         }
-        if (matchedIndex >= 0) {
-            return matchedIndex
-        }
-        return Math.max(0, Math.min(fallbackIndex, targetList.size - 1))
+        return index
+    }
+
+    internal fun restoredIndex(saved: VodInfo?, targets: List<VodInfo.VodSeries>?): Int {
+        if (saved == null || targets.isNullOrEmpty()) return 0
+        val index = saved.playIndex.coerceIn(targets.indices)
+        val previous = saved.seriesMap?.get(saved.playFlag)?.getOrNull(saved.playIndex)
+        val label = previous?.name?.takeIf { it.isNotBlank() } ?: saved.playNote.orEmpty()
+        if (label.isBlank() || label == targets[index].name) return index
+        return sameEpisodeIndex(VodInfo.VodSeries(label, null), targets, index)
+    }
+
+    internal fun retryEpisodeIndex(current: VodInfo.VodSeries?, targets: List<VodInfo.VodSeries>, fallback: Int): Int {
+        if (targets.isEmpty()) return -1
+        val index = sameEpisodeIndex(current, targets, fallback)
+        val from = DiskFileLabel.forMatching(current?.name)
+        val to = DiskFileLabel.forMatching(targets[index].name)
+        return if (from.conflictsWith(to)) -1 else index
     }
 
     @JvmStatic
     fun episodeMatchScore(currentName: String?, currentEpisode: Int, targetName: String?): Int {
-        if (currentName.isNullOrEmpty() || targetName.isNullOrEmpty()) {
-            return 0
+        if (currentName.isNullOrEmpty()) return 0
+        val label = DiskFileLabel.forMatching(currentName).copy(episode = currentEpisode.takeIf { it >= 0 })
+        return score(currentName, label, targetName)
+    }
+
+    private fun score(name: String, label: DiskFileLabel, target: String?): Int {
+        if (target.isNullOrEmpty()) return 0
+        if (target.equals(name, ignoreCase = true)) return 100
+        val other = DiskFileLabel.forMatching(target)
+        if (label.conflictsWith(other)) return 0
+        if (label.episode != null) {
+            if (label.episode != other.episode) return 0
+            return if (label.season != null && label.season == other.season) 90 else 80
         }
-        if (targetName.equals(currentName, ignoreCase = true)) {
-            return 100
-        }
-        if (currentEpisode >= 0 && extractEpisodeNumber(targetName) == currentEpisode) {
-            return 80
-        }
-        val currentLower = currentName.lowercase(Locale.ROOT)
-        val targetLower = targetName.lowercase(Locale.ROOT)
-        if (currentEpisode < 0 && currentName.length >= 2 && targetLower.contains(currentLower)) {
-            return 70
-        }
-        if (currentEpisode < 0 && targetName.length >= 2 && currentLower.contains(targetLower)) {
-            return 60
-        }
+        if (name.length >= 2 && target.contains(name, ignoreCase = true)) return 70
+        if (target.length >= 2 && name.contains(target, ignoreCase = true)) return 60
         return 0
     }
 
     @JvmStatic
-    fun extractEpisodeNumber(name: String?): Int {
-        if (isEmpty(name) || com.github.avbox.osc.bean.StreamLabels.isQuality(name)) {
-            return -1
-        }
-        val raw = name ?: return -1
-        try {
-            var text = raw.replace(Regex("\\[.*?\\]|\\(.*?\\)"), "")
-            text = text.replace(Regex("\\b(19|20)\\d{2}\\b"), "")
-            text = text.lowercase(Locale.ROOT).replace(Regex("2160p|1080p|720p|480p|4k|h26[45]|x26[45]|mp4"), "")
-            val matcher = Pattern.compile("(?i)(?:ep|\\u7b2c|e|[\\-\\.\\s])\\s?(\\d{1,4})").matcher(text)
-            if (matcher.find()) {
-                return Integer.parseInt(matcher.group(1))
-            }
-            val number = text.replace(Regex("\\D+"), "")
-            if (!isEmpty(number)) {
-                return Integer.parseInt(number)
-            }
-        } catch (ignored: Exception) {
-            AppLog.d("EpisodeMatcher", "episode number extract failed, name=$name")
-        }
-        return -1
-    }
+    fun extractEpisodeNumber(name: String?): Int = DiskFileLabel.forMatching(name).episode ?: -1
 }

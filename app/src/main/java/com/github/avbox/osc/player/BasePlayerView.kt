@@ -2,6 +2,7 @@ package com.github.avbox.osc.player
 
 import android.app.Activity
 import android.content.Context
+import com.github.avbox.osc.player.gesture.VideoPinch
 import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -473,6 +474,7 @@ open class BasePlayerView @JvmOverloads constructor(
     }
 
     open fun setUrl(url: String, headers: Map<String, String>?) {
+        resetVideoZoom()
         playUrl = url
         requestHeaders = headers
         contentGeneration++
@@ -551,7 +553,35 @@ open class BasePlayerView @JvmOverloads constructor(
         return (targetRenderType == 1) != (render.getView() is SurfaceView)
     }
 
+    internal fun resetVideoZoom() {
+        val video = activeRenderView?.getView() ?: return
+        video.scaleX = 1f
+        video.scaleY = 1f
+        video.translationX = 0f
+        video.translationY = 0f
+    }
+
+    internal fun pinchVideo(change: VideoPinch): Float? {
+        val video = activeRenderView?.getView() ?: return null
+        if (video.width <= 0 || video.height <= 0) return null
+        val rotated = video.rotation.toInt() % 180 != 0
+        val current = video.scaleX
+        val next = change.scale(current)
+        video.translationX = change.offset(
+            video.translationX, change.focusX, change.panX, playerFrame.width,
+            if (rotated) video.height else video.width, current, next,
+        )
+        video.translationY = change.offset(
+            video.translationY, change.focusY, change.panY, playerFrame.height,
+            if (rotated) video.width else video.height, current, next,
+        )
+        video.scaleX = next
+        video.scaleY = next
+        return next
+    }
+
     open fun setScreenScaleType(screenScaleType: Int) {
+        resetVideoZoom()
         currentScaleType = screenScaleType
         activeRenderView?.setScaleType(screenScaleType)
     }

@@ -11,8 +11,16 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal object MediaRefKey {
-    private const val alias = "CatTV.MediaRef.v1"
-    private val file get() = AtomicFile(File(requireNotNull(AppContextHolder.context()).noBackupFilesDir,"mediaref.v1"))
+    private val store = PrivateMediaFile("CatTV.MediaRef.v1", "mediaref.v1")
+    fun read() = runCatching { store.read() }.getOrDefault("")
+    fun save(value: String) {
+        require(value.isEmpty() || value.matches(Regex("mref_[A-Za-z0-9_-]{16,256}")))
+        store.save(value)
+    }
+}
+
+internal class PrivateMediaFile(private val alias: String, private val name: String) {
+    private val file get() = AtomicFile(File(requireNotNull(AppContextHolder.context()).noBackupFilesDir,name))
     private fun key():SecretKey {
         val store=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         return store.getKey(alias,null) as? SecretKey ?: KeyGenerator.getInstance("AES","AndroidKeyStore").run {
@@ -21,16 +29,15 @@ internal object MediaRefKey {
             generateKey()
         }
     }
-    @Synchronized fun read():String = runCatching {
-        val bytes=file.readFully()
-        Cipher.getInstance("AES/GCM/NoPadding").run {
+    @Synchronized fun read():String {
+        val bytes=try { file.readFully() } catch (_: java.io.FileNotFoundException) { return "" }
+        return Cipher.getInstance("AES/GCM/NoPadding").run {
             init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes,0,12))
             doFinal(bytes,12,bytes.size-12).decodeToString()
         }
-    }.getOrDefault("")
+    }
     @Synchronized fun save(value:String) {
         if(value.isEmpty()){ file.delete(); return }
-        require(value.matches(Regex("mref_[A-Za-z0-9_-]{16,256}")))
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE,key())
         require(cipher.iv.size==12)

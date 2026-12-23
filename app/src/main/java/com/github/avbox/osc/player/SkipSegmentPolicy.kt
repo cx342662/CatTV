@@ -41,6 +41,27 @@ internal object SkipSegmentPolicy {
         } }
     }
 
+    // A seek to the duration is not guaranteed to generate a completion event.
+    // Some sources round down to whole seconds. Keep longer tails for post-credit scenes.
+    fun skip(
+        segment: SkipSegment,
+        positionMs: Long,
+        durationMs: Long,
+        hasNext: Boolean,
+        complete: () -> Unit,
+        seek: (Long) -> Unit,
+    ): Boolean {
+        if (positionMs !in segment.startMs until segment.endMs || segment.endMs > durationMs) return false
+        val terminal = segment.kind == SkipSegmentKind.OUTRO && durationMs - segment.endMs < 1000L
+        when {
+            !terminal -> seek(segment.endMs)
+            hasNext -> complete()
+            // Let the decoder play out the last frames of a standalone film or final episode.
+            positionMs < durationMs - 350L -> seek(durationMs - 350L)
+        }
+        return true
+    }
+
     fun active(segments: List<SkipSegment>, positionMs: Long): SkipSegment? =
         segments.singleOrNull { positionMs >= it.startMs && positionMs < it.endMs }
 }

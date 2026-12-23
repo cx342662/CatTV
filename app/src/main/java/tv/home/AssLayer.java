@@ -121,6 +121,19 @@ public final class AssLayer extends View {
             }catch(RuntimeException|LinkageError e){post(()->{if(token==key)clear();});}
         });
     }
-    protected void onDraw(Canvas canvas){if(bitmap!=null)canvas.drawBitmap(bitmap,null,dst,paint);}
+    private float verticalOffset;
+    public void setVerticalOffset(float offset) {
+        if (verticalOffset == offset) return;
+        verticalOffset = offset;
+        invalidate();
+    }
+    @Override protected void onDraw(Canvas canvas) {
+        if (bitmap == null) return;
+        float top = Math.max(0f, Math.min(getHeight() - dst.height(), dst.top + verticalOffset * getHeight()));
+        int saved = canvas.save();
+        canvas.translate(0f, top - dst.top);
+        canvas.drawBitmap(bitmap, null, dst, paint);
+        canvas.restoreToCount(saved);
+    }
     protected void onDetachedFromWindow(){clear();super.onDetachedFromWindow();}
 }

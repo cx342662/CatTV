@@ -9,6 +9,7 @@ import com.github.avbox.osc.R
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.avbox.osc.util.HomeSettings
+import com.github.avbox.osc.util.PosterMotion
 import com.github.avbox.osc.util.HomeCardSettings
 import com.github.avbox.osc.util.homeCardsEnabled
 import com.github.avbox.osc.util.homeHeroVisible
@@ -22,9 +23,11 @@ internal fun HomeQuickMenu(expanded: Boolean, dismiss: () -> Unit, menuColors: C
     val count by HomeSettings.heroCount.collectAsStateWithLifecycle()
     val filter by HomeSettings.filterVisible.collectAsStateWithLifecycle()
     val current = lists.firstOrNull { it.first == selected } ?: ("" to "推荐")
-    var picker by remember { mutableStateOf("") }
+    val motion by HomeSettings.posterMotion.collectAsStateWithLifecycle()
+    var picker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     MaterialTheme(colorScheme = menuColors) {
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides menuColors.onSurface) {
+        if (picker == "motion") DefaultPosterEffectPicker(motion) { picker = "" }
             if (picker == "cards") ThemeCardPreview { picker = "" }
             if (picker == "categories") CategoryStylePicker { picker = "" }
         }
@@ -58,7 +61,7 @@ internal fun HomeQuickMenu(expanded: Boolean, dismiss: () -> Unit, menuColors: C
                 DropdownMenuItem(text = { Text(label) }, trailingIcon = { if (layout == value) Text("✓") },
                     onClick = { HomeSettings.layout = value; page = "" })
             }
-            "海报排列数" -> HomePosterPreference.options.forEach { value ->
+            "海报排列数" -> HomePosterPreference.choices().forEach { value ->
                 DropdownMenuItem(text = { Text(HomePosterPreference.label(value)) },
                     trailingIcon = { if (HomePosterPreference.count == value) Text("✓") },
                     onClick = { HomePosterPreference.select(value); page = "" })
@@ -67,13 +70,16 @@ internal fun HomeQuickMenu(expanded: Boolean, dismiss: () -> Unit, menuColors: C
                 QuickToggle(platform.uppercase(), RatingDisplaySettings.visible(platform)) { RatingDisplaySettings.setVisible(platform, it) }
             }
             else -> {
-                if (editLayout != null) DropdownMenuItem(text = { Text(stringResource(R.string.discovery_edit_layout)) },
+            if (editLayout != null) DropdownMenuItem(text = { Text(stringResource(R.string.discovery_edit_layout)) },
                     onClick = { dismiss(); editLayout() })
                 DropdownMenuItem(text = { Text("卡片选择") }, onClick = { dismiss(); picker = "cards" })
                 DropdownMenuItem(text = { Text("分类设置") }, onClick = { dismiss(); picker = "categories" })
                 DropdownMenuItem(text = { Text("海报样式") },
                     trailingIcon = { Text(if (layout == HomeSettings.HomeLayout.Horizontal) "沉浸 ›" else "普通 ›") },
                     onClick = { page = "海报样式" })
+                DropdownMenuItem(text = { Text(stringResource(R.string.list_motion_title)) },
+                    trailingIcon = { Text(stringResource(motion.style.label()) + " ›") },
+                    onClick = { dismiss(); picker = "motion" })
                 QuickToggle("轮播海报显示", homeHeroVisible(cards), HomeCardSettings::setHeroVisible)
                 QuickToggle("历史观看显示", history, HomeSettings::setHistoryVisible)
                 DropdownMenuItem(text = { Text("轮播张数") }, trailingIcon = { Text("$count 张 ›") },
@@ -100,4 +106,14 @@ internal fun HomeQuickMenu(expanded: Boolean, dismiss: () -> Unit, menuColors: C
 private fun QuickToggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
     DropdownMenuItem(text = { Text(label) }, onClick = { change(!checked) },
         trailingIcon = { Switch(checked, change, modifier = Modifier.height(28.dp)) })
+}
+
+internal fun PosterMotion.label() = when (this) {
+    PosterMotion.Auto -> R.string.list_motion_auto
+    PosterMotion.Orbit -> R.string.list_motion_orbit
+    PosterMotion.Cascade -> R.string.list_motion_cascade
+    PosterMotion.Flip -> R.string.list_motion_flip
+    PosterMotion.Fan -> R.string.list_motion_fan
+    PosterMotion.Slide -> R.string.list_motion_slide
+    PosterMotion.Off -> R.string.list_motion_off
 }

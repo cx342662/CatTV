@@ -11,6 +11,7 @@ internal data class HomeRow(
     val shelf: HomeShelf? = null,
     val visible: Boolean = true,
     val customTitle: String? = null,
+    val motion: PosterEffect? = null,
 ) {
     companion object {
         const val RECOMMENDED = "recommendations"
@@ -37,14 +38,15 @@ internal fun orderedHomeRows(
     config: String, source: String, defaults: List<HomeRow>,
     settings: Map<HomeShelf, ShelfPlacement> = homeShelves(config, source),
 ): List<HomeRow> {
-    data class Entry(val visible: Boolean, val title: String?)
+    data class Entry(val visible: Boolean, val title: String?, val motion: PosterEffect?)
     val saved = runCatching {
         val array = JsonParser.parseString(config).asJsonObject.getAsJsonArray("@rows:$source")
             ?: return@runCatching emptyMap<String, Entry>()
         array.associate { element ->
             val entry = element.asJsonObject
             val title = entry["title"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
-            entry["key"].asString to Entry(entry["visible"].asBoolean, homeTitle(title))
+            val motion = PosterEffect.decode(entry["motion"]?.takeIf { it.isJsonPrimitive }?.asString)
+            entry["key"].asString to Entry(entry["visible"].asBoolean, homeTitle(title), motion)
         }
     }.getOrDefault(emptyMap())
     val available = defaults.associateBy { it.key }
@@ -67,6 +69,7 @@ internal fun orderedHomeRows(
         row.copy(
             visible = row.shelf?.let { settings.getValue(it).visible } ?: saved[key]?.visible ?: true,
             customTitle = saved[key]?.title,
+            motion = saved[key]?.motion,
         )
     }
 }
@@ -81,6 +84,7 @@ internal fun saveHomeRows(
         records.add(JsonObject().apply {
             addProperty("key", row.key)
             addProperty("visible", row.visible)
+            row.motion?.let { addProperty("motion", it.encode()) }
             homeTitle(row.customTitle)?.let { addProperty("title", it) }
         })
         val shelf = row.shelf ?: continue

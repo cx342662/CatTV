@@ -1,6 +1,5 @@
 package com.github.avbox.osc.bean
 
-import com.github.avbox.osc.util.RegexUtils
 import java.io.Serializable
 import java.util.Collections
 import java.util.LinkedHashMap
@@ -106,29 +105,24 @@ data class VodInfo(
             )
         }
 
-        private fun extractNumber(name: String): Int {
-            if (StreamLabels.isQuality(name)) return 0
-            val matcher = RegexUtils.getPattern("\\d+").matcher(name)
-            if (matcher.find()) {
-                return Integer.parseInt(matcher.group())
-            }
-            return 0
-        }
-
         private fun isReverse(list: List<VodSeries>): Boolean {
-            var ascCount = 0
-            var descCount = 0
-            val limit = Math.min(list.size - 1, 6)
-            for (i in 0 until limit) {
-                val current = extractNumber(list[i].name ?: "")
-                val next = extractNumber(list[i + 1].name ?: "")
-                if (current < next) {
-                    ascCount++
-                    if (ascCount == 2) return false
-                } else if (current > next) {
-                    descCount++
-                    if (descCount == 2) return true
-                }
+            if (list.size < 3) return false
+            var ascending = 0
+            var descending = 0
+            var previous = DiskFileLabel.forMatching(list.first().name)
+            for (i in 1..minOf(list.lastIndex, 6)) {
+                val next = DiskFileLabel.forMatching(list[i].name)
+                val current = previous
+                previous = next
+                val a = current.episode ?: continue
+                val b = next.episode ?: continue
+                val order = if (current.season != null && next.season != null && current.season != next.season) {
+                    current.season.compareTo(next.season)
+                } else a.compareTo(b)
+                if (order < 0) ascending++
+                if (order > 0) descending++
+                if (ascending == 2) return false
+                if (descending == 2) return true
             }
             return false
         }

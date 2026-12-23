@@ -220,7 +220,7 @@ object SubtitleLoader {
         val filePath = file.path
         val subtitleLoadSuccessResult = SubtitleLoadSuccessResult()
         subtitleLoadSuccessResult.timedTextObject = loadAndParse(newInputStream, filePath)
-        val fileName = filePath.substring(filePath.lastIndexOf("/") + 1)
+        val fileName = filePath.substringBefore("?").substringBefore("#").substringAfterLast("/")
         subtitleLoadSuccessResult.fileName = fileName
         subtitleLoadSuccessResult.subtitlePath = localSubtitlePath
         return subtitleLoadSuccessResult
@@ -239,17 +239,25 @@ object SubtitleLoader {
         if (".srt".equals(ext, ignoreCase = true)) {
             return FormatSRT().parseFile(fileName, newInputStream)
         } else if (".ass".equals(ext, ignoreCase = true) || ".ssa".equals(ext, ignoreCase = true)) {
-            return FormatASS().parseFile(fileName, newInputStream)
+            val bytes = newInputStream.readBytes()
+            val styled = runCatching { FormatASS().parseFile(fileName, bytes.inputStream()) }.getOrNull()
+            if (styled != null && !styled.captions.isNullOrEmpty()) return styled
+            val plain = assAsSrt(bytes.decodeToString())
+            return if (plain.isBlank()) styled else FormatSRT().parseFile("fallback.srt", plain.byteInputStream())
         } else if (".stl".equals(ext, ignoreCase = true)) {
             return FormatSTL().parseFile(fileName, newInputStream)
         } else if (".ttml".equals(ext, ignoreCase = true)) {
             return FormatTTML().parseFile(fileName, newInputStream)
         }
+        val data = newInputStream.readBytes()
+        val header = data.decodeToString(0, minOf(data.size, 8192))
+        if (header.contains("[Script Info]", true) || header.contains("[Events]", true) ||
+            header.contains("Dialogue:", true)) return loadAndParse(data.inputStream(), "detected.ass")
         val arr = arrayOf<TimedTextFileFormat>(FormatSRT(), FormatASS(), FormatSTL(), FormatTTML())
         for (oneFormat in arr) {
             try {
-                val obj = oneFormat.parseFile(fileName, openBomAwareStream(`is`, filePath))
-                return obj
+                val obj = oneFormat.parseFile(fileName, data.inputStream())
+                if (!obj?.captions.isNullOrEmpty()) return obj
             } catch (e: Exception) {
                 continue
             }
@@ -272,5 +280,25 @@ object SubtitleLoader {
         fun onSuccess(result: SubtitleLoadSuccessResult?)
 
         fun onError(exception: Exception?)
+    }
+}
+
+internal fun assAsSrt(raw: String): String {
+    val time = Regex("""(\d{1,2}):(\d\d):(\d\d)[.,](\d{1,3})""")
+    fun stamp(value: String): String? {
+        val m = time.matchEntire(value.trim())?.groupValues ?: return null
+        return m[1].padStart(2,'0') + ":" + m[2] + ":" + m[3] + "," + m[4].padEnd(3,'0')
+    }
+    return buildString {
+        var index = 0
+        for (line in raw.lineSequence()) {
+            if (!line.trimStart().startsWith("Dialogue:", true)) continue
+            val parts = line.substringAfter(':').split(',', limit = 10)
+            if (parts.size != 10) continue
+            val start = stamp(parts[1]) ?: continue
+            val end = stamp(parts[2]) ?: continue
+            val text = parts[9].replace(Regex("""\{[^}]*}"""), "").replace("\\N", "\n").trim()
+            if (text.isNotEmpty()) appendLine(++index).appendLine("$start --> $end").appendLine(text).appendLine()
+        }
     }
 }

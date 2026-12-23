@@ -106,7 +106,7 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
     var failure by remember { mutableStateOf("") }
     var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var builtin by remember { mutableStateOf(false) }
-    val search: (String) -> Unit = { raw ->
+    fun search(raw: String, localOnly: Boolean = false) {
         val w = raw.trim()
         if (w.isEmpty()) {
             Toast.makeText(context, context.getString(R.string.toast_input_empty), Toast.LENGTH_SHORT).show()
@@ -117,7 +117,8 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
             searchJob?.cancel()
             searchJob = scope.launch {
                 val list = try {
-                    sheet.search(w, sheet.episode, builtin)
+                    val local = sheet.searchLocal
+                    if (localOnly && local != null) local(w) else sheet.search(w, sheet.episode, builtin)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -129,7 +130,7 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
                 loading = false
                 results = list
                 if (list.isEmpty()) {
-                    Toast.makeText(context, context.getString(R.string.toast_danmu_not_found), Toast.LENGTH_SHORT).show()
+                    failure = context.getString(if (localOnly) R.string.dm_logvar_empty else R.string.toast_danmu_not_found)
                 }
             }
         }
@@ -143,6 +144,7 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
         val dismiss = LocalPlayerSheetDismiss.current
         val focus = LocalFocusManager.current
         val submit = { focus.clearFocus(); search(word) }
+        val retryLocal = { focus.clearFocus(); search(word, localOnly = true) }
         // One scroll area keeps the input, both retry actions and results reachable above the keyboard.
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -174,6 +176,9 @@ fun DanmuSearchSheet(sheet: DanmuSearchSheetState, onDismiss: () -> Unit) {
                 failure.isNotEmpty() -> {
                     item { Text(failure, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
                     item { DanmuButton(stringResource(R.string.common_retry), submit, Modifier.fillMaxWidth()) }
+                    if (sheet.searchLocal != null) {
+                        item { LocalDanmuRecovery { scope.launch { retryLocal() } } }
+                    }
                     if (!builtin && sheet.hasAlternative()) {
                         item {
                             DanmuButton(stringResource(R.string.dm_search_builtin), {

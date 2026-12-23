@@ -1,0 +1,8 @@
+<resources>
+    <string name="player_corner_title">螢幕顯示</string>
+    <string name="player_corner_hint">常駐顯示</string>
+    <string name="player_corner_clock">時間</string>
+    <string name="player_corner_battery">電量</string>
+    <string name="player_corner_progress">迷你進度條</string>
+    <string name="player_locked_speed_hint">倍速手勢提示</string>
+</resources>

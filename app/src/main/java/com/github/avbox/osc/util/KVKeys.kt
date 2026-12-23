@@ -71,6 +71,8 @@ object KVKeys {
     const val HOME_HOT_DAY = "home_hot_day"
     const val INCOGNITO = "incognito"
     const val HIDE_STATUS_BAR = "hide_status_bar"
+    const val HOME_SMALL_POSTERS = "home_small_posters"
+    const val GESTURE_VOLUME_LEFT = "gesture_volume_left"
     const val GESTURE_CONTROL_DISABLED = "gesture_control_disabled"
     const val NAV_ANIMATION_DISABLED = "nav_animation_disabled"
     const val NAV_LIVE_HIDDEN = "nav_live_hidden"

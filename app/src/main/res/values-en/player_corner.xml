@@ -1,0 +1,8 @@
+<resources>
+    <string name="player_corner_title">Display</string>
+    <string name="player_corner_hint">Always visible</string>
+    <string name="player_corner_clock">Clock</string>
+    <string name="player_corner_battery">Battery</string>
+    <string name="player_corner_progress">Mini progress</string>
+    <string name="player_locked_speed_hint">Speed gesture hints</string>
+</resources>

@@ -25,16 +25,6 @@ import com.github.avbox.osc.bean.Movie
 enum class VodCardStyle { Overlay, Stacked, Wide, Portrait, Landscape }
 
 @Composable
-private fun GridPoster(video: Movie.Video) {
-    if (video.hasAnimePoster()) {
-        AnimePoster(video.pic, video.name, Modifier.fillMaxSize())
-    } else {
-        VodPoster(video.name, video.pic, year = video.year, sourceKey = video.sourceKey,
-            tmdbCacheOnly = true, altName = video.en)
-    }
-}
-
-@Composable
 fun VodCard(
     video: Movie.Video,
     onClick: () -> Unit,
@@ -42,12 +32,13 @@ fun VodCard(
     modifier: Modifier = Modifier,
     style: VodCardStyle = VodCardStyle.Overlay,
     compactGrid: Boolean = false,
+    caption: Modifier = Modifier,
 ) {
     if (compactGrid) {
         PressableCard(onClick = onClick, onLongClick = onLongClick, shape = RoundedCornerShape(7.dp), modifier = modifier) {
             Column(Modifier.fillMaxWidth().background(Color(0xFF394454))) {
                 Box(Modifier.fillMaxWidth().aspectRatio(.75f)) {
-                    GridPoster(video)
+                    SmallPoster(video)
                     val value = ratingBadgeText(video.note)
                     val label = when {
                         value.isNullOrBlank() -> "暂无评分"
@@ -59,7 +50,7 @@ fun VodCard(
                         .padding(start = 2.dp, end = 2.dp, top = 14.dp, bottom = 4.dp),
                         color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, textAlign = TextAlign.Center)
                 }
-                Text(video.name.orEmpty(), Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 5.dp),
+                Text(video.name.orEmpty(), caption.fillMaxWidth().padding(horizontal = 3.dp, vertical = 5.dp),
                     color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
@@ -74,7 +65,7 @@ fun VodCard(
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Box(modifier = Modifier.aspectRatio(if (style == VodCardStyle.Wide || style == VodCardStyle.Landscape) 16f / 9f else 2f / 3f)) {
-                    GridPoster(video)
+                    SmallPoster(video)
                     val note = ratingBadgeText(video.note)
                     if (note != null) {
                         val score = note.toFloatOrNull()?.let { it > 0f && it <= 10f } == true
@@ -105,7 +96,7 @@ fun VodCard(
                 maxLines = if (style == VodCardStyle.Stacked) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = if (style != VodCardStyle.Stacked) TextAlign.Start else TextAlign.Center,
-                modifier = Modifier
+                modifier = caption
                     .fillMaxWidth()
                     .padding(top = 6.dp),
             )
@@ -124,7 +115,7 @@ fun VodCard(
         shape = RoundedCornerShape(16.dp),
     ) {
         Box(modifier = Modifier.aspectRatio(if (style == VodCardStyle.Wide || style == VodCardStyle.Landscape) 16f / 9f else 2f / 3f)) {
-            GridPoster(video)
+            SmallPoster(video)
             Box(
                 modifier = Modifier
                     .fillMaxSize()

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_log_title">Changelog</string>
+    <string name="release_log_new">New</string>
+    <string name="release_log_improved">Improvements</string>
+    <string name="release_log_fixed">Fixes</string>
+    <string name="release_log_node">Node.js 24.22.1 is included. Local comment matching and Cat sources that use Node.js no longer need a separate runtime download.</string>
+    <string-array name="release_log_features">
+        <item>Ink wash is the default opening effect. Preview more effects and adjust their duration. Your saved choice stays in place.</item>
+        <item>Drag to reorder home tabs and player controls. Adjust tab text size, color and glass effects, or swap the volume and brightness gestures.</item>
+        <item>Save live channels as favorites and connect to Emby and WebDAV from the source switcher.</item>
+        <item>Browse subscription icons by category, search, import local images or JSON, and clear the icon cache separately.</item>
+        <item>Check and download updates in the background, compare three download routes, or download manually. Read this changelog offline after updating.</item>
+    </string-array>
+    <string-array name="release_log_improvements">
+        <item>New poster entrance effects. Small posters use site artwork by default and fetch missing covers automatically. Enable small poster matching under Home and display to prefer TMDB.</item>
+        <item>Select a season when matching TMDB manually. Cloud files use season and episode numbers for descriptions, comments, subtitles, source changes and resume.</item>
+        <item>Improved tablet poster grids, title and resolution placement, and ASS subtitle rendering.</item>
+    </string-array>
+    <string-array name="release_log_fixes">
+        <item>Fixed history and resume picking the wrong episode in partial or reversed cloud folders.</item>
+        <item>Fixed the opening cover reappearing over playback after a pause, picture-in-picture or a loading timeout.</item>
+        <item>Fixed issues with long-press editing of subscriptions and crashes caused by unusual file names or invalid playback indices.</item>
+    </string-array>
+</resources>

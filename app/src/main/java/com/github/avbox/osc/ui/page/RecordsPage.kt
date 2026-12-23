@@ -47,9 +47,10 @@ import com.github.avbox.osc.ui.components.SegmentOption
 import com.github.avbox.osc.ui.components.SegmentStyle
 import kotlinx.coroutines.flow.drop
 
-private enum class RecordsMode {
+internal enum class RecordsMode {
     History,
     Collect,
+    Following,
 }
 
 private sealed interface RecordsDialog {
@@ -76,12 +77,6 @@ fun RecordsPage(
     val collectItems by collectVm.items.collectAsStateWithLifecycle()
 
     var mode by rememberSaveable { mutableStateOf(RecordsMode.History) }
-    var following by rememberSaveable { mutableStateOf(false) }
-    if (following) {
-        BackHandler { following = false }
-        FollowingPage({following=false},contentPadding)
-        return
-    }
     val historyEdit by historyVm.editMode.collectAsStateWithLifecycle()
     val historySelected by historyVm.selected.collectAsStateWithLifecycle()
     val collectEdit by collectVm.editMode.collectAsStateWithLifecycle()
@@ -90,9 +85,14 @@ fun RecordsPage(
 
     val historyListState = rememberLazyGridState()
     val collectListState = rememberLazyGridState()
+    val followingListState = rememberLazyGridState()
 
     val isHistory = mode == RecordsMode.History
-    val editing = if (isHistory) historyEdit else collectEdit
+    val editing = when (mode) {
+        RecordsMode.History -> historyEdit
+        RecordsMode.Collect -> collectEdit
+        RecordsMode.Following -> false
+    }
     val canEdit = if (isHistory) {
         !historyIncognito && historyItems.isNotEmpty()
     } else {
@@ -148,10 +148,8 @@ fun RecordsPage(
             )
         },
         actions = {
-            if (!isHistory && !editing) androidx.compose.material3.TextButton(
-                onClick = { following = true }, modifier = Modifier.padding(start = navStart + 12.dp)
-            ) { Text("追剧管理  ›") }
-            AnimatedContent(
+            if (mode == RecordsMode.Following) FollowingActions()
+            else AnimatedContent(
                 targetState = editing && canEdit,
                 transitionSpec = {
                     (fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium)) +
@@ -213,32 +211,12 @@ fun RecordsPage(
         },
     ) { topPad, _ ->
         Column(modifier = Modifier.fillMaxSize()) {
-            CapsuleSegmentedButton(
-                options = listOf(
-                    SegmentOption(
-                        label = stringResource(R.string.history_title),
-                        value = RecordsMode.History,
-                        iconPainter = painterResource(R.drawable.ic_tab_history),
-                    ),
-                    SegmentOption(
-                        label = stringResource(R.string.common_collect),
-                        value = RecordsMode.Collect,
-                        iconPainter = painterResource(R.drawable.ic_tab_collect),
-                    ),
-                ),
-                selectedValue = mode,
-                onOptionSelected = { mode = it },
-                style = SegmentStyle.Track,
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                pressMorph = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp + navStart, end = 16.dp, top = topPad + 8.dp),
-            )
+            RecordsTabs(mode, { mode = it }, Modifier.fillMaxWidth()
+                .padding(start = 16.dp + navStart, end = 16.dp, top = topPad + 8.dp))
             AnimatedContent(
                 targetState = mode,
                 transitionSpec = {
-                    val toRight = targetState == RecordsMode.Collect
+                    val toRight = targetState > initialState
                     (
                         slideInHorizontally(spring(stiffness = Spring.StiffnessMedium)) { full ->
                             if (toRight) full / 4 else -full / 4
@@ -264,6 +242,8 @@ fun RecordsPage(
                             navBottom = navBottom,
                         )
                     }
+
+                    RecordsMode.Following -> FollowingTab(navStart, navBottom, followingListState)
 
                     RecordsMode.Collect -> ProvideTmdbPosterLookup(collectVm) {
                         CollectTab(
@@ -341,4 +321,33 @@ fun RecordsPage(
             onDismiss = { dialog = null },
         )
     }
+}
+
+@Composable
+internal fun RecordsTabs(mode: RecordsMode, select: (RecordsMode) -> Unit, modifier: Modifier) {
+    CapsuleSegmentedButton(
+        options = listOf(
+            SegmentOption(
+                label = stringResource(R.string.history_title),
+                value = RecordsMode.History,
+                iconPainter = painterResource(R.drawable.ic_tab_history),
+            ),
+            SegmentOption(
+                label = stringResource(R.string.common_collect),
+                value = RecordsMode.Collect,
+                iconPainter = painterResource(R.drawable.ic_tab_collect),
+            ),
+            SegmentOption(
+                label = stringResource(R.string.tab_following),
+                value = RecordsMode.Following,
+                iconPainter = painterResource(R.drawable.ic_tab_following),
+            ),
+        ),
+        selectedValue = mode,
+        onOptionSelected = select,
+        style = SegmentStyle.Track,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        pressMorph = true,
+        modifier = modifier,
+    )
 }

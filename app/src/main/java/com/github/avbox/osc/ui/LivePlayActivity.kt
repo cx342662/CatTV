@@ -212,6 +212,7 @@ class LivePlayActivity : BaseActivity() {
         epgController.reloadAddress()
         nowday = Date()
         epgController.epgDayPresented = FORMAT_DATE1.format(nowday)
+        vm.loadFavorites()
         // Start in the reference layout: portrait/embedded preview with channel lists.
         // Fullscreen is entered only through the explicit player button.
         overlay.cancelOverlayHide()
@@ -921,6 +922,7 @@ class LivePlayActivity : BaseActivity() {
             onRowClicked = { onEpgRowClicked(it) },
         ),
         list = LiveChannelListActions(
+            onFavorite = vm::toggleFavorite,
             // Legacy single-column list still expands/collapses groups.
             onToggleGroup = { selectChannelGroup(it, -1) },
             // Two-column portrait/fullscreen layouts only browse categories.

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.unit.IntSize
 import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.api.TmdbPoster
@@ -42,6 +43,8 @@ import coil3.request.transitionFactory
 import coil3.transition.Transition
 import com.github.avbox.osc.bean.TMDB_SOURCE_KEY
 import com.github.avbox.osc.bean.TmdbPosterCache
+import com.github.avbox.osc.util.HomeSettings
+import com.github.avbox.osc.util.KV
 import com.github.avbox.osc.util.VodImages
 import com.github.avbox.osc.util.TmdbImages
 
@@ -168,14 +171,83 @@ internal fun AnimePoster(
     }
 }
 
+internal val LocalCardTypes = androidx.compose.runtime.compositionLocalOf<Map<Movie.Video, String>> { emptyMap() }
+
 @Composable
-internal fun CardArtwork(movie: Movie.Video, zoom: Float = 1f) {
+internal fun cardPathFor(movie: Movie.Video, wide: Boolean = false, hero: Boolean = false): String? {
+    val epoch by TmdbImages.configEpoch.collectAsState()
+    val type = LocalCardTypes.current[movie] ?: movie.type
+    return androidx.compose.runtime.key(movie.sourceKey, movie.id, movie.name, movie.en, movie.year, type, wide, hero, epoch) {
+        produceState<String?>(null) {
+            if (movie.sourceKey != TMDB_SOURCE_KEY) {
+                value = withContext(Dispatchers.IO) { TmdbPoster.cardPath(movie, wide, hero, type) }
+            }
+        }.value
+    }
+}
+
+@Composable
+internal fun SmallPoster(movie: Movie.Video, pixels: IntSize? = null) {
     if (LocalCardPreviewMode.current) {
         LocalCardPreviewArtwork(movie.name, Modifier.fillMaxSize())
         return
     }
-    if (movie.hasAnimePoster()) {
-        AnimePoster(movie.pic, movie.name, Modifier.fillMaxSize())
+    val preferTmdb = if (KV.initialized) HomeSettings.smallPosters.collectAsState().value else false
+    PosterThumbnail(movie, pixels, preferTmdb) {
+        cardPathFor(movie)?.takeIf { it.isNotBlank() }?.let { tmdbUrlOf(it, PosterSize.THUMB) }
+    }
+}
+
+// Only resolve a missing site cover after all of its thumbnail hosts have failed.
+// Retain the last decoded image while a preferred replacement is loading.
+@Composable
+internal fun PosterThumbnail(
+    movie: Movie.Video, pixels: IntSize?, preferTmdb: Boolean, resolve: @Composable () -> String?,
+) = androidx.compose.runtime.key(movie.sourceKey, movie.id, movie.name, movie.pic, movie.year, movie.en) {
+    val name = movie.name
+    val pic = movie.pic?.trim()?.takeUnless { it.isBlank() || it.equals("null", true) }
+    val sites = remember(pic) {
+        if (movie.hasAnimePoster()) VodImages.animePosterUrls(pic)
+        else listOfNotNull(VodImages.thumbnailUrl(pic), pic).distinct()
+    }
+    var failed by remember { mutableStateOf(emptySet<String>()) }
+    val site = sites.firstOrNull { it !in failed }
+    val tmdb = if ((preferTmdb || site == null) && movie.sourceKey != TMDB_SOURCE_KEY &&
+        movie.tag != "folder" && !name.isNullOrBlank()) resolve() else null
+    val url = tmdb?.takeUnless { it.isBlank() || it in failed } ?: site
+    val context = LocalPlatformContext.current
+    var retained by remember { mutableStateOf(DisplayedPosters.get(name, pic)) }
+    val preview = remember(context, retained) { retained?.asPainter(context) }
+    if (url == null) {
+        if (preview == null) PosterFallback(name)
+        else androidx.compose.foundation.Image(preview, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    } else androidx.compose.runtime.key(url) {
+        val request = remember(context, pixels) {
+            ImageRequest.Builder(context).data(url).apply {
+                if (pixels != null) size(pixels.width.coerceAtLeast(1), pixels.height.coerceAtLeast(1))
+            }.transitionFactory(Transition.Factory.NONE).build()
+        }
+        AsyncImage(
+            model = request, contentDescription = name, modifier = Modifier.fillMaxSize(),
+            placeholder = preview, error = preview, contentScale = ContentScale.Crop,
+            onError = { failed = failed + url },
+            onSuccess = {
+                val image = it.result.image
+                if (image.width in 1..2 || image.height in 1..2) {
+                    failed = failed + url
+                } else {
+                    retained = image
+                    DisplayedPosters.put(name, pic, image)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+internal fun CardArtwork(movie: Movie.Video, zoom: Float = 1f) {
+    if (LocalCardPreviewMode.current) {
+        LocalCardPreviewArtwork(movie.name, Modifier.fillMaxSize())
         return
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -183,24 +255,19 @@ internal fun CardArtwork(movie: Movie.Video, zoom: Float = 1f) {
         val height = ceil(constraints.maxHeight * zoom).toInt()
         val wide = width > height && width > 342
         val name = movie.name
-        val year = movie.year
-        val alt = movie.en
-        val source = movie.sourceKey
-        val lookup = LocalTmdbPosterLookup.current
-        val poster = if (source != TMDB_SOURCE_KEY) lookup(name,year,alt) else null
-        val backdrop = androidx.compose.runtime.key(name, year, alt, source, wide, poster) {
-            produceState<String?>(null) {
-                if (wide && !name.isNullOrBlank() && source != TMDB_SOURCE_KEY) {
-                    value = withContext(Dispatchers.IO) {
-                        TmdbPoster.cachedBackdrops(name,year,alt)?.firstOrNull { it.startsWith("/") }
-                    }
-                }
-            }.value
+        if (!wide && maxWidth < 200.dp) {
+            SmallPoster(movie, IntSize(width, height))
+            return@BoxWithConstraints
         }
-        val tier = cardPosterSize(width, backdrop != null)
-        val primary = (backdrop ?: poster)?.takeIf { it.isNotBlank() }?.let { tmdbUrlOf(it,tier) }
-        val backup = poster?.takeIf { it.isNotBlank() && (backdrop != null || tier == PosterSize.FULL) }
-            ?.let { tmdbUrlOf(it,PosterSize.LARGE) }
+        val path = cardPathFor(movie, wide)
+        if (movie.hasAnimePoster() && path.isNullOrBlank()) {
+            AnimePoster(movie.pic, movie.name, Modifier.fillMaxSize())
+            return@BoxWithConstraints
+        }
+        val poster = path?.takeIf { it.isNotBlank() }
+        val tier = cardPosterSize(width, wide && poster != null)
+        val primary = poster?.let { tmdbUrlOf(it, tier) }
+        val backup = poster?.takeIf { tier == PosterSize.FULL }?.let { tmdbUrlOf(it, PosterSize.LARGE) }
         VodPoster(name, movie.pic, Modifier.fillMaxSize(), size=tier, resolveTmdb=false,
             preferredUrl=primary, backupUrl=backup, cardPixels=IntSize(width,height))
     }
@@ -241,7 +308,7 @@ internal fun VodPoster(
         null
     }
     val siteUrl = remember(pic, preferLarge, cardPixels) {
-        if (cardPixels != null && preferLarge) VodImages.cardPosterUrl(pic, cardPixels.width)
+        if (cardPixels != null) VodImages.thumbnailUrl(pic)
         else if (preferLarge) VodImages.largePosterUrl(pic) else VodImages.thumbnailUrl(pic)
     }
     var needsCover by remember(pic, name, year, tmdbUrl) { mutableStateOf(false) }
@@ -276,8 +343,12 @@ internal fun VodPoster(
             .transitionFactory(Transition.Factory.NONE)
             .build()
     }
-    val preview = remember(context, entryImage) { entryImage?.asPainter(context) }
-    val baseUnderlay = preview == null && cardPixels == null && preferLarge && !pic.isNullOrEmpty() && posterUrl != pic && !showFallback && !highResolutionReady
+    var retained by remember(name, pic, sourceKey, year) { mutableStateOf<Image?>(null) }
+    val preview = remember(context, entryImage, name, pic, cardPixels, retained) {
+        (retained ?: entryImage ?: if (cardPixels != null) DisplayedPosters.get(name, pic) else null)?.asPainter(context)
+    }
+    val baseUnderlay = preview == null && (cardPixels != null || preferLarge) &&
+        !pic.isNullOrBlank() && posterUrl != pic && !highResolutionReady
 
     val scale = if (tabletHero) TabletHeroScale else ContentScale.Crop
     val alignment = if (tabletHero) androidx.compose.ui.BiasAlignment(0f, -.55f) else imageAlignment
@@ -319,6 +390,7 @@ internal fun VodPoster(
                 } else {
                     showFallback = false
                     if (state is AsyncImagePainter.State.Success) {
+                        if (!preferLarge || cardPixels != null) retained = state.result.image
                         highResolutionReady = true
                         if (cardPixels != null || size == PosterSize.THUMB || sourceKey != null) {
                             DisplayedPosters.put(name, pic, state.result.image)

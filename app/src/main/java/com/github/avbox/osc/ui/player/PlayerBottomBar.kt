@@ -105,7 +105,8 @@ fun PlayerBottomBar(
             .padding(start = edge, end = edge, top = 10.dp, bottom = bottomPad)
     ) {
         if (!state.previewMode) {
-            PlaybackFeatureTitle(state.featureTitle, state.featureLogoUrl)
+            if (state.featureLogoUrl.isNullOrBlank() ||
+                !com.github.avbox.osc.player.state.PlaybackSettingsState.config.persistentLogo) PlaybackFeatureTitle(state.featureTitle, state.featureLogoUrl)
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -127,7 +128,7 @@ fun PlayerBottomBar(
         }
 
         if (portraitActions && !state.previewMode) {
-            if (cinemaPlayerLayout(state)) CinemaTopActions(actions, onPictureInPicture) else
+            if (cinemaPlayerLayout(state)) CinemaTopActions(actions, onPictureInPicture, state = state, layout = com.github.avbox.osc.player.state.PlaybackSettingsState.config.cinemaLayout) else
             PlayerActionIcons(
                 actions = actions,
                 modifier = Modifier
@@ -232,7 +233,7 @@ private fun PlayerActionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PlayerTransportRow(state = state, actions = actions, modifier = Modifier.weight(1f))
-        if (cinemaPlayerLayout(state)) CinemaBottomActions(state, actions) else
+        if (cinemaPlayerLayout(state)) CinemaBottomActions(state, actions, onPictureInPicture, com.github.avbox.osc.player.state.PlaybackSettingsState.config.cinemaLayout) else
         Row(
             horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_12)),
             verticalAlignment = Alignment.CenterVertically,

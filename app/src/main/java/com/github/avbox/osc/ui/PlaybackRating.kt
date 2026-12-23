@@ -3,18 +3,14 @@ package com.github.avbox.osc.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.github.avbox.osc.R
 import com.github.avbox.osc.player.core.PlayState
 import com.github.avbox.osc.ui.components.SettingsOptionMenuRow
@@ -59,12 +55,13 @@ private val marks = intArrayOf(R.drawable.tw_rating_0, R.drawable.tw_rating_6,
 @Composable
 internal fun PlaybackRatingOverlay(identity: Any, state: PlayState, level: Int?, controls: Boolean,
     permanent: Boolean = PlaybackRatings.always) {
+    if (level == null || level !in marks.indices) return
     val playing = state == PlayState.PLAYING || state == PlayState.BUFFERED
     var started by remember(identity) { mutableStateOf(playing) }
     if (playing && !started) SideEffect { started = true }
     if ((!started && !playing) || !state.isInPlaybackState) return
-    var expired by remember(identity, permanent, level != null) { mutableStateOf(false) }
-    LaunchedEffect(identity, permanent, level != null) {
+    var expired by remember(identity, permanent) { mutableStateOf(false) }
+    LaunchedEffect(identity, permanent) {
         if (!permanent) {
             delay(10000)
             expired = true
@@ -76,12 +73,6 @@ internal fun PlaybackRatingOverlay(identity: Any, state: PlayState, level: Int?,
         val side = (minOf(maxHeight,maxWidth)*.075f).coerceIn(22.dp,64.dp)
         val bottom = maxHeight*.06f
         val frame = Modifier.padding(end=maxWidth*.035f,bottom=bottom).size(side).alpha(opacity)
-        if (level != null && level in marks.indices) {
-            Image(painterResource(marks[level]), AgeCert.BAND_NAME[level], frame, contentScale=ContentScale.FillBounds)
-        } else {
-            Box(frame.background(Color(0xA0353740)),contentAlignment=Alignment.Center) {
-                Text("未分級",color=Color.White,fontSize=(side.value*.28f).sp,maxLines=1)
-            }
-        }
+        Image(painterResource(marks[level]), AgeCert.BAND_NAME[level], frame, contentScale=ContentScale.FillBounds)
     }
 }

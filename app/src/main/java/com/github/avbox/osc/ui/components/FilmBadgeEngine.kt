@@ -155,10 +155,19 @@ internal object BadgeShelf {
         results.get(key)?.let { return@withContext it }
         val packs=activePacks()
         val blocked=mutableSetOf<String>()
+        val disabledGenres=mutableSetOf<String>()
         val all=packs.flatMap { url ->
             val selection=selection(url)
             runCatching { rules(url) }.getOrDefault(emptyList()).filter { rule ->
-                selection.enabled(rule).also { if(!it) blocked.add(rule.label.lowercase()) }
+                selection.enabled(rule).also { enabled ->
+                    if (!enabled) {
+                        blocked.add(rule.label.lowercase())
+                        if (rule.group in setOf("genre","type","影视类型")) {
+                            disabledGenres.add(rule.label.lowercase())
+                            rule.aliases.mapTo(disabledGenres) { it.trim().lowercase() }
+                        }
+                    }
+                }
             }
         }
         val primary=selection(packs.first())
@@ -166,7 +175,7 @@ internal object BadgeShelf {
             if(rule.group=="厂牌" && rule.label.lowercase() in blocked) return@filter false
             when(rule.group){
                 "厂牌" -> primary.group("film-studio")
-                "genre" -> rule in all || primary.group("genre") && all.none { it.group=="genre" }
+                "genre" -> rule in all || primary.group("genre") && rule.label.trim().lowercase() !in disabledGenres
                 else -> true
             }
         }
@@ -248,7 +257,7 @@ internal fun recognize(f:BadgeFacts,rules:List<MediaBadgeRule>,order:List<String
                             output+=MediaBadgeRule(names.first().take(40),BadgePattern.compile("(?!)"),image=logo,group=category)
                         }
                     }
-                    else if(category=="影视类型" && name.isNotBlank() && pool.isEmpty()) output+=MediaBadgeRule(aliases[name] ?: name,BadgePattern.compile("(?!)"),group="genre")
+                    else if(category=="影视类型" && name.isNotBlank()) output+=MediaBadgeRule(aliases[name] ?: name,BadgePattern.compile("(?!)"),group="genre")
                 }
             }
         }

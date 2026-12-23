@@ -26,4 +26,21 @@ class SkipSegmentPolicyTest {
         assertEquals(intro, SkipSegmentPolicy.active(listOf(intro), 10))
         assertNull(SkipSegmentPolicy.active(listOf(intro), 100))
     }
+    @Test fun terminalOutroUsesCompletionWithoutDependingOnSeekOrEndCallback() {
+        var advances = 0
+        val seeks = mutableListOf<Long>()
+        fun skip(end: Long, hasNext: Boolean = true, kind: SkipSegmentKind = SkipSegmentKind.OUTRO) =
+            SkipSegmentPolicy.skip(SkipSegment(kind, 90_000, end), 91_000, 120_480, hasNext, { advances++ }, { seeks.add(it) })
+        assertTrue(skip(120_480))
+        assertTrue(skip(120_000))
+        assertEquals(2, advances)
+        assertTrue(seeks.isEmpty())
+        assertTrue(skip(105_000))
+        assertTrue(skip(120_480, hasNext = false))
+        assertTrue(skip(120_000, kind = SkipSegmentKind.INTRO))
+        assertFalse(skip(121_000))
+        assertFalse(skip(90_999))
+        assertEquals(2, advances)
+        assertEquals(listOf(105_000L, 120_130L, 120_000L), seeks)
+    }
 }

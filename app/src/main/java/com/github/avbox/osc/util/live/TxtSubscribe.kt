@@ -195,7 +195,8 @@ object TxtSubscribe {
                 channel.addProperty("name", split[0].trim { it <= ' ' })
                 mergeMeta(channel, pendingMeta)
                 val urls = ArrayList<String>()
-                for (part in RegexUtils.getPattern("#").split(split[1].trim { it <= ' ' })) {
+                val parts = split[1].trim().split('#')
+                for (part in parts) {
                     val url = part.trim { it <= ' ' }
                     if (isUrl(url) && !urls.contains(url)) urls.add(url)
                 }

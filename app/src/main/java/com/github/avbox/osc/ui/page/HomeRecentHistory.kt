@@ -56,11 +56,12 @@ internal fun HomeRecentHistory(modifier: Modifier = Modifier, vm: HistoryViewMod
                     LaunchedEffect(episodeKey) { vm.ensureEpisodeMetadata(item) }
                     val image = episode?.stillPath?.takeIf { it.isNotBlank() }?.let { TmdbImages.stillUrl(it) }
                         ?: backdrop?.let { TmdbImages.backdropUrl(it) }
-                    val count = totals[id]?.takeIf { it > 0 }
-                        ?: item.seriesMap?.get(item.playFlag)?.size?.takeIf { it > 0 }
-                        ?: parseEpisodeTotal(item.note) ?: parseEpisodeTotal(item.state)
-                    val index = if (item.reverseSort && count != null) count - item.playIndex else item.playIndex + 1
-                    val label = if (count != null && count > 0) "${index.coerceIn(1, count)}/$count" else item.playNote.orEmpty()
+                    val watched = remember(item, totals[id]) { historyEpisode(item, totals[id]) }
+                    val label = when {
+                        watched.number != null && watched.total != null -> "${watched.number}/${watched.total}"
+                        watched.number != null -> stringResource(R.string.history_episode_num, watched.number)
+                        else -> item.playNote.orEmpty()
+                    }
                     Column(Modifier.width(cardWidth).clickable {
                         context.jumpToDetail(item.id, item.sourceKey, item.name, item.pic)
                     }) {

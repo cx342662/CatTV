@@ -32,7 +32,7 @@ object RenderMeasure {
             w = h
             h = swapped
         }
-        if (videoWidth == 0 || videoHeight == 0) {
+        if (videoWidth <= 0 || videoHeight <= 0 || w <= 0 || h <= 0) {
             return intArrayOf(w, h)
         }
         val effectiveScale = if (scaleType == SCALE_AUTO) {
@@ -41,10 +41,6 @@ object RenderMeasure {
             if (minOf(viewportAspect, videoAspect) / maxOf(viewportAspect, videoAspect) >= .90) SCALE_CENTER_CROP else SCALE_DEFAULT
         } else scaleType
         when (effectiveScale) {
-            SCALE_ORIGINAL -> {
-                w = videoWidth
-                h = videoHeight
-            }
             SCALE_16_9 -> {
                 if (h > w / 16 * 9) {
                     h = w / 16 * 9
@@ -81,10 +77,14 @@ object RenderMeasure {
                 }
             }
             else -> {
-                if (videoWidth * h < w * videoHeight) {
-                    w = h * videoWidth / videoHeight
-                } else if (videoWidth * h > w * videoHeight) {
-                    h = w * videoHeight / videoWidth
+                if (effectiveScale == SCALE_ORIGINAL) {
+                    w = minOf(w, videoWidth)
+                    h = minOf(h, videoHeight)
+                }
+                if (videoWidth.toLong() * h < w.toLong() * videoHeight) {
+                    w = (h.toLong() * videoWidth / videoHeight).toInt().coerceAtLeast(1)
+                } else {
+                    h = (w.toLong() * videoHeight / videoWidth).toInt().coerceAtLeast(1)
                 }
             }
         }

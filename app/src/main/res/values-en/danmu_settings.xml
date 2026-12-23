@@ -54,4 +54,19 @@
     <string name="dm_manual">Manual selection</string>
     <string name="dm_platform">Platform</string>
     <string name="dm_media_key_label">MediaRef API key</string>
+    <string name="dm_online_unavailable">Online comments unavailable. Retry or change the API in Sources.</string>
+    <string name="dm_node_download">Download Node.js for local matching (about 39 MB)</string>
+    <string name="dm_node_progress">Installing Node.js · %1$d%%</string>
+    <string name="dm_node_failed">Installation failed. Retry or import a local file in Runtime Manager.</string>
+    <string name="dm_logvar_ready">LogVar is ready to start</string>
+    <string name="dm_logvar_missing">Install Node.js first</string>
+    <string name="dm_logvar_starting">Starting LogVar</string>
+    <string name="dm_logvar_running">LogVar is running</string>
+    <string name="dm_logvar_failed">LogVar did not start. Retry or check Node.js in Runtime Manager.</string>
+    <string name="dm_logvar_hint">Local comments require Node.js. No Cat source is needed.</string>
+    <string name="dm_logvar_enable">Enable LogVar for local comments</string>
+    <string name="dm_logvar_search">Search with LogVar only</string>
+    <string name="dm_logvar_unavailable">Local comments unavailable. Check the LogVar status.</string>
+    <string name="dm_logvar_timeout">Local comment search timed out. Try again.</string>
+    <string name="dm_logvar_empty">No local matches. Check the title or try another source.</string>
 </resources>

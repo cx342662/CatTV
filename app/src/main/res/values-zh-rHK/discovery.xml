@@ -64,7 +64,7 @@
     <string name="discovery_offset">第 %1$d 欄後 · %2$s</string>
     <string name="discovery_hidden">已隱藏</string>
     <string name="discovery_edit_layout">編輯佈局</string>
-    <string name="discovery_layout_hint">點欄目名稱修改文字，拖動右側把手排序。名稱和順序按片源儲存。</string>
+    <string name="discovery_layout_hint">點欄目名稱改名，點動效預覽海報進場，拖動右側把手排序。版面按片源儲存。</string>
     <string name="discovery_hide">隱藏</string>
     <string name="discovery_reveal">顯示</string>
     <string name="discovery_drag">拖動 %1$s 排序</string>

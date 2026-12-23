@@ -1,10 +1,14 @@
 package com.github.avbox.osc.player.gesture
 
+import com.github.avbox.osc.util.GestureHelper
+
 interface VideoGestureActions {
 
     fun inPlayback(): Boolean
 
     fun onSwipeDownFullscreen() {}
+
+    fun onPinch(change: VideoPinch): Float? = null
 
     fun onSingleTap()
 
@@ -45,6 +49,7 @@ data class VideoGestureSession(
     val edge: Boolean,
     val fromTopBand: Boolean = false,
     val responsiveVertical: Boolean = false,
+    val volumeOnLeft: Boolean = false,
 )
 
 enum class GestureVerdict {
@@ -67,7 +72,6 @@ class VideoGestureHandler(
     private var mode = Mode.UNDECIDED
     private var downX = 0f
     private var downY = 0f
-    private var lastX = 0f
     private var moved = false
     private var longPressed = false
     private var expandRequested = false
@@ -89,7 +93,6 @@ class VideoGestureHandler(
         this.session = session
         this.downX = x
         this.downY = y
-        this.lastX = x
         this.mode = Mode.UNDECIDED
         this.moved = false
         this.expandRequested = false
@@ -103,13 +106,11 @@ class VideoGestureHandler(
     fun onMove(x: Float, y: Float, slop: Float): Boolean {
         val s = session ?: return false
         if (longPressed) {
-            lastX = x
             val steps = ((x - downX) / maxOf(s.width * .075f, slop * 3f, 1f)).toInt()
             val lock = y - downY > maxOf(s.height * .13f, slop * 5f)
             actions.onBoostDrag(steps, lock)
             return false
         }
-        lastX = x
         val dx = x - downX
         val dy = y - downY
 
@@ -166,8 +167,22 @@ class VideoGestureHandler(
         if (s.previewMode) return Mode.NONE
         if (!s.fullScreen && !s.enableInNormal) return Mode.NONE
         if (s.verticalSlidingDisabled) return Mode.NONE
-        return if (lastX >= s.screenWidth / 2f) Mode.VOLUME else Mode.BRIGHTNESS
+        val areaWidth = s.width.takeIf { it > 0 } ?: s.screenWidth
+        return if (GestureHelper.isVolumeSide(downX, areaWidth, s.volumeOnLeft)) Mode.VOLUME else Mode.BRIGHTNESS
     }
+
+    internal fun cancelForPinch() {
+        val wasSeeking = mode == Mode.SEEK
+        session = null
+        mode = Mode.UNDECIDED
+        tapPending = false
+        lastTapTime = -1L
+        if (wasSeeking) actions.onSeekCancel()
+        if (longPressed) actions.finishLongPress(true)
+        longPressed = false
+    }
+
+    internal fun pinch(change: VideoPinch): Float? = actions.onPinch(change)
 
     fun maybeLongPress(): Boolean {
         val s = session ?: return false
