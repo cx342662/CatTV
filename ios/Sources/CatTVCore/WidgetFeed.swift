@@ -87,6 +87,8 @@ enum WidgetFeed {
                 .lazy.map { address($0, base: base) }.first { !$0.isEmpty } ?? ""
             var record = [
                 "vod_id": id, "vod_name": title, "vod_pic": poster,
+                "media_type": scalar(row["mediaType"]), "tmdb_id": scalar(row["tmdbId"] ?? row["tmdb_id"]),
+                "season_number": scalar(row["seasonNumber"] ?? row["season_number"]),
                 "vod_content": scalar(row["description"]), "type_name": scalar(row["genreTitle"]),
                 "vod_year": scalar(row["year"] ?? row["releaseDate"]),
                 "vod_remarks": remark.isEmpty ? rating : remark

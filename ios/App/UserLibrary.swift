@@ -1,7 +1,13 @@
 import SwiftUI
 import CatTVCore
 
+struct EpisodeProgress: Codable {
+    let addressID: String
+    let seconds: Double
+}
+
 struct LibraryEntry: Codable, Identifiable {
+    var episodes: [EpisodeProgress]?
     let source: SourceSite
     let video: Video
     var episodeAddress: String?
@@ -38,14 +44,45 @@ final class UserLibrary: ObservableObject {
     }
     func record(source: SourceSite, video: Video, episode: Episode, position: Double) {
         guard position.isFinite, position >= 0 else { return }
-        let entry = LibraryEntry(source: source, video: video, episodeAddress: episode.address, position: position, updatedAt: Date())
+        var entry = LibraryEntry(source: source, video: video, episodeAddress: episode.address, position: position, updatedAt: Date())
+        let previous = history.first { $0.id == entry.id }
+        var saved = previous?.episodes ?? []
+        if saved.isEmpty, let previous, let address = previous.episodeAddress, previous.position > 0 {
+            saved = [EpisodeProgress(addressID: PrivateSettings.key([address]), seconds: previous.position)]
+        }
+        let key = PrivateSettings.key([episode.address])
+        saved.removeAll { $0.addressID == key }
+        saved.insert(EpisodeProgress(addressID: key, seconds: position), at: 0)
+        entry.episodes = Array(saved.prefix(500))
         history.removeAll { $0.id == entry.id }
         history.insert(entry, at: 0)
         save()
     }
     func resumePosition(source: SourceSite, video: Video, episode: Episode) -> Double {
         let id = LibraryIdentity.video(source: source, videoID: video.id)
-        return history.first { $0.id == id && $0.episodeAddress == episode.address }?.position ?? 0
+        guard let entry = history.first(where: { $0.id == id }) else { return 0 }
+        if entry.episodeAddress == episode.address { return entry.position }
+        let key = PrivateSettings.key([episode.address])
+        return entry.episodes?.first { $0.addressID == key }?.seconds ?? 0
+    }
+
+    func lastViewed(source: SourceSite, video: Video, lines: [PlaybackLine]) -> (line: PlaybackLine, episode: Episode, seconds: Double)? {
+        let id = LibraryIdentity.video(source: source, videoID: video.id)
+        guard let entry = history.first(where: { $0.id == id }) else { return nil }
+        if let address = entry.episodeAddress, entry.position > 0 {
+            for line in lines {
+                if let value = line.featureEpisodes.first(where: { $0.address == address }) { return (line, value, entry.position) }
+            }
+        }
+        guard let records = entry.episodes, !records.isEmpty else { return nil }
+        var lookup = [String: (PlaybackLine, Episode)]()
+        for line in lines {
+            for episode in line.featureEpisodes { lookup[PrivateSettings.key([episode.address])] = (line, episode) }
+        }
+        for record in records where record.seconds > 0 {
+            if let item = lookup[record.addressID] { return (item.0, item.1, record.seconds) }
+        }
+        return nil
     }
     func removeHistory(at offsets: IndexSet) { history.remove(atOffsets: offsets); save() }
     private func save() {

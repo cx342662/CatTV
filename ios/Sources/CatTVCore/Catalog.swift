@@ -8,6 +8,9 @@ public struct Video: Codable, Identifiable, Equatable, Sendable {
     public let content: String
     public let playFrom: String
     public let playURL: String
+    public let tmdbID: Int?
+    public let mediaKind: String?
+    public let seasonHint: Int?
     public let year: String
     public let area: String
     public let language: String
@@ -17,6 +20,7 @@ public struct Video: Codable, Identifiable, Equatable, Sendable {
     public internal(set) var watchLinks: [OfficialWatchLink] = []
     public let publicDurations: [String: Int]?
     enum CodingKeys: String, CodingKey {
+        case tmdbID = "tmdb_id", mediaKind = "media_type", seasonHint = "season_number"
         case publicDurations = "cattv_public_durations"
         case id = "vod_id", name = "vod_name", poster = "vod_pic", remarks = "vod_remarks"
         case content = "vod_content", playFrom = "vod_play_from", playURL = "vod_play_url"
@@ -34,6 +38,9 @@ public struct Video: Codable, Identifiable, Equatable, Sendable {
         playFrom = try c.decodeIfPresent(String.self, forKey: .playFrom) ?? ""
         playURL = try c.decodeIfPresent(String.self, forKey: .playURL) ?? ""
         func scalar(_ key: CodingKeys) -> String { (try? c.decode(JSONValue.self, forKey: key))?.text ?? "" }
+        tmdbID = Int(scalar(.tmdbID)).flatMap { $0 > 0 ? $0 : nil }
+        mediaKind = try? c.decode(String.self, forKey: .mediaKind)
+        seasonHint = Int(scalar(.seasonHint)).flatMap { (0...999).contains($0) ? $0 : nil }
         year = scalar(.year); area = scalar(.area); language = scalar(.language)
         genre = scalar(.genre); actors = scalar(.actors); director = scalar(.director)
     }
@@ -55,7 +62,7 @@ public struct Video: Codable, Identifiable, Equatable, Sendable {
         let decoder = JSONDecoder()
         let original = try decoder.decode([String: JSONValue].self, from: encoder.encode(summary))
         var fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(self))
-        for key in ["vod_name", "vod_pic", "vod_year", "vod_remarks", "vod_content", "vod_actor", "vod_director", "type_name", "vod_area"] {
+        for key in ["tmdb_id", "media_type", "season_number", "vod_name", "vod_pic", "vod_year", "vod_remarks", "vod_content", "vod_actor", "vod_director", "type_name", "vod_area"] {
             if fields[key]?.text?.isEmpty != false { fields[key] = original[key] }
         }
         var merged = try decoder.decode(Video.self, from: encoder.encode(fields))

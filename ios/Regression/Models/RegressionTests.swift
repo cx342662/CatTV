@@ -1,5 +1,6 @@
 import XCTest
 import Combine
+import SwiftUI
 import UIKit
 import WebKit
 import AVFoundation
@@ -205,6 +206,79 @@ final class RegressionTests: XCTestCase {
         try await waitUntil { player.activeLineID == nil }
         XCTAssertNil(player.player.currentItem)
         XCTAssertNil(player.preparedEpisode)
+    }
+
+    @MainActor
+    func testPersonalSettingsAndIndependentEpisodeHistory() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let profile = try EmbyProfile.make("https://server.invalid", name: "Test", user: "reader", remember: false)
+        try profile.put(password: "test-only", prefs: prefs)
+        XCTAssertEqual(EmbyProfile.load(prefs), [profile])
+        let bytes = try XCTUnwrap(prefs.data(forKey: "CatTV.Emby.profiles"))
+        XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("test-only"))
+        try profile.delete(prefs: prefs)
+        XCTAssertTrue(EmbyProfile.load(prefs).isEmpty)
+        let data = #"{"sites":[{"key":"fixture","name":"Test","api":"https://test.invalid/api","type":1}]}"#
+        let site = try XCTUnwrap(SourceConfiguration.decode(Data(data.utf8)).sites.first)
+        let row = #"{"vod_id":"s","vod_name":"星海","vod_play_url":"S01E01$a#S02E01$b"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(row.utf8))
+        let one = try XCTUnwrap(video.playbackLines(season: 1).first?.episodes.first)
+        let two = try XCTUnwrap(video.playbackLines(season: 2).first?.episodes.first)
+        let file = try directory().appendingPathComponent("capsule.json")
+        let store = UserLibrary(file: file)
+        store.record(source: site, video: video, episode: one, position: 95)
+        store.record(source: site, video: video, episode: two, position: 3740)
+        let reopened = UserLibrary(file: file)
+        XCTAssertEqual(reopened.history.count, 1)
+        XCTAssertEqual(reopened.resumePosition(source: site, video: video, episode: one), 95)
+        XCTAssertEqual(reopened.lastViewed(source: site, video: video, lines: video.playbackLines(season: 2))?.seconds, 3740)
+        XCTAssertEqual(ProgressClock.label(3740), "01:02:20")
+        let selector = MediaInformation(preferences: prefs)
+        selector.attach(video, site: site, recent: two.address)
+        XCTAssertEqual(selector.filter, 2)
+        selector.select(TMDBRef(kind: .tv, number: 201))
+        selector.selectSeason(1)
+        let restored = MediaInformation(preferences: prefs)
+        restored.attach(video, site: site, recent: two.address)
+        XCTAssertEqual(restored.choice.ref?.number, 201)
+        XCTAssertEqual(restored.filter, 1)
+        for provider in CloudShare.Provider.allCases {
+            XCTAssertTrue(CloudShare.allowsPage(DriveVisit(provider: provider, desktop: true).origin, provider: provider))
+        }
+    }
+
+    @MainActor
+    func testSearchScopeAndThemeRendering() async throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let data = #"{"sites":[{"key":"a","name":"影视资料","type":1,"api":"https://one.invalid/"},{"key":"b","name":"家庭影库","type":1,"api":"https://two.invalid/"}]}"#
+        let sites = try SourceConfiguration.decode(Data(data.utf8)).sites
+        let first = try XCTUnwrap(sites.first)
+        SearchScope.apply([SearchScope.identity(first)], defaults: prefs)
+        XCTAssertEqual(SearchScope.filtered(sites, defaults: prefs).map(\.key), ["b"])
+        XCTAssertEqual(sites.count, 2)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        for dark in [false, true] {
+            let view = SearchSources(sites: sites, defaults: prefs).environment(\.colorScheme, dark ? .dark : .light)
+            let host = UIHostingController(rootView: view)
+            window.overrideUserInterfaceStyle = dark ? .dark : .light
+            window.rootViewController = host
+            window.isHidden = false
+            window.layoutIfNeeded()
+            try await Task.sleep(nanoseconds: 600_000_000)
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let capture = XCTAttachment(image: image)
+            capture.name = dark ? "scope-dark" : "scope-light"
+            capture.lifetime = .keepAlways
+            add(capture)
+        }
     }
 
     @MainActor

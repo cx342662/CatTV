@@ -439,6 +439,7 @@ final class PlaybackModel: ObservableObject {
         recovery.beginLine(match.line.id)
         source = match.site
         video = match.video
+        selectedSeason = nil
         title = match.video.name
         line = match.line
         currentFeature = (alternatives.owner, match.site, match.video)
@@ -617,6 +618,7 @@ final class PlaybackModel: ObservableObject {
     private var onProgress: ((Episode, Double) -> Void)?
     private var resume: ((Episode) -> Double)?
     private var video: Video?
+    private var selectedSeason: Int?
     private var source: SourceSite?
     @Published private(set) var selectedParser: ParserEndpoint?
     var parserChoices: [ParserEndpoint] { source?.hasBiliPlayer == true ? [] : source?.parsers ?? [] }
@@ -670,7 +672,7 @@ final class PlaybackModel: ObservableObject {
         }
         installRemoteCommands()
     }
-    func start(video: Video, source: SourceSite, line: PlaybackLine, episode: Episode, parser: ParserEndpoint? = nil, isLive: Bool = false, alternatives: PlaybackAlternatives? = nil, resume: @escaping (Episode) -> Double, progress: @escaping (Episode, Double) -> Void, inheritedPosition: Double? = nil) {
+    func start(video: Video, source: SourceSite, line: PlaybackLine, episode: Episode, parser: ParserEndpoint? = nil, isLive: Bool = false, alternatives: PlaybackAlternatives? = nil, resume: @escaping (Episode) -> Double, progress: @escaping (Episode, Double) -> Void, inheritedPosition: Double? = nil, season: Int? = nil) {
         embeddedURL = nil
         officialEpisodePage = nil
         if scopedFile != nil || selectedFiles != nil { stop() }
@@ -680,6 +682,7 @@ final class PlaybackModel: ObservableObject {
         pendingDrive = nil
         self.alternatives = alternatives
         currentFeature = alternatives.map { (owner: $0.owner, site: source, video: video) }
+        selectedSeason = season
         self.video = video; self.source = source; self.line = line.mediaOnly ?? line
         selectedParser = parser
         self.isLive = isLive
@@ -857,7 +860,7 @@ final class PlaybackModel: ObservableObject {
     var currentLineName: String? { line?.name }
     var playbackLines: [PlaybackLine] {
         if let selectedFiles { return [selectedFiles.line] }
-        return video?.lines.compactMap(\.mediaOnly) ?? []
+        return video?.playbackLines(season: selectedSeason).compactMap(\.mediaOnly) ?? []
     }
     var durationSeconds: Double {
         guard let duration = engine?.duration ?? player.currentItem?.duration.seconds,
@@ -951,6 +954,7 @@ final class PlaybackModel: ObservableObject {
     private func loadSelectedEpisode(_ index: Int) throws {
         guard let batch = selectedFiles, batch.files.indices.contains(index) else { throw SourceError.invalidURL }
         let file = batch.files[index]
+        saveProgress()
         let previous = scopedFile
         scopedFile = file.startAccessingSecurityScopedResource() ? file : nil
         defer { previous?.stopAccessingSecurityScopedResource() }
@@ -958,18 +962,20 @@ final class PlaybackModel: ObservableObject {
         clearSubtitles()
         resetComments()
         beginEpisode()
-        try play(url: file, episode: batch.line.episodes[index], position: 0)
+        let key = PrivateSettings.key(["files", file.standardizedFileURL.path])
+        onProgress = { _, seconds in ProgressClock.save(seconds, for: key) }
+        try play(url: file, episode: batch.line.episodes[index], position: ProgressClock.read(key))
     }
-    func playLibraryMedia(_ resource: ResolvedPlayback, title: String) async throws {
+    func playLibraryMedia(_ resource: ResolvedPlayback, title: String, progressKey: String? = nil) async throws {
         guard !resource.headers.isEmpty else {
-            try playPersonalMedia(resource.url, title: title)
+            try playPersonalMedia(resource.url, title: title, progressKey: progressKey)
             return
         }
         let local = MediaHTTPProxy(origin: resource.url, headers: resource.headers, session: FileLibrary.session())
         do {
             let url = try await local.start()
             try Task.checkCancellation()
-            try playPersonalMedia(url, title: title)
+            try playPersonalMedia(url, title: title, progressKey: progressKey)
             proxy = local
             player.allowsExternalPlayback = false
         } catch {
@@ -977,7 +983,7 @@ final class PlaybackModel: ObservableObject {
             throw error
         }
     }
-    func playPersonalMedia(_ url: URL, title: String) throws {
+    func playPersonalMedia(_ url: URL, title: String, progressKey: String? = nil) throws {
         guard url.isFileURL || (["https", "http"].contains(url.scheme?.lowercased() ?? "") && url.host != nil) else {
             throw SourceError.invalidURL
         }
@@ -999,7 +1005,8 @@ final class PlaybackModel: ObservableObject {
         skipSettings = PlaybackSkipSettings()
         beginEpisode()
         player.allowsExternalPlayback = !url.isFileURL
-        do { try play(url: url, episode: episode, position: 0) }
+        if let key = progressKey { onProgress = { _, seconds in ProgressClock.save(seconds, for: key) } }
+        do { try play(url: url, episode: episode, position: progressKey.map(ProgressClock.read) ?? 0) }
         catch { stop(); throw error }
     }
 
@@ -1030,6 +1037,7 @@ final class PlaybackModel: ObservableObject {
         resumeSeekPending = false
         lastProgressSave = 0
         observation = nil; onProgress = nil; resume = nil
+        selectedSeason = nil
         video = nil; source = nil; line = nil; currentEpisode = nil
         clearPreload()
         alternatives = nil

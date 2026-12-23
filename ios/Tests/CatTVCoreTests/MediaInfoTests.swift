@@ -1,0 +1,64 @@
+import XCTest
+@testable import CatTVCore
+
+final class MediaInfoTests: XCTestCase {
+    private func video(_ input: String) throws -> Video {
+        try JSONDecoder().decode(Video.self, from: Data(input.utf8))
+    }
+
+    func testEpisodeNamesAndLinesKeepDistinctSeasons() throws {
+        let item = try video(#"{"vod_id":"v","vod_name":"测试","vod_play_from":"高清$$$第二季","vod_play_url":"S01E01.mp4$a#S02E01.mkv$b#S00E03$c$$$第2集$d"}"#)
+        XCTAssertEqual(item.availableSeasons, [0, 1, 2])
+        XCTAssertEqual(item.playbackLines(season: 2).flatMap(\.episodes).map(\.address), ["b","d"])
+        XCTAssertEqual(item.playbackLines(season: 2).first?.episodes.first?.id, 1)
+        XCTAssertTrue(item.playbackLines(season: 8).isEmpty)
+        XCTAssertEqual(MediaSeason.number("剧名 第十二季 特辑"), 12)
+        XCTAssertEqual(MediaSeason.number("Season 03"), 3)
+        XCTAssertEqual(MediaSeason.number("特别篇"), 0)
+        XCTAssertEqual(MediaSeason.part("[6GB] S02E07.2160p.mkv"), 7)
+        XCTAssertEqual(MediaSeason.title("星海 第三季（臻彩）"), "星海")
+        XCTAssertNil(MediaSeason.number("星海 2160p"))
+    }
+
+    func testEmbeddedSeasonAndTMDBIDSurviveNormalization() throws {
+        let input = #"{"list":[{"vodId":"x","vodName":"星海","tmdbId":"92","mediaType":"tv","vodPlayList":[{"seasonNumber":3,"episodes":[{"title":"第3集","url":"a"}]}]}]}"#
+        let normalized = try VODResponse.normalize(Data(input.utf8))
+        let item = try XCTUnwrap(JSONDecoder().decode(CatalogResponse.self, from: normalized).videos.first)
+        XCTAssertEqual(item.availableSeasons, [3])
+        XCTAssertEqual(item.automaticTMDB([]), TMDBRef(kind: .tv, number: 92))
+        XCTAssertEqual(try item.withMetadata(from: item).tmdbID, 92)
+    }
+
+    func testTMDBPrefersExactTitleTypeAndYearAndDoesNotGuessTies() throws {
+        let item = try video(#"{"vod_id":"v","vod_name":"星海 第2季","vod_year":"2024"}"#)
+        func candidate(_ id: Int, _ kind: String, _ year: String) throws -> TMDBItem {
+            try XCTUnwrap(TMDBItem(["id":id, "media_type":kind, "title":"星海", "name":"星海",
+                                   "first_air_date":year, "release_date":year]))
+        }
+        let correct = try candidate(1, "tv", "2024")
+        let wrong = [try candidate(2, "movie", "2024"), try candidate(3, "tv", "2004")]
+        XCTAssertNil(item.automaticTMDB(wrong))
+        XCTAssertEqual(item.automaticTMDB(wrong + [correct]), correct.id)
+        XCTAssertNil(item.automaticTMDB([correct, try candidate(4, "tv", "2024")]))
+        let info = try XCTUnwrap(TMDBItem(["id": 4, "name":"星海", "seasons":[["season_number":2],["season_number":1],["season_number":0]]], kind: .tv))
+        XCTAssertEqual(info.seasons.map(\.id), [0,1,2])
+    }
+
+    func testTMDBUsesFixedHostAndHeaderOnly() throws {
+        let client = TMDBClient(token: "unit-fixture")
+        let request = try client.request("search/multi", search: "星海 & 1")
+        XCTAssertEqual(request.url?.host, "api.themoviedb.org")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer unit-fixture")
+        XCTAssertFalse(try XCTUnwrap(request.url).absoluteString.contains("unit-fixture"))
+        XCTAssertThrowsError(try TMDBClient(token: "").request("test"))
+    }
+
+    func testEmbyProfilesNormalizeAndRejectCredentialsInAddress() throws {
+        let server = try FileLibrary.embyAddress("https://media.example.invalid:8920")
+        XCTAssertEqual(server.absoluteString, "https://media.example.invalid:8920/emby/")
+        XCTAssertEqual(try FileLibrary.embyAddress(server.absoluteString), server)
+        XCTAssertThrowsError(try FileLibrary.embyAddress("http://media.example.invalid:8096"))
+        XCTAssertThrowsError(try FileLibrary.embyAddress("https://a:pass@media.example.invalid"))
+        XCTAssertThrowsError(try FileLibrary.embyAddress("https://media.example.invalid/?apikey=test"))
+    }
+}

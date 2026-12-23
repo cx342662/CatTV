@@ -46,7 +46,11 @@ final class GlobalSearchModel: ObservableObject {
         history = Array(history.prefix(30))
         UserDefaults.standard.set(history, forKey: "CatTV.searchHistory")
         total = sites.filter(\.permitsSearch).count
-        guard total > 0 else { busy = false; failure = "此配置没有可搜索的站点"; return }
+        if total == 0 {
+            busy = false
+            failure = "没有可用的搜索来源，请检查勾选或影视源配置。"
+            return
+        }
         busy = true
         task = Task {
             do {
@@ -67,6 +71,7 @@ struct GlobalSearchView: View {
     let initialQuery: String
     let sites: [SourceSite]
     @StateObject private var model = GlobalSearchModel()
+    @State private var editingScope = false
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -84,7 +89,7 @@ struct GlobalSearchView: View {
                 if sites.isEmpty { Text("请先导入影视源配置") }
                 if query.isEmpty && !model.history.isEmpty {
                     Section("搜索历史") {
-                        ForEach(model.history, id: \.self) { term in Button(term) { query = term; model.start(sites: sites, query: term) } }
+                        ForEach(model.history, id: \.self) { term in Button(term) { query = term; model.start(sites: SearchScope.filtered(sites), query: term) } }
                         Button("清空搜索历史", role: .destructive) { model.clearHistory() }
                     }
                 }
@@ -113,9 +118,17 @@ struct GlobalSearchView: View {
                 }
             }.navigationTitle("搜索")
                 .searchable(text: $query, prompt: "搜索影视")
-                .onSubmit(of: .search) { model.start(sites: sites, query: query) }
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { model.cancel(); dismiss() } } }
-                .task { if model.lastQuery == nil { query = initialQuery; model.start(sites: sites, query: query) } }
+                .onSubmit(of: .search) { model.start(sites: SearchScope.filtered(sites), query: query) }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { model.cancel(); dismiss() } }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("搜索来源") { editingScope = true }.accessibilityIdentifier("search-scope")
+                    }
+                }
+                .sheet(isPresented: $editingScope) {
+                    SearchSources(sites: sites) { model.start(sites: SearchScope.filtered(sites), query: query) }
+                }
+                .task { if model.lastQuery == nil { query = initialQuery; model.start(sites: SearchScope.filtered(sites), query: query) } }
                 .onDisappear { model.cancel() }
         }
     }

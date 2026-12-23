@@ -115,7 +115,7 @@ final class FixtureServer: @unchecked Sendable {
                 var list = found ? [record] : []
                 if n == "7" && (search == "CI Route" || detail == "item-7b") {
                     let file = baseURL + "/test.mp4"
-                    let primary = [["fileName": "S01E01.1080p.mp4", "playUrl": file], ["fileName": "S01E02.1080p.mp4", "playUrl": file + "?part=2"]]
+                    let primary = [["fileName": "S01E01.1080p.mp4", "playUrl": file], ["fileName": "S01E02.1080p.mp4", "playUrl": file + "?part=2"], ["fileName": "S02E01.1080p.mp4", "playUrl": file + "?part=3"]]
                     let other = [["fileName": "S01E01.720p.mp4", "playUrl": file + "?alternate=1"]]
                     let groups: [[String: Any]] = [["name": "原画", "episodes": primary], ["name": "流畅", "episodes": other]]
                     var edition: [String: Any] = ["vodId": "item-7b", "vodName": "CI Route（臻彩）", "vodYear": 2026,

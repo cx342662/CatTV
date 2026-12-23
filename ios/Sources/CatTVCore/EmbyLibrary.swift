@@ -121,3 +121,9 @@ struct EmbyAccount: Sendable {
         return ResolvedPlayback(url: url, headers: ["X-Emby-Token": token])
     }
 }
+
+public extension FileLibrary {
+    static func embyAddress(_ value: String) throws -> URL {
+        try EmbyServer(address: value).root
+    }
+}

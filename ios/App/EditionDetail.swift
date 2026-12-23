@@ -12,6 +12,8 @@ struct EditionDetail: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var artwork = PosterModel()
     @State private var owner = UUID()
+    @StateObject private var info = MediaInformation()
+    @AppStorage("CatTV.tmdbRevision") private var revision = 0
     @State private var lineID: Int?
     @State private var showAll = false
     @State private var deferredEpisode: Episode?
@@ -34,7 +36,8 @@ struct EditionDetail: View {
         lineID = line.id
         playback.start(video: entry, source: source, line: line, episode: episode,
                        alternatives: options, resume: { history.resumePosition(source: source, video: entry, episode: $0) },
-                       progress: { history.record(source: source, video: entry, episode: $0, position: $1) })
+                       progress: { history.record(source: source, video: entry, episode: $0, position: $1) },
+                       season: info.filter)
         expanded = true
     }
 
@@ -83,17 +86,15 @@ struct EditionDetail: View {
     private func controls(_ line: PlaybackLine?) -> some View {
         HStack(spacing: 12) {
             if let line {
-                let resume = line.featureEpisodes.first { $0.address == record?.episodeAddress }
+                let resume = history.lastViewed(source: site, video: item, lines: [line])
                 let available = line.featureEpisodes.first { episode in
                     guard let durations = item.publicDurations else { return true }
                     return (durations[episode.address] ?? 0) > 0
                 }
-                if let episode = resume ?? available ?? line.featureEpisodes.first {
-                    Button { play(line, episode) } label: {
-                        Label(resume != nil && (record?.position ?? 0) > 0 ? "继续播放" : "播放", systemImage: "play.fill")
-                            .font(.headline).padding(.horizontal, 18).frame(height: 44)
-                            .background { CatGlassSurface(shape: Capsule()) }
-                    }.accessibilityIdentifier("play-feature")
+                if let episode = resume?.episode ?? available ?? line.featureEpisodes.first {
+                    ResumeCapsule(last: resume) { play(line, episode) }
+                        .accessibilityIdentifier("play-feature")
+                        .accessibilityValue(resume.map { ProgressClock.label($0.seconds) } ?? "")
                 }
             }
             let saved = history.isFollowing(source: site, video: item)
@@ -139,7 +140,7 @@ struct EditionDetail: View {
     private func episodeBar(_ line: PlaybackLine) -> some View {
         let list = line.featureEpisodes
         let visible = descending ? Array(list.reversed()) : list
-        let selected = list.first(where: { $0.address == record?.episodeAddress })?.id ?? list.first?.id
+        let selected = history.lastViewed(source: site, video: item, lines: [line])?.episode.id ?? list.first?.id
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("选集").font(.headline)
@@ -151,7 +152,7 @@ struct EditionDetail: View {
                 LazyHStack(spacing: 10) {
                     ForEach(visible) { episode in
                         Button { play(line, episode) } label: {
-                            Text(episode.name).font(.subheadline.weight(.medium))
+                            Text(info.caption(episode)).font(.subheadline.weight(.medium))
                                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 320)
                                 .padding(.horizontal, 15).frame(height: 44)
                                 .background { CatGlassSurface(shape: Capsule()) }
@@ -168,7 +169,7 @@ struct EditionDetail: View {
                 List(visible) { episode in
                     Button { deferredEpisode = episode; showAll = false } label: {
                         HStack {
-                            Text(episode.name).multilineTextAlignment(.leading)
+                            Text(info.caption(episode)).multilineTextAlignment(.leading)
                             Spacer()
                             if episode.id == selected { Image(systemName: "checkmark") }
                         }
@@ -184,9 +185,10 @@ struct EditionDetail: View {
     }
 
     var body: some View {
-        let lines = item.lines.filter { !$0.featureEpisodes.isEmpty }
-        let prior = lines.first { line in line.featureEpisodes.contains { $0.address == record?.episodeAddress } }
-        let line = lines.first { $0.id == lineID } ?? prior ?? item.firstFeature?.line ?? lines.first
+        let lines = item.playbackLines(season: info.filter).filter { !$0.featureEpisodes.isEmpty }
+        let prior = history.lastViewed(source: site, video: item, lines: lines)?.line
+        let first = lines.first { $0.id == item.firstFeature?.line.id }
+        let line = lines.first { $0.id == lineID } ?? prior ?? first ?? lines.first
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Button { dismiss() } label: {
@@ -195,6 +197,7 @@ struct EditionDetail: View {
                 }.accessibilityLabel("返回站点列表").accessibilityIdentifier("edition-back")
                 heading
                 controls(line)
+                InfoControls(info: info, item: item)
                 if !item.cloudShares.isEmpty { DriveOptions(links: item.cloudShares, playing: $expanded) }
                 if let line {
                     sourceBar(lines, selected: line)
@@ -210,6 +213,9 @@ struct EditionDetail: View {
         .background { backdrop }
         .toolbar(.hidden, for: .navigationBar)
         .environment(\.colorScheme, .dark).tint(.white)
+        .onAppear { info.attach(item, site: site, recent: record?.episodeAddress) }
+        .onChange(of: info.selected) { _ in lineID = nil }
+        .onChange(of: revision) { _ in info.reload() }
         .task(id: item.poster) { await artwork.load(address: item.poster, source: site) }
         .onAppear { chrome.enter(owner) }
         .onDisappear { chrome.leave(owner) }

@@ -64,6 +64,7 @@ private struct SourcePicker: View {
     var body: some View {
         NavigationStack {
             List {
+                LibraryShortcuts()
                 if sites.contains(where: { $0.nativePlugin || $0.localAction != nil }) {
                     Picker("显示范围", selection: $localOnly) {
                         Text("全部站点").tag(false)
@@ -115,6 +116,7 @@ struct RootView: View {
     @State private var showSearch = false
     @State private var showLive = false
     @State private var showSources = false
+    @State private var libraryShortcut: LibraryShortcut?
     @State private var pendingSite: SourceSite?
     @State private var configureSite: SourceSite?
     @AppStorage("CatTV.immersivePosters") private var immersive = true
@@ -262,6 +264,7 @@ struct RootView: View {
                     .frame(maxWidth: layout.navigationWidth.map { CGFloat($0 + 32) })
             }
         }.sheet(isPresented: $showLive) { LiveView() }
+        .sheet(item: $libraryShortcut) { LibraryShortcutView(item: $0) }
         .sheet(isPresented: $showSources, onDismiss: {
             if let inspected = configureSite { configureSite = nil; library.pluginToInspect = inspected }
             else if let selected = pendingSite { pendingSite = nil; library.select(selected) }
@@ -327,7 +330,13 @@ struct RootView: View {
                 Button { showSources = true } label: {
                     sourceLabel(library.site?.isDouban == true ? "豆瓣榜单" : (library.site?.name ?? "选择影视源"))
                 }.accessibilityIdentifier("source-picker")
-            } else { Button { selectedTab = 3 } label: { sourceLabel("配置中心") } }
+            } else {
+                Menu {
+                    Button("配置中心") { selectedTab = 3 }
+                    Button("我的网盘") { libraryShortcut = .cloud }
+                    Button("添加 Emby") { libraryShortcut = .emby }
+                } label: { sourceLabel("配置中心") }.accessibilityIdentifier("source-picker")
+            }
         }
     }
     private func sourceLabel(_ name: String) -> some View {
@@ -429,7 +438,8 @@ struct ConfigurationView: View {
                     ForEach(2...6, id: \.self) { Text("每排 \($0) 张").tag($0) }
                 }
                 TextField("节目单地址", text: $epgURL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                NavigationLink("网盘分享与登录") { DriveCenter() }
+                LibraryShortcuts()
+                NavigationLink("TMDB 匹配") { TMDBSettings() }
                 NavigationLink("媒体徽章") { BadgeSettingsView() }
                 NavigationLink("缓存管理") { CacheSettingsView() }
                 NavigationLink("关于 CatTV") { AboutView() }
@@ -484,6 +494,8 @@ struct VideoDetails: View {
         if !expanded, let share = playback.takeDrives(for: navigationID) { resolvedShare = share }
     }
     @State private var loadedVideo: Video?
+    @StateObject private var info = MediaInformation()
+    @AppStorage("CatTV.tmdbRevision") private var revision = 0
     @AppStorage("CatTV.episodeDescending") private var descending = false
     private var detailSource: SourceSite? {
         if let active = playback.currentFeature, active.owner == navigationID { return active.site }
@@ -601,7 +613,7 @@ struct VideoDetails: View {
         playback.start(video: video, source: source, line: line, episode: episode, parser: selectedParser, alternatives: alternatives,
                        resume: { history.resumePosition(source: source, video: video, episode: $0) },
                        progress: { history.record(source: source, video: video, episode: $0, position: $1) },
-                       inheritedPosition: position)
+                       inheritedPosition: position, season: info.filter)
     }
     @ViewBuilder private var details: some View {
         let source = detailSource
@@ -622,9 +634,19 @@ struct VideoDetails: View {
             Text(HTMLSummary.plainText((video ?? summary).content)).font(.subheadline).textSelection(.enabled)
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
         if let video {
+            let entries = video.playbackLines(season: info.filter).compactMap(\.mediaOnly)
+            let active = entries.first { $0.id == lineIndex } ?? entries.first
+            if let source, playback.activeLineID == nil,
+               let saved = userLibrary.lastViewed(source: source, video: video, lines: entries) {
+                ResumeCapsule(last: saved) {
+                    lineIndex = saved.line.id
+                    play(video, source: source, line: saved.line, episode: saved.episode)
+                }.accessibilityIdentifier("continue-last-playback")
+            }
             if let source {
                 Button(userLibrary.isFollowing(source: source, video: video) ? "取消追剧" : "追剧") { userLibrary.toggleFollowing(source: source, video: video) }
             }
+            InfoControls(info: info, item: video)
             if !video.cloudShares.isEmpty && video.firstFeature == nil {
                 EmptyView()
             } else if source?.isWidgetFeed == true && video.lines.isEmpty {
@@ -651,8 +673,8 @@ struct VideoDetails: View {
             Text(source?.isDouban == true ? "预告片" : "线路").font(.headline)
             ScrollView(.horizontal) {
                 HStack {
-                    ForEach(video.lines.compactMap(\.mediaOnly)) { line in
-                        Button(line.name) { lineIndex = line.id }.buttonStyle(CatalogChipStyle(selected: lineIndex == line.id))
+                    ForEach(entries) { line in
+                        Button(line.name) { lineIndex = line.id }.buttonStyle(CatalogChipStyle(selected: active?.id == line.id))
                     }
                 }
             }
@@ -663,12 +685,12 @@ struct VideoDetails: View {
                     .accessibilityIdentifier("detail-episode-order")
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 85))]) {
-                ForEach(video.lines.first(where: { $0.id == lineIndex })?.mediaOnly?.displayedEpisodes(descending: descending) ?? []) { episode in
-                    Button(episode.name) {
-                        if let source, let line = video.lines.first(where: { $0.id == lineIndex }) {
+                ForEach(active?.displayedEpisodes(descending: descending) ?? []) { episode in
+                    Button(info.caption(episode)) {
+                        if let source, let line = active {
                             play(video, source: source, line: line, episode: episode)
                         }
-                    }.buttonStyle(CatalogChipStyle(selected: playback.activeLineID == lineIndex && playback.activeEpisodeID == episode.id))
+                    }.buttonStyle(CatalogChipStyle(selected: playback.activeLineID == active?.id && playback.activeEpisodeID == episode.id))
                         .accessibilityIdentifier("episode-\(episode.id)")
                 }
             }
@@ -707,6 +729,15 @@ struct VideoDetails: View {
         }.fullScreenCover(isPresented: $expanded, onDismiss: presentResolvedShare) { ExpandedPlayer() }
         .fullScreenCover(item: $resolvedShare) { route in DriveSheet(share: route.share, choices: route.shares) }
         .onChange(of: playback.pendingDrive?.share) { _ in presentResolvedShare() }
+        .task(id: video?.id) {
+            if let video {
+                let recent = detailSource.flatMap { source in
+                    userLibrary.history.first { $0.id == LibraryIdentity.video(source: source, videoID: video.id) }
+                }
+                info.attach(video, site: detailSource, recent: recent?.episodeAddress)
+            }
+        }
+        .onChange(of: revision) { _ in info.reload() }
         .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
             .sheet(isPresented: $showMediaTracks) { MediaTracksView() }

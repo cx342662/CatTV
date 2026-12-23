@@ -63,7 +63,7 @@ final class LibraryModel: ObservableObject {
             !$0.isDouban && !$0.isWidgetFeed && $0.permitsSearch &&
                 ($0.canLoadCatalog || $0.platform == .series)
         }
-        return candidates.sorted { first, second in
+        return SearchScope.filtered(candidates).sorted { first, second in
             let rank: (SourceSite) -> Int = { $0.isCompanion ? 2 : ($0.platform == .series ? 1 : 0) }
             return rank(first) < rank(second)
         }

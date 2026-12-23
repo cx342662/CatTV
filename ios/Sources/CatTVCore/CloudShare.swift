@@ -45,6 +45,10 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
     }
 
     public func allowsPage(_ target: URL) -> Bool {
+        Self.allowsPage(target, provider: provider)
+    }
+
+    public static func allowsPage(_ target: URL, provider: Provider) -> Bool {
         guard target.scheme?.lowercased() == "https", let host = target.host?.lowercased(),
               target.user == nil, target.password == nil, target.port == nil else { return false }
         let roots: [String]

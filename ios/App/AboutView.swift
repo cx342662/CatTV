@@ -10,6 +10,7 @@ struct AboutView: View {
                 LabeledContent("构建", value: build)
                 Text("iOS 移植开发版")
             }
+            Section("资料来源") { TMDBCredit() }
             Section("开源") {
                 if let value = Bundle.main.object(forInfoDictionaryKey: "CatTVSourceURL") as? String, let url = URL(string: value) {
                     Link("开源代码", destination: url)
