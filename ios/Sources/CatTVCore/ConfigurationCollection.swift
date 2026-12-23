@@ -6,6 +6,7 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
     public var origin: URL?
     public var data: Data
     private var huBanHomes: [String: URL]?
+    public var catPawDirectory: CatPawDirectory?
     public init(id: UUID = UUID(), name: String, origin: URL?, data: Data) throws {
         _ = try SourceConfiguration.decode(data, baseURL: origin)
         self.id = id; self.name = name; self.origin = origin; self.data = data
@@ -19,11 +20,17 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
                 }
             }
         }
+        catPawDirectory?.apply(to: &config)
         return config
     }
 
     public mutating func retainHomeBindings(from previous: ConfigurationDocument) throws {
-        guard previous.id == id, previous.origin == origin, let homes = previous.huBanHomes else { return }
+        guard previous.id == id, previous.origin == origin else { return }
+        if let directory = previous.catPawDirectory, let origin,
+           CatPawDirectory.sibling(for: try SourceConfiguration.decode(data, baseURL: origin), origin: origin) != nil {
+            catPawDirectory = directory
+        }
+        guard let homes = previous.huBanHomes else { return }
         let old = try SourceConfiguration.decode(previous.data, baseURL: origin)
         let fresh = try SourceConfiguration.decode(data, baseURL: origin)
         var valid: [String: URL] = [:]

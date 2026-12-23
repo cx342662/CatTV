@@ -42,6 +42,8 @@ private struct SourcePicker: View {
         if site.isCompanion { return site.canLoadCatalog ? "安卓助手" : "待配对" }
         if let platform = site.platform { return platform.rawValue }
         if let action = site.localAction { return action.rawValue }
+        if site.isCatPawServer { return "猫爪服务" }
+        if site.isCatPawDirectory { return site.catPawHasEpisodes ? "猫源 · 选集" : "猫源 · 网盘" }
         if site.isHuBan { return site.huBanHome == nil ? "需主页地址" : "网盘目录" }
         if site.isWidgetFeed { return "模块片单" }
         if site.htmlRuleSource && site.canLoadCatalog { return "网页规则" }
@@ -374,6 +376,12 @@ struct ConfigurationView: View {
                 if library.importing { ProgressView("正在识别接口") }
                 if let message = library.importMessage {
                     Text(message).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("import-status")
+                }
+                if library.updatingCatPaw {
+                    ProgressView("正在读取猫源目录")
+                } else if let message = library.catPawStatus {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                    Button("更新猫源目录") { library.refreshCatPaw() }.disabled(library.importing)
                 }
                 ForEach(library.subscriptionChoices) { choice in
                     Button {

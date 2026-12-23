@@ -1,0 +1,79 @@
+import Foundation
+
+public extension SourceSite {
+    var isCatPawServer: Bool {
+        guard type == 4, case .object(let fields) = ext else { return false }
+        return fields["format"]?.text == "catpaw-http"
+    }
+}
+
+enum CatPawAPI {
+    private static func base(_ url: URL) -> Bool {
+        ["http","https"].contains(url.scheme?.lowercased() ?? "") && url.host != nil &&
+        url.user == nil && url.password == nil && url.query == nil && url.fragment == nil &&
+        url.path.range(of: #"^/(?:[A-Za-z0-9_-]+/)*spider/[A-Za-z0-9_-]{1,96}/3/?$"#, options: .regularExpression) != nil
+    }
+
+    static func sites(_ entries: [[String: Any]], origin: URL?) throws -> [[String: Any]] {
+        guard let origin else { throw SourceError.invalidConfiguration("请用猫爪服务的 /config 地址导入，才能连接相对路径。") }
+        var sites = [[String: Any]]()
+        for row in entries {
+            guard let key = row["key"] as? String, !key.isEmpty,
+                  let address = row["api"] as? String, let url = URL(string: address, relativeTo: origin)?.absoluteURL,
+                  base(url), SourceConfiguration.sameServer(url, as: origin) else { continue }
+            let name = row["name"] as? String ?? key
+            if String(describing: row["indexs"] ?? "") == "1" {
+                if url.deletingLastPathComponent().lastPathComponent.lowercased() == "douban" {
+                    sites.append(["key":key, "name":name, "type":3, "api":"csp_Douban", "searchable":0])
+                }
+                continue
+            }
+            sites.append(["key":key, "name":name, "type":4, "api":url.absoluteString,
+                          "searchable":row["searchable"] ?? 1, "ext":["format":"catpaw-http"]])
+        }
+        guard !sites.isEmpty else { throw SourceError.invalidConfiguration("未发现同一猫爪服务下的点播接口。") }
+        return sites
+    }
+
+    static func request(site: SourceSite, parameters: [String: String]?) throws -> URLRequest {
+        guard site.isCatPawServer, let baseURL = URL(string: site.api), base(baseURL) else { throw SourceError.invalidURL }
+        let route: String
+        var body = [String: Any]()
+        if let p = parameters {
+            let page = max(Int(p["pg"] ?? "") ?? 1, 1)
+            if let key = p["play"] {
+                route = "play"
+                body = ["id":key, "flag":p["flag"] ?? ""]
+            } else if let id = p["ids"] {
+                route = "detail"
+                body = ["id":id]
+            } else if let keyword = p["wd"] {
+                route = "search"
+                body = ["wd":keyword, "page":page]
+            } else if let category = p["t"] {
+                route = "category"
+                let filters = p["ext"].flatMap { Data(base64Encoded: $0) }
+                    .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+                body = ["id":category, "page":page, "filter":true, "filters":filters]
+            } else {
+                route = "home"
+            }
+        } else {
+            route = "init"
+        }
+        var request = URLRequest(url: baseURL.appendingPathComponent(route), timeoutInterval: TimeInterval(site.timeout ?? 15))
+        request.httpShouldHandleCookies = false
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    static func response(_ data: Data, parameters: [String: String]) throws -> Data {
+        guard let id = parameters["ids"], var root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var items = root["list"] as? [[String: Any]], items.count == 1, items[0]["vod_id"] == nil else { return data }
+        items[0]["vod_id"] = id
+        root["list"] = items
+        return try JSONSerialization.data(withJSONObject: root)
+    }
+}

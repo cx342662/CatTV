@@ -189,8 +189,52 @@ public actor CatalogRepository {
         }
         return merged
     }
-    public init(session: URLSession = .shared) { self.session = session }
+    private var initializedCatPaw = Set<String>()
+    private var preferredHomes = [String: URL]()
+    private let directoryReader: @Sendable (URLRequest) async throws -> Data
+
+    public init(session: URLSession = .shared, directoryReader: (@Sendable (URLRequest) async throws -> Data)? = nil) {
+        self.session = session
+        self.directoryReader = directoryReader ?? { try await FileLibrary.fetch($0, limit: 4_000_000) }
+    }
+
+    func directoryPage(_ request: URLRequest) async throws -> Data {
+        try Task.checkCancellation()
+        return try await directoryReader(request)
+    }
+
+    private func directoryCatalog(_ site: SourceSite, kind: CatPawSite,
+                                  parameters: [String: String]) async throws -> CatalogResponse {
+        var homes = site.catPawHomes
+        let key = kind.rawValue + ":" + (homes.first?.absoluteString ?? "")
+        if let id = parameters["ids"] {
+            guard let detail = URL(string: id) else { throw SourceError.invalidURL }
+            homes = homes.filter { SourceConfiguration.sameServer(detail, as: $0) }
+        } else if let recent = preferredHomes[key], let index = homes.firstIndex(of: recent) {
+            homes.insert(homes.remove(at: index), at: 0)
+        }
+        var failure: Error = SourceError.invalidURL
+        for home in homes {
+            try Task.checkCancellation()
+            do {
+                let catalog = HuBanCatalog(home: home, kind: kind)
+                let data = try await directoryPage(catalog.request(parameters))
+                try Task.checkCancellation()
+                let response = try catalog.decode(data, parameters: parameters)
+                if preferredHomes.count > 100 { preferredHomes.removeAll() }
+                if !response.videos.isEmpty { preferredHomes[key] = home }
+                return response
+            } catch {
+                try Task.checkCancellation()
+                failure = error
+            }
+        }
+        throw failure
+    }
     public func request(site: SourceSite, parameters: [String: String] = [:]) async throws -> CatalogResponse {
+        if let kind = site.catPawKind, site.isCatPawDirectory {
+            return try await directoryCatalog(site, kind: kind, parameters: parameters)
+        }
         if let home = site.huBanHome {
             let catalog = HuBanCatalog(home: home)
             let request = try catalog.request(parameters)
@@ -265,6 +309,14 @@ public actor CatalogRepository {
         return try JSONDecoder().decode(CatalogResponse.self, from: VODResponse.normalize(data))
     }
     public func requestData(site: SourceSite, parameters: [String: String]) async throws -> Data {
+        if site.isCatPawServer {
+            if !initializedCatPaw.contains(site.api) {
+                _ = try await directoryPage(CatPawAPI.request(site: site, parameters: nil))
+                initializedCatPaw.insert(site.api)
+            }
+            let bytes = try await directoryPage(CatPawAPI.request(site: site, parameters: parameters))
+            return try CatPawAPI.response(bytes, parameters: parameters)
+        }
         if site.isCompanion { return try await CompanionLink.shared.query(site, parameters: parameters) }
         guard [0, 1, 4].contains(site.type) else { throw SourceError.unsupportedSource(site.type) }
         var parameters = parameters

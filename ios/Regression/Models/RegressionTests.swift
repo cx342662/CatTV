@@ -535,6 +535,35 @@ final class RegressionTests: XCTestCase {
     func testMPVPlayback() async throws { try await verifyPlayer(.mpv) }
 
     @MainActor
+    func testCatPawServerImportMatchPlayAndStop() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let path = try directory().appendingPathComponent("catpaw.json")
+        let library = LibraryModel(storage: path)
+        try await library.saveEditor(id: nil, name: "Library", origin: server.baseURL + "/cat/config", text: "")
+        try await waitUntil { !library.busy }
+        let card = try XCTUnwrap(library.videos.first)
+        let player = PlaybackModel()
+        defer { player.stop() }
+        let routes = FeatureRoutes()
+        await routes.find(card, library: library, playback: player)
+        let match = try XCTUnwrap(routes.selected)
+        let item = try XCTUnwrap(match.videos.first)
+        XCTAssertTrue(match.site.isCatPawServer)
+        let line = try XCTUnwrap(item.lines.first)
+        XCTAssertEqual(line.episodes.map(\.name), ["EP1", "EP2"])
+        let episode = try XCTUnwrap(line.episodes.last)
+        player.start(video: item, source: match.site, line: line, episode: episode, resume: { _ in 0 }, progress: { _,_ in })
+        try await waitUntil(seconds: 45) { player.isPlaying && player.elapsedSeconds > 0 }
+        XCTAssertEqual(player.episodeName, "EP2")
+        XCTAssertNil(player.failure)
+        player.stop()
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertNil(player.activeEpisodeID)
+        XCTAssertTrue(LibraryModel(storage: path).site?.isCatPawServer == true)
+    }
+
+    @MainActor
     func testHuBanBindingSearchSharesAndRestore() async throws {
         let server = try FixtureServer()
         defer { server.stop() }

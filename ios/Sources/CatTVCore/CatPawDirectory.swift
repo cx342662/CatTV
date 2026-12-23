@@ -1,0 +1,249 @@
+import Foundation
+import CryptoKit
+
+enum CatPawSite: String, CaseIterable, Sendable {
+    case huajuan, wogg, duoduo, huban, muou, kuaiying, labi, pianku, jutou
+
+    var label: String {
+        switch self {
+        case .huajuan: return "花卷"
+        case .wogg: return "玩偶"
+        case .duoduo: return "多多"
+        case .huban: return "虎斑"
+        case .muou: return "木偶"
+        case .kuaiying: return "快影"
+        case .labi: return "蜡笔"
+        case .pianku: return "片库"
+        case .jutou: return "剧透"
+        }
+    }
+
+    static func matching(_ api: String) -> Self? {
+        let key = api.lowercased()
+        for name in ["catpaw:", "csp_ainew", "csp_"] where key.hasPrefix(name) {
+            var value = String(key.dropFirst(name.count))
+            if value.hasSuffix("guard") { value.removeLast(5) }
+            if value == "panku" { return .pianku }
+            if let site = Self(rawValue: value) { return site }
+        }
+        return nil
+    }
+}
+
+public extension SourceSite {
+    var isCatPawDirectory: Bool { !catPawHomes.isEmpty }
+    var catPawHasEpisodes: Bool { isCatPawDirectory && catPawKind == .pianku }
+
+    internal var catPawKind: CatPawSite? {
+        type == 3 ? CatPawSite.matching(api) : nil
+    }
+
+    internal var catPawHomes: [URL] {
+        guard catPawKind != nil, case .object(let fields) = ext,
+              case .array(let values) = fields["catpawHomes"] else { return [] }
+        return values.prefix(5).compactMap { value in
+            guard let url = value.text.flatMap(HuBanCatalog.home), CatPawDirectory.external(url) else { return nil }
+            return url
+        }
+    }
+}
+
+public struct CatPawDirectory: Codable, Sendable, Equatable {
+    let homes: [String: [URL]]
+    let hasCharts: Bool
+    let hasDrives: Bool
+
+    public static func recognizes(_ url: URL) -> Bool {
+        let path = url.path.lowercased()
+        return path.hasSuffix(".js.md5") || path.hasSuffix(".js") || path.hasSuffix(".cjs")
+    }
+
+    public static func sibling(for config: SourceConfiguration, origin: URL) -> URL? {
+        let keys = Set(config.sites.compactMap { site -> CatPawSite? in
+            guard site.api.lowercased().hasPrefix("csp_ainew"), !site.canLoadCatalog else { return nil }
+            return site.catPawKind
+        })
+        guard keys.count >= 3, keys.contains(.huban), origin.pathExtension.lowercased() == "json",
+              origin.query == nil, origin.fragment == nil, external(origin) else { return nil }
+        return origin.deletingLastPathComponent().appendingPathComponent("cat").appendingPathComponent("index.js.md5")
+    }
+
+    public func configurationData() throws -> Data {
+        var sites = [[String: Any]]()
+        if hasCharts {
+            sites.append(["key":"catpaw.douban","name":"豆瓣榜单","type":3,"api":"csp_Douban","searchable":0])
+        }
+        for site in CatPawSite.allCases {
+            guard let group = homes[site.rawValue], !group.isEmpty else { continue }
+            sites.append(["key":"catpaw." + site.rawValue,"name":site.label + "｜4K","type":3,
+                          "api":"catpaw:" + site.rawValue,"searchable":1,
+                          "ext":["catpawHomes":group.map(\.absoluteString)]])
+        }
+        if hasDrives {
+            sites.append(["key":"catpaw.mypan","name":"我的网盘","type":3,"api":"csp_MyPanGuard","searchable":0])
+        }
+        return try JSONSerialization.data(withJSONObject: ["sites":sites], options: [.sortedKeys,.withoutEscapingSlashes])
+    }
+
+    func apply(to config: inout SourceConfiguration) {
+        for i in config.sites.indices {
+            let site = config.sites[i]
+            guard let key = site.catPawKind, !site.canLoadCatalog,
+                  let list = homes[key.rawValue], !list.isEmpty else { continue }
+            config.sites[i].ext = .object(["catpawHomes":.array(list.map { .string($0.absoluteString) })])
+            config.sites[i].header = nil
+            config.sites[i].playUrl = nil
+            config.sites[i].parsers = nil
+        }
+    }
+
+    static func external(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased(), host.contains("."), !host.hasSuffix("."),
+              ["https","http"].contains(url.scheme?.lowercased() ?? ""),
+              url.user == nil, url.password == nil, url.fragment == nil,
+              !host.contains(":"), url.absoluteString.utf8.count <= 2048,
+              ![".localhost",".local",".internal",".home.arpa"].contains(where: { host.hasSuffix($0) }) else { return false }
+        let pieces = host.components(separatedBy: ".")
+        if pieces.allSatisfy({ Int($0) != nil || $0.hasPrefix("0x") }) {
+            let bytes = pieces.compactMap { UInt8($0) }
+            guard bytes.count == 4, bytes.map({ String($0) }) == pieces else { return false }
+            let a = bytes[0], b = bytes[1]
+            return a > 0 && a != 10 && a != 127 && a < 224 && !(a == 169 && b == 254)
+                && !(a == 192 && b == 168) && !(a == 172 && (16...31).contains(b))
+                && !(a == 100 && (64...127).contains(b))
+        }
+        return host.range(of: #"^[a-z0-9.\-]+\.[a-z]{2,63}$"#, options: .regularExpression) != nil
+            && !pieces.contains("")
+    }
+
+    static func digest(_ data: Data) -> String {
+        Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func verified(_ script: Data, checksum: String) throws {
+        let value = ConfigurationImport.clean(checksum).lowercased()
+        guard value.range(of: #"^[a-f0-9]{32}$"#, options: .regularExpression) != nil else {
+            throw SourceError.invalidConfiguration("猫源校验文件没有返回有效的 MD5，原配置已保留。")
+        }
+        guard digest(script) == value else {
+            throw SourceError.invalidConfiguration("猫源内容与校验文件不匹配，请稍后更新。")
+        }
+    }
+
+    private static func matches(_ pattern: String, in text: String, limit: Int = 1) -> [[String]] {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
+        var results = [[String]]()
+        regex.enumerateMatches(in: text, range: NSRange(text.startIndex..., in: text)) { hit, _, stop in
+            guard let hit else { return }
+            results.append((1..<hit.numberOfRanges).compactMap { index in
+                Range(hit.range(at: index), in: text).map { String(text[$0]) }
+            })
+            if results.count >= limit { stop.pointee = true }
+        }
+        return results
+    }
+
+    typealias Reader = @Sendable (URL, Int) async throws -> Data
+
+    public static func load(_ origin: URL, input: Data? = nil) async throws -> Self {
+        try await resolve(origin, input: input) { url, limit in
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                     timeoutInterval: limit > 2_000_000 ? 22 : 8)
+            request.httpShouldHandleCookies = false
+            request.setValue("CatTV/0.1.0 (iOS)", forHTTPHeaderField: "User-Agent")
+            return try await FileLibrary.fetch(request, limit: limit)
+        }
+    }
+
+    static func resolve(_ origin: URL, input: Data? = nil, read: Reader) async throws -> Self {
+        func get(_ url: URL, _ limit: Int) async throws -> Data {
+            try Task.checkCancellation()
+            guard external(url) else { throw SourceError.invalidConfiguration("猫源目录包含受限的网络地址。") }
+            let bytes = try await read(url, limit)
+            try Task.checkCancellation()
+            guard !bytes.isEmpty, bytes.count <= limit else {
+                throw SourceError.invalidConfiguration("猫源文件为空或超过大小限制。")
+            }
+            return bytes
+        }
+        let maximum = 16 * 1024 * 1024
+        let check = origin.path.lowercased().hasSuffix(".js.md5")
+        let first: Data
+        if let input { first = input }
+        else { first = try await get(origin, check ? 256 : maximum) }
+        var content = first
+        if check {
+            guard var parts = URLComponents(url: origin, resolvingAgainstBaseURL: true), first.count <= 256 else {
+                throw SourceError.invalidConfiguration("猫源校验文件不正确。")
+            }
+            parts.percentEncodedPath = String(parts.percentEncodedPath.dropLast(4))
+            guard let scriptURL = parts.url, SourceConfiguration.sameServer(scriptURL, as: origin) else { throw SourceError.invalidURL }
+            content = try await get(scriptURL, maximum)
+            try verified(content, checksum: String(decoding: first, as: UTF8.self))
+        }
+        guard content.count <= maximum else { throw SourceError.invalidConfiguration("猫源索引太大，暂时无法读取。") }
+        let shell = String(decoding: content, as: UTF8.self)
+        if shell.contains("catpaw"), shell.contains("module.exports"),
+           let value = matches(#"\bCONFIG_URL\s*=\s*['"](https?://[^'"\s]{1,1600})['"]"#, in: shell).first?.first,
+           let settings = URL(string: value) {
+            let manifest: [String: Any]
+            do {
+                let bytes = try await get(settings, 128_000)
+                guard let root = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw SourceError.invalidURL }
+                manifest = (root["catpaw"] as? [String: Any]) ?? root
+            } catch {
+                try Task.checkCancellation()
+                guard let block = matches(#"\bFALLBACK\s*=\s*\{([^{}]{1,2400})\}"#, in: shell).first?.first,
+                      let url = matches(#"\burl\s*:\s*['"](https?://[^'"\s]+)['"]"#, in: block).first?.first,
+                      let md5 = matches(#"\bmd5\s*:\s*['"]([0-9a-f]{32})['"]"#, in: block).first?.first else {
+                    throw SourceError.invalidConfiguration("已识别猫源，但更新清单暂时无法读取。")
+                }
+                manifest = ["url":url, "md5":md5]
+            }
+            guard let raw = manifest["url"] as? String, let url = URL(string: raw),
+                  let md5 = manifest["md5"] as? String else {
+                throw SourceError.invalidConfiguration("猫源清单缺少索引地址或校验值。")
+            }
+            if let size = manifest["size"] as? Int, size > maximum {
+                throw SourceError.invalidConfiguration("猫源索引超过 16 MB。")
+            }
+            content = try await get(url, maximum)
+            try verified(content, checksum: md5)
+        }
+        let script = String(decoding: content, as: UTF8.self)
+        guard script.contains("/spider/") && script.contains("/config") else {
+            throw SourceError.invalidConfiguration("这是脚本入口，未找到兼容的猫爪站点目录。可以导入服务端的 /config 地址。")
+        }
+        var groups = [String: [URL]]()
+        func append(_ key: String, _ raw: String) {
+            guard let kind = CatPawSite.matching("catpaw:" + key), let home = HuBanCatalog.home(raw), external(home) else { return }
+            let id = kind.rawValue
+            guard groups[id, default: []].count < 5, groups[id]?.contains(home) != true else { return }
+            groups[id, default: []].append(home)
+        }
+        let pattern = #"['"](https?://[^'"\s/]{1,180}/[a-z0-9/_\-.]{0,240}ioswex\.txt)['"]"#
+        let metadata = matches(pattern, in: script, limit: 3)
+        for row in metadata {
+            guard let raw = row.first, let index = URL(string: raw) else { continue }
+            do {
+                let bytes = try await get(index, 256_000)
+                guard let info = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
+                      let address = info["siteurl"] as? String, let url = URL(string: address) else { continue }
+                let hosts = try await get(url, 256_000)
+                guard let data = try JSONSerialization.jsonObject(with: hosts) as? [String: Any] else { continue }
+                for key in data.keys.sorted() {
+                    for home in (data[key] as? [String] ?? [data[key] as? String ?? ""]).prefix(5) { append(key, home) }
+                }
+                if !groups.isEmpty { break }
+            } catch { try Task.checkCancellation() }
+        }
+        let defaults = #"\bkey\s*:\s*['"]([a-z0-9]{1,28})['"]\s*,\s*name\s*:\s*['"][^'"]{1,150}['"]\s*,\s*defaultSite\s*:\s*['"](https?://[^"'\s]{1,200})['"]"#
+        for row in matches(defaults, in: script, limit: 48) where row.count == 2 { append(row[0], row[1]) }
+        guard !groups.isEmpty else {
+            throw SourceError.invalidConfiguration("已识别猫爪脚本，但未读到可用的公开站点地址。可以导入猫爪服务的 /config。")
+        }
+        let charts = script.contains("key:\"douban\"") || script.contains("key:'douban'")
+        let drives = script.contains("key:\"mypan\"") || script.contains("key:'mypan'")
+        return Self(homes: groups, hasCharts: charts, hasDrives: drives)
+    }
+}

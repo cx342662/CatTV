@@ -128,7 +128,7 @@ public actor CatalogSearch {
                 let single = SearchSourceResult(site: site, videos: [detail], failure: nil)
                 guard !single.editions(for: item).isEmpty else { continue }
                 if let choice = detail.firstFeature {
-                    if site.type != 4 && !site.hasBiliPlayer && (site.playUrl ?? "").isEmpty && (site.parsers ?? []).isEmpty {
+                    if site.type != 4 && !site.isCatPawDirectory && !site.hasBiliPlayer && (site.playUrl ?? "").isEmpty && (site.parsers ?? []).isEmpty {
                         guard let base = URL(string: site.api), let address = URL(string: choice.episode.address, relativeTo: base),
                               ["http", "https"].contains(address.scheme?.lowercased() ?? "") else { continue }
                     }

@@ -37,6 +37,10 @@ final class FeatureRoutes: ObservableObject {
                 target = details ?? item
                 metadata = target
             }
+            await library.waitForCatPaw()
+            try Task.checkCancellation()
+            guard attempt == token else { return }
+            total = library.automaticFeatureSources.count
             _ = try await library.matchingSources(target) { [weak self] result in
                 guard let self, !Task.isCancelled, self.attempt == token else { return }
                 self.checked += 1
@@ -155,7 +159,7 @@ struct FilmSources: View {
                     }.padding(.vertical, 3)
                 }
             } else if routes.searching {
-                Text("正在核对《\(title)》的片名、年份和选集…").foregroundStyle(.secondary).font(.subheadline)
+                Text(library.updatingCatPaw ? "正在读取猫源目录…" : "正在核对《\(title)》的片名、年份和选集…").foregroundStyle(.secondary).font(.subheadline)
             } else {
                 Text(routes.total == 0 ? "当前配置没有可搜索的点播站点。" :
                      "没找到同名且有选集或网盘分享的站点。" + (routes.failures > 0 ? "有 \(routes.failures) 个站点请求失败。" : ""))

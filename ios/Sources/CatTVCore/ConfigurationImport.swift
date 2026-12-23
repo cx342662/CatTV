@@ -96,6 +96,11 @@ public enum ConfigurationImport {
         guard var root = strict ?? fallback else {
             throw SourceError.invalidConfiguration("未识别到 JSON 配置、采集接口或直播列表。请检查地址是否为直链，或配置是否加密")
         }
+        if root["sites"] == nil, let video = root["video"] as? [String: Any],
+           let entries = video["sites"] as? [[String: Any]] {
+            root["sites"] = try CatPawAPI.sites(entries, origin: origin)
+            root.removeValue(forKey: "video")
+        }
         if root["sites"] == nil, root["lives"] == nil, let nested = root["data"] as? [String: Any], nested["sites"] != nil || nested["urls"] != nil || nested["lives"] != nil {
             root = nested
         }

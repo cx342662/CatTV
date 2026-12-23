@@ -142,15 +142,17 @@ public struct FileLibrary: Sendable {
         return result
     }
 
-    static func fetch(_ request: URLRequest) async throws -> Data {
+    static func fetch(_ request: URLRequest, limit: Int = 8_000_000) async throws -> Data {
         let session = Self.session()
         defer { session.invalidateAndCancel() }
         let (stream, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw SourceError.invalidURL }
         guard (200..<300).contains(http.statusCode) else { throw SourceError.httpStatus(http.statusCode) }
+        guard response.expectedContentLength <= Int64(limit) else { throw SourceError.invalidConfiguration("响应内容过大。") }
         var data = Data()
+        if response.expectedContentLength > 0 { data.reserveCapacity(Int(response.expectedContentLength)) }
         for try await byte in stream {
-            guard data.count < 8_000_000 else { throw SourceError.invalidConfiguration("文件列表过大。") }
+            guard data.count < limit else { throw SourceError.invalidConfiguration("响应内容过大。") }
             data.append(byte)
         }
         return data

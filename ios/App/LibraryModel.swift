@@ -27,6 +27,10 @@ final class LibraryModel: ObservableObject {
     @Published var error: String?
     @Published var configurationURL = ""
     @Published private(set) var companionProfile: String?
+    @Published private(set) var updatingCatPaw = false
+    @Published private(set) var catPawStatus: String?
+    private var catPawDocument: ConfigurationDocument?
+    private var catPawTask: Task<Void, Never>?
     private var paired: PairedCatalog?
     var pairedCount: Int {
         guard let paired, paired.document == collection.active else { return 0 }
@@ -129,7 +133,7 @@ final class LibraryModel: ObservableObject {
                 try accept(Data(input.utf8), origin: nil, name: "粘贴的配置")
             } else {
                 let url = try ConfigurationImport.address(input)
-                let data = try await configurations.loadData(from: url)
+                let data = try await configurations.loadSubscription(from: url)
                 try accept(data, origin: url, name: url.host ?? "配置")
             }
         } catch is CancellationError {} catch { reportImportFailure(error) }
@@ -207,7 +211,7 @@ final class LibraryModel: ObservableObject {
         let input = try ConfigurationImport.editorInput(name: name, origin: origin, text: text)
         let data: Data
         if let inline = input.inline { data = inline }
-        else if let url = input.url { data = try await configurations.loadData(from: url) }
+        else if let url = input.url { data = try await configurations.loadSubscription(from: url) }
         else { throw SourceError.invalidURL }
         try Task.checkCancellation()
         try accept(data, origin: input.url, name: input.name, editing: id, manual: true)
@@ -228,7 +232,9 @@ final class LibraryModel: ObservableObject {
         let total = configuration?.sites.count ?? 0
         let usable = configuration?.sites.filter(\.canLoadCatalog).count ?? 0
         let live = configuration?.lives?.count ?? 0
-        if site?.isWidgetFeed == true && total == 1 {
+        if updatingCatPaw || configuration?.sites.contains(where: \.isCatPawDirectory) == true {
+            importMessage = "已保存 · 点播 \(total) 个 · 直播 \(live) 个"
+        } else if site?.isWidgetFeed == true && total == 1 {
             importMessage = "已保存模块片单。只有明确提供视频直链的条目可直接播放。"
         } else if usable == 0 && site?.nativePlugin == true {
             let charts = configuration?.sites.filter(\.isDouban).count ?? 0
@@ -297,11 +303,84 @@ final class LibraryModel: ObservableObject {
         configuration = try activeSources(collection.active)
         restoreSource()
     }
+    var catPawURL: URL? {
+        guard paired == nil, let document = collection.active, let origin = document.origin else { return nil }
+        if CatPawDirectory.recognizes(origin), configuration?.sites.contains(where: \.isCatPawDirectory) == true {
+            return origin
+        }
+        guard let raw = try? SourceConfiguration.decode(document.data, baseURL: origin) else { return nil }
+        return CatPawDirectory.sibling(for: raw, origin: origin)
+    }
+
+    private func prepareCatPaw() {
+        guard let document = collection.active, let origin = document.origin, catPawURL != nil else {
+            catPawTask?.cancel()
+            catPawTask = nil
+            catPawDocument = nil
+            updatingCatPaw = false
+            catPawStatus = nil
+            return
+        }
+        guard catPawDocument != document else { return }
+        catPawTask?.cancel()
+        catPawTask = nil
+        updatingCatPaw = false
+        catPawDocument = document
+        if document.catPawDirectory == nil && !CatPawDirectory.recognizes(origin) {
+            refreshCatPaw()
+        } else {
+            showCatPawCount()
+        }
+    }
+
+    private func showCatPawCount() {
+        let count = configuration?.sites.filter(\.isCatPawDirectory).count ?? 0
+        catPawStatus = "已读取 \(count) 个猫源目录。打开影片后核对选集或网盘分享。"
+    }
+
+    func refreshCatPaw() {
+        guard !updatingCatPaw, let document = collection.active, let url = catPawURL else { return }
+        catPawDocument = document
+        updatingCatPaw = true
+        catPawStatus = nil
+        catPawTask = Task { [weak self] in
+            do {
+                let directory = try await CatPawDirectory.load(url)
+                try Task.checkCancellation()
+                guard let self, self.collection.active == document, self.paired == nil else { return }
+                var updated = document
+                if document.origin == url {
+                    updated.data = try directory.configurationData()
+                } else {
+                    updated.catPawDirectory = directory
+                }
+                let previous = self.site
+                var next = self.collection
+                try next.upsert(updated)
+                try self.persist(next)
+                if previous != self.site || previous == nil { self.resetAndLoad() }
+                self.showCatPawCount()
+                self.updatingCatPaw = false
+            } catch {
+                guard !Task.isCancelled, let self, self.collection.active == document else { return }
+                self.catPawStatus = "猫源目录更新失败，原配置已保留。" + ConfigurationImport.errorMessage(error)
+                self.updatingCatPaw = false
+            }
+        }
+    }
+
+    func waitForCatPaw() async {
+        if updatingCatPaw { await catPawTask?.value }
+    }
+
     private func restoreSource() {
         pluginToInspect = nil
         let key = collection.active.flatMap { collection.sourceKeys[$0.id.uuidString] }?.trimmingCharacters(in: .whitespacesAndNewlines)
         let available = configuration?.sites ?? []
+        prepareCatPaw()
+        let chart = (updatingCatPaw || available.contains(where: \.isCatPawDirectory)) ? available.first(where: \.isDouban) : nil
         site = available.first { $0.key == key && ($0.canLoadCatalog || $0.nativePlugin) }
+            ?? chart
             ?? available.first { $0.canLoadCatalog && (!$0.isCompanion || $0.permitsSearch) }
             ?? available.first(where: \.canLoadCatalog)
     }

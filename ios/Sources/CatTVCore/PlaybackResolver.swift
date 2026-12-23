@@ -203,6 +203,13 @@ public actor PlaybackResolver {
         try await resolveResource(site: site, episode: episode, line: line).url
     }
     public func resolveResource(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil) async throws -> ResolvedPlayback {
+        if site.catPawKind == .pianku, site.isCatPawDirectory {
+            let request = try CatPawPlayer.request(site, episode.address)
+            guard let page = request.url else { throw SourceError.invalidURL }
+            let data = try await repository.directoryPage(request)
+            try Task.checkCancellation()
+            return try CatPawPlayer.decode(data, page: page)
+        }
         guard CloudShare(episode.address) == nil, !site.isHuBan else {
             throw SourceError.invalidConfiguration("请在网盘线路里打开对应的分享文件夹。")
         }

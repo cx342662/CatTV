@@ -1,0 +1,160 @@
+import XCTest
+@testable import CatTVCore
+
+final class CatPawTests: XCTestCase {
+    private let entry = URL(string: "https://feed.invalid/cat/index.js.md5")!
+    private let json = Data(#"{"sites":[{"key":"one","type":3,"api":"csp_AiNewHuaJuanGuard"},{"key":"two","type":3,"api":"csp_AiNewHuBanGuard"},{"key":"three","type":3,"api":"csp_AiNewPianKuGuard"},{"key":"other","type":3,"api":"csp_NotSupported"}],"lives":[{"name":"Saved"}]}"#.utf8)
+
+    private func loader() -> [String: Data] {
+        let code = Data("const CONFIG_URL = 'https://feed.invalid/settings'; module.exports = catpaw".utf8)
+        let bundle = Data(#"["/spider/","/config","https://info.invalid/ioswex.txt",{key:"douban"},{key:"mypan"}]"#.utf8)
+        return [
+            "/cat/index.js.md5": Data((CatPawDirectory.digest(code) + "\n").utf8),
+            "/cat/index.js":code,
+            "/settings":Data(#"{"catpaw":{"url":"https://cdn.invalid/entry","md5":"\#(CatPawDirectory.digest(bundle))"}}"#.utf8),
+            "/entry":bundle,
+            "/ioswex.txt":Data(#"{"siteurl":"https://info.invalid/hosts","token":"sensitive-fixture"}"#.utf8),
+            "/hosts":Data(#"{"unknown":["https://a.invalid"],"huajuan":["https://bad.invalid","https://books.invalid"],"huban":["http://127.0.0.1:1111","https://a.invalid/"],"panku":["https://film.invalid"]}"#.utf8)
+        ]
+    }
+
+    private func directory() async throws -> CatPawDirectory {
+        let files = loader()
+        return try await CatPawDirectory.resolve(entry) { url, _ in
+            guard let bytes = files[url.path] else { throw SourceError.invalidURL }
+            return bytes
+        }
+    }
+
+    func testSubscriptionAndAutomaticCSPAssociation() async throws {
+        let directory = try await directory()
+        let data = try directory.configurationData()
+        let raw = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(raw.contains("sensitive-fixture"))
+        XCTAssertFalse(raw.contains("127.0.0.1"))
+        XCTAssertFalse(raw.contains("module.exports"))
+        let config = try SourceConfiguration.decode(ConfigurationImport.prepare(data, origin: entry).data, baseURL: entry)
+        XCTAssertEqual(config.sites.count, 5)
+        XCTAssertTrue(config.sites[0].isDouban)
+        XCTAssertEqual(config.sites.filter(\.canLoadCatalog).count, 3)
+        XCTAssertTrue(config.sites.contains(where: \.catPawHasEpisodes))
+        let origin = URL(string: "https://feed.invalid/films.json")!
+        var saved = try ConfigurationDocument(name: "fixture", origin: origin, data: json)
+        let original = try saved.configuration()
+        XCTAssertEqual(CatPawDirectory.sibling(for: original, origin: origin), entry)
+        XCTAssertNil(CatPawDirectory.sibling(for: original, origin: URL(string:"https://feed.invalid/films.json?secret=1")!))
+        saved.catPawDirectory = directory
+        let restored = try JSONDecoder().decode(ConfigurationDocument.self, from: JSONEncoder().encode(saved))
+        XCTAssertEqual(restored.data, json)
+        let attached = try restored.configuration()
+        XCTAssertEqual(attached.lives, original.lives)
+        XCTAssertEqual(attached.sites.map(\.key), original.sites.map(\.key))
+        XCTAssertEqual(attached.sites.map(\.canLoadCatalog), [true,true,true,false])
+        var edited = try ConfigurationDocument(id: saved.id, name: "renamed", origin: origin, data: json)
+        try edited.retainHomeBindings(from: restored)
+        XCTAssertEqual(try edited.configuration(), attached)
+        try edited.bindHuBan(URL(string: "https://custom.invalid"), key: "two")
+        XCTAssertEqual(try edited.configuration().sites[1].huBanHome?.host, "custom.invalid")
+    }
+
+    func testBothChecksumsAndInvalidHosts() async throws {
+        let files = loader()
+        for broken in ["/cat/index.js","/entry"] {
+            do {
+                _ = try await CatPawDirectory.resolve(entry) { url, _ in
+                    if url.path == broken { return Data("different".utf8) }
+                    return files[url.path] ?? Data()
+                }
+                XCTFail("Accepted altered script")
+            } catch { XCTAssertTrue(error.localizedDescription.contains("校验")) }
+        }
+        for address in ["http://10.0.0.5", "http://[::1]", "http://127.1", "http://localhost", "file:///tmp/x", "https://name:pass@test.invalid/"] {
+            XCTAssertFalse(CatPawDirectory.external(try XCTUnwrap(URL(string: address))))
+        }
+    }
+
+    func testSearchVerifiesCloudFoldersAndTwoEpisodeLines() async throws {
+        let directory = try await directory()
+        var config = try SourceConfiguration.decode(json)
+        directory.apply(to: &config)
+        let item = try JSONDecoder().decode(Video.self, from: Data(#"{"vod_id":"chart","vod_name":"Series"}"#.utf8))
+        let repository = CatalogRepository(directoryReader: { request in
+            guard let url = request.url else { throw SourceError.invalidURL }
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            switch (url.host, url.path) {
+            case ("bad.invalid", _): throw SourceError.httpStatus(403)
+            case ("books.invalid","/index.php/vod/search.html"):
+                XCTAssertEqual(url.query, "wd=Series")
+                return Data(#"<div class="module-card-item"><a href="/index.php/vod/detail/id/52.html"><img alt="Series"></a></div>"#.utf8)
+            case ("books.invalid","/index.php/vod/detail/id/52.html"):
+                return Data(#"<h1>Series</h1><a href="https://pan.quark.cn/s/fixtureX">folder</a>"#.utf8)
+            case ("film.invalid","/vodsearch/-------------.html"):
+                XCTAssertEqual(url.query, "wd=Series")
+                return Data(#"<div class="vod-item"><a href="/voddetail/42.html" title="Series"></a></div>"#.utf8)
+            case ("film.invalid","/voddetail/42.html"):
+                return Data("""
+                    <h1>Series<span>更新第2集</span></h1>
+                    <div class="source-pane"><a href="/vodplay/42-2-1.html">第01集</a>
+                    <a href="/vodplay/42-2-2.html">第02集</a><a href="/vodplay/7-1-3.html">Other</a></div>
+                    <div class="source-pane"><a href="https://other.invalid/vodplay/42-1-1.html">Foreign</a>
+                    <a href="/vodplay/42-1-1.html">第01集</a></div>
+                    """.utf8)
+            case ("film.invalid","/vodplay/42-2-2.html"):
+                return Data(#"<script>var player_aaaa={"flag":"play","encrypt":0,"trysee":0,"points":0,"id":"42","sid":2,"nid":2,"url":"https://media.invalid/current.m3u8","url_next":"https://media.invalid/next.m3u8"}</script>"#.utf8)
+            default: throw SourceError.invalidURL
+            }
+        })
+        let results = try await CatalogSearch(repository: repository).search(sites: [config.sites[0],config.sites[2]], keyword: item.name, verifying: item)
+        XCTAssertEqual(results.compactMap(\.failure), [])
+        let folder = try XCTUnwrap(results.first { $0.site.key == "one" }?.videos.first)
+        XCTAssertEqual(folder.cloudShares.first?.provider, .quark)
+        XCTAssertNil(folder.firstFeature)
+        let film = try XCTUnwrap(results.first { $0.site.key == "three" }?.videos.first)
+        XCTAssertEqual(film.lines.map { $0.episodes.count }, [2,1])
+        let second = try XCTUnwrap(film.lines.first?.episodes.last)
+        let resource = try await PlaybackResolver(repository:repository).resolveResource(site: config.sites[2], episode: second, line: "线路 1")
+        XCTAssertEqual(resource.url.absoluteString, "https://media.invalid/current.m3u8")
+        XCTAssertFalse(resource.requiresWebParsing)
+    }
+
+    func testRejectsPreviewPaidEncryptedAndWrongEpisode() throws {
+        let url = URL(string:"https://catalog.invalid/vodplay/42-1-1.html")!
+        for fields in ["1,0,0,1","0,1,0,1","0,0,1,1","0,0,0,2"] {
+            let a = fields.split(separator: ",")
+            let raw = #"<script>var player_aaaa={"flag":"play","encrypt":\#(a[0]),"trysee":\#(a[1]),"points":\#(a[2]),"id":42,"sid":1,"nid":\#(a[3]),"url":"https://media.invalid/test.mp4"}</script>"#
+            XCTAssertThrowsError(try CatPawPlayer.decode(Data(raw.utf8), page: url))
+        }
+    }
+
+    func testSearchMarkupVariants() throws {
+        let home = URL(string:"https://catalog.invalid/")!
+        for (kind, path) in [(CatPawSite.wogg,"/vodsearch/Series----------1---.html"),(.duoduo,"/index.php/vod/search/page/1/wd/Series.html"),(.jutou,"/search/")] {
+            let catalog = HuBanCatalog(home: home, kind: kind)
+            let p = ["wd":"Series"]
+            XCTAssertEqual(try catalog.request(p).url?.path, path)
+            let html = kind == .jutou
+                ? #"<a href="/ju/9.html">【国剧】Series.全集</a>"#
+                : #"<div class="module-search-item"><div class="video-info-header"><a title="Series" href="/voddetail/9.html">HD</a></div></div>"#
+            XCTAssertEqual(try catalog.decode(Data(html.utf8), parameters: p).videos.first?.name, "Series")
+        }
+    }
+
+    func testCatPawServerSameOriginAndFilterBody() throws {
+        let origin = URL(string:"https://library.invalid/config")!
+        let input = Data(#"{"video":{"sites":[{"key":"nodejs_test","type":3,"name":"CatTV","api":"/spider/test/3"},{"key":"bad","type":3,"api":"https://elsewhere.invalid/spider/else/3"}]}}"#.utf8)
+        let config = try SourceConfiguration.decode(ConfigurationImport.prepare(input, origin: origin).data, baseURL: origin)
+        XCTAssertEqual(config.sites.map(\.key), ["nodejs_test"])
+        let site = try XCTUnwrap(config.sites.first)
+        XCTAssertTrue(site.isCatPawServer)
+        let query = CatalogQuery(category: "tv", page: 2, filters: ["year":"2026"])
+        let request = try CatPawAPI.request(site: site, parameters: query.parameters(type:site.type))
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/spider/test/3/category")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["page"] as? Int, 2)
+        XCTAssertEqual((body["filters"] as? [String: String])?["year"], "2026")
+        let play = try CatPawAPI.request(site: site, parameters: ["play":"episode&1","flag":"line"])
+        XCTAssertEqual(play.url?.path, "/spider/test/3/play")
+        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: XCTUnwrap(play.httpBody)), ["flag":"line","id":"episode&1"])
+    }
+}

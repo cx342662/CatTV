@@ -85,6 +85,19 @@ final class FixtureServer: @unchecked Sendable {
                 <a href="https://www.alipan.com/s/fixtureZ">folder</a>
                 """
                 send(connection, data: Data(body.utf8), mime: "text/html", headOnly: false)
+            case "/cat/config":
+                let json = #"{"video":{"sites":[{"key":"movies","name":"Test","type":3,"api":"/spider/movies/3"}]}}"#
+                send(connection, data: Data(json.utf8), mime: "application/json", headOnly: false)
+            case let path where path.hasPrefix("/spider/movies/3/") && method == "POST":
+                let json: String
+                switch String(path.split(separator: "/").last ?? "") {
+                case "init": json = "{}"
+                case "home", "search": json = #"{"list":[{"vod_id":"entry","vod_name":"Series"}]}"#
+                case "detail": json = #"{"list":[{"vod_name":"Series","vod_play_from":"Episodes","vod_play_url":"EP1$one#EP2$two"}]}"#
+                case "play": json = #"{"url":["HD","\#(baseURL)/test.mp4"]}"#
+                default: json = "{}"
+                }
+                send(connection, data: Data(json.utf8), mime: "application/json", headOnly: false)
             case "/chart-test.json":
                 var sites: [[String: Any]] = [
                     ["key": "list", "name": "CI Chart", "api": baseURL + "/chart-list", "type": 1, "ext": ["format": "widget-items"]],

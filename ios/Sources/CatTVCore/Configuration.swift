@@ -139,6 +139,7 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
         parsers = try? c.decode([ParserEndpoint].self, forKey: .parsers)
     }
     public var canLoadCatalog: Bool {
+        if isCatPawDirectory { return true }
         if isHuBan { return huBanHome != nil }
         if isCompanion { return companionProfile != nil && companionProfile == CompanionLink.shared.profile }
         if htmlRuleSource { return htmlRuleURL != nil || inlineHTMLRules != nil }
@@ -192,7 +193,18 @@ public actor ConfigurationRepository {
     }
 
     public func load(from url: URL) async throws -> SourceConfiguration {
-        try SourceConfiguration.decode(await loadData(from: url), baseURL: url)
+        try SourceConfiguration.decode(await loadSubscription(from: url), baseURL: url)
+    }
+
+    public func loadSubscription(from url: URL) async throws -> Data {
+        if url.path.lowercased().hasSuffix(".js.md5") {
+            return try await CatPawDirectory.load(url).configurationData()
+        }
+        let data = try await loadData(from: url)
+        if CatPawDirectory.recognizes(url), (try? ConfigurationImport.prepare(data, origin: url)) == nil {
+            return try await CatPawDirectory.load(url, input: data).configurationData()
+        }
+        return data
     }
     public func loadData(from url: URL) async throws -> Data {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw SourceError.invalidURL }

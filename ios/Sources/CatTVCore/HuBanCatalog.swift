@@ -30,6 +30,7 @@ public extension SourceSite {
 
 struct HuBanCatalog {
     let home: URL
+    var kind: CatPawSite? = nil
 
     static func home(_ raw: String) -> URL? {
         let value = ConfigurationImport.clean(raw)
@@ -51,7 +52,8 @@ struct HuBanCatalog {
 
     private func detailURL(_ address: String) -> URL? {
         guard let url = localURL(address),
-              url.path.range(of: #"\A/(?:index\.php/)?(?:vod/detail/id/|voddetail/|detail/)[a-zA-Z0-9_-]{1,100}(?:\.html)?/?\z"#, options: .regularExpression) != nil
+              (url.path.range(of: #"\A/(?:index\.php/)?(?:vod/detail/id/|voddetail/|detail/)[a-zA-Z0-9_-]{1,100}(?:\.html)?/?\z"#, options: .regularExpression) != nil ||
+               (kind == .jutou && url.path.range(of: #"^/ju/[0-9]{1,12}\.html$"#, options: .regularExpression) != nil))
         else { return nil }
         return url
     }
@@ -67,13 +69,29 @@ struct HuBanCatalog {
                   term != ".", term != "..", let encoded = term.addingPercentEncoding(withAllowedCharacters: allowed) else {
                 throw SourceError.invalidConfiguration("请使用较短的片名搜索。")
             }
-            target = localURL("/index.php/vod/search/page/\(page)/wd/\(encoded).html")
+            switch kind {
+            case .wogg:
+                target = localURL("/vodsearch/\(encoded)----------\(page)---.html")
+            case .huajuan where page == 1:
+                target = URL(string: "/index.php/vod/search.html?wd=\(encoded)", relativeTo: home)?.absoluteURL
+            case .pianku:
+                let path = page == 1 ? "/vodsearch/-------------.html?wd=\(encoded)" : "/vodsearch/\(encoded)----------\(page)---.html"
+                target = URL(string: path, relativeTo: home)?.absoluteURL
+            case .jutou:
+                target = URL(string: "/search/?keyword=\(encoded)&page=\(page)", relativeTo: home)?.absoluteURL
+            default:
+                target = localURL("/index.php/vod/search/page/\(page)/wd/\(encoded).html")
+            }
         } else if let category = parameters["t"] {
             guard category.range(of: #"\A[0-9]{1,6}\z"#, options: .regularExpression) != nil else { throw SourceError.invalidURL }
-            target = localURL("/index.php/vod/show/id/\(category)/page/\(page).html")
+            if kind == .wogg || kind == .pianku {
+                target = localURL(page == 1 ? "/vodtype/\(category).html" : "/vodshow/\(category)--------\(page)---.html")
+            } else {
+                target = localURL("/index.php/vod/show/id/\(category)/page/\(page).html")
+            }
         } else { target = home }
         guard let target else { throw SourceError.invalidURL }
-        var request = URLRequest(url: target, timeoutInterval: 12)
+        var request = URLRequest(url: target, timeoutInterval: kind == nil ? 12 : 6)
         request.httpShouldHandleCookies = false
         request.setValue("text/html", forHTTPHeaderField: "Accept")
         request.setValue("CatTV/0.1.0 (iOS)", forHTTPHeaderField: "User-Agent")
@@ -85,7 +103,7 @@ struct HuBanCatalog {
         var result = [[String: String]]()
         for anchor in try document.select("a[href]").array().prefix(500) {
             guard let path = localURL(try anchor.attr("href"))?.path,
-                  path.range(of: #"\A/(?:index\.php/)?vod/(?:show|type)/id/[0-9]{1,6}(?:\.html)?/?\z"#, options: .regularExpression) != nil,
+                  path.range(of: #"\A/(?:index\.php/)?(?:vod/(?:show|type)/id/|vodtype/)[0-9]{1,6}(?:\.html)?/?\z"#, options: .regularExpression) != nil,
                   let id = path.split(separator: "/").last?.split(separator: ".").first else { continue }
             let name = try anchor.text()
             guard !name.isEmpty, name.count < 24, seen.insert(String(id)).inserted else { continue }
@@ -94,12 +112,20 @@ struct HuBanCatalog {
         return result
     }
 
+    private func cleanTitle(_ text: String) -> String {
+        if kind != .jutou { return text }
+        return text.replacingOccurrences(of: #"^【[^】]{1,12}】\s*|[.。 ](?:全集|完结|更新至\d+集)$"#,
+                                        with: "", options: .regularExpression)
+    }
+
     private func cards(_ doc: Document) throws -> [[String: String]] {
-        let list = try doc.select(".module-item, .module-search-item, .module-card-item, .module-item-pic")
+        let selector = kind == .jutou ? "a[href]" : ".module-item, .module-search-item, .module-card-item, .module-item-pic, .vod-item"
+        let list = try doc.select(selector)
         var seen = Set<URL>()
         var rows = [[String: String]]()
         for node in list.array().prefix(800) {
-            guard let anchor = try node.select("a[href]").array().first(where: { a in
+            let anchors = try node.tagName() == "a" ? [node] : node.select("a[href]").array()
+            guard let anchor = anchors.first(where: { a in
                 guard let raw = try? a.attr("href") else { return false }
                 return detailURL(raw) != nil
             }), let url = detailURL(try anchor.attr("href")), !seen.contains(url) else { continue }
@@ -121,15 +147,44 @@ struct HuBanCatalog {
             }
             let note = try node.select(".module-item-text, .module-item-note, .video-serial").first()?.text() ?? ""
             seen.insert(url)
-            rows.append(["vod_id": url.absoluteString, "vod_name": name, "vod_pic": poster, "vod_remarks": note])
+            rows.append(["vod_id": url.absoluteString, "vod_name": cleanTitle(name), "vod_pic": poster, "vod_remarks": note])
         }
         return rows
     }
 
+    private func episodeGroups(_ doc: Document, detail: URL) throws -> [(String, String)] {
+        let id = detail.deletingPathExtension().lastPathComponent
+        var groups = [(String, String)]()
+        var seen = Set<URL>()
+        for node in try doc.select(".source-pane, .module-play-list").array().prefix(24) {
+            var entries = [String]()
+            for anchor in try node.select("a[href]").array().prefix(1500) {
+                guard let page = localURL(try anchor.attr("href")),
+                      page.path.hasPrefix("/vodplay/" + id + "-"), CatPawPlayer.isEpisode(page),
+                      seen.insert(page).inserted else { continue }
+                let label = try anchor.text().replacingOccurrences(of: "#", with: "＃")
+                    .replacingOccurrences(of: "$", with: "＄")
+                let name = label.isEmpty ? "第\(entries.count + 1)集" : String(label.prefix(100))
+                entries.append(name + "$" + page.absoluteString)
+            }
+            if !entries.isEmpty { groups.append(("线路 \(groups.count + 1)", entries.joined(separator: "#"))) }
+        }
+        return groups
+    }
+
     private func detail(_ doc: Document, address: String) throws -> [String: String] {
         guard let url = detailURL(address) else { throw SourceError.invalidURL }
-        let title = try doc.select(".module-info-heading h1, .video-info-header h1, h1").first()?.text() ?? ""
+        let heading = try doc.select(".module-info-heading h1, .video-info-header h1, h1").first()
+        let title = cleanTitle(try kind == .pianku ? (heading?.ownText() ?? "") : (heading?.text() ?? ""))
         let intro = try doc.select(".module-info-introduction-content, .video-info-content").first()?.text() ?? ""
+        if kind == .pianku {
+            let groups = try episodeGroups(doc, detail: url)
+            if !groups.isEmpty {
+                return ["vod_id":url.absoluteString,"vod_name":title,"vod_content":intro,
+                        "vod_play_from":groups.map { $0.0 }.joined(separator:"$$$"),
+                        "vod_play_url":groups.map { $0.1 }.joined(separator:"$$$")]
+            }
+        }
         var shares: [CloudShare] = []
         var seen = Set<String>()
         for node in try doc.select(".module-row-info, .module-row-text, .module-pan-list, [data-clipboard-text], [data-clipboard], a[href*=/s/]").array().prefix(300) {
@@ -169,8 +224,12 @@ struct HuBanCatalog {
             if parameters["wd"] == nil && parameters["t"] == nil {
                 let heading = try doc.select("title, header .logo, .brand, .logo a").text()
                 let logo = try doc.select(".logo img").first()?.attr("alt") ?? ""
-                guard (heading + logo).contains("虎斑"), !rows.isEmpty else {
-                    throw SourceError.invalidConfiguration("网页缺少虎斑站点标识或有效片单，未保存地址。")
+                if kind == nil {
+                    guard (heading + logo).contains("虎斑"), !rows.isEmpty else {
+                        throw SourceError.invalidConfiguration("网页缺少虎斑站点标识或有效片单，未保存地址。")
+                    }
+                } else if rows.isEmpty {
+                    throw SourceError.invalidConfiguration("猫源页面没有返回有效片单。")
                 }
             } else if !rows.isEmpty {
                 more = try doc.select("a[href]").array().contains { node in
