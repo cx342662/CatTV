@@ -43,7 +43,11 @@ public actor ParserRepository {
     public static func decode(_ data: Data, input: String, headers: [String: String]) throws -> ResolvedPlayback {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw SourceError.invalidConfiguration("解析结果不是 JSON 对象") }
         let payload = (root["data"] as? [String: Any]) ?? root
-        guard var address = payload["url"] as? String else { throw SourceError.invalidConfiguration("解析结果缺少 url") }
+        let descriptor = try JSONDecoder().decode(PlaybackDescriptor.self, from: data)
+        if descriptor.choices.isEmpty, let share = descriptor.shares.first {
+            throw DrivePlaybackRequest(share: share, alternatives: descriptor.shares)
+        }
+        var address = descriptor.url
         if address.hasPrefix("//") { address = "https:" + address }
         guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { throw SourceError.invalidURL }
         if address == input && !["m3u8", "mp4", "m4a", "mp3", "mov", "mkv", "flv"].contains(url.pathExtension.lowercased()) { throw SourceError.invalidConfiguration("解析器原样返回了非媒体页面") }
@@ -75,7 +79,7 @@ public actor ParserRepository {
             if let value = value as? String { return value == "1" || value == "true" }
             return false
         }
-        return ResolvedPlayback(url: url, headers: merged, requiresWebParsing: needsWeb)
+        return try PlaybackResolver.direct(descriptor.choices, base: nil, headers: [:], declared: merged, web: needsWeb)
     }
     public func resolve(endpoint: ParserEndpoint, input: String, headers: [String: String]) async throws -> ResolvedPlayback {
         let request = try Self.makeRequest(endpoint: endpoint, input: input)
@@ -96,14 +100,14 @@ public actor ParserRepository {
             var next = 0
             for endpoint in json.prefix(5) {
                 next += 1
-                group.addTask { do { return try await self.resolve(endpoint: endpoint, input: input, headers: headers) } catch { return nil } }
+                group.addTask { do { return try await self.resolve(endpoint: endpoint, input: input, headers: headers) } catch let request as DrivePlaybackRequest { throw request } catch { return nil } }
             }
             for try await result in group {
                 try Task.checkCancellation()
                 if let result { group.cancelAll(); return result }
                 if next < json.count {
                     let endpoint = json[next]; next += 1
-                    group.addTask { do { return try await self.resolve(endpoint: endpoint, input: input, headers: headers) } catch { return nil } }
+                    group.addTask { do { return try await self.resolve(endpoint: endpoint, input: input, headers: headers) } catch let request as DrivePlaybackRequest { throw request } catch { return nil } }
                 }
             }
             return nil

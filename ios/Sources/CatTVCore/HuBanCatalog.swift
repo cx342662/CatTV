@@ -141,7 +141,7 @@ struct HuBanCatalog {
             if shares.count >= 64 { break }
         }
         guard !shares.isEmpty else {
-            throw SourceError.invalidConfiguration("这部影片的详情页没有返回可识别的夸克、115 或阿里网盘分享。")
+            throw SourceError.invalidConfiguration("这部影片的详情页没有返回可识别的网盘分享。")
         }
         var providers = [CloudShare.Provider]()
         for link in shares where !providers.contains(link.provider) { providers.append(link.provider) }

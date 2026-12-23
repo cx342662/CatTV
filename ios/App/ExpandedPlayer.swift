@@ -69,7 +69,9 @@ struct ExpandedPlayer: View {
                     Text(notice).lineLimit(2)
                 }.padding().background(.ultraThinMaterial, in: Capsule())
                     .environment(\.colorScheme, .dark).allowsHitTesting(false)
-            } else if playback.resolving { ProgressView().tint(.white) }
+            } else if playback.retryMessage == nil && playback.failure == nil {
+                StreamStatus().allowsHitTesting(false)
+            }
             if pullingToWindow {
                 Label(windowReady ? "松手进入小窗播放" : "继续下拉进入小窗", systemImage: "pip.enter")
                     .padding().background(.ultraThinMaterial, in: Capsule())
@@ -256,9 +258,7 @@ struct ExpandedPlayer: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playback.title + "  " + playback.episodeName).lineLimit(1)
                         .accessibilityIdentifier("expanded-title")
-                    Text([playback.currentFeature?.site.name, playback.currentLineName, playback.kernel.rawValue]
-                        .compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption2).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                    StreamInfo().font(.caption2).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                 }
                 Spacer()
                 icon(playback.stopDeadline == nil ? "timer" : "timer.circle.fill",
@@ -272,6 +272,8 @@ struct ExpandedPlayer: View {
             VStack(spacing: 2) {
                 HStack {
                     Text(clock(preview ?? playback.elapsedSeconds))
+                        .accessibilityIdentifier("expanded-time")
+                        .accessibilityLabel("播放进度：\(Int(playback.elapsedSeconds))秒")
                     Slider(value: Binding(get: { preview ?? min(playback.elapsedSeconds, playback.durationSeconds) },
                                           set: { preview = $0 }),
                            in: 0...max(1, playback.durationSeconds)) { editing in
@@ -294,6 +296,9 @@ struct ExpandedPlayer: View {
                         .accessibilityIdentifier("expanded-next")
                         .disabled(!playback.hasAdjacent(1))
                     Spacer(minLength: 0)
+                    if playback.qualityNames.count > 1 {
+                        StreamSelector(compact: true).frame(maxWidth: 74)
+                    }
                     icon("player_ic_menu_episodes", "全屏选集") { episodes = true }
                     Menu {
                         ForEach(PlaybackModel.speeds, id: \.self) { rate in
@@ -359,6 +364,7 @@ private struct EpisodeChooser: View {
                         }
                     }
                 }
+                StreamSelector()
                 if playback.canFindSameEpisode { SameEpisodePicker() }
                 if let line = lines.first(where: { $0.id == current }) {
                     HStack {

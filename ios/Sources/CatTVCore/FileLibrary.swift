@@ -5,6 +5,7 @@ public enum LocalSourceAction: String, Sendable {
     case emby = "Emby"
     case webdav = "WebDAV"
     case personal = "本机播放"
+    case shares = "网盘分享"
     case catalog = "添加采集接口"
 }
 
@@ -16,6 +17,7 @@ public extension SourceSite {
         case "csp_embyguard", "csp_embydiyguard", "csp_emby", "csp_embydiy": return .emby
         case "csp_webdavguard", "csp_webdav": return .webdav
         case "csp_pushguard", "csp_push": return .personal
+        case "csp_mypanguard", "csp_panconfigguard", "csp_fakeai115shareguard": return .shares
         case "csp_diyvodguard", "csp_diyvod": return .catalog
         default: return nil
         }

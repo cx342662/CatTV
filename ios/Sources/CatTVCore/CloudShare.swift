@@ -1,10 +1,12 @@
 import Foundation
 
 public struct CloudShare: Equatable, Identifiable, Sendable {
-    public enum Provider: String, Sendable {
+    public enum Provider: String, Sendable, CaseIterable {
         case quark = "夸克网盘"
         case drive115 = "115 网盘"
         case ali = "阿里云盘"
+        case baidu = "百度网盘"
+        case uc = "UC 网盘"
     }
     public let provider: Provider
     public let url: URL
@@ -13,6 +15,8 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
     private static func provider(for host: String) -> Provider? {
         switch host.lowercased() {
         case "pan.quark.cn": return .quark
+        case "pan.baidu.com": return .baidu
+        case "drive.uc.cn": return .uc
         case "115.com", "www.115.com", "115cdn.com", "www.115cdn.com": return .drive115
         case "alipan.com", "www.alipan.com", "aliyundrive.com", "www.aliyundrive.com": return .ali
         default: return nil
@@ -46,16 +50,48 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
         let roots: [String]
         switch provider {
         case .quark: roots = ["quark.cn"]
+        case .baidu: roots = ["pan.baidu.com", "passport.baidu.com"]
+        case .uc: roots = ["drive.uc.cn", "id.uc.cn"]
         case .drive115: roots = ["115.com", "115cdn.com"]
         case .ali: roots = ["alipan.com", "aliyundrive.com"]
         }
         return roots.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
+    static func explicitFields(in object: [String: Any]) -> [Self] {
+        var found = [Self]()
+        var seen = Set<URL>()
+        var budget = 512
+        func visit(_ value: Any?, code: String? = nil, depth: Int = 0) {
+            guard let value, depth <= 5, found.count < 64, budget > 0 else { return }
+            budget -= 1
+            if let list = value as? [Any] {
+                for entry in list.prefix(128) { visit(entry, code: code, depth: depth + 1) }
+            } else if let row = value as? [String: Any] {
+                let password = row["pwd"] as? String ?? row["password"] as? String ?? code
+                let keys = ["url", "urls", "link", "shareUrl", "panUrl", "share_url", "pan_url", "shareUrls", "panUrls", "quark", "ali", "alipan", "115", "夸克", "阿里", "百度", "uc", "baidu"]
+                for key in keys { visit(row[key], code: password, depth: depth + 1) }
+            } else if let text = value as? String {
+                for share in extract(text) where found.count < 64 {
+                    var info = share
+                    if let code, share.url.query == nil, code.range(of: #"\A[A-Za-z0-9]{1,16}\z"#, options: .regularExpression) != nil {
+                        let key = share.provider == .drive115 ? "password" : "pwd"
+                        info = Self(share.url.absoluteString + "?" + key + "=" + code) ?? share
+                    }
+                    if seen.insert(info.url).inserted { found.append(info) }
+                }
+            }
+        }
+        for key in ["panUrls", "pan_urls", "panUrl", "pan_url", "shareUrls", "share_urls", "shareUrl", "share_url"] {
+            visit(object[key])
+        }
+        return found
+    }
+
     public static func extract(_ text: String) -> [Self] {
         let source = String(text.prefix(160_000)).replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "\\/", with: "/")
-        guard let pattern = try? NSRegularExpression(pattern: #"(?i)https?://[^\s<>"'，；、（）【】？！。|$\\]+"#) else { return [] }
+        guard let pattern = try? NSRegularExpression(pattern: #"(?i)https?://[^\s<>"'，；、（）【】？！。|$\\#,]+"#) else { return [] }
         var links: [Self] = []
         var seen = Set<String>()
         pattern.enumerateMatches(in: source, range: NSRange(source.startIndex..., in: source)) { match, _, stop in

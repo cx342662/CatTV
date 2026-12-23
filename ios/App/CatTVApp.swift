@@ -264,7 +264,9 @@ struct RootView: View {
                          inspect: { configureSite = $0 }) { pendingSite = $0 }
         }
         .sheet(item: $library.pluginToInspect) { site in
-            if let action = site.localAction {
+            if site.localAction == .shares {
+                NavigationStack { DriveCenter().toolbar { Button("关闭") { library.pluginToInspect = nil } } }
+            } else if let action = site.localAction {
                 LocalSourceView(site: site, action: action)
             } else {
                 PluginSourceView(site: site) { selectedTab = 3 }
@@ -421,6 +423,7 @@ struct ConfigurationView: View {
                     ForEach(2...6, id: \.self) { Text("每排 \($0) 张").tag($0) }
                 }
                 TextField("节目单地址", text: $epgURL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                NavigationLink("网盘分享与登录") { DriveCenter() }
                 NavigationLink("媒体徽章") { BadgeSettingsView() }
                 NavigationLink("缓存管理") { CacheSettingsView() }
                 NavigationLink("关于 CatTV") { AboutView() }
@@ -470,9 +473,9 @@ struct VideoDetails: View {
     @EnvironmentObject var playback: PlaybackModel
     @StateObject private var widgetArtwork = PosterModel()
     @State private var biliDetailFailed = false
-    @State private var resolvedShare: CloudShare?
+    @State private var resolvedShare: DrivePresentation?
     private func presentResolvedShare() {
-        if !expanded, let share = playback.takeDrive(for: navigationID) { resolvedShare = share }
+        if !expanded, let share = playback.takeDrives(for: navigationID) { resolvedShare = share }
     }
     @State private var loadedVideo: Video?
     @AppStorage("CatTV.episodeDescending") private var descending = false
@@ -580,6 +583,7 @@ struct VideoDetails: View {
         if let notice = playback.recoveryNotice {
             Text(notice).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)
         } else if playback.resolving { ProgressView("正在解析播放地址") }
+        StreamSelector()
         Text("播放进度：\(Int(playback.elapsedSeconds))秒").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("playback-progress")
     }
     private func play(_ video: Video, source: SourceSite, line: PlaybackLine, episode: Episode) {
@@ -695,7 +699,7 @@ struct VideoDetails: View {
                 }
             }
         }.fullScreenCover(isPresented: $expanded, onDismiss: presentResolvedShare) { ExpandedPlayer() }
-        .fullScreenCover(item: $resolvedShare) { share in DriveSheet(share: share) }
+        .fullScreenCover(item: $resolvedShare) { route in DriveSheet(share: route.share, choices: route.shares) }
         .onChange(of: playback.pendingDrive?.share) { _ in presentResolvedShare() }
         .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)

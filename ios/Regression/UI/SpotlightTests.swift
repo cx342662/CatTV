@@ -10,7 +10,7 @@ final class SpotlightTests: XCTestCase {
 
     private func verifyChartRelaunch(_ app: XCUIApplication, server: FixtureServer) {
         app.terminate()
-        app.launchArguments = []
+        app.launchArguments = ["-CatTV.keepPlayerControls", "YES"]
         app.launch()
         XCTAssertTrue(app.buttons["nav-settings"].waitForExistence(timeout: 30))
         app.buttons["nav-settings"].tap()
@@ -34,25 +34,45 @@ final class SpotlightTests: XCTestCase {
         XCTAssertTrue(app.buttons["source-picker"].isHittable)
         capture(app, "chart-immersive-cold-start")
         hero.tap()
-        let play = app.buttons["play-feature"]
-        XCTAssertTrue(play.waitForExistence(timeout: 35), app.debugDescription)
         let first = app.buttons["matched-source-route7"]
         let second = app.buttons["matched-source-route8"]
-        XCTAssertTrue(first.waitForExistence(timeout: 30))
+        XCTAssertTrue(first.waitForExistence(timeout: 35), app.debugDescription)
         XCTAssertTrue(second.waitForExistence(timeout: 30))
         XCTAssertFalse(app.buttons["matched-source-route3"].exists)
         XCTAssertFalse(app.buttons["matched-source-disabled"].exists)
-        capture(app, "chart-auto-selected")
+        func result(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: "version-" + id).firstMatch
+        }
+        let edition = result("route7-item-7b")
+        XCTAssertTrue(edition.waitForExistence(timeout: 12), app.debugDescription)
+        capture(app, "chart-version-results")
         second.tap()
+        XCTAssertTrue(result("route8-item-8").waitForExistence(timeout: 10))
+        XCTAssertFalse(edition.exists)
         first.tap()
-        XCTAssertTrue(play.waitForExistence(timeout: 10))
-        play.tap()
-        let progress = app.staticTexts["playback-progress"]
+        XCTAssertTrue(result("route7-item-7").waitForExistence(timeout: 10))
+        XCTAssertTrue(edition.waitForExistence(timeout: 10))
+        edition.tap()
+        let play = app.buttons["play-feature"]
+        XCTAssertTrue(play.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["edition-line-1"].waitForExistence(timeout: 10))
+        let episode = app.buttons["edition-episode-0"]
+        XCTAssertTrue(episode.waitForExistence(timeout: 10))
+        capture(app, "chart-edition-detail")
+        episode.tap()
+        let progress = app.staticTexts["expanded-time"]
         let tick = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label MATCHES %@", "播放进度：[1-9][0-9]*秒"), object: progress)
         XCTAssertEqual(XCTWaiter.wait(for: [tick], timeout: 65), .completed)
-        capture(app, "chart-feature-playing")
-        app.buttons["close-playback"].tap()
+        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [wide], timeout: 12), .completed)
+        capture(app, "chart-landscape-playing")
+        app.buttons["退出全屏"].firstMatch.tap()
         XCTAssertTrue(play.waitForExistence(timeout: 15))
+        let tall = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.height > app.frame.width }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [tall], timeout: 12), .completed)
+        app.buttons["edition-back"].tap()
+        XCTAssertTrue(edition.waitForExistence(timeout: 15))
+        XCTAssertFalse(result("route8-item-8").exists)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(hero.waitForExistence(timeout: 15))
     }

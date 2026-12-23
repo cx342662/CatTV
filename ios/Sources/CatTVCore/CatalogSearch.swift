@@ -21,6 +21,30 @@ public struct SearchSourceResult: Identifiable, Sendable {
     public let failure: String?
     public var id: String { site.key }
 
+    public func editions(for item: Video) -> [Video] {
+        guard !site.isDouban, !site.isWidgetFeed else { return [] }
+        func base(_ text: String) -> String {
+            let suffix = #"(?:[（(【\[]\s*(?:臻彩|杜比视界|原画|超高清|蓝光|高清|4k|2160p|1080p|hdr10\+?|hdr|uhd|sdr)(?:[\s+·./_-]+(?:4k|hdr10\+?|hdr|sdr|uhd|原画|臻彩|杜比视界|2160p|1080p))*\s*[）)】\]]\s*)+$"#
+            let clean = HTMLSummary.plainText(text).trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.replacingOccurrences(of: suffix, with: "", options: [.regularExpression, .caseInsensitive])
+                .folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))
+                .filter { !$0.isWhitespace && !"·・:：,，!！?？-—".contains($0) }
+        }
+        func year(_ text: String) -> Int? {
+            guard let value = Int(text.prefix(4)), (1800...2200).contains(value) else { return nil }
+            return value
+        }
+        let name = base(item.name)
+        guard !name.isEmpty else { return [] }
+        var seen = Set<String>()
+        return videos.filter { video in
+            guard !video.id.isEmpty, base(video.name) == name else { return false }
+            if let a = year(video.year), let b = year(item.year), a != b { return false }
+            guard video.lines.isEmpty || video.firstFeature != nil || !video.cloudShares.isEmpty else { return false }
+            return seen.insert(video.id).inserted
+        }
+    }
+
     public func featureMatch(for item: Video) -> Video? {
         func normalized(_ value: String) -> String {
             HTMLSummary.plainText(value).folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))
@@ -92,19 +116,27 @@ public actor CatalogSearch {
             let result = SearchSourceResult(site: site, videos: response.videos, failure: nil)
             guard let item else { return result }
             let empty = SearchSourceResult(site: site, videos: [], failure: nil)
-            guard let summary = result.featureMatch(for: item) else { return empty }
-            try Task.checkCancellation()
-            let detail = try await repository.detail(summary, site: querySite)
-            let verified = SearchSourceResult(site: site, videos: [detail], failure: nil)
-            guard verified.featureMatch(for: item) != nil else { return empty }
-            guard let choice = detail.firstFeature else {
-                return detail.cloudShares.isEmpty ? empty : verified
+            let candidates = result.editions(for: item)
+            guard !candidates.isEmpty else { return empty }
+            var versions: [Video] = []
+            var lastError: Error?
+            for summary in candidates.prefix(6) {
+                try Task.checkCancellation()
+                let detail: Video
+                do { detail = try await repository.detail(summary, site: querySite) }
+                catch { lastError = error; continue }
+                let single = SearchSourceResult(site: site, videos: [detail], failure: nil)
+                guard !single.editions(for: item).isEmpty else { continue }
+                if let choice = detail.firstFeature {
+                    if site.type != 4 && !site.hasBiliPlayer && (site.playUrl ?? "").isEmpty && (site.parsers ?? []).isEmpty {
+                        guard let base = URL(string: site.api), let address = URL(string: choice.episode.address, relativeTo: base),
+                              ["http", "https"].contains(address.scheme?.lowercased() ?? "") else { continue }
+                    }
+                } else if detail.cloudShares.isEmpty { continue }
+                if !versions.contains(where: { $0.id == detail.id }) { versions.append(detail) }
             }
-            if site.type != 4 && !site.hasBiliPlayer && (site.playUrl ?? "").isEmpty && (site.parsers ?? []).isEmpty {
-                guard let base = URL(string: site.api), let address = URL(string: choice.episode.address, relativeTo: base),
-                      ["http", "https"].contains(address.scheme?.lowercased() ?? "") else { return empty }
-            }
-            return verified
+            if versions.isEmpty, let lastError { throw lastError }
+            return SearchSourceResult(site: site, videos: versions, failure: nil)
         } catch { return SearchSourceResult(site: site, videos: [], failure: error.localizedDescription) }
     }
 }

@@ -1,7 +1,7 @@
 import SwiftUI
 import CatTVCore
 
-private struct SearchPoster: View {
+struct SearchPoster: View {
     let address: String
     let site: SourceSite
     @StateObject private var poster = PosterModel()

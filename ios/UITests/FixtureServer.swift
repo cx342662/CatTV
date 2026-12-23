@@ -112,7 +112,19 @@ final class FixtureServer: @unchecked Sendable {
                     if n == "7" { record["vod_play_url"] = "预告$unused$$$Episode 1$" + baseURL + "/test.mp4"; record["vod_play_from"] = "预告$$$Main" }
                 }
                 let found = (search == "CI Route" || detail == "item-\(n)")
-                let data = try JSONSerialization.data(withJSONObject: ["list": found ? [record] : []])
+                var list = found ? [record] : []
+                if n == "7" && (search == "CI Route" || detail == "item-7b") {
+                    let file = baseURL + "/test.mp4"
+                    let primary = [["fileName": "S01E01.1080p.mp4", "playUrl": file], ["fileName": "S01E02.1080p.mp4", "playUrl": file + "?part=2"]]
+                    let other = [["fileName": "S01E01.720p.mp4", "playUrl": file + "?alternate=1"]]
+                    let groups: [[String: Any]] = [["name": "原画", "episodes": primary], ["name": "流畅", "episodes": other]]
+                    var edition: [String: Any] = ["vodId": "item-7b", "vodName": "CI Route（臻彩）", "vodYear": 2026,
+                                                  "vodPic": baseURL + "/poster.png", "vodContent": "CI generated media",
+                                                  "vodRemarks": "臻彩", "vodActor": "CatTV"]
+                    if detail != nil { edition["vodPlayList"] = groups }
+                    list.append(edition)
+                }
+                let data = try JSONSerialization.data(withJSONObject: ["list": list])
                 send(connection, data: data, mime: "application/json", headOnly: false)
             case "/category-only":
                 let data = parts[1].contains("t=101")
@@ -131,6 +143,9 @@ final class FixtureServer: @unchecked Sendable {
             case "/film/12":
                 let page = "<row><a href='/test.mp4'>Part A</a><a href='/test.mp4'>Part B</a></row><row><a href='/test.mp4'>Backup</a></row>"
                 send(connection, data: Data(page.utf8), mime: "text/html", headOnly: false)
+            case "/qualities":
+                let body = #"{"url":["高清","\#(baseURL)/absent.mp4","原画","\#(baseURL)/test.mp4","备用","\#(baseURL)/test.mp4?backup=1"]}"#
+                send(connection, data: Data(body.utf8), mime: "application/json", headOnly: false)
             case "/share-play":
                 let body = #"{"data":{"parse":1,"url":"https://pan.quark.cn/s/testShare?from=test","header":{"Authorization":"fixture"}}}"#
                 send(connection, data: Data(body.utf8), mime: "application/json", headOnly: false)

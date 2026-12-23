@@ -111,7 +111,7 @@ struct LocalSourceView: View {
         problem = nil
         do {
             switch action {
-            case .personal:
+            case .personal, .shares:
                 try start(ConfigurationImport.address(address))
             case .catalog:
                 let url = try ConfigurationImport.address(address)

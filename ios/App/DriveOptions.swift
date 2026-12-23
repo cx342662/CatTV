@@ -47,7 +47,7 @@ struct DriveOptions: View {
                 .font(.footnote).foregroundStyle(.secondary)
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         }
-        .fullScreenCover(item: $selected) { share in DriveSheet(share: share) }
+        .fullScreenCover(item: $selected) { share in DriveSheet(share: share, choices: links) }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: UTType.catTVMedia, allowsMultipleSelection: true) { result in
             do {
                 try playback.playFiles(try result.get())
@@ -105,9 +105,9 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
-    override init() {
+    init(store: WKWebsiteDataStore? = nil) {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = store ?? .nonPersistent()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
         web = WKWebView(frame: .zero, configuration: config)
@@ -230,11 +230,38 @@ private struct ShareWebSurface: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
+struct DrivePresentation: Identifiable {
+    let id = UUID()
+    let share: CloudShare
+    let shares: [CloudShare]
+}
+
 struct DriveSheet: View {
     let share: CloudShare
+    var choices: [CloudShare] = []
+    @State private var selection: CloudShare?
+
+    var body: some View {
+        let active = selection ?? share
+        DriveSession(share: active, choices: choices, select: { selection = $0 })
+            .id(active.id)
+    }
+}
+
+private struct DriveSession: View {
+    let share: CloudShare
+    let choices: [CloudShare]
+    let select: (CloudShare) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @StateObject private var browser = ShareBrowser()
+    @StateObject private var browser: ShareBrowser
+
+    @MainActor init(share: CloudShare, choices: [CloudShare], select: @escaping (CloudShare) -> Void) {
+        self.share = share
+        self.choices = choices
+        self.select = select
+        _browser = StateObject(wrappedValue: ShareBrowser(store: DriveAccounts.shared.store(for: share.provider)))
+    }
 
     var body: some View {
         NavigationStack {
@@ -272,6 +299,17 @@ struct DriveSheet: View {
                     Button("关闭") { browser.stop(); dismiss() }.accessibilityIdentifier("close-cloud-share")
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
+                    if choices.count > 1 {
+                        Menu {
+                            ForEach(Array(choices.enumerated()), id: \.offset) { index, option in
+                                Button {
+                                    if option != share { browser.stop(); select(option) }
+                                } label: {
+                                    Label(option.provider.rawValue + " \(index + 1)", systemImage: option == share ? "checkmark" : "icloud")
+                                }
+                            }
+                        } label: { Image(systemName: "list.bullet") }.accessibilityLabel("切换网盘线路")
+                    }
                     Button { browser.open(share) } label: { Image(systemName: "arrow.clockwise") }
                         .accessibilityLabel("重新载入")
                     Button {

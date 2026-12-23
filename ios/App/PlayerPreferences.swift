@@ -4,6 +4,7 @@ struct PlayerPreferences: View {
     @EnvironmentObject private var playback: PlaybackModel
     @AppStorage("CatTV.prepareNext") private var prepareNext = 0
     @AppStorage("CatTV.playNext") private var playNext = true
+    @AppStorage("CatTV.autoAddress") private var autoAddress = true
     @AppStorage("CatTV.autoKernel") private var autoKernel = true
     @AppStorage("CatTV.autoLine") private var autoLine = true
     @AppStorage("CatTV.autoSource") private var autoSource = true
@@ -19,6 +20,7 @@ struct PlayerPreferences: View {
     var body: some View {
         Form {
             Section {
+                Toggle("先尝试同集备用地址", isOn: $autoAddress)
                 Toggle("打开失败时切换内核", isOn: $autoKernel)
                 Toggle("自动切换同集线路", isOn: $autoLine)
                 Toggle("自动在其他站点查找同一集", isOn: $autoSource)

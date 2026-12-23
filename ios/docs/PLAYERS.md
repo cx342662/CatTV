@@ -52,3 +52,13 @@ CatTV 的源码和本地修改按仓库的 GPL 第 3 版提供。各第三方组
 - [MobileVLCKit 3.7.5](https://download.videolan.org/cocoapods/prod/MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz) 由 VideoLAN 提供，附 LGPL 2.1。[VLCKit 源码](https://code.videolan.org/videolan/VLCKit) 与 [libVLC](https://code.videolan.org/videolan/vlc) 的构建标识分别为 a213fd11 与 6de05adc。
 - [libmpv-darwin-build v0.7.3](https://github.com/media-kit/libmpv-darwin-build/releases/tag/v0.7.3) 使用 iOS universal video-full。上游提供[构建配方及源码版本](https://github.com/media-kit/libmpv-darwin-build/tree/v0.7.3)，包含 [mpv](https://github.com/mpv-player/mpv)、[FFmpeg](https://ffmpeg.org/)、libass、FreeType、FriBidi、HarfBuzz、dav1d、Mbed TLS、libpng、uchardet 和 libxml2。各库按对应构建的许可提供。
 - 依赖版本与校验值记录在 [prepare-engines.sh](../scripts/prepare-engines.sh)。重新构建或分发前应核对依赖源码、构建参数、所有第三方声明和提供对应源码的要求。当前为未签名开发测试版。
+
+## 榜单、版本与线路
+
+在榜单点海报会查找已配置的可搜索站点。左栏切换站点，右栏按站点保留普通版和臻彩、4K 等版本。每站最多验证前六个匹配项，排除年份冲突和纯预告。点版本查看线路、集数、文件名和简介。「资料与预告」单独保留。没有正片时仍可查找其他已保存的源、打开公开分享或选择本地文件。
+
+点选集进入全屏。iPhone 默认请求横屏，详情页可改为随系统，iPad 保持原方向。退出时停止这一轮播放并退回详情。清晰度菜单只显示接口返回的选项。手动切换会继承进度，播放失败时优先尝试同集其他地址。可在播放器偏好中关闭。速度和分辨率仅在系统播放器提供对应数据时显示。
+
+分享链接可来自详情或播放响应的 `panUrls`、`shareUrls` 等字段，也可在「我的 → 网盘分享与登录」粘贴。支持识别夸克、115、阿里、百度和 UC 指定域名的分享页。官方网页能否提供文件、清晰度、播放及登录取决于网盘。默认使用临时会话。单独启用保留登录后，iOS 17 及以上为每种网盘使用独立的网站数据存储，iOS 16 只在运行期间共享该网盘的会话。
+
+仅有 Android CSP 类名、没有可请求目录或分享链接时，客户端不能推导出该插件的影片和线路。此时需要提供方的兼容接口、用户已配置的配套服务，或已有权限访问的分享链接。应用不会内置第三方账号、订阅或网盘令牌。

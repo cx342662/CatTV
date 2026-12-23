@@ -207,6 +207,54 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testAddressRecoveryAndQualityChange() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let config = #"{"sites":[{"key":"api","type":4,"name":"Test","api":"\#(server.baseURL)/qualities"}]}"#
+        let source = try XCTUnwrap(SourceConfiguration.decode(Data(config.utf8)).sites.first)
+        let text = #"{"vod_id":"q","vod_name":"Quality","vod_play_url":"Part 1$file-id"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(text.utf8))
+        let first = try XCTUnwrap(video.firstFeature)
+        let player = PlaybackModel()
+        let original = player.kernel
+        defer { player.stop(); player.selectKernel(original) }
+        player.selectKernel(.system)
+        player.start(video: video, source: source, line: first.line, episode: first.episode,
+                     resume: { _ in 6 }, progress: { _,_ in })
+        try await waitUntil(seconds: 45) { player.isPlaying && player.qualityIndex == 1 && player.elapsedSeconds >= 7 }
+        XCTAssertEqual(player.qualityNames, ["高清", "原画", "备用"])
+        XCTAssertEqual(player.kernel, .system)
+        let oldTime = player.elapsedSeconds
+        player.selectQuality(2)
+        try await waitUntil(seconds: 30) {
+            player.isPlaying && player.qualityIndex == 2 && player.elapsedSeconds >= oldTime &&
+                (player.player.currentItem?.asset as? AVURLAsset)?.url.query == "backup=1"
+        }
+        XCTAssertNil(player.failure)
+        player.stop()
+        XCTAssertTrue(player.qualityNames.isEmpty)
+        XCTAssertNil(player.player.currentItem)
+    }
+
+    @MainActor
+    func testIsolatedOptInWebProfiles() throws {
+        let name = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { preferences.removePersistentDomain(forName: name) }
+        let profiles = DriveAccounts(preferences: preferences)
+        XCTAssertFalse(profiles.store(for: .quark).isPersistent)
+        profiles.set(true, for: .quark)
+        let first = profiles.store(for: .quark)
+        XCTAssertTrue(first === profiles.store(for: .quark))
+        XCTAssertFalse(first === profiles.store(for: .ali))
+        XCTAssertTrue(DriveAccounts(preferences: preferences).enabled(.quark))
+        profiles.set(false, for: .quark)
+        XCTAssertFalse(profiles.store(for: .quark).isPersistent)
+        XCTAssertFalse(first === profiles.store(for: .quark))
+        XCTAssertFalse(DriveAccounts(preferences: preferences).enabled(.quark))
+    }
+
+    @MainActor
     func testDriveReturnedByPlaybackEndpointNotSentToDecoder() async throws {
         let server = try FixtureServer()
         defer { server.stop() }
@@ -383,6 +431,7 @@ final class RegressionTests: XCTestCase {
         XCTAssertEqual(routes.checked, 8)
         XCTAssertEqual(routes.failures, 0)
         XCTAssertEqual(Set(routes.choices.map(\.id)), Set(["route7","route8"]))
+        XCTAssertEqual(routes.choices.first { $0.id == "route7" }?.videos.map(\.id), ["item-7", "item-7b"])
         let selected = try XCTUnwrap(routes.selected)
         let feature = try XCTUnwrap(selected.videos.first)
         let choice = try XCTUnwrap(feature.firstFeature)

@@ -34,11 +34,11 @@ struct PluginSourceView: View {
                             .foregroundStyle(.secondary).font(.footnote)
                     }
                     Section("网盘分享") {
-                        TextField("粘贴夸克、115 或阿里网盘分享", text: $sharing, axis: .vertical)
+                        TextField("粘贴网盘分享链接", text: $sharing, axis: .vertical)
                             .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(1...3)
                         let links = CloudShare.extract(sharing)
                         DriveOptions(links: links, playing: $playing)
-                        if links.isEmpty && !sharing.isEmpty { Text("没有识别到这三种网盘的分享地址。").font(.footnote) }
+                        if links.isEmpty && !sharing.isEmpty { Text("没有识别到支持的网盘分享地址。").font(.footnote) }
                     }
                 }
                 Section("站点依赖") {

@@ -1,0 +1,134 @@
+import CatTVCore
+import SwiftUI
+
+struct FeatureResults: View {
+    let item: Video
+    let chart: SourceSite?
+    @ObservedObject var routes: FeatureRoutes
+    @EnvironmentObject private var chrome: NavigationChrome
+    @EnvironmentObject private var library: LibraryModel
+    @EnvironmentObject private var playback: PlaybackModel
+    @State private var navigationID = UUID()
+    @State private var selection: String?
+    @State private var showSearch = false
+    @State private var searchTask: Task<Void, Never>?
+    @State private var attempt: UUID?
+
+    private func search() {
+        guard attempt != routes.attempt else { return }
+        searchTask?.cancel()
+        attempt = routes.attempt
+        selection = nil
+        searchTask = Task { await routes.find(item, source: chart, library: library, playback: playback) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button { showSearch = true } label: {
+                    Label(item.name, systemImage: "magnifyingglass")
+                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14).frame(height: 40)
+                        .background { CatGlassSurface(shape: Capsule()) }
+                }.buttonStyle(.plain).accessibilityIdentifier("feature-query")
+                Button { routes.retry() } label: { Image(systemName: "arrow.clockwise").frame(width: 40, height: 42) }
+                    .accessibilityLabel("重新查找")
+            }.padding(.horizontal, 12).padding(.bottom, 8)
+            HStack(spacing: 6) {
+                if routes.searching { ProgressView().controlSize(.small) }
+                Text("已查 \(routes.checked)/\(routes.total) · \(routes.choices.count) 个站点")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                NavigationLink {
+                    VideoDetails(summary: routes.metadata ?? item, source: chart,
+                                 chooser: FilmSources(item: routes.metadata ?? item, routes: routes))
+                } label: { Text("资料与预告") }
+                .accessibilityIdentifier("chart-info-link")
+            }.font(.subheadline).padding(.horizontal, 16).padding(.bottom, 10)
+            if routes.choices.isEmpty {
+                if routes.searching {
+                    Spacer()
+                    ProgressView("正在查找同名影片和选集…")
+                    Spacer()
+                } else {
+                    ScrollView {
+                        FilmSources(item: routes.metadata ?? item, routes: routes)
+                        if playback.activeLineID != nil {
+                            PlaybackSurface(inlineControls: true).frame(height: 205)
+                            Button("停止播放") { playback.stop() }
+                        }
+                    }
+                }
+            } else {
+                GeometryReader { bounds in
+                    HStack(alignment: .top, spacing: 10) {
+                        ScrollView {
+                            VStack(spacing: 9) {
+                                filter("全部", id: nil)
+                                ForEach(routes.choices) { source in
+                                    filter(source.site.platform?.rawValue ?? source.site.name, id: source.id)
+                                }
+                            }.padding(.bottom, 40)
+                        }.frame(width: min(174, max(88, bounds.size.width * 0.27)))
+                        ScrollView {
+                            LazyVStack(spacing: 10) {
+                                ForEach(routes.choices.filter { selection == nil || $0.id == selection }) { result in
+                                    ForEach(result.videos) { video in
+                                        NavigationLink {
+                                            EditionDetail(item: video, site: result.site, routes: routes)
+                                        } label: {
+                                            FeatureRow(video: video, site: result.site)
+                                        }.buttonStyle(.plain)
+                                            .accessibilityIdentifier("version-" + result.id + "-" + video.id)
+                                    }
+                                }
+                            }.padding(.bottom, 40)
+                        }.id(selection).frame(maxWidth: .infinity)
+                    }.padding(.horizontal, 12)
+                }
+            }
+        }
+        .navigationTitle("播放站点").navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .sheet(isPresented: $showSearch) { GlobalSearchView(initialQuery: item.name, sites: library.featureSources()) }
+        .onAppear { chrome.enter(navigationID); search() }
+        .onChange(of: routes.attempt) { _ in search() }
+        .onDisappear {
+            chrome.leave(navigationID)
+            if playback.activeLineID != nil && !playback.isLive && playback.currentFeature == nil { playback.stop() }
+        }
+    }
+
+    private func filter(_ title: String, id: String?) -> some View {
+        let active = selection == id
+        return Button { selection = id } label: {
+            Text(title).font(.subheadline.weight(.medium)).lineLimit(2).minimumScaleFactor(0.8)
+                .padding(.horizontal, 5).padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                .background { CatGlassSurface(shape: RoundedRectangle(cornerRadius: 13)) }
+                .background(active ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 13))
+        }.buttonStyle(.plain).accessibilityIdentifier("matched-source-" + (id ?? "all"))
+            .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+private struct FeatureRow: View {
+    let video: Video
+    let site: SourceSite
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SearchPoster(address: video.poster, site: site)
+                .frame(width: 72, height: 104).clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(video.name).font(.headline).lineLimit(2)
+                let media = video.lines.flatMap(\.featureEpisodes)
+                let note = media.isEmpty ? "\(video.cloudShares.count) 个网盘分享" : "\(media.count) 个播放条目"
+                Text(video.remarks.isEmpty ? note : video.remarks).font(.subheadline).lineLimit(2)
+                    .foregroundStyle(.secondary)
+                Text(site.platform?.rawValue ?? site.name).font(.caption).lineLimit(2)
+                    .foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(8).background { CatGlassSurface(shape: RoundedRectangle(cornerRadius: 15)) }
+    }
+}

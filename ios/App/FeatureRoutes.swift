@@ -76,13 +76,7 @@ struct DetailView: View {
 
     var body: some View {
         if source?.isDouban == true || (source?.isWidgetFeed == true && summary.lines.isEmpty) {
-            ZStack {
-                let match = routes.selected
-                VideoDetails(summary: match?.videos.first ?? routes.metadata ?? summary, source: match?.site ?? source,
-                             chooser: FilmSources(item: routes.metadata ?? summary, routes: routes), matched: match != nil)
-                    .id(match?.id)
-            }
-            .task(id: routes.attempt) { await routes.find(summary, source: source, library: library, playback: playback) }
+            FeatureResults(item: summary, chart: source, routes: routes)
         } else {
             VideoDetails(summary: summary, source: source)
         }
