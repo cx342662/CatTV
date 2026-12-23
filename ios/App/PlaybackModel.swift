@@ -356,7 +356,7 @@ final class PlaybackModel: ObservableObject {
         recoveryNotice = nil
         detachItem()
         clearPreload()
-        sniffer.cancel()
+        cancelWebParsing()
         let previous = proxy
         proxy = nil
         usingLANProxy = false
@@ -552,7 +552,29 @@ final class PlaybackModel: ObservableObject {
         updateNowPlaying()
     }
     let player = AVPlayer()
-    let sniffer = WebMediaSniffer()
+    @Published private(set) var sniffer: WebMediaSniffer?
+
+    private func cancelWebParsing() {
+        guard let active = sniffer else { return }
+        sniffer = nil
+        active.cancel()
+    }
+
+    private func resolvePage(_ resource: ResolvedPlayback, timeout: Int, expected: UUID) async throws -> ResolvedPlayback {
+        let started = ContinuousClock.now
+        if resource.headers.isEmpty && timeout > 3, let media = try? await StaticMedia.fallback(resource) {
+            try Task.checkCancellation()
+            guard token == expected else { throw CancellationError() }
+            return media
+        }
+        try Task.checkCancellation()
+        guard token == expected else { throw CancellationError() }
+        let page = WebMediaSniffer()
+        sniffer = page
+        defer { if sniffer === page { sniffer = nil } }
+        let remaining = max(1, timeout - Int(started.duration(to: .now).components.seconds))
+        return try await page.sniff(resource, timeout: remaining)
+    }
     @Published private(set) var failure: String?
     @Published private(set) var embeddedURL: URL?
     @Published private(set) var officialEpisodePage: URL?
@@ -685,7 +707,7 @@ final class PlaybackModel: ObservableObject {
         if retrying || preloadFor != episode.address { clearPreload() }
         let position = inheritedPosition ?? resume?(episode) ?? 0
         task?.cancel()
-        sniffer.cancel()
+        cancelWebParsing()
         token = UUID()
         let expected = token
         resolving = true
@@ -711,7 +733,7 @@ final class PlaybackModel: ObservableObject {
                 guard !Task.isCancelled, token == expected else { return }
                 if let share = CloudShare(resource.url.absoluteString) { throw DrivePlaybackRequest(share: share) }
                 if choice == nil { accept(resource) }
-                if resource.requiresWebParsing { resource = try await sniffer.sniff(resource, timeout: source.timeout ?? 30) }
+                if resource.requiresWebParsing { resource = try await resolvePage(resource, timeout: source.timeout ?? 30, expected: expected) }
                 guard !Task.isCancelled, token == expected else { return }
                 let nextProxy: MediaHTTPProxy?
                 let url: URL
@@ -989,7 +1011,7 @@ final class PlaybackModel: ObservableObject {
         usingLANProxy = false
         saveProgress()
         task?.cancel(); token = UUID(); resolving = false
-        sniffer.cancel()
+        cancelWebParsing()
         let previousProxy = proxy; proxy = nil
         Task { await previousProxy?.stop() }
         if let timeObserver { player.removeTimeObserver(timeObserver); self.timeObserver = nil }

@@ -17,7 +17,7 @@ struct EditionDetail: View {
     @State private var deferredEpisode: Episode?
     @State private var expanded = false
     @State private var presentation: DrivePresentation?
-    @State private var restoring = ScreenOrientation()
+    @StateObject private var restoring = ScreenOrientation()
     @AppStorage("CatTV.episodeDescending") private var descending = false
     @AppStorage("CatTV.featureLandscape") private var landscape = true
 
@@ -215,10 +215,10 @@ struct EditionDetail: View {
         .onDisappear { chrome.leave(owner) }
         .fullScreenCover(isPresented: $expanded, onDismiss: closePlayer) {
             FeaturePlayer()
-                .task {
-                    guard landscape, UIDevice.current.userInterfaceIdiom == .phone else { return }
-                    try? await Task.sleep(nanoseconds: 280_000_000)
-                    if !Task.isCancelled && expanded { restoring.enter() }
+                .background {
+                    if landscape && UIDevice.current.userInterfaceIdiom == .phone {
+                        OrientationAnchor(policy: restoring).frame(width: 1, height: 1).allowsHitTesting(false)
+                    }
                 }
         }
         .fullScreenCover(item: $presentation) { route in DriveSheet(share: route.share, choices: route.shares) }
@@ -254,17 +254,82 @@ private struct FeaturePlayer: View {
     }
 }
 
-private struct ScreenOrientation {
-    private var scene: UIWindowScene?
-    @MainActor mutating func enter() {
-        guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive && $0.keyWindow != nil }),
-              window.interfaceOrientation == .portrait else { return }
-        scene = window
-        window.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { _ in }
+@MainActor
+final class PlayerAppDelegate: NSObject, UIApplicationDelegate {
+    static weak var landscapeScene: UIWindowScene?
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        if UIDevice.current.userInterfaceIdiom == .pad { return .all }
+        if let scene = Self.landscapeScene, window == nil || window?.windowScene === scene { return .landscape }
+        return .allButUpsideDown
     }
-    @MainActor mutating func restore() {
-        scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
-        scene = nil
+}
+
+@MainActor
+private final class ScreenOrientation: ObservableObject {
+    private weak var scene: UIWindowScene?
+    private var wasPortrait = false
+    private var rotation: Task<Void, Never>?
+
+    private func update(_ window: UIWindow, to mask: UIInterfaceOrientationMask) {
+        guard let scene = window.windowScene else { return }
+        var controller = window.rootViewController
+        controller?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        while let modal = controller?.presentedViewController {
+            modal.setNeedsUpdateOfSupportedInterfaceOrientations()
+            controller = modal
+        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in
+            NSLog("CatTV orientation request failed (%ld)", (error as NSError).code)
+        }
+    }
+
+    func enter(_ window: UIWindow) {
+        guard let scene = window.windowScene, self.scene == nil else { return }
+        self.scene = scene
+        wasPortrait = !scene.interfaceOrientation.isLandscape
+        PlayerAppDelegate.landscapeScene = scene
+        rotation = Task { [weak self, weak window] in
+            for delay in [100_000_000, 850_000_000, 1_500_000_000] {
+                do { try await Task.sleep(nanoseconds: UInt64(delay)) } catch { return }
+                guard let self, let window, let active = self.scene, window.windowScene === active else { return }
+                if active.interfaceOrientation.isLandscape { return }
+                self.update(window, to: .landscape)
+            }
+        }
+    }
+
+    func restore() {
+        rotation?.cancel()
+        rotation = nil
+        guard let scene, scene === PlayerAppDelegate.landscapeScene else { return }
+        PlayerAppDelegate.landscapeScene = nil
+        self.scene = nil
+        if let window = scene.keyWindow {
+            if wasPortrait { update(window, to: .portrait) }
+            else { window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+        }
+    }
+}
+
+private struct OrientationAnchor: UIViewControllerRepresentable {
+    let policy: ScreenOrientation
+
+    final class Anchor: UIViewController {
+        weak var policy: ScreenOrientation?
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            if let window = view.window { policy?.enter(window) }
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.policy = policy
+        return anchor
+    }
+
+    func updateUIViewController(_ controller: Anchor, context: Context) {
+        controller.policy = policy
     }
 }

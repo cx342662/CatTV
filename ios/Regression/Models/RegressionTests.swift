@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 import UIKit
 import WebKit
 import AVFoundation
@@ -204,6 +205,29 @@ final class RegressionTests: XCTestCase {
         try await waitUntil { player.activeLineID == nil }
         XCTAssertNil(player.player.currentItem)
         XCTAssertNil(player.preparedEpisode)
+    }
+
+    @MainActor
+    func testStaticVideoPageStartsWithoutWebView() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let config = #"{"sites":[{"key":"api","type":1,"name":"Test","api":"\#(server.baseURL)/api","playUrl":"\#(server.baseURL)/parser?url="}]}"#
+        let source = try XCTUnwrap(SourceConfiguration.decode(Data(config.utf8)).sites.first)
+        let text = #"{"vod_id":"p","vod_name":"Plain","vod_play_url":"Part 1$fixture-video"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(text.utf8))
+        let first = try XCTUnwrap(video.firstFeature)
+        let player = PlaybackModel()
+        defer { player.stop() }
+        var openedBrowser = false
+        let monitor = player.$sniffer.sink { if $0 != nil { openedBrowser = true } }
+        defer { monitor.cancel() }
+        player.start(video: video, source: source, line: first.line, episode: first.episode,
+                     resume: { _ in 0 }, progress: { _,_ in })
+        try await waitUntil(seconds: 35) { player.isPlaying && player.elapsedSeconds > 1 }
+        XCTAssertNil(player.failure)
+        XCTAssertFalse(openedBrowser)
+        player.stop()
+        XCTAssertNil(player.player.currentItem)
     }
 
     @MainActor

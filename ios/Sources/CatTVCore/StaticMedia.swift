@@ -15,20 +15,37 @@ public enum StaticMedia {
         return nil
     }
 
-    public static func fallback(_ resource: ResolvedPlayback) async throws -> ResolvedPlayback? {
+    public static func plainSource(in html: String, page: URL) -> URL? {
+        guard html.range(of: #"<(?:script|iframe|base|template|noscript)\b|<!--|\son[a-z]+\s*="#,
+                         options: [.regularExpression, .caseInsensitive]) == nil,
+              let tags = try? NSRegularExpression(pattern: #"<(?:video|audio|source)\b[^<>]*?\ssrc\s*="#, options: .caseInsensitive),
+              tags.numberOfMatches(in: html, range: NSRange(html.startIndex..., in: html)) == 1 else { return nil }
+        return source(in: html, page: page)
+    }
+
+    public static func fallback(_ resource: ResolvedPlayback, timeout: TimeInterval = 3) async throws -> ResolvedPlayback? {
         guard resource.headers.isEmpty else { return nil }
-        var request = URLRequest(url: resource.url, timeoutInterval: 10)
+        try Task.checkCancellation()
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForResource = max(1, min(timeout, 3))
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: resource.url, timeoutInterval: config.timeoutIntervalForResource)
         request.httpShouldHandleCookies = false
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.mimeType == "text/html", http.url == resource.url,
+              http.mimeType == "text/html", http.url == resource.url, http.expectedContentLength <= 524288,
               http.value(forHTTPHeaderField: "Set-Cookie") == nil else { return nil }
         var data = Data()
         for try await byte in bytes {
             guard data.count < 524288 else { return nil }
             data.append(byte)
         }
-        guard let url = source(in: String(decoding: data, as: UTF8.self), page: resource.url) else { return nil }
+        try Task.checkCancellation()
+        guard let url = plainSource(in: String(decoding: data, as: UTF8.self), page: resource.url) else { return nil }
         return ResolvedPlayback(url: url, headers: ["Referer": resource.url.absoluteString])
     }
 }

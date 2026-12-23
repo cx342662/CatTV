@@ -7,7 +7,6 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
     let webView: WKWebView
     private var continuation: CheckedContinuation<ResolvedPlayback, Error>?
     private var deadline: Task<Void, Never>?
-    private var fallback: Task<Void, Never>?
     private var generation = UUID()
     private var activeNavigation: WKNavigation?
     private var headers: [String: String] = [:]
@@ -62,16 +61,6 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
                 var request = URLRequest(url: resource.url)
                 for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
                 activeNavigation = webView.load(request)
-                if resource.headers.isEmpty && timeout > 8 {
-                    fallback = Task { [weak self] in
-                        do {
-                            try await Task.sleep(nanoseconds: 8_000_000_000)
-                            guard let media = try await StaticMedia.fallback(resource), !Task.isCancelled,
-                                  let self, self.generation == expected else { return }
-                            self.finish(.success(media))
-                        } catch { return }
-                    }
-                }
                 deadline = Task { [weak self] in
                     do { try await Task.sleep(nanoseconds: UInt64(max(1, timeout)) * 1_000_000_000) }
                     catch { return }
@@ -88,7 +77,6 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         guard let continuation else { return }
         self.continuation = nil
         deadline?.cancel(); deadline = nil
-        fallback?.cancel(); fallback = nil
         activeNavigation = nil
         webView.pauseAllMediaPlayback(completionHandler: nil)
         webView.stopLoading()

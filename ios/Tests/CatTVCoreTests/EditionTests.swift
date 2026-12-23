@@ -55,6 +55,16 @@ final class EditionTests: XCTestCase {
         XCTAssertEqual(media.backups.last?.url.lastPathComponent, "backup.mp4")
     }
 
+    func testPlainMediaMustBeUnambiguousAndSameOrigin() throws {
+        let page = try XCTUnwrap(URL(string: "https://example.invalid/page"))
+        let media = #"<video muted autoplay playsinline src="/film.mp4"></video>"#
+        XCTAssertEqual(StaticMedia.plainSource(in: media, page: page)?.absoluteString, "https://example.invalid/film.mp4")
+        for html in [media + media, "<script></script>" + media, "<!--" + media + "-->",
+                     #"<video src="https://other.invalid/test.mp4"></video>"#] {
+            XCTAssertNil(StaticMedia.plainSource(in: html, page: page))
+        }
+    }
+
     func testDrivesAreNeverDecoderChoices() throws {
         let body = #"{"shareUrls":["https://pan.quark.cn/s/example","https://www.alipan.com/s/test","https://115.com/s/abc"]}"#
         let result = try JSONDecoder().decode(PlaybackDescriptor.self, from: Data(body.utf8))

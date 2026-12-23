@@ -3,6 +3,7 @@ import CatTVCore
 import UniformTypeIdentifiers
 @main
 struct CatTVApp: App {
+    @UIApplicationDelegateAdaptor(PlayerAppDelegate.self) private var appDelegate
     @StateObject private var library = LibraryModel()
     @StateObject private var userLibrary = UserLibrary()
     @StateObject private var playback = PlaybackModel()
@@ -13,7 +14,12 @@ struct CatTVApp: App {
             RootView().environmentObject(library).environmentObject(userLibrary).environmentObject(playback).environmentObject(badges).environmentObject(chrome)
                 .onReceive(badges.$failure) { if let message = $0 { library.error = message } }
                 .onReceive(userLibrary.$failure) { if let message = $0 { library.error = message } }
-                .background(WebSnifferHost(sniffer: playback.sniffer).frame(width: 1, height: 1).opacity(0.001).allowsHitTesting(false).accessibilityHidden(true))
+                .background {
+                    if let page = playback.sniffer {
+                        WebSnifferHost(sniffer: page).id(ObjectIdentifier(page)).frame(width: 1, height: 1)
+                            .opacity(0.001).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
                 .onReceive(playback.$failure) { if let message = $0 { library.error = message } }
                 .alert("提示", isPresented: Binding(get: { library.error != nil }, set: { if !$0 { library.error = nil } })) {
                     Button("确定") { library.error = nil }
