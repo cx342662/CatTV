@@ -202,6 +202,15 @@ public actor PlaybackResolver {
     public func resolve(site: SourceSite, episode: Episode, line: String) async throws -> URL {
         try await resolveResource(site: site, episode: episode, line: line).url
     }
+    public func prepare(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil) async throws -> (ResolvedPlayback, [URL: Data]) {
+        let resource = try await resolveResource(site: site, episode: episode, line: line, parser: parser)
+        guard site.catPawHasEpisodes, resource.url.pathExtension.lowercased() == "m3u8" else {
+            return (resource, [:])
+        }
+        let playlists = try await CatPawStream.load(resource, using: repository)
+        return (resource, playlists)
+    }
+
     public func resolveResource(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil) async throws -> ResolvedPlayback {
         if site.catPawKind == .pianku, site.isCatPawDirectory {
             let request = try CatPawPlayer.request(site, episode.address)

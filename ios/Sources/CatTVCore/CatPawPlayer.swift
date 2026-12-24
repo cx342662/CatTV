@@ -34,6 +34,6 @@ enum CatPawPlayer {
               CatPawDirectory.external(url), ["m3u8","mp4","m4v","mov","mkv"].contains(url.pathExtension.lowercased()) else {
             throw SourceError.invalidConfiguration("该线路没有返回本集的公开播放地址，请切换线路或站点。")
         }
-        return ResolvedPlayback(url: url, headers: ["Referer":page.absoluteString])
+        return ResolvedPlayback(url: url, headers: ["Referer":page.absoluteString, "User-Agent":"CatTV/0.1.0 (iOS)"])
     }
 }

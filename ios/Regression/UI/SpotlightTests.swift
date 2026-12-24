@@ -88,7 +88,18 @@ final class SpotlightTests: XCTestCase {
         }
         let edition = result("route7-item-7b")
         XCTAssertTrue(edition.waitForExistence(timeout: 12), app.debugDescription)
+        let quick = app.buttons["play-matched-feature"]
+        XCTAssertTrue(quick.waitForExistence(timeout: 8))
         capture(app, "chart-version-results")
+        first.tap()
+        quick.tap()
+        let time = app.staticTexts["expanded-time"]
+        let running = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label MATCHES %@", "播放进度：[1-9][0-9]*秒"), object: time)
+        XCTAssertEqual(XCTWaiter.wait(for: [running], timeout: 60), .completed)
+        app.buttons["退出全屏"].firstMatch.tap()
+        XCTAssertTrue(quick.waitForExistence(timeout: 15))
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.height > app.frame.width }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 12), .completed)
         second.tap()
         XCTAssertTrue(result("route8-item-8").waitForExistence(timeout: 10))
         XCTAssertFalse(edition.exists)

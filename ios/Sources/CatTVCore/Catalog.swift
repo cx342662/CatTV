@@ -214,6 +214,7 @@ public actor CatalogRepository {
             homes.insert(homes.remove(at: index), at: 0)
         }
         var failure: Error = SourceError.invalidURL
+        var empty: CatalogResponse?
         for home in homes {
             try Task.checkCancellation()
             do {
@@ -221,6 +222,10 @@ public actor CatalogRepository {
                 let data = try await directoryPage(catalog.request(parameters))
                 try Task.checkCancellation()
                 let response = try catalog.decode(data, parameters: parameters)
+                if kind == .pianku, parameters["wd"] != nil, response.videos.isEmpty {
+                    empty = response
+                    continue
+                }
                 if preferredHomes.count > 100 { preferredHomes.removeAll() }
                 if !response.videos.isEmpty { preferredHomes[key] = home }
                 return response
@@ -229,6 +234,7 @@ public actor CatalogRepository {
                 failure = error
             }
         }
+        if let empty { return empty }
         throw failure
     }
     public func request(site: SourceSite, parameters: [String: String] = [:]) async throws -> CatalogResponse {

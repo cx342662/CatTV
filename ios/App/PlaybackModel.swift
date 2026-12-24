@@ -614,7 +614,7 @@ final class PlaybackModel: ObservableObject {
             } catch { failure = "跳过设置读取失败：\(error.localizedDescription)" }
         }
     }
-    private let resolver = PlaybackResolver()
+    private let resolver: PlaybackResolver
     private var proxy: MediaHTTPProxy?
     private var onProgress: ((Episode, Double) -> Void)?
     private var resume: ((Episode) -> Double)?
@@ -640,7 +640,8 @@ final class PlaybackModel: ObservableObject {
     @Published private(set) var stopDeadline: PlaybackDeadline?
     private var currentEpisode: Episode?
     private var interruptedPlaying = false
-    init() {
+    init(resolver: PlaybackResolver = PlaybackResolver()) {
+        self.resolver = resolver
         let center = NotificationCenter.default
         notifications.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] notification in
             guard let item = notification.object as? AVPlayerItem else { return }
@@ -726,13 +727,14 @@ final class PlaybackModel: ObservableObject {
         task = Task {
             do {
                 var resource: ResolvedPlayback
+                var playlists: [URL: Data] = [:]
                 if let choice {
                     guard !Task.isCancelled, token == expected, resources.indices.contains(choice) else { return }
                     resource = resources[choice]
                 } else if source.hasBiliPlayer {
                     resource = try await BiliPlayback.resolve(video: video, episode: episode, series: source.platform == .series)
                 } else {
-                    resource = try await resolver.resolveResource(site: source, episode: episode, line: line.name, parser: selectedParser)
+                    (resource, playlists) = try await resolver.prepare(site: source, episode: episode, line: line.name, parser: selectedParser)
                 }
                 guard !Task.isCancelled, token == expected else { return }
                 if let share = CloudShare(resource.url.absoluteString) { throw DrivePlaybackRequest(share: share) }
@@ -746,7 +748,7 @@ final class PlaybackModel: ObservableObject {
                 if cache { SegmentCache.store.diskCapacity = limit * 1024 * 1024 }
                 if resource.headers.isEmpty && !cache && resource.url.scheme != "cattv-media" { nextProxy = nil; url = resource.url }
                 else {
-                    let created = MediaHTTPProxy(origin: resource.url, headers: resource.headers, exposure: useLANProxy ? .localNetwork : .loopback, cacheSegments: cache)
+                    let created = MediaHTTPProxy(origin: resource.url, headers: resource.headers, exposure: useLANProxy ? .localNetwork : .loopback, cacheSegments: cache, initialPlaylists: playlists)
                     do { url = try await created.start() }
                     catch { await created.stop(); throw error }
                     nextProxy = created

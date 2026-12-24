@@ -596,8 +596,16 @@ final class RegressionTests: XCTestCase {
         let line = try XCTUnwrap(item.lines.first)
         XCTAssertEqual(line.episodes.map(\.name), ["EP1", "EP2"])
         let episode = try XCTUnwrap(line.episodes.last)
-        player.start(video: item, source: match.site, line: line, episode: episode, resume: { _ in 0 }, progress: { _,_ in })
-        try await waitUntil(seconds: 45) { player.isPlaying && player.elapsedSeconds > 0 }
+        let history = UserLibrary(file: path.deletingLastPathComponent().appendingPathComponent("history.json"))
+        XCTAssertNil(QuickPlay.preferred(routes.choices, siteKey: "missing", history: history))
+        let fresh = try XCTUnwrap(QuickPlay.preferred(routes.choices, history: history))
+        XCTAssertEqual(fresh.episode.name, "EP1")
+        history.record(source: match.site, video: item, episode: episode, position: 2)
+        let pick = try XCTUnwrap(QuickPlay.preferred(routes.choices, history: history))
+        XCTAssertEqual(pick.seconds, 2)
+        XCTAssertEqual(pick.episode.name, "EP2")
+        pick.start(owner: UUID(), routes: routes, library: library, history: history, playback: player)
+        try await waitUntil(seconds: 45) { player.isPlaying && player.elapsedSeconds > 2 }
         XCTAssertEqual(player.episodeName, "EP2")
         XCTAssertNil(player.failure)
         player.stop()

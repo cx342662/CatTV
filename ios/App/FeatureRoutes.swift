@@ -20,10 +20,10 @@ final class FeatureRoutes: ObservableObject {
         selected = result
     }
 
-    func find(_ item: Video, source: SourceSite? = nil, library: LibraryModel, playback: PlaybackModel) async {
+    func find(_ item: Video, source: SourceSite? = nil, library: LibraryModel, playback: PlaybackModel, episodesOnly: Bool = false) async {
         let token = attempt
         guard completed != token else { return }
-        total = library.automaticFeatureSources.count
+        total = library.matchTargets(episodesOnly: episodesOnly).count
         checked = 0
         failures = 0
         searching = true
@@ -40,14 +40,21 @@ final class FeatureRoutes: ObservableObject {
             await library.waitForCatPaw()
             try Task.checkCancellation()
             guard attempt == token else { return }
-            total = library.automaticFeatureSources.count
-            _ = try await library.matchingSources(target) { [weak self] result in
+            total = library.matchTargets(episodesOnly: episodesOnly).count
+            _ = try await library.matchingSources(target, episodesOnly: episodesOnly) { [weak self] result in
                 guard let self, !Task.isCancelled, self.attempt == token else { return }
                 self.checked += 1
                 if result.failure != nil { self.failures += 1 }
                 guard !result.videos.isEmpty, !self.choices.contains(where: { $0.id == result.id }) else { return }
-                self.choices.append(result)
-                if result.videos.first?.firstFeature != nil && self.selected == nil && !self.manual &&
+                let direct = result.videos.contains { $0.firstFeature != nil }
+                if direct, let index = self.choices.firstIndex(where: { entry in
+                    !entry.videos.contains { $0.firstFeature != nil }
+                }) {
+                    self.choices.insert(result, at: index)
+                } else {
+                    self.choices.append(result)
+                }
+                if direct && self.selected == nil && !self.manual &&
                     playback.activeLineID == nil && playback.embeddedURL == nil {
                     self.selected = result
                 }

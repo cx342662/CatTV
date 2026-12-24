@@ -18,8 +18,6 @@ struct EditionDetail: View {
     @State private var showAll = false
     @State private var deferredEpisode: Episode?
     @State private var expanded = false
-    @State private var presentation: DrivePresentation?
-    @StateObject private var restoring = ScreenOrientation()
     @AppStorage("CatTV.episodeDescending") private var descending = false
     @AppStorage("CatTV.featureLandscape") private var landscape = true
 
@@ -39,13 +37,6 @@ struct EditionDetail: View {
                        progress: { history.record(source: source, video: entry, episode: $0, position: $1) },
                        season: info.filter)
         expanded = true
-    }
-
-    private func closePlayer() {
-        restoring.restore()
-        let request = playback.takeDrives(for: owner)
-        playback.stop()
-        if let request { presentation = request }
     }
 
     private var backdrop: some View {
@@ -211,6 +202,9 @@ struct EditionDetail: View {
                 heading
                 controls(line)
                 InfoControls(info: info, item: item)
+                if item.firstFeature == nil && !item.cloudShares.isEmpty {
+                    QuickPlayButton(routes: routes)
+                }
                 if !item.cloudShares.isEmpty { DriveOptions(links: item.cloudShares, playing: $expanded) }
                 if let line {
                     sourceBar(lines, selected: line)
@@ -232,6 +226,34 @@ struct EditionDetail: View {
         .task(id: item.poster) { await artwork.load(address: item.poster, source: site) }
         .onAppear { chrome.enter(owner) }
         .onDisappear { chrome.leave(owner) }
+        .modifier(FeaturePlaybackCover(expanded: $expanded, owner: owner))
+    }
+
+    private func information(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            Text(text).font(.body).lineSpacing(4).textSelection(.enabled)
+        }
+    }
+}
+
+struct FeaturePlaybackCover: ViewModifier {
+    @Binding var expanded: Bool
+    let owner: UUID
+    @EnvironmentObject private var playback: PlaybackModel
+    @State private var presentation: DrivePresentation?
+    @StateObject private var restoring = ScreenOrientation()
+    @AppStorage("CatTV.featureLandscape") private var landscape = true
+
+    private func closePlayer() {
+        restoring.restore()
+        let request = playback.takeDrives(for: owner)
+        playback.stop()
+        if let request { presentation = request }
+    }
+
+    func body(content: Content) -> some View {
+        content
         .fullScreenCover(isPresented: $expanded, onDismiss: closePlayer) {
             FeaturePlayer()
                 .background {
@@ -241,13 +263,6 @@ struct EditionDetail: View {
                 }
         }
         .fullScreenCover(item: $presentation) { route in DriveSheet(share: route.share, choices: route.shares) }
-    }
-
-    private func information(_ title: String, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
-            Text(text).font(.body).lineSpacing(4).textSelection(.enabled)
-        }
     }
 }
 

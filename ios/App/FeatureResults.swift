@@ -45,6 +45,8 @@ struct FeatureResults: View {
                 } label: { Text("资料与预告") }
                 .accessibilityIdentifier("chart-info-link")
             }.font(.subheadline).padding(.horizontal, 16).padding(.bottom, 10)
+            QuickPlayButton(routes: routes, siteKey: selection)
+                .padding(.horizontal, 12)
             if routes.choices.isEmpty {
                 if routes.searching {
                     Spacer()
@@ -122,10 +124,14 @@ private struct FeatureRow: View {
                 .frame(width: 72, height: 104).clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 6) {
                 Text(video.name).font(.headline).lineLimit(2)
-                let media = video.lines.flatMap(\.featureEpisodes)
-                let note = media.isEmpty ? "\(video.cloudShares.count) 个网盘分享" : "\(media.count) 个播放条目"
-                Text(video.remarks.isEmpty ? note : video.remarks).font(.subheadline).lineLimit(2)
-                    .foregroundStyle(.secondary)
+                let lines = video.lines.filter { !$0.featureEpisodes.isEmpty }
+                let count = lines.map { $0.featureEpisodes.count }.max() ?? 0
+                let note = count == 0 ? "\(video.cloudShares.count) 个网盘分享" : "\(lines.count) 条线路 · \(count) 集"
+                Text(note).font(.subheadline).lineLimit(2)
+                    .foregroundStyle(count > 0 ? Color.accentColor : Color.secondary)
+                if !video.remarks.isEmpty {
+                    Text(video.remarks).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Text(site.platform?.rawValue ?? site.name).font(.caption).lineLimit(2)
                     .foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading)

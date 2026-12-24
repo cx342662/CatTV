@@ -177,6 +177,88 @@ final class OnlinePlaybackTests: XCTestCase {
         print("Chart episode stopped=\(player.player.currentItem == nil && player.player.rate == 0) nowPlayingCleared=\(MPNowPlayingInfoCenter.default().nowPlayingInfo == nil)")
     }
 
+    @MainActor
+    func testQuickPlayNativeDirectoryChangesLineAndRendersHLS() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "CatTV-Playback", withExtension: "json"))
+        let data = try ConfigurationImport.prepare(Data(contentsOf: file), origin: nil).data
+        let config = try SourceConfiguration.decode(data)
+        let site = try XCTUnwrap(config.sites.first { $0.key == "apple-hls" })
+        let catalog = CatalogRepository()
+        let home = try await catalog.request(site: site)
+        let card = try XCTUnwrap(home.videos.first)
+        let detail = try await catalog.request(site: site, parameters: ["ids": card.id])
+        let content = try XCTUnwrap(detail.videos.first?.firstFeature?.episode.address)
+        let url = try XCTUnwrap(URL(string: content))
+        guard url.host == "devstreaming-cdn.apple.com", url.scheme == "https", url.lastPathComponent == "master.m3u8" else {
+            return XCTFail("Unexpected test stream")
+        }
+        let repository = CatalogRepository(directoryReader: { request in
+            let link = try XCTUnwrap(request.url)
+            if link.host == "devstreaming-cdn.apple.com" {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Referer"), "https://catalog.invalid/vodplay/42-2-1.html")
+                return try await FileLibrary.fetch(request, limit: 2_000_000)
+            }
+            if link.host == "empty.invalid" { return Data("<div>no matches</div>".utf8) }
+            if link.host == "bad.invalid" { return Data("<html>offline</html>".utf8) }
+            guard link.host == "catalog.invalid" else { throw SourceError.invalidURL }
+            switch link.path {
+            case "/voddetail/42.html":
+                return Data("""
+                    <h1>Series</h1>
+                    <div class="source-pane"><a href="/vodplay/42-1-1.html">第01集</a></div>
+                    <div class="source-pane"><a href="/vodplay/42-2-1.html">第1集</a></div>
+                    """.utf8)
+            case "/vodplay/42-1-1.html":
+                return Data(#"<script>var player_ab={"flag":"play","encrypt":0,"points":0,"trysee":0,"id":42,"sid":1,"nid":1,"url":"https://bad.invalid/master.m3u8"}</script>"#.utf8)
+            case "/vodplay/42-2-1.html":
+                return Data(#"<script>var player_ab={"flag":"play","encrypt":0,"points":0,"trysee":0,"id":42,"sid":2,"nid":1,"url":"\#(content)"}</script>"#.utf8)
+            default:
+                return Data(#"<div class="vod-item"><a href="/voddetail/42.html" title="Series"></a></div>"#.utf8)
+            }
+        })
+        let library = LibraryModel(storage: temp.appendingPathComponent("source.json"), catalog: repository)
+        let raw = #"{"sites":[{"key":"direct","type":3,"api":"csp_AiNewPianKuGuard","searchable":1,"ext":{"catpawHomes":["https://empty.invalid/","https://catalog.invalid/"]}}]}"#
+        try await library.saveEditor(id: nil, name: "Test", origin: "", text: raw)
+        let history = UserLibrary(file: temp.appendingPathComponent("history.json"))
+        let title = try JSONDecoder().decode(Video.self, from: Data(#"{"vod_id":"chart","vod_name":"Series"}"#.utf8))
+        let routes = FeatureRoutes()
+        let model = PlaybackModel(resolver: PlaybackResolver(repository: repository))
+        let original = model.kernel
+        defer { model.stop(); model.selectKernel(original) }
+        model.selectKernel(.system)
+        await routes.find(title, library: library, playback: model)
+        let pick = try XCTUnwrap(QuickPlay.preferred(routes.choices, history: history))
+        XCTAssertTrue(pick.site.catPawHasEpisodes)
+        XCTAssertEqual(pick.episode.name, "第01集")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let layer = AVPlayerLayer(player: model.player)
+        layer.frame = CGRect(x: 0, y: 20, width: 320, height: 180)
+        controller.view.layer.addSublayer(layer)
+        pick.start(owner: UUID(), routes: routes, library: library, history: history, playback: model)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(55))
+        while ContinuousClock.now < deadline {
+            if layer.isReadyForDisplay && model.elapsedSeconds >= 5 { break }
+            if let reason = model.failure ?? model.retryMessage { return XCTFail(reason) }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        XCTAssertEqual(model.episodeName, "第1集")
+        XCTAssertEqual(model.kernel, .system)
+        XCTAssertTrue(layer.isReadyForDisplay)
+        XCTAssertGreaterThanOrEqual(model.elapsedSeconds, 5)
+        print("Directory quick play second line output=\(layer.isReadyForDisplay) progress=\(model.elapsedSeconds)")
+        model.stop()
+        XCTAssertNil(model.player.currentItem)
+        XCTAssertNil(model.activeLineID)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+
     @MainActor func testAVPlayer() async throws { try await exercise(.system) }
     @MainActor func testIJK() async throws { try await exercise(.ijk) }
     @MainActor func testVLC() async throws { try await exercise(.vlc) }

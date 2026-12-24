@@ -639,6 +639,9 @@ struct VideoDetails: View {
         if biliDetailFailed { Text("暂时无法加载选集，可以尝试平台播放器。").font(.footnote).foregroundStyle(.secondary) }
         if let chooser { chooser }
         if let video, !video.cloudShares.isEmpty {
+            if video.firstFeature == nil && chooser == nil {
+                CloudFeaturePlay(item: video)
+            }
             DriveOptions(links: video.cloudShares, playing: $expanded)
         }
         VStack(alignment: .leading, spacing: 8) {
@@ -768,7 +771,9 @@ struct VideoDetails: View {
             }
             .onDisappear {
                 chrome.leave(navigationID)
-                if !expanded && !showMediaTracks && !playback.isLive && (playback.activeLineID != nil || playback.embeddedURL != nil) {
+                if !expanded && !showMediaTracks && !playback.isLive &&
+                    (playback.currentFeature == nil || playback.currentFeature?.owner == navigationID) &&
+                    (playback.activeLineID != nil || playback.embeddedURL != nil) {
                     playback.stop()
                 }
             }

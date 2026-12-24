@@ -3,6 +3,8 @@ import Network
 
 public actor MediaHTTPProxy {
     private let origin: URL
+    private let externalOnly: Bool
+    private var initialPlaylists: [URL: Data]
     public nonisolated let exposure: MediaProxyExposure
     private var advertisedHost = "127.0.0.1"
     private let headers: [String: String]
@@ -15,7 +17,9 @@ public actor MediaHTTPProxy {
     private var reverseRoutes: [URL: String] = [:]
     private var connections: [UUID: NWConnection] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
-    public init(origin: URL, headers: [String: String], session: URLSession? = nil, exposure: MediaProxyExposure = .loopback, cacheSegments: Bool = false) {
+    public init(origin: URL, headers: [String: String], session: URLSession? = nil, exposure: MediaProxyExposure = .loopback, cacheSegments: Bool = false, initialPlaylists: [URL: Data] = [:]) {
+        self.externalOnly = !initialPlaylists.isEmpty
+        self.initialPlaylists = initialPlaylists
         self.origin = origin
         self.exposure = exposure
         self.headers = headers
@@ -63,6 +67,7 @@ public actor MediaHTTPProxy {
         for task in tasks.values { task.cancel() }
         for connection in connections.values { connection.cancel() }
         tasks.removeAll(); connections.removeAll(); routes.removeAll(); reverseRoutes.removeAll()
+        initialPlaylists.removeAll()
         session.invalidateAndCancel()
         segmentSession?.invalidateAndCancel()
     }
@@ -73,7 +78,9 @@ public actor MediaHTTPProxy {
         if let existing = reverseRoutes[url] { path = existing }
         else {
             guard routes.count < 50_000 else { throw SourceError.invalidConfiguration("播放代理资源数达到上限，请重新播放") }
-            path = UUID().uuidString
+            let suffix = url.pathExtension.lowercased()
+            let known = ["m3u8", "mp4", "mov", "m4v", "mkv", "ts", "m4s", "aac", "mp3", "vtt", "webvtt", "m4a"]
+            path = UUID().uuidString + (known.contains(suffix) ? "." + suffix : "")
             routes[path] = url
             reverseRoutes[url] = path
         }
@@ -90,6 +97,16 @@ public actor MediaHTTPProxy {
             await self.serve(connection, id: id)
         }
     }
+    private func playlist(_ data: Data, base: URL, headOnly: Bool) throws -> Data {
+        let rewritten = try HLSPlaylistRewriter.rewrite(data, baseURL: base) { target in
+            if externalOnly && !CatPawDirectory.external(target) { throw SourceError.invalidURL }
+            return try address(for: target).absoluteString
+        }
+        let header = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: \(rewritten.count)\r\nConnection: close\r\n\r\n"
+        var response = Data(header.utf8)
+        if !headOnly { response.append(rewritten) }
+        return response
+    }
     private func serve(_ connection: NWConnection, id: UUID) async {
         defer { connection.cancel(); connections.removeValue(forKey: id); tasks.removeValue(forKey: id) }
         var responseStarted = false
@@ -101,6 +118,13 @@ public actor MediaHTTPProxy {
             let path = String(first[1]).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             guard let url = routes[path] else {
                 try await send(Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), connection)
+                return
+            }
+            if let data = initialPlaylists[url] {
+                let response = try playlist(data, base: url, headOnly: first[0] == "HEAD")
+                if first[0] == "GET" { initialPlaylists.removeValue(forKey: url) }
+                responseStarted = true
+                try await send(response, connection)
                 return
             }
             let relay = url.scheme == "cattv-media" ? try CompanionLink.shared.media(url) : nil
@@ -130,11 +154,9 @@ public actor MediaHTTPProxy {
                     guard data.count < 2_000_000 else { throw SourceError.invalidConfiguration("播放列表过大") }
                     data.append(byte)
                 }
-                let rewritten = try HLSPlaylistRewriter.rewrite(data, baseURL: response.url ?? url) { try address(for: $0).absoluteString }
-                let head = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: \(rewritten.count)\r\nConnection: close\r\n\r\n"
+                let body = try playlist(data, base: response.url ?? url, headOnly: false)
                 responseStarted = true
-                try await send(Data(head.utf8), connection)
-                try await send(rewritten, connection)
+                try await send(body, connection)
                 return
             }
             var fields = "HTTP/1.1 \(response.statusCode) Status\r\nConnection: close\r\n"
@@ -146,11 +168,14 @@ public actor MediaHTTPProxy {
             responseStarted = true
             try await send(Data((fields + "\r\n").utf8), connection)
             if request.httpMethod == "HEAD" { return }
-            var buffer = Data()
+            var buffer = Data(capacity: 65_536)
             for try await byte in bytes {
-                try Task.checkCancellation()
                 buffer.append(byte)
-                if buffer.count >= 65_536 { try await sendBody(buffer, chunked: chunked, connection); buffer.removeAll(keepingCapacity: true) }
+                if buffer.count >= 65_536 {
+                    try Task.checkCancellation()
+                    try await sendBody(buffer, chunked: chunked, connection)
+                    buffer.removeAll(keepingCapacity: true)
+                }
             }
             if !buffer.isEmpty { try await sendBody(buffer, chunked: chunked, connection) }
             if chunked { try await send(Data("0\r\n\r\n".utf8), connection) }

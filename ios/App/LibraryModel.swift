@@ -69,13 +69,23 @@ final class LibraryModel: ObservableObject {
                 ($0.canLoadCatalog || $0.platform == .series)
         }
         return SearchScope.filtered(candidates).sorted { first, second in
-            let rank: (SourceSite) -> Int = { $0.isCompanion ? 2 : ($0.platform == .series ? 1 : 0) }
+            let rank: (SourceSite) -> Int = { site in
+                if site.catPawHasEpisodes { return -1 }
+                if site.isCompanion { return 2 }
+                if site.isCatPawDirectory || site.isHuBan { return 3 }
+                return site.platform == .series ? 1 : 0
+            }
             return rank(first) < rank(second)
         }
     }
-    func matchingSources(_ video: Video,
+    func matchTargets(episodesOnly: Bool) -> [SourceSite] {
+        automaticFeatureSources.filter { site in
+            !episodesOnly || site.catPawHasEpisodes || (!site.isCatPawDirectory && !site.isHuBan)
+        }
+    }
+    func matchingSources(_ video: Video, episodesOnly: Bool = false,
                          onResult: (@MainActor @Sendable (SearchSourceResult) -> Void)? = nil) async throws -> [SearchSourceResult] {
-        let sources = automaticFeatureSources
+        let sources = matchTargets(episodesOnly: episodesOnly)
         let results = try await CatalogSearch(repository: catalog).search(sites: sources, keyword: video.name,
             concurrency: 5, verifying: video, onResult: onResult)
         return results.filter { !$0.videos.isEmpty }
