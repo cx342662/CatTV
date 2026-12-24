@@ -11,8 +11,8 @@ permissions:
 jobs:
   checks:
     needs: build
-    if: always() && !cancelled()
-    runs-on: macos-15
+    if: always() && !cancelled() && needs.build.result != 'cancelled'
+    runs-on: ${{ github.run_attempt == 1 && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -73,8 +73,8 @@ jobs:
           if-no-files-found: ignore
   ipad:
     needs: checks
-    if: always() && !cancelled()
-    runs-on: macos-15
+    if: always() && !cancelled() && needs.checks.result != 'cancelled' && needs.checks.result != 'skipped'
+    runs-on: ${{ github.run_attempt == 1 && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -114,7 +114,7 @@ jobs:
           path: ios/build/tablet
           if-no-files-found: error
   build:
-    runs-on: macos-15
+    runs-on: ${{ github.run_attempt == 1 && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
