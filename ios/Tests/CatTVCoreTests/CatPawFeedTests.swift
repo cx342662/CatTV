@@ -44,8 +44,14 @@ final class CatPawFeedTests: XCTestCase {
             XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
             XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
             XCTAssertFalse(request.httpShouldHandleCookies)
+            if url.host == "test.invalid" {
+                let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+                XCTAssertEqual(parts.percentEncodedPath, "/api.php/provide/vod/")
+                XCTAssertEqual(parts.queryItems?.first(where: { $0.name == "ac" })?.value, "detail")
+                return result
+            }
+            XCTAssertEqual(url.host, "media.invalid")
             switch url.path {
-            case "/api.php/provide/vod/": return result
             case "/master.m3u8": return Data("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100\nlist.m3u8".utf8)
             case "/list.m3u8": return Data("#EXTM3U\n#EXTINF:5,\npart.ts\n#EXT-X-ENDLIST".utf8)
             default: throw SourceError.invalidURL
