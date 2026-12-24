@@ -70,7 +70,7 @@ fun DanmuSettingSheet(sheet: DanmuSettingSheetState, onSubtitle: (() -> Unit)? =
                 TextButton(onClick = dismiss) { Text(stringResource(R.string.common_done)) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(R.string.dm_display, R.string.dm_style, R.string.dm_sources).forEachIndexed { index, label ->
+                listOf(R.string.dm_display, R.string.dm_style, R.string.dm_fx_tab, R.string.dm_sources).forEachIndexed { index, label ->
                     DanmuButton(
                         stringResource(label), { tab = index },
                         Modifier.weight(1f).semantics { selected = tab == index }, selected = tab == index, tab = true,
@@ -87,7 +87,9 @@ fun DanmuSettingSheet(sheet: DanmuSettingSheetState, onSubtitle: (() -> Unit)? =
                         DisplayControls(sheet)
                         HorizontalDivider()
                     }
-                    if (tab == 1) {
+                    if (tab == 2) {
+                        DanmuEffectControls(sheet.config().style, sheet.onStyleChanged)
+                    } else if (tab == 1) {
                         StyleControls(sheet.config().style, sheet.onStyleChanged)
                         if (onSubtitle != null) {
                             DanmuButton(stringResource(R.string.player_menu_subtitle), {
@@ -233,7 +235,7 @@ private fun StylePreview(style: DanmuStyle) {
 }
 
 @Composable
-private fun DanmuSlider(
+internal fun DanmuSlider(
     label: Int, value: Int, range: IntRange, step: Int = 1, unit: String = "", change: (Int) -> Unit,
 ) {
     val title = stringResource(label)

@@ -1,0 +1,36 @@
+<resources>
+    <string name="dm_fx_tab">特效</string>
+    <string name="dm_fx_off">关闭</string>
+    <string name="dm_fx_mix">随机混合</string>
+    <string name="dm_fx_chance">出现概率</string>
+    <string name="dm_fx_strength">特效强度</string>
+    <string name="dm_fx_current">当前 · %1$s</string>
+    <string name="dm_fx_light">光影</string>
+    <string name="dm_fx_energy">能量</string>
+    <string name="dm_fx_nature">自然</string>
+    <string name="dm_fx_fun">趣味</string>
+    <string name="dm_fx_neon">霓虹流光</string>
+    <string name="dm_fx_aurora">极光幻彩</string>
+    <string name="dm_fx_prism">赛博光栅</string>
+    <string name="dm_fx_orbit">星环轨道</string>
+    <string name="dm_fx_meteor">流星拖尾</string>
+    <string name="dm_fx_flame">烈焰燃烧</string>
+    <string name="dm_fx_lightning">闪电跃动</string>
+    <string name="dm_fx_rocket">火箭喷射</string>
+    <string name="dm_fx_drop">水滴入场</string>
+    <string name="dm_fx_blossom">樱花旋舞</string>
+    <string name="dm_fx_snow">冰晶飘雪</string>
+    <string name="dm_fx_bubble">薄荷泡泡</string>
+    <string name="dm_fx_paw">猫爪摇摇</string>
+    <string name="dm_fx_heart">心跳告白</string>
+    <string name="dm_fx_star">星芒闪耀</string>
+    <string name="dm_fx_beat">节拍律动</string>
+    <string name="dm_fx_cat">星光喵喵</string>
+    <string name="dm_fx_scene">创意</string>
+    <string name="dm_fx_film">胶片放映</string>
+    <string name="dm_fx_arcade">像素飞船</string>
+    <string name="dm_fx_scroll">金墨画卷</string>
+    <string name="dm_fx_butterfly">蝶舞花径</string>
+    <string name="dm_fx_koi">锦鲤逐浪</string>
+    <string name="dm_fx_firework">烟花绽放</string>
+</resources>

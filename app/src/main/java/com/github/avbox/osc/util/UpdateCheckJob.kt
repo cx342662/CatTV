@@ -41,6 +41,20 @@ internal class UpdateChecks(context: Context) {
     val preview get() = prefs.getBoolean("preview", app.packageName == CatTvUpdater.TEST_PACKAGE)
     private val feed get() = "${app.packageName}/${BuildConfig.VERSION_CODE}/$preview"
 
+    fun needsChangelog() = prefs.getInt("changelog_seen", -1) != BuildConfig.VERSION_CODE
+
+    fun markChangelogSeen() {
+        prefs.edit().putInt("changelog_seen", BuildConfig.VERSION_CODE).apply()
+    }
+
+    fun pendingOffer() = if (automatic) cached()?.takeUnless {
+        prefs.getString("last_prompt", null) == it.assetUrl
+    } else null
+
+    fun markOffered(info: CatTvUpdater.UpdateInfo) {
+        prefs.edit().putString("last_prompt", info.assetUrl).apply()
+    }
+
     fun setChannel(includePreview: Boolean) {
         if (preview == includePreview) return
         if (UpdateDownloadService.state.value?.running == false) UpdateDownloadService.cancel(app)

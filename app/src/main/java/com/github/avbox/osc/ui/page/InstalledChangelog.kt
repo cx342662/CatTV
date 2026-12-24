@@ -32,9 +32,15 @@ internal fun InstalledChangelog() {
     SettingsGroup(null) {
         SettingsRow(title = title, subtitle = versions, onClick = { visible = true })
     }
-    if (!visible) return
+    if (visible) ChangelogDialog { visible = false }
+}
+
+@Composable
+internal fun ChangelogDialog(onDismiss: () -> Unit) {
+    val title = stringResource(R.string.release_log_title)
+    val versions = stringResource(R.string.release_log_versions)
     val colors = MaterialTheme.colorScheme
-    Dialog(onDismissRequest = { visible = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.widthIn(max = 560.dp).fillMaxWidth(.93f).heightIn(max = 720.dp),
             shape = RoundedCornerShape(26.dp), color = colors.surfaceContainer) {
             Column(Modifier.padding(horizontal = 18.dp)) {
@@ -45,7 +51,7 @@ internal fun InstalledChangelog() {
                         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(versions, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                     }
-                    TextButton({ visible = false }) { Text(stringResource(R.string.common_done)) }
+                    TextButton(onDismiss) { Text(stringResource(R.string.common_done)) }
                 }
                 HorizontalDivider(color = colors.outlineVariant)
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())

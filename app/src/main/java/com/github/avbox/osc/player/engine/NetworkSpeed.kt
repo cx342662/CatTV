@@ -1,31 +1,42 @@
 package com.github.avbox.osc.player.engine
 
-import android.content.Context
-import android.net.TrafficStats
+import android.os.SystemClock
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 
-object NetworkSpeed {
+internal class NetworkSpeed(private val clock: () -> Long = SystemClock::elapsedRealtime) : TransferListener {
+    private val bytes = LongArray(20)
+    private val times = LongArray(bytes.size) { -1L }
 
-    private var lastTotalRxBytes = 0L
-    private var lastTimeStamp = 0L
+    override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
 
-    @JvmStatic
-    fun netSpeed(context: Context?): Long {
-        if (context == null) {
-            return 0
+    override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+
+    override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+
+    override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+        if (isNetwork && bytesTransferred > 0) record(bytesTransferred)
+    }
+
+    @Synchronized
+    internal fun record(count: Int) {
+        val tick = clock() / 50
+        val index = (tick % bytes.size).toInt()
+        if (times[index] != tick) {
+            times[index] = tick
+            bytes[index] = 0
         }
-        val nowTotalRxBytes = if (TrafficStats.getUidRxBytes(context.applicationInfo.uid) == TrafficStats.UNSUPPORTED.toLong()) {
-            0L
-        } else {
-            TrafficStats.getTotalRxBytes()
+        bytes[index] += count
+    }
+
+    @Synchronized
+    fun bytesPerSecond(): Long {
+        val tick = clock() / 50
+        var total = 0L
+        for (i in times.indices) {
+            if (tick - times[i] in 0L until bytes.size.toLong()) total += bytes[i]
         }
-        val nowTimeStamp = System.currentTimeMillis()
-        val calculationTime = nowTimeStamp - lastTimeStamp
-        if (calculationTime == 0L) {
-            return calculationTime
-        }
-        val speed = (nowTotalRxBytes - lastTotalRxBytes) * 1000 / calculationTime
-        lastTimeStamp = nowTimeStamp
-        lastTotalRxBytes = nowTotalRxBytes
-        return speed
+        return total
     }
 }

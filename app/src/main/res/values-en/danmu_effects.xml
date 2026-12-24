@@ -1,0 +1,36 @@
+<resources>
+    <string name="dm_fx_tab">Effects</string>
+    <string name="dm_fx_off">Off</string>
+    <string name="dm_fx_mix">Shuffle</string>
+    <string name="dm_fx_chance">Frequency</string>
+    <string name="dm_fx_strength">Intensity</string>
+    <string name="dm_fx_current">Current · %1$s</string>
+    <string name="dm_fx_light">Light</string>
+    <string name="dm_fx_energy">Power</string>
+    <string name="dm_fx_nature">Nature</string>
+    <string name="dm_fx_fun">Fun</string>
+    <string name="dm_fx_neon">Neon</string>
+    <string name="dm_fx_aurora">Aurora</string>
+    <string name="dm_fx_prism">Prism</string>
+    <string name="dm_fx_orbit">Orbit</string>
+    <string name="dm_fx_meteor">Meteor</string>
+    <string name="dm_fx_flame">Fire</string>
+    <string name="dm_fx_lightning">Lightning</string>
+    <string name="dm_fx_rocket">Rocket</string>
+    <string name="dm_fx_drop">Raindrop</string>
+    <string name="dm_fx_blossom">Sakura</string>
+    <string name="dm_fx_snow">Snow</string>
+    <string name="dm_fx_bubble">Bubbles</string>
+    <string name="dm_fx_paw">Cat paw</string>
+    <string name="dm_fx_heart">Heartbeat</string>
+    <string name="dm_fx_star">Sparkle</string>
+    <string name="dm_fx_beat">Beats</string>
+    <string name="dm_fx_cat">Starlight kitty</string>
+    <string name="dm_fx_scene">Art</string>
+    <string name="dm_fx_film">Film reel</string>
+    <string name="dm_fx_arcade">Pixel ship</string>
+    <string name="dm_fx_scroll">Silk scroll</string>
+    <string name="dm_fx_butterfly">Butterflies</string>
+    <string name="dm_fx_koi">Koi waves</string>
+    <string name="dm_fx_firework">Fireworks</string>
+</resources>

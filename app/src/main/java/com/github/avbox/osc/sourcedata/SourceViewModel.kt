@@ -142,8 +142,11 @@ class SourceViewModel : ViewModel() {
         searchChain = SupervisorJob(rootJob)
     }
 
-    fun getPlay(sourceKey: String?, playFlag: String?, progressKey: String?, url: String?, subtitleKey: String?) {
-        playLoader.getPlay(sourceKey, playFlag, progressKey, url, subtitleKey)
+    fun getPlay(
+        sourceKey: String?, playFlag: String?, progressKey: String?, url: String?, subtitleKey: String?,
+        coldStart: Boolean = false,
+    ) {
+        playLoader.getPlay(sourceKey, playFlag, progressKey, url, subtitleKey, coldStart)
     }
 
     fun getPlayForPreload(sourceKey: String?, playFlag: String?, progressKey: String?, url: String?, subtitleKey: String?) {

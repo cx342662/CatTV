@@ -77,6 +77,37 @@ class ControlSortingTest {
         app.getSharedPreferences("mobile_updates", 0).edit().clear().commit()
     }
 
+    @Test fun startupChangelogAppearsOnceAndDoesNotEnableAutomaticChecks() {
+        val app = compose.activity
+        val checks = UpdateChecks(app)
+        val active = mutableStateOf(true)
+        compose.setContent {
+            if (active.value) com.github.avbox.osc.ui.page.StartupUpdatePrompt()
+        }
+        compose.onNodeWithText(app.getString(R.string.release_log_versions)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.common_done)).performClick()
+        compose.runOnIdle { active.value = false }
+        compose.runOnIdle { active.value = true }
+        compose.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(false, UpdateChecks(app).needsChangelog())
+        assertEquals(false, checks.automatic)
+    }
+
+    @Test fun cachedBackgroundOfferIsOnlyPromptedOncePerApk() {
+        val checks = UpdateChecks(compose.activity)
+        val info = CatTvUpdater.UpdateInfo("1.4.6",
+            "https://github.com/cx342662/CatTV/releases/download/v1.4.6/cattv.apk", "aa".repeat(32), 80123123L)
+        kotlinx.coroutines.runBlocking { checks.check { info } }
+        assertNull(checks.pendingOffer())
+        checks.setAutomatic(true)
+        assertEquals(info, checks.pendingOffer())
+        checks.markOffered(info)
+        assertNull(UpdateChecks(compose.activity).pendingOffer())
+        val newer = info.copy(versionName = "1.4.7", assetUrl = info.assetUrl.replace("1.4.6", "1.4.7"))
+        kotlinx.coroutines.runBlocking { checks.check { newer } }
+        assertEquals(newer, checks.pendingOffer())
+    }
+
     @Test fun installedChangelogWorksOfflineFromTheUpdatePage() {
         val app = compose.activity
         compose.setContent {

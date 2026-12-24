@@ -49,9 +49,10 @@ object CatTvUpdater {
     private const val SECOND = "https://gh-proxy.org/"
     private const val MOBILE_PACKAGE = "com.cattv.mobile"
     internal const val TEST_PACKAGE = "com.cattv.mobilg"
-    private val testApk = Regex("""CatTV-([0-9]+[.][0-9]+[.][0-9]+)-([0-9]+)-ARM64-Test[.]apk""")
+    private val testApk = Regex("""CatTV-([0-9]+(?:[.][0-9]+){2,3})-([0-9]+)-ARM64-Test[.]apk""")
     private val sha256 = Regex("[a-fA-F0-9]{64}")
-    private val mobileTag = Regex("[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}")
+    private val mobileTag = Regex("[0-9]{1,9}(?:[.][0-9]{1,9}){2,3}")
+    private val releaseTag = Regex("[vV]?" + mobileTag.pattern)
 
     // Use a separate client with system trust and no site cookies or custom video interceptors.
     private val metadataClient by lazy {
@@ -344,7 +345,7 @@ object CatTvUpdater {
     internal fun selectMobileRelease(releases: org.json.JSONArray, preview: Boolean = false): JSONObject? =
         (0 until releases.length()).map { releases.getJSONObject(it) }
             .filter { !it.optBoolean("draft") && (preview || !it.optBoolean("prerelease")) &&
-                Regex("v?[0-9]+\\.[0-9]+\\.[0-9]+", RegexOption.IGNORE_CASE).matches(it.optString("tag_name")) }
+                releaseTag.matches(it.optString("tag_name")) }
             .reduceOrNull { best, item ->
                 if (isNewerVersion(item.optString("tag_name").trimStart('v', 'V'), best.optString("tag_name").trimStart('v', 'V'))) item else best
             }

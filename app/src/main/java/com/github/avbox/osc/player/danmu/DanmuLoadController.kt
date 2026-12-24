@@ -321,6 +321,7 @@ class DanmuLoadController(
                     }
                     videoView?.setDanmuView(view)
                     val renderer = DanmakuXmlParser(null, { seq != loadSeq.get() }, cached = feed)
+                    view.enableDanmakuDrawingCache(!DanmuSettingsState.config.style.effects.enabled)
                     view.prepare(renderer, danmakuContext)
                     controller?.getUiState()?.danmuCount = danmuCount
                     // A site may serve a couple of status messages while its real feed is unavailable.

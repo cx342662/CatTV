@@ -602,6 +602,7 @@ class PlayerEngine(
         restoreVideoLimit()
         uhdRecovery.reset()
         liveSource = isLive
+        mediaSources.beginTransfer()
         streamBudget.reset(path, isLive)
         AppLog.i("echo-setDataSource: live=$isLive")
         var playPath = path
@@ -1042,7 +1043,7 @@ class PlayerEngine(
         }
 
     val tcpSpeed: Long
-        get() = NetworkSpeed.netSpeed(appContext)
+        get() = mediaSources.bytesPerSecond()
 
     fun addErrorListener(listener: ErrorListener) {
         if (!errorListeners.contains(listener)) {

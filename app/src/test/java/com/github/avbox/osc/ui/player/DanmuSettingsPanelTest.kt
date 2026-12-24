@@ -180,6 +180,31 @@ class DanmuSettingsPanelTest {
         text(R.string.dm_empty).assertIsDisplayed()
     }
 
+    @Test fun effectsAreSelectableAcrossGroupsAndResetWithoutChangingTheSource() {
+        display(800, 400, dark = true)
+        text(R.string.dm_fx_tab).performClick()
+        text(R.string.dm_fx_off).assertIsSelected()
+        text(R.string.dm_fx_energy).performClick()
+        val meteor = compose.onNodeWithContentDescription(compose.activity.getString(R.string.dm_fx_meteor))
+        meteor.performScrollTo().performClick().assertIsSelected()
+        screenshot("fx-energy")
+        text(R.string.dm_fx_nature).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.dm_fx_drop)).performScrollTo().performClick()
+        text(R.string.dm_fx_fun).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.dm_fx_cat))
+            .performScrollTo().performClick().assertIsSelected()
+        compose.runOnIdle { assertEquals("CAT", cfg.value.style.effects.mode.name) }
+        text(R.string.dm_fx_scene).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.dm_fx_firework))
+            .performScrollTo().performClick().assertIsSelected()
+        compose.runOnIdle { assertEquals("FIREWORK", cfg.value.style.effects.mode.name) }
+        text(R.string.dm_fx_mix).performScrollTo().performClick().assertIsSelected()
+        text(R.string.dm_fx_strength).performScrollTo()
+        compose.runOnIdle { assertEquals("MIX", cfg.value.style.effects.mode.name) }
+        text(R.string.theme_reset).performClick()
+        compose.runOnIdle { assertEquals(DanmuStyle(), cfg.value.style); assertFalse(rematched) }
+    }
+
     @Test fun landscapePanelStaysAtEndAndControlsAreIndependent() {
         display(800, 400)
         compose.onNodeWithText(compose.activity.getString(R.string.dm_source_count,

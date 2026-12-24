@@ -44,6 +44,18 @@ class MediaSources(
 ) {
 
     private val appContext: Context = context.applicationContext
+    private var transfer: NetworkSpeed? = null
+
+    internal fun beginTransfer() {
+        transfer = NetworkSpeed()
+    }
+
+    internal fun bytesPerSecond(): Long = transfer?.bytesPerSecond() ?: 0L
+
+    private fun measured(upstream: DataSource.Factory): DataSource.Factory {
+        val listener = transfer ?: return upstream
+        return DataSource.Factory { upstream.createDataSource().also { it.addTransferListener(listener) } }
+    }
 
     fun getMediaSource(uri: String): MediaSource = getMediaSource(uri, null, false)
 
@@ -108,7 +120,7 @@ class MediaSources(
         val mediaItem = buildMediaItem(uri, headers)
         val concatRef = AtomicReference<ConcatenatingMediaSource>()
         val appended = AtomicBoolean(false)
-        val upstream = IsoDataSource.upstream(appContext, headers, client)
+        val upstream = measured(IsoDataSource.upstream(appContext, headers, client))
         val factory = IsoDataSource.Factory(
             upstream, seekMs = seekMs, playlistName = playlistName,
             directory = if (BdmvDirectory.isPlaybackUri(uri)) {
@@ -140,7 +152,7 @@ class MediaSources(
     fun bdavMediaSource(uri: String, headers: Map<String, String>?, allowPlainTs: Boolean = false): MediaSource {
         IsoThroughput.beginSession()
         IsoPlaylistState.reset()
-        val dataSourceFactory = BdavDataSource.Factory(IsoDataSource.upstream(appContext, headers, client), allowPlainTs)
+        val dataSourceFactory = BdavDataSource.Factory(measured(IsoDataSource.upstream(appContext, headers, client)), allowPlainTs)
         return ProgressiveMediaSource.Factory(dataSourceFactory, IsoExtractorsFactory())
             .setLoadErrorHandlingPolicy(BdavLoadErrorPolicy())
             .createMediaSource(buildMediaItem(uri, headers))
@@ -160,7 +172,7 @@ class MediaSources(
         val httpFactory = OkHttpDataSource.Factory(client ?: HttpClients.itvClient() ?: FallbackClient.INSTANCE)
         httpFactory.setUserAgent(userAgent)
         httpFactory.setDefaultRequestProperties(requestHeaders)
-        return DefaultDataSource.Factory(appContext, httpFactory)
+        return measured(DefaultDataSource.Factory(appContext, httpFactory))
     }
 
     fun createDataSourceFactory(mediaItem: MediaItem): DataSource.Factory =

@@ -149,8 +149,25 @@ class PosterEntranceTest {
         for (column in 0 until 8) {
             val x = (column * 2 + 1) * settled.width / 16
             assertEquals(android.graphics.Color.RED, settled.getPixel(x, 320))
-            if (column >= 4) assertEquals("Static card #"+(9 + column),
+            assertNotEquals("Card " + (9 + column) + " appeared before the cascade",
                 settled.getPixel(x, 320), early.getPixel(x, 320))
+        }
+    }
+
+    @Test fun fourthAndFifthPhoneRowsJoinTheOrbitWithoutStartingAnotherAnimation() {
+        count.intValue = 12
+        grid(PosterMotion.Orbit, columns = 4)
+        frame(48)
+        compose.runOnIdle { count.intValue = 32 }
+        val gathering = frame(290)
+        assertTrue(active)
+        val settled = frame(1200)
+        assertFalse(active)
+        for (row in 3..4) for (column in 0..3) {
+            val x = (column * 2 + 1) * settled.width / 8
+            val y = with(compose.density) { (68 + row * 135 + 60).dp.roundToPx() }
+            assertEquals(android.graphics.Color.RED, settled.getPixel(x, y))
+            assertNotEquals("Row " + (row + 1) + " is static", settled.getPixel(x, y), gathering.getPixel(x, y))
         }
     }
 

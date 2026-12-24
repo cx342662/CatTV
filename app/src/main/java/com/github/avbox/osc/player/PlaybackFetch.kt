@@ -53,6 +53,7 @@ class PlaybackFetch(private val controller: PlaybackController) {
     }
 
     fun release() {
+        cancelPlayRequest()
         collectJob?.cancel()
         collectJob = null
         danmuJob?.cancel()

@@ -22,7 +22,7 @@ internal val DEFAULT_POSTER_TRANSITION = OpeningStyle.default.id
 internal const val DEFAULT_OPENING_MS = 900
 internal val openingDurations = listOf(400, 680, DEFAULT_OPENING_MS, 1200)
 
-data class PlayerCorner(val clock: Boolean = false, val battery: Boolean = true, val progress: Boolean = true, val lockedSpeed: Boolean = false)
+data class PlayerCorner(val clock: Boolean = false, val battery: Boolean = false, val progress: Boolean = false, val lockedSpeed: Boolean = false)
 
 data class PlaybackSettingsConfig(
     val playType: Int,
@@ -80,8 +80,8 @@ object PlaybackSettingsState {
         nativeAss = KV.get(KVKeys.NATIVE_ASS, true),
         corner = PlayerCorner(
             clock = KV.get("player.clock.persistent", false),
-            battery = KV.get("player.battery.persistent", true),
-            progress = KV.get("player.progress.persistent", true),
+            battery = KV.get("player.battery.persistent", false),
+            progress = KV.get("player.progress.persistent", false),
             lockedSpeed = KV.get("player.boost.locked.visible", false),
         ),
         persistentLogo = KV.get("player.logo.persistent", false),

@@ -49,7 +49,8 @@ internal class PosterEntrance(
     fun bind(grid: LazyGridState, count: Int, headers: Int = 1): PosterAnimation? {
         var pending by remember(grid) { mutableStateOf(style != PosterMotion.Off && !played.value) }
         if (!pending || count == 0) return null
-        val animation = remember(grid) { PosterAnimation(grid, style, headers, count) }
+        val posterRange = rememberUpdatedState(headers until headers + count)
+        val animation = remember(grid) { PosterAnimation(grid, style, posterRange) }
         val scrolling = grid.isScrollInProgress
         LaunchedEffect(grid, scrolling) {
             played.value = true
@@ -67,8 +68,6 @@ internal class PosterEntrance(
     }
 }
 
-private const val MAX_FLYING = 12
-
 private fun Float.phase(from: Float, until: Float) = ((this - from) / (until - from)).coerceIn(0f, 1f)
 private fun Float.smooth() = this * this * (3f - 2f * this)
 private fun Float.out() = 1f - (1f - this) * (1f - this) * (1f - this)
@@ -77,34 +76,33 @@ private fun polar(angle: Float) = Offset(cos(angle), sin(angle))
 internal class PosterAnimation(
     private val grid: LazyGridState,
     private val style: PosterMotion,
-    private val headers: Int,
-    private val count: Int,
+    private val posterRange: State<IntRange>,
 ) {
     private val clock = Animatable(0f)
     private val orbit get() = style == PosterMotion.Orbit
     private val stage by derivedStateOf {
         val layout = grid.layoutInfo
-        val cards = layout.visibleItemsInfo.filter { it.index - headers in 0 until minOf(count, MAX_FLYING) }
+        val range = posterRange.value
+        val cards = layout.visibleItemsInfo.filter { it.index in range }
         val top = ((cards.firstOrNull()?.offset?.y ?: 0) + layout.beforeContentPadding).toFloat()
         val area = (layout.viewportSize.height - top).coerceAtLeast(0f)
         Stage(
             top, layout.viewportSize.height.toFloat(), Offset(layout.viewportSize.width / 2f, top + area * .44f),
-            minOf(layout.viewportSize.width.toFloat(), area), cards.map { card ->
-                Offset(card.offset.x + card.size.width / 2f, card.offset.y + layout.beforeContentPadding.toFloat())
+            minOf(layout.viewportSize.width.toFloat(), area), cards.associate { card ->
+                card.index - range.first to Offset(card.offset.x + card.size.width / 2f, card.offset.y + layout.beforeContentPadding.toFloat())
             },
         )
     }
-    private data class Stage(val top: Float, val bottom: Float, val center: Offset, val span: Float, val cards: List<Offset>)
+    private data class Stage(val top: Float, val bottom: Float, val center: Offset, val span: Float, val cards: Map<Int, Offset>)
 
     suspend fun play(durationMs: Int) {
         clock.animateTo(1f, tween(durationMs, easing = LinearEasing))
     }
 
-    private fun delay(index: Int) = index.coerceAtMost(MAX_FLYING - 1) / (stage.cards.size - 1).coerceAtLeast(1).toFloat()
+    private fun delay(index: Int) = (index / (stage.cards.size - 1).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
 
-    // Static cells on larger grids should never wait for the flying cards.
-    fun card(index: Int): Modifier = if (index >= MAX_FLYING) Modifier else Modifier.drawWithContent {
-        val card = stage.cards.getOrNull(index)
+    fun card(index: Int): Modifier = Modifier.drawWithContent {
+        val card = stage.cards[index]
         if (card == null) drawContent()
         else {
             val left = size.width / 2f - card.x
@@ -114,8 +112,12 @@ internal class PosterAnimation(
         }
     }.graphicsLayer {
         val time = clock.value
-        val origin = stage.cards.getOrNull(index)
-        if (time >= 1f || stage.span <= 0f || origin == null) return@graphicsLayer
+        if (time >= 1f) return@graphicsLayer
+        val origin = stage.cards[index]
+        if (stage.span <= 0f || origin == null) {
+            alpha = 0f
+            return@graphicsLayer
+        }
         val half = minOf(size.width * .75f, size.height / 2f)
         transformOrigin = TransformOrigin(.5f, half / size.height.coerceAtLeast(1f))
         val stagger = delay(index)
@@ -188,8 +190,8 @@ internal class PosterAnimation(
         rotationY = side * 19f * sin(PI.toFloat() * release)
     }
 
-    fun caption(index: Int) = if (index >= MAX_FLYING) Modifier else Modifier.graphicsLayer {
-        val stagger = delay(index).coerceAtMost(1f)
+    fun caption(index: Int) = Modifier.graphicsLayer {
+        val stagger = delay(index)
         val start = if (style == PosterMotion.Flip || style == PosterMotion.Slide) .36f + .38f * stagger
             else .68f + .11f * stagger
         alpha = clock.value.phase(start, start + .17f).smooth()

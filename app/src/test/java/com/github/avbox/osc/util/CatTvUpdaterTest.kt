@@ -64,6 +64,25 @@ class CatTvUpdaterTest {
     private fun manifest() = org.json.JSONObject().put("version", "1.4.3").put("packageName", packageId)
         .put("url", mobileApk).put("sha256", digest).put("size", 83475969).put("notes", "弹幕匹配")
 
+    @Test fun fourPartVersionsWorkOnBothRoutes() = kotlinx.coroutines.runBlocking {
+        val apk = mobileApk.replace("1.4.3", "1.4.5.1").replace("_195_", "_252_")
+        val asset = org.json.JSONObject().put("name", apk.substringAfterLast('/'))
+            .put("digest", "sha256:$digest").put("size", 83475969).put("browser_download_url", apk)
+        val feed = JSONArray("""[{"tag_name":"v1.4.5"},{"tag_name":"v1.4.5.99.1"}]""")
+            .put(org.json.JSONObject().put("tag_name", "v1.4.5.1").put("assets", JSONArray().put(asset)))
+        for (useApi in listOf(true, false)) {
+            fun read(route: String): String {
+                if (route == api) return if (useApi) feed.toString() else error("offline")
+                return manifest().put("version", "1.4.5.1").put("url", apk).toString()
+            }
+            assertEquals(apk, CatTvUpdater.checkFeeds(packageId, "1.4.5", read = ::read)?.assetUrl)
+            assertNull(CatTvUpdater.checkFeeds(packageId, "1.4.5.1", read = ::read))
+            assertNull(CatTvUpdater.checkFeeds(packageId, "1.4.6", read = ::read))
+        }
+        feed.put(org.json.JSONObject().put("tag_name", "v1.4.6"))
+        assertEquals("v1.4.6", CatTvUpdater.selectMobileRelease(feed)?.getString("tag_name"))
+    }
+
     @Test fun interruptedGithubConnectionsUseAcceleratedManifest() = kotlinx.coroutines.runBlocking {
         val routes = mutableListOf<String>()
         val update = CatTvUpdater.checkFeeds(packageId, "1.4.2") {

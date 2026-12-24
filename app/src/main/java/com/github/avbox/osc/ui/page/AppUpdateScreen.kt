@@ -287,25 +287,37 @@ internal fun StartupUpdatePrompt() {
     val checks = remember(context) { UpdateChecks(context) }
     val transfer by UpdateDownloadService.state.collectAsState()
     var show by rememberSaveable { mutableStateOf(activity?.intent?.action == UpdateChecks.OPEN) }
+    var logVisible by rememberSaveable { mutableStateOf(!show && checks.needsChangelog()) }
     DisposableEffect(activity) {
         val listener = androidx.core.util.Consumer<android.content.Intent> {
-            if (it.action == UpdateChecks.OPEN) show = true
+            if (it.action == UpdateChecks.OPEN) {
+                logVisible = false
+                show = true
+            }
         }
         activity?.addOnNewIntentListener(listener)
         onDispose { activity?.removeOnNewIntentListener(listener) }
     }
-    LaunchedEffect(checks) {
+    if (logVisible) {
+        ChangelogDialog {
+            checks.markChangelogSeen()
+            logVisible = false
+        }
+    }
+    LaunchedEffect(checks, logVisible) {
         checks.schedule()
-        if (!show && checks.due()) {
+        if (logVisible || show) return@LaunchedEffect
+        if (checks.due()) {
             delay(2500)
             try {
-                show = checks.check(onlyIfDue = true) != null
+                checks.check(onlyIfDue = true)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 // Offline startup must not interrupt browsing.
             }
         }
+        if (checks.pendingOffer() != null) show = true
     }
     if (!show) return
     val info = remember(show) { checks.cached() }
@@ -313,6 +325,7 @@ internal fun StartupUpdatePrompt() {
         LaunchedEffect(Unit) { show = false }
         return
     }
+    LaunchedEffect(info) { checks.markOffered(info) }
     AlertDialog(onDismissRequest = { show = false }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             UpdatePanel(info, transfer?.takeIf { it.info.assetUrl == info.assetUrl })

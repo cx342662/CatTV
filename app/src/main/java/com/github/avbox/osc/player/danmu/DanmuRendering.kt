@@ -11,7 +11,8 @@ import master.flame.danmaku.danmaku.model.android.DanmakuContext
 
 internal fun DanmuStyle.requiresRebuild(previous: DanmuStyle): Boolean =
     previous.color != color || previous.horizontalGap != horizontalGap ||
-        previous.bold != bold || previous.stroke != stroke
+        previous.bold != bold || previous.stroke != stroke ||
+        previous.effects.mode != effects.mode || previous.effects.chance != effects.chance
 
 internal fun DanmakuContext.configureStyle(style: DanmuStyle, old: DanmuStyle?, view: View, font: Typeface) {
     fun px(dp: Int) = PlayerUtils.dp2px(view.context, dp.toFloat())
@@ -40,8 +41,11 @@ internal fun DanmakuContext.configureStyle(style: DanmuStyle, old: DanmuStyle?, 
         setDanmakuStyle(type, style.stroke.toFloat())
     }
     if (old?.verticalGap != style.verticalGap) setDanmakuMargin(px(style.verticalGap))
-    if (old?.horizontalGap != style.horizontalGap || old.color != style.color) {
-        setCacheStuffer(DanmuTextStuffer(px(style.horizontalGap), style.color == DanmuColor.GRADIENT), null)
+    if (old?.horizontalGap != style.horizontalGap || old.color != style.color ||
+        old.effects != style.effects || (style.effects.enabled && old.alpha != style.alpha)
+    ) {
+        setCacheStuffer(DanmuTextStuffer(px(style.horizontalGap), style.color == DanmuColor.GRADIENT,
+            style.effects, style.alpha), null)
     }
     (view as? PlayerDanmakuView)?.reservePercent = style.reserve
 }

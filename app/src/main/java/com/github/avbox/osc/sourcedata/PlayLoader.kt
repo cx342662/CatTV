@@ -29,6 +29,7 @@ class PlayLoader(
     private val playResult: SourceChannel<JSONObject?>,
     private val preloadResult: SourceChannel<JSONObject?>,
 ) {
+    private var firstPlayback = true
     private val mainHandler = Handler(Looper.getMainLooper())
     private val playRequestSeq = AtomicInteger()
     private val preloadRequestSeq = AtomicInteger()
@@ -42,8 +43,13 @@ class PlayLoader(
     @Volatile
     private var preloadChain = SupervisorJob(rootJob)
 
-    fun getPlay(sourceKey: String?, playFlag: String?, progressKey: String?, url: String?, subtitleKey: String?) {
-        playInternal(playRequestSeq, playResult, playChain, sourceKey, playFlag, progressKey, url, subtitleKey)
+    fun getPlay(
+        sourceKey: String?, playFlag: String?, progressKey: String?, url: String?, subtitleKey: String?,
+        coldStart: Boolean = false,
+    ) {
+        val retry = coldStart && firstPlayback && !progressKey.isNullOrBlank()
+        firstPlayback = false
+        playInternal(playRequestSeq, playResult, playChain, sourceKey, playFlag, progressKey, url, subtitleKey, retry)
     }
 
     fun getPlayForPreload(sourceKey: String?, playFlag: String?, progressKey: String?, url: String?, subtitleKey: String?) {
@@ -59,15 +65,16 @@ class PlayLoader(
         progressKey: String?,
         url: String?,
         subtitleKey: String?,
+        retryCold: Boolean = false,
     ) {
         val requestSeq = seqHolder.incrementAndGet()
         if (Looper.myLooper() === Looper.getMainLooper()) {
             SourceHelper.PREPARE_POOL.execute {
-                playPrepared(seqHolder, resultChannel, requestSeq, chain, sourceKey, playFlag, progressKey, url, subtitleKey)
+                playPrepared(seqHolder, resultChannel, requestSeq, chain, sourceKey, playFlag, progressKey, url, subtitleKey, retryCold)
             }
             return
         }
-        playPrepared(seqHolder, resultChannel, requestSeq, chain, sourceKey, playFlag, progressKey, url, subtitleKey)
+        playPrepared(seqHolder, resultChannel, requestSeq, chain, sourceKey, playFlag, progressKey, url, subtitleKey, retryCold)
     }
 
     private fun playPrepared(
@@ -80,7 +87,9 @@ class PlayLoader(
         progressKey: String?,
         url: String?,
         subtitleKey: String?,
+        retryCold: Boolean,
     ) {
+        if (!chain.isActive || isStaleResult(requestSeq, seqHolder)) return
         val sourceBean = ApiConfig.get().getSource(sourceKey)
         val pushFallback = PushUrlParser.isPushFallback(sourceKey, sourceBean)
         val pushUrl = if (pushFallback) PushUrlParser.parsePushUrl(url) else PushUrlParser.createPushUrl(url)
@@ -95,15 +104,24 @@ class PlayLoader(
             return
         }
         val type = sourceBean.type
-        if (type == 3) {
-            playFromSpider(seqHolder, resultChannel, requestSeq, sourceBean, requestUrl, url, progressKey, subtitleKey, playFlag, pushUrl)
-        } else if (type == 0 || type == 1) {
-            playFromApi(seqHolder, resultChannel, requestSeq, sourceBean, requestUrl, url, progressKey, subtitleKey, playFlag, pushUrl)
-        } else if (type == 4) {
-            playFromExtendedApi(seqHolder, resultChannel, requestSeq, chain, sourceBean, requestUrl, url, progressKey, subtitleKey, playFlag, pushUrl)
-        } else {
-            postPlayResult(seqHolder, resultChannel, requestSeq, null)
+        fun request(out: SourceChannel<JSONObject?>) {
+            if (!chain.isActive || isStaleResult(requestSeq, seqHolder)) return
+            when (type) {
+                3 -> playFromSpider(seqHolder, out, requestSeq, sourceBean, requestUrl, url, progressKey, subtitleKey, playFlag, pushUrl)
+                0, 1 -> playFromApi(seqHolder, out, requestSeq, sourceBean, requestUrl, url, progressKey, subtitleKey, playFlag, pushUrl)
+                4 -> playFromExtendedApi(seqHolder, out, requestSeq, chain, sourceBean, requestUrl, url, progressKey, subtitleKey, playFlag, pushUrl)
+                else -> postPlayResult(seqHolder, out, requestSeq, null)
+            }
         }
+        if (retryCold && (type == 3 || type == 4)) {
+            val gate = FirstPlayResult(resultChannel, mainHandler)
+            gate.arm {
+                if (!chain.isActive || isStaleResult(requestSeq, seqHolder)) return@arm
+                AppLog.i("echo-getPlay: retry slow first lookup on same line")
+                SourceHelper.PREPARE_POOL.execute { request(gate) }
+            }
+            request(gate)
+        } else request(resultChannel)
     }
 
     private fun playFromSpider(
@@ -119,6 +137,7 @@ class PlayLoader(
         pushUrl: PushUrlParser.PushUrl,
     ) {
         SourceHelper.SPIDER_POOL.execute {
+            if (isStaleResult(requestSeq, seqHolder)) return@execute
             val json = BoundedCall.call(Callable<String> {
                 val sp = ApiConfig.get().getCSP(sourceBean)
                 if (TextUtils.isEmpty(requestUrl)) return@Callable ""

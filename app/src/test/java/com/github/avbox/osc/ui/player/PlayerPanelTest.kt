@@ -119,12 +119,12 @@ class PlayerPanelTest {
         text(R.string.player_menu_subtitle).assertIsDisplayed()
         text(R.string.player_subtitle_search_entry).assertIsDisplayed()
         capture("more")
-        text(R.string.player_corner_battery).performScrollTo().assertIsSelected().performClick()
-        text(R.string.player_corner_progress).assertIsSelected().performClick()
+        text(R.string.player_corner_battery).performScrollTo().assertIsNotSelected().performClick().assertIsSelected()
+        text(R.string.player_corner_progress).assertIsNotSelected().performClick().assertIsSelected()
         text(R.string.player_corner_clock).assertIsNotSelected().performClick()
-        compose.runOnIdle { assertEquals(PlayerCorner(true, false, false), corner.value) }
+        compose.runOnIdle { assertEquals(PlayerCorner(true, true, true), corner.value) }
         text(R.string.player_locked_speed_hint).performScrollTo().assertIsNotSelected().performClick()
-        compose.runOnIdle { assertEquals(PlayerCorner(true, false, false, true), corner.value) }
+        compose.runOnIdle { assertEquals(PlayerCorner(true, true, true, true), corner.value) }
         text(R.string.player_info).performScrollTo().assertIsDisplayed()
         text(R.string.player_menu_picture).performClick()
         compose.runOnIdle { assertEquals(ParamsTab.Picture, tab.value) }
@@ -219,8 +219,12 @@ class PlayerPanelTest {
         }
         val meter = compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_corner_progress))
         fun value() = meter.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        compose.onNodeWithText("69%").assertDoesNotExist()
+        compose.runOnIdle { options.value = options.value.copy(battery = true) }
         compose.onNodeWithText("69%").assertIsDisplayed()
         compose.onNodeWithText("23:07:45").assertIsDisplayed()
+        meter.assertDoesNotExist()
+        compose.runOnIdle { options.value = options.value.copy(progress = true) }
         assertTrue(meter.getUnclippedBoundsInRoot().left > 500.dp)
         assertTrue(meter.getUnclippedBoundsInRoot().top < 45.dp)
         assertEquals(.30f, value(), .001f)

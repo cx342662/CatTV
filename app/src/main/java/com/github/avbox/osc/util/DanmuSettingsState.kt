@@ -22,6 +22,7 @@ data class DanmuStyle(
     val verticalGap: Int = 12,
     val horizontalGap: Int = 0,
     val reserve: Int = 0,
+    val effects: DanmuEffects = DanmuEffects(),
 ) {
     internal fun normalized() = copy(
         maxLine = maxLine.coerceIn(1, 15),
@@ -32,6 +33,7 @@ data class DanmuStyle(
         verticalGap = verticalGap.coerceIn(0, 24),
         horizontalGap = horizontalGap.coerceIn(0, 80),
         reserve = reserve.coerceIn(0, 50),
+        effects = effects.normalized(),
     )
 }
 
@@ -71,6 +73,11 @@ object DanmuSettingsState {
             horizontalGap = KV.get(KVKeys.DANMU_HORIZONTAL_GAP, 0),
             reserve = KV.get(KVKeys.DANMU_RESERVE, 0),
             color = storedColor(),
+            effects = DanmuEffects(
+                DanmuEffect.stored(KV.get(KVKeys.DANMU_EFFECT, "")),
+                KV.get(KVKeys.DANMU_EFFECT_CHANCE, DanmuEffects().chance),
+                KV.get(KVKeys.DANMU_EFFECT_STRENGTH, DanmuEffects().strength),
+            ),
         ).normalized(),
         api = KV.get(KVKeys.DANMU_API, ""),
         autoOrder = KV.get(KVKeys.DANMU_AUTO_ORDER, 0).coerceIn(0, 2),
@@ -106,6 +113,9 @@ object DanmuSettingsState {
         if (style.verticalGap != old.verticalGap) KV.put(KVKeys.DANMU_VERTICAL_GAP, style.verticalGap)
         if (style.horizontalGap != old.horizontalGap) KV.put(KVKeys.DANMU_HORIZONTAL_GAP, style.horizontalGap)
         if (style.reserve != old.reserve) KV.put(KVKeys.DANMU_RESERVE, style.reserve)
+        if (style.effects.mode != old.effects.mode) KV.put(KVKeys.DANMU_EFFECT, style.effects.mode.name)
+        if (style.effects.chance != old.effects.chance) KV.put(KVKeys.DANMU_EFFECT_CHANCE, style.effects.chance)
+        if (style.effects.strength != old.effects.strength) KV.put(KVKeys.DANMU_EFFECT_STRENGTH, style.effects.strength)
         if (style.color != old.color) {
             KV.put(KVKeys.DANMU_COLOR_MODE, style.color.name)
             KV.put(KVKeys.DANMU_RANDOM_COLOR, style.color == DanmuColor.RANDOM)
@@ -144,6 +154,9 @@ object DanmuSettingsState {
         KV.delete(KVKeys.DANMU_VERTICAL_GAP)
         KV.delete(KVKeys.DANMU_HORIZONTAL_GAP)
         KV.delete(KVKeys.DANMU_RESERVE)
+        KV.delete(KVKeys.DANMU_EFFECT)
+        KV.delete(KVKeys.DANMU_EFFECT_CHANCE)
+        KV.delete(KVKeys.DANMU_EFFECT_STRENGTH)
         current = load()
     }
 
