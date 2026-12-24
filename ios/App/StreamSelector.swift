@@ -61,7 +61,12 @@ struct StreamStatus: View {
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
             if let message {
                 VStack(spacing: 10) {
-                    ProgressView().tint(.white)
+                    if let feature = playback.currentFeature, !feature.video.poster.isEmpty, !playback.isLive,
+                       playback.resolving || playback.waitingForFirstFrame {
+                        LoadingDisc(video: feature.video, site: feature.site)
+                    } else {
+                        ProgressView().tint(.white)
+                    }
                     Text(message).font(.subheadline.monospacedDigit())
                 }.foregroundStyle(.white).padding(16)
                     .background(.black.opacity(0.56), in: RoundedRectangle(cornerRadius: 14))

@@ -88,8 +88,51 @@ struct DetailView: View {
     var body: some View {
         if source?.isDouban == true || (source?.isWidgetFeed == true && summary.lines.isEmpty) {
             FeatureResults(item: summary, chart: source, routes: routes)
+        } else if let source, source.isDirectoryFeed || source.catPawHasEpisodes {
+            DirectoryFeature(summary: summary, source: source, routes: routes)
         } else {
             VideoDetails(summary: summary, source: source)
+        }
+    }
+}
+
+private struct DirectoryFeature: View {
+    let summary: Video
+    let source: SourceSite
+    @ObservedObject var routes: FeatureRoutes
+    @EnvironmentObject private var library: LibraryModel
+    @State private var detail: Video?
+    @State private var message: String?
+    @State private var revision = 0
+
+    var body: some View {
+        Group {
+            if let detail {
+                if detail.firstFeature != nil {
+                    EditionDetail(item: detail, site: source, routes: routes)
+                } else {
+                    VideoDetails(summary: detail, source: source)
+                }
+            } else if let message {
+                VStack(spacing: 14) {
+                    Text(message).foregroundStyle(.secondary)
+                    Button("重新加载选集") { revision += 1 }
+                }.padding()
+            } else {
+                ProgressView("正在获取选集")
+            }
+        }.task(id: revision) {
+            guard detail == nil else { return }
+            message = nil
+            do {
+                let result = try await library.detail(summary, source: source)
+                try Task.checkCancellation()
+                detail = result.firstFeature == nil && summary.firstFeature != nil ? summary : result
+            } catch {
+                guard !Task.isCancelled else { return }
+                if summary.firstFeature != nil { detail = summary }
+                else { message = error.localizedDescription }
+            }
         }
     }
 }

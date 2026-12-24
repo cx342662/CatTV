@@ -89,7 +89,8 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
         [IJKFFMoviePlayerController setLogReport:NO];
         [IJKFFMoviePlayerController setLogLevel:k_IJK_LOG_SILENT];
         IJKFFOptions *options = [IJKFFOptions optionsByDefault];
-        [options setPlayerOptionIntValue:1 forKey:@"videotoolbox"];
+        BOOL software = [NSUserDefaults.standardUserDefaults boolForKey:@"CatTV.softwareDecode"];
+        [options setPlayerOptionIntValue:software ? 0 : 1 forKey:@"videotoolbox"];
         [options setPlayerOptionValue:@"fcc-i420" forKey:@"overlay-format"];
         [options setFormatOptionIntValue:15000000 forKey:@"rw_timeout"];
         if (!url.isFileURL) {
@@ -141,7 +142,23 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
     mpv_set_option_string(_mpv, "terminal", "no");
     mpv_set_option_string(_mpv, "vo", "libmpv");
     mpv_set_option_string(_mpv, "keepaspect", "no");
-    mpv_set_option_string(_mpv, "hwdec", "videotoolbox-copy");
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    BOOL software = [defaults boolForKey:@"CatTV.softwareDecode"];
+    mpv_set_option_string(_mpv, "hwdec", software ? "no" : "videotoolbox-copy");
+    NSInteger forward = [defaults integerForKey:@"CatTV.mpvCacheMB"];
+    NSInteger back = [defaults integerForKey:@"CatTV.mpvBackMB"];
+    if ([@[@32, @64, @100, @150, @256] containsObject:@(forward)]) {
+        NSString *amount = [NSString stringWithFormat:@"%ldMiB", (long)forward];
+        mpv_set_option_string(_mpv, "cache", "yes");
+        mpv_set_option_string(_mpv, "demuxer-max-bytes", amount.UTF8String);
+    }
+    if ([@[@8, @16, @32, @64, @100] containsObject:@(back)]) {
+        NSString *amount = [NSString stringWithFormat:@"%ldMiB", (long)back];
+        mpv_set_option_string(_mpv, "demuxer-max-back-bytes", amount.UTF8String);
+    }
+    if ([defaults objectForKey:@"CatTV.mpvDrop"]) {
+        mpv_set_option_string(_mpv, "framedrop", [defaults boolForKey:@"CatTV.mpvDrop"] ? "vo" : "no");
+    }
     mpv_set_option_string(_mpv, "network-timeout", "15");
     if (mpv_initialize(_mpv) < 0) return NO;
     mpv_render_param options[] = {

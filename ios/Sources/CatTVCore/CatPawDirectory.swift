@@ -72,6 +72,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
     let hasCharts: Bool
     let hasDrives: Bool
     public var schema: Int? = nil
+    var feeds: [URL]? = nil
 
     public static func recognizes(_ url: URL) -> Bool {
         let path = url.path.lowercased()
@@ -93,6 +94,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         if hasCharts {
             sites.append(["key":"catpaw.douban","name":"豆瓣榜单","type":3,"api":"csp_Douban","searchable":0])
         }
+        sites.append(contentsOf: feedEntries)
         for site in CatPawSite.allCases {
             guard let group = homes[site.rawValue], !group.isEmpty else { continue }
             let name = site.webOnly || site == .pan123ziyuan || site == .leijing ? site.label : site.label + "｜4K"
@@ -103,10 +105,11 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         if hasDrives {
             sites.append(["key":"catpaw.mypan","name":"我的网盘","type":3,"api":"csp_MyPanGuard","searchable":0])
         }
-        return try JSONSerialization.data(withJSONObject: ["sites":sites], options: [.sortedKeys,.withoutEscapingSlashes])
+        return try JSONSerialization.data(withJSONObject: ["sites":sites, "catpawSchema":3], options: [.sortedKeys,.withoutEscapingSlashes])
     }
 
     func apply(to config: inout SourceConfiguration) {
+        appendFeeds(to: &config)
         for i in config.sites.indices {
             let site = config.sites[i]
             guard let key = site.catPawKind, !site.canLoadCatalog,
@@ -260,11 +263,14 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         }
         let defaults = #"\bkey\s*:\s*['"]([a-z0-9]{1,28})['"]\s*,\s*name\s*:\s*['"][^'"]{1,150}['"]\s*,\s*defaultSite\s*:\s*['"](https?://[^"'\s]{1,200})['"]"#
         for row in matches(defaults, in: script, limit: 48) where row.count == 2 { append(row[0], row[1]) }
-        guard !groups.isEmpty else {
+        let feedPattern = #"['"](https://[a-z0-9.-]{3,180}/api\.php/provide/vod/?)['"]"#
+        let candidates = matches(feedPattern, in: script, limit: 20).compactMap(\.first)
+        let feeds = try await discoverFeeds(candidates, read: read)
+        guard !groups.isEmpty || !feeds.isEmpty else {
             throw SourceError.invalidConfiguration("已识别猫爪脚本，但未读到可用的公开站点地址。可以导入猫爪服务的 /config。")
         }
         let charts = script.contains("key:\"douban\"") || script.contains("key:'douban'")
         let drives = script.contains("key:\"mypan\"") || script.contains("key:'mypan'")
-        return Self(homes: groups, hasCharts: charts, hasDrives: drives, schema: 2)
+        return Self(homes: groups, hasCharts: charts, hasDrives: drives, schema: 3, feeds: feeds)
     }
 }

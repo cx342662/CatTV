@@ -30,11 +30,11 @@ struct EditionDetail: View {
         let history = history
         let source = site
         let entry = item
-        let options = PlaybackAlternatives(owner: owner, history: history, library: library, routes: routes)
+        let options = PlaybackAlternatives(owner: owner, history: history, library: library, routes: routes.choices.isEmpty ? nil : routes)
         lineID = line.id
         playback.start(video: entry, source: source, line: line, episode: episode,
                        alternatives: options, resume: { history.resumePosition(source: source, video: entry, episode: $0) },
-                       progress: { history.record(source: source, video: entry, episode: $0, position: $1) },
+                       progress: { [weak player = playback] in history.record(source: source, video: entry, episode: $0, position: $1, duration: player?.durationSeconds) },
                        season: info.filter)
         expanded = true
     }
@@ -77,13 +77,18 @@ struct EditionDetail: View {
     private func controls(_ line: PlaybackLine?) -> some View {
         HStack(spacing: 12) {
             if let line {
-                let resume = history.lastViewed(source: site, video: item, lines: [line])
+                let last = history.lastViewed(source: site, video: item, lines: [line])
+                let restricted = last.map { value in
+                    item.publicDurations.map { ($0[value.episode.address] ?? 0) <= 0 } ?? false
+                } ?? false
+                let resume = restricted ? nil : last
                 let available = line.featureEpisodes.first { episode in
                     guard let durations = item.publicDurations else { return true }
                     return (durations[episode.address] ?? 0) > 0
                 }
                 if let episode = resume?.episode ?? available ?? line.featureEpisodes.first {
-                    ResumeCapsule(last: resume) { play(line, episode) }
+                    let percent = resume.flatMap { history.percent(source: site, video: item, episode: $0.episode) }
+                    ResumeCapsule(last: resume, percent: percent) { play(line, episode) }
                         .accessibilityIdentifier("play-feature")
                         .accessibilityValue(resume.map { ProgressClock.label($0.seconds) } ?? "")
                 }

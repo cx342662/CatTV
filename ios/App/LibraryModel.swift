@@ -70,6 +70,7 @@ final class LibraryModel: ObservableObject {
         }
         return SearchScope.filtered(candidates).sorted { first, second in
             let rank: (SourceSite) -> Int = { site in
+                if site.isDirectoryFeed { return -2 }
                 if site.catPawHasEpisodes { return -1 }
                 if site.isCompanion { return 2 }
                 if site.isCatPawDirectory || site.isHuBan { return 3 }
@@ -287,7 +288,7 @@ final class LibraryModel: ObservableObject {
         let total = configuration?.sites.count ?? 0
         let usable = configuration?.sites.filter(\.canLoadCatalog).count ?? 0
         let live = configuration?.lives?.count ?? 0
-        if updatingCatPaw || configuration?.sites.contains(where: \.isCatPawDirectory) == true {
+        if updatingCatPaw || configuration?.sites.contains(where: { $0.isCatPawDirectory || $0.isDirectoryFeed }) == true {
             importMessage = "已保存 · 点播 \(total) 个 · 直播 \(live) 个"
         } else if site?.isWidgetFeed == true && total == 1 {
             importMessage = "已保存模块片单。只有明确提供视频直链的条目可直接播放。"
@@ -360,7 +361,7 @@ final class LibraryModel: ObservableObject {
     }
     var catPawURL: URL? {
         guard paired == nil, let document = collection.active, let origin = document.origin else { return nil }
-        if CatPawDirectory.recognizes(origin), configuration?.sites.contains(where: \.isCatPawDirectory) == true {
+        if CatPawDirectory.recognizes(origin), configuration?.sites.contains(where: { $0.isCatPawDirectory || $0.isDirectoryFeed }) == true {
             return origin
         }
         guard let raw = try? SourceConfiguration.decode(document.data, baseURL: origin) else { return nil }
@@ -383,7 +384,10 @@ final class LibraryModel: ObservableObject {
         catPawDocument = document
         let older = document.catPawDirectory?.schema == nil &&
             configuration?.sites.contains(where: { $0.api.lowercased().hasPrefix("csp_aipan1me") && $0.needsPlugin }) == true
-        if (document.catPawDirectory == nil || older) && !CatPawDirectory.recognizes(origin) {
+        let standalone = CatPawDirectory.recognizes(origin)
+        let oldIndex = standalone && configuration?.sites.contains(where: { $0.api.hasPrefix("catpaw:") }) == true &&
+            (try? JSONSerialization.jsonObject(with: document.data) as? [String: Any])?["catpawSchema"] == nil
+        if oldIndex || (!standalone && (document.catPawDirectory == nil || older || document.catPawDirectory?.schema == 2)) {
             refreshCatPaw()
         } else {
             showCatPawCount()
@@ -392,7 +396,8 @@ final class LibraryModel: ObservableObject {
 
     private func showCatPawCount() {
         let count = configuration?.sites.filter(\.isCatPawDirectory).count ?? 0
-        catPawStatus = "已读取 \(count) 个猫源目录。打开影片后核对选集或网盘分享。"
+        let feeds = configuration?.sites.filter(\.isDirectoryFeed).count ?? 0
+        catPawStatus = "已读取 \(count) 个猫源目录、\(feeds) 个直连接口。仅有选集的影片可直接起播。"
     }
 
     func refreshCatPaw() {

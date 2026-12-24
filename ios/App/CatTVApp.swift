@@ -46,6 +46,7 @@ private struct SourcePicker: View {
         if let action = site.localAction { return action.rawValue }
         if updatingCatPaw && site.isCatPawCandidate { return "正在读取猫源…" }
         if site.publicCSPHome != nil { return "网页入口" }
+        if site.isDirectoryFeed { return "猫源 · 直连选集" }
         if site.isCatPawServer { return "猫爪服务" }
         if site.isCatPawDirectory { return site.catPawHasEpisodes ? "猫源 · 选集" : "猫源 · 网盘" }
         if site.isHuBan { return site.huBanHome == nil ? "需主页地址" : "网盘目录" }
@@ -631,7 +632,7 @@ struct VideoDetails: View {
         let position = changingLine && sameEpisode ? playback.elapsedSeconds : nil
         playback.start(video: video, source: source, line: line, episode: episode, parser: selectedParser, alternatives: alternatives,
                        resume: { history.resumePosition(source: source, video: video, episode: $0) },
-                       progress: { history.record(source: source, video: video, episode: $0, position: $1) },
+                       progress: { [weak player = playback] in history.record(source: source, video: video, episode: $0, position: $1, duration: player?.durationSeconds) },
                        inheritedPosition: position, season: info.filter)
     }
     @ViewBuilder private var details: some View {
@@ -660,7 +661,7 @@ struct VideoDetails: View {
             let active = entries.first { $0.id == lineIndex } ?? entries.first
             if let source, playback.activeLineID == nil,
                let saved = userLibrary.lastViewed(source: source, video: video, lines: entries) {
-                ResumeCapsule(last: saved) {
+                ResumeCapsule(last: saved, percent: userLibrary.percent(source: source, video: video, episode: saved.episode)) {
                     lineIndex = saved.line.id
                     play(video, source: source, line: saved.line, episode: saved.episode)
                 }.accessibilityIdentifier("continue-last-playback")

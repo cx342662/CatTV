@@ -315,6 +315,12 @@ public actor CatalogRepository {
         return try JSONDecoder().decode(CatalogResponse.self, from: VODResponse.normalize(data))
     }
     public func requestData(site: SourceSite, parameters: [String: String]) async throws -> Data {
+        if site.isDirectoryFeed {
+            var request = try Self.makeRequest(site: site, address: site.api, parameters: parameters)
+            request.allHTTPHeaderFields = ["User-Agent": "CatTV/0.1.0 (iOS)"]
+            request.httpShouldHandleCookies = false
+            return try await directoryPage(request)
+        }
         if site.isCatPawServer {
             if !initializedCatPaw.contains(site.api) {
                 _ = try await directoryPage(CatPawAPI.request(site: site, parameters: nil))

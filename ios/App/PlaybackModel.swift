@@ -255,7 +255,11 @@ final class PlaybackModel: ObservableObject {
     @Published private(set) var recoveryNotice: String?
     @Published private(set) var currentFeature: (owner: UUID, site: SourceSite, video: Video)?
 
+    private var sessionKernel: Kernel?
     private var preferredKernel: Kernel {
+        sessionKernel ?? defaultKernel
+    }
+    var defaultKernel: Kernel {
         Kernel(rawValue: UserDefaults.standard.string(forKey: "CatTV.kernel") ?? "") ?? .system
     }
     var temporarySpeed: Float {
@@ -446,7 +450,7 @@ final class PlaybackModel: ObservableObject {
         currentFeature = (alternatives.owner, match.site, match.video)
         selectedParser = nil
         resume = { history.resumePosition(source: match.site, video: match.video, episode: $0) }
-        onProgress = { history.record(source: match.site, video: match.video, episode: $0, position: $1) }
+        onProgress = { [weak self] in history.record(source: match.site, video: match.video, episode: $0, position: $1, duration: self?.durationSeconds) }
         loadSkipSettings()
         activeLineID = match.line.id
         recoveryNotice = "切换站点 · " + match.site.name + " · " + match.episode.name
@@ -464,11 +468,25 @@ final class PlaybackModel: ObservableObject {
     }
 
     func selectKernel(_ next: Kernel) {
-        guard next != kernel, !resolving else { return }
+        guard !resolving else { return }
+        UserDefaults.standard.set(next.rawValue, forKey: "CatTV.kernel")
+        sessionKernel = nil
+        applyKernel(next)
+    }
+
+    var canSwitchKernel: Bool { !resolving && mediaURL != nil && currentEpisode != nil }
+
+    func selectTemporaryKernel(_ next: Kernel) {
+        guard canSwitchKernel else { return }
+        sessionKernel = next
+        applyKernel(next)
+    }
+
+    private func applyKernel(_ next: Kernel) {
+        guard next != kernel else { return }
         clearPreload()
         beginEpisode()
         kernel = next
-        UserDefaults.standard.set(next.rawValue, forKey: "CatTV.kernel")
         guard let url = mediaURL, let episode = currentEpisode else { return }
         let seconds = isLive ? 0 : (wantedPosition ?? currentSeconds)
         let paused = pausedByUser
@@ -547,7 +565,7 @@ final class PlaybackModel: ObservableObject {
                 return
             }
         }
-        if abs(seconds - lastProgressSave) >= 5 {
+        if !resumeSeekPending, wantedPosition == nil, abs(seconds - lastProgressSave) >= 5 {
             onProgress?(episode, seconds)
             lastProgressSave = seconds
         }
@@ -678,6 +696,9 @@ final class PlaybackModel: ObservableObject {
         embeddedURL = nil
         officialEpisodePage = nil
         if scopedFile != nil || selectedFiles != nil { stop() }
+        if self.alternatives?.owner != alternatives?.owner || (alternatives == nil && self.video?.id != video.id) {
+            sessionKernel = nil
+        }
         saveProgress()
         detachItem()
         clearPreload()
@@ -924,7 +945,7 @@ final class PlaybackModel: ObservableObject {
     }
     private func saveProgress() {
         let seconds = wantedPosition ?? currentSeconds
-        if let currentEpisode, hasItem, seconds.isFinite, seconds > 0, !resumeSeekPending { onProgress?(currentEpisode, seconds) }
+        if let currentEpisode, hasItem, seconds.isFinite, seconds > 0, !resumeSeekPending, wantedPosition == nil { onProgress?(currentEpisode, seconds) }
     }
     func setLANProxy(_ enabled: Bool) {
         allowLANProxy = enabled
@@ -1024,7 +1045,12 @@ final class PlaybackModel: ObservableObject {
         task?.cancel(); token = UUID(); resolving = false
         cancelWebParsing()
         let previousProxy = proxy; proxy = nil
-        Task { await previousProxy?.stop() }
+        let shouldClear = UserDefaults.standard.bool(forKey: "CatTV.clearOnStop")
+        Task {
+            await previousProxy?.stop()
+            if shouldClear { SegmentCache.store.removeAllCachedResponses() }
+        }
+        sessionKernel = nil
         if let timeObserver { player.removeTimeObserver(timeObserver); self.timeObserver = nil }
         setStopTimer(minutes: nil)
         releaseEngine()

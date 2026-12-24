@@ -204,7 +204,7 @@ public actor PlaybackResolver {
     }
     public func prepare(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil) async throws -> (ResolvedPlayback, [URL: Data]) {
         let resource = try await resolveResource(site: site, episode: episode, line: line, parser: parser)
-        guard site.catPawHasEpisodes, resource.url.pathExtension.lowercased() == "m3u8" else {
+        guard site.catPawHasEpisodes || site.isDirectoryFeed, resource.url.pathExtension.lowercased() == "m3u8" else {
             return (resource, [:])
         }
         let playlists = try await CatPawStream.load(resource, using: repository)
@@ -212,6 +212,13 @@ public actor PlaybackResolver {
     }
 
     public func resolveResource(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil) async throws -> ResolvedPlayback {
+        if site.isDirectoryFeed {
+            guard let media = URL(string: episode.address), CatPawDirectory.external(media),
+                  ["m3u8","mp4","mov","m4v","mkv"].contains(media.pathExtension.lowercased()) else {
+                throw SourceError.invalidConfiguration("本集没有返回直连视频，请更换线路。")
+            }
+            return ResolvedPlayback(url: media, headers: ["User-Agent": "CatTV/0.1.0 (iOS)"])
+        }
         if site.catPawKind == .pianku, site.isCatPawDirectory {
             let request = try CatPawPlayer.request(site, episode.address)
             guard let page = request.url else { throw SourceError.invalidURL }

@@ -5,6 +5,8 @@ import CatTVCore
 struct ExpandedPlayer: View {
     @EnvironmentObject private var playback: PlaybackModel
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("CatTV.cornerTitle") private var cornerTitle = false
+    @AppStorage("CatTV.showStreamInfo") private var showStreamInfo = true
     @State private var controls = true
     @StateObject private var picture = FullScreenPicture()
     @State private var pullingToWindow = false
@@ -84,6 +86,15 @@ struct ExpandedPlayer: View {
                       systemImage: episodeStep > 0 ? "forward.end.fill" : "backward.end.fill")
                     .padding().background(.ultraThinMaterial, in: Capsule())
                     .environment(\.colorScheme, .dark).allowsHitTesting(false)
+            }
+            if !controls && cornerTitle && !playback.title.isEmpty {
+                VStack {
+                    Spacer()
+                    Text(playback.title + "  " + playback.episodeName)
+                        .lineLimit(1).font(.caption.weight(.medium)).foregroundStyle(.white)
+                        .padding(.vertical, 5).padding(.horizontal, 12).background(.black.opacity(0.4), in: Capsule())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.padding(14).allowsHitTesting(false)
             }
             if !controls && showMini && playback.durationSeconds > 0 && !playback.isLive {
                 VStack(spacing: 0) {
@@ -258,7 +269,9 @@ struct ExpandedPlayer: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playback.title + "  " + playback.episodeName).lineLimit(1)
                         .accessibilityIdentifier("expanded-title")
-                    StreamInfo().font(.caption2).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                    if showStreamInfo {
+                        StreamInfo().font(.caption2).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                    }
                 }
                 Spacer()
                 icon(playback.stopDeadline == nil ? "timer" : "timer.circle.fill",
@@ -270,6 +283,7 @@ struct ExpandedPlayer: View {
             }.padding(.horizontal, 8).background(.black.opacity(0.45))
             Spacer()
             VStack(spacing: 2) {
+                FullScreenRoutes(episodes: $episodes, reveal: reveal)
                 HStack {
                     Text(clock(preview ?? playback.elapsedSeconds))
                         .accessibilityIdentifier("expanded-time")

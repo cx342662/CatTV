@@ -2,6 +2,7 @@ import SwiftUI
 import CatTVCore
 
 struct CacheSettingsView: View {
+    @AppStorage("CatTV.clearOnStop") private var clearOnStop = false
     @State private var disk = 0
     @State private var memory = 0
     @State private var segments = 0
@@ -18,6 +19,7 @@ struct CacheSettingsView: View {
                     refresh()
                 }
                 LabeledContent("已使用", value: ByteCountFormatter.string(fromByteCount: Int64(segments), countStyle: .file))
+                Toggle("停止播放时清理分片", isOn: $clearOnStop)
                 Button("清理分片缓存") { SegmentCache.store.removeAllCachedResponses(); refresh() }
                 Text("下次播放生效。仅缓存允许缓存的公开 TS 和 M4S 分片。直连 HLS 启用缓存后通过本机代理播放，可能影响 AirPlay。").font(.caption)
             }

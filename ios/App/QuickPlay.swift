@@ -37,7 +37,7 @@ struct QuickPlay {
         let options = PlaybackAlternatives(owner: owner, history: history, library: library, routes: routes)
         playback.start(video: video, source: site, line: line, episode: episode, alternatives: options,
                        resume: { history.resumePosition(source: site, video: video, episode: $0) },
-                       progress: { history.record(source: site, video: video, episode: $0, position: $1) })
+                       progress: { [weak playback] in history.record(source: site, video: video, episode: $0, position: $1, duration: playback?.durationSeconds) })
     }
 }
 
@@ -67,13 +67,14 @@ struct QuickPlayButton: View {
     var body: some View {
         VStack(spacing: 0) {
             if let pick = QuickPlay.preferred(routes.choices, siteKey: siteKey, history: history) {
+                let percent = history.percent(source: pick.site, video: pick.video, episode: pick.episode)
                 Button {
                     pick.start(owner: owner, routes: routes, library: library, history: history, playback: playback)
                     expanded = true
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "play.fill")
-                        Text(pick.seconds > 0 ? "继续播放" : "播放正片").font(.headline).fixedSize()
+                        Text(pick.seconds > 0 ? "继续播放" + (percent.map { " · \($0)%" } ?? "") : "播放正片").font(.headline).fixedSize()
                         Spacer(minLength: 0)
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(pick.site.name).lineLimit(1)
@@ -81,7 +82,8 @@ struct QuickPlayButton: View {
                                 .lineLimit(1)
                         }.font(.caption)
                     }.padding(.horizontal, 18).frame(maxWidth: .infinity, minHeight: 54)
-                        .foregroundStyle(.white).background(Color.accentColor, in: Capsule())
+                        .foregroundStyle(.white).background { ResumeFill(percent: percent) }
+                        .background(Color.accentColor, in: Capsule())
                 }.buttonStyle(.plain).padding(.bottom, 10).accessibilityIdentifier("play-matched-feature")
             }
         }

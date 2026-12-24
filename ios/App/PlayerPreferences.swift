@@ -17,15 +17,30 @@ struct PlayerPreferences: View {
     @AppStorage("CatTV.doubleTapSeek") private var quickSeek = false
     @AppStorage("CatTV.episodeDescending") private var descending = false
 
+    @AppStorage("CatTV.featureLandscape") private var landscape = true
+    @AppStorage("CatTV.rememberProgress") private var remember = true
+    @AppStorage("CatTV.cornerTitle") private var cornerTitle = false
+    @AppStorage("CatTV.showStreamInfo") private var showStreamInfo = true
+
     var body: some View {
         Form {
+            Section {
+                Toggle("正片默认横屏播放", isOn: $landscape)
+                Toggle("记忆播放进度", isOn: $remember)
+                Toggle("隐藏控制栏后保留片名", isOn: $cornerTitle)
+                Toggle("控制栏显示媒体信息", isOn: $showStreamInfo)
+                NavigationLink("解码与内核") { DecoderPreferences() }
+                NavigationLink("缓存管理") { CacheSettingsView() }
+            } header: { Text("播放体验") } footer: {
+                Text("关闭记忆后不再记录或恢复点播进度。已保存的记录会保留。")
+            }
             Section {
                 Toggle("先尝试同集备用地址", isOn: $autoAddress)
                 Toggle("打开失败时切换内核", isOn: $autoKernel)
                 Toggle("自动切换同集线路", isOn: $autoLine)
                 Toggle("自动在其他站点查找同一集", isOn: $autoSource)
             } header: { Text("播放失败时") } footer: {
-                Text("下一集仍用默认内核。换站只在当前配置的可搜索站点中按片名查找，找不到同集就停止。")
+                Text("全屏临时切换的内核会保持到本次播放结束。换站只在当前配置的可搜索站点中按片名查找，找不到同集就停止。")
             }
             Section {
                 Toggle("连续播放下一集", isOn: $playNext)

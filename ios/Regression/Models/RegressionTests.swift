@@ -94,6 +94,58 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testDirectoryFeedFailureFindsSameEpisodeAndStops() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let library = LibraryModel(storage: try directory().appendingPathComponent("sources.json"))
+        library.configurationURL = server.baseURL + "/chart-test.json"
+        await library.importConfiguration()
+        let history = UserLibrary(file: try directory().appendingPathComponent("history.json"))
+        let raw = #"{"sites":[{"key":"catpaw.feed.test.invalid","name":"Test","type":1,"api":"https://test.invalid/api.php/provide/vod/"}]}"#
+        let source = try XCTUnwrap(SourceConfiguration.decode(Data(raw.utf8)).sites.first)
+        XCTAssertTrue(source.isDirectoryFeed)
+        let original = #"{"vod_id":"failed","vod_name":"CI Route","vod_year":2026,"vod_play_url":"第01集$https://stream.invalid/master.m3u8"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(original.utf8))
+        let first = try XCTUnwrap(video.firstFeature)
+        let repository = CatalogRepository(directoryReader: { request in
+            XCTAssertEqual(request.url?.host, "stream.invalid")
+            return Data("<html>not a playlist</html>".utf8)
+        })
+        let player = PlaybackModel(resolver: PlaybackResolver(repository: repository))
+        defer { player.stop() }
+        let options = PlaybackAlternatives(owner: UUID(), history: history, library: library, routes: nil)
+        player.start(video: video, source: source, line: first.line, episode: first.episode, alternatives: options,
+                     resume: { _ in 8 }, progress: { _,_ in XCTFail("The invalid playlist should not be recorded") })
+        try await waitUntil(seconds: 45) { player.isPlaying && player.elapsedSeconds >= 7 }
+        let key = try XCTUnwrap(player.currentFeature?.site.key)
+        XCTAssertTrue(["route7", "route8"].contains(key))
+        XCTAssertEqual(player.episodeName, "Episode 1")
+        player.stop()
+        XCTAssertNil(player.currentFeature)
+        XCTAssertNil(player.player.currentItem)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+    }
+
+    @MainActor
+    func testTemporaryKernelKeepsDefault() async throws {
+        let file = try XCTUnwrap(Bundle(for: FixtureServer.self).resourceURL).appendingPathComponent("fixtures/test.mp4")
+        let model = PlaybackModel()
+        let original = model.defaultKernel
+        defer { model.stop(); model.selectKernel(original) }
+        model.selectKernel(.system)
+        try model.playPersonalMedia(file, title: "Local")
+        try await waitUntil { model.isPlaying && model.elapsedSeconds > 1 }
+        XCTAssertTrue(model.canSwitchKernel)
+        model.selectTemporaryKernel(.mpv)
+        XCTAssertEqual(model.kernel, .mpv)
+        XCTAssertEqual(model.defaultKernel, .system)
+        XCTAssertNotNil(model.engineSurface)
+        model.stop()
+        XCTAssertEqual(model.kernel, .system)
+        XCTAssertFalse(model.canSwitchKernel)
+    }
+
+    @MainActor
     func testSearchAfterFailureRecordsOnlyReplacement() async throws {
         let server = try FixtureServer()
         defer { server.stop() }
@@ -234,10 +286,23 @@ final class RegressionTests: XCTestCase {
         playback.stop()
         let file = try directory().appendingPathComponent("capsule.json")
         let store = UserLibrary(file: file)
+        store.record(source: site, video: video, episode: one, position: 84, duration: 200)
+        XCTAssertEqual(store.percent(source: site, video: video, episode: one), 42)
         store.record(source: site, video: video, episode: one, position: 95)
         store.record(source: site, video: video, episode: two, position: 3740)
         let reopened = UserLibrary(file: file)
         XCTAssertEqual(reopened.history.count, 1)
+        XCTAssertEqual(reopened.percent(source: site, video: video, episode: one), 47)
+        XCTAssertNil(reopened.percent(source: site, video: video, episode: two))
+        let flag = "CatTV.rememberProgress"
+        let settings = UserDefaults.standard
+        let prior = settings.object(forKey: flag)
+        defer { settings.set(prior, forKey: flag) }
+        settings.set(false, forKey: flag)
+        reopened.record(source: site, video: video, episode: one, position: 170)
+        XCTAssertEqual(reopened.resumePosition(source: site, video: video, episode: one), 0)
+        XCTAssertNil(reopened.lastViewed(source: site, video: video, lines: video.lines))
+        settings.set(true, forKey: flag)
         XCTAssertEqual(reopened.resumePosition(source: site, video: video, episode: one), 95)
         XCTAssertEqual(reopened.lastViewed(source: site, video: video, lines: video.playbackLines(season: 2))?.seconds, 3740)
         XCTAssertEqual(ProgressClock.label(3740), "01:02:20")
