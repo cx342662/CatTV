@@ -192,6 +192,42 @@ public actor CatalogRepository {
         return merged
     }
     private var initializedCatPaw = Set<String>()
+    private var startingCatPaw = [String: Task<Data, Error>]()
+    private var generation = UUID()
+
+    func initializeCatPaw(_ site: SourceSite) async throws -> Data {
+        let key = site.key + "\n" + site.api
+        if let task = startingCatPaw[key] { return try await task.value }
+        let started = ProcessInfo.processInfo.systemUptime
+        let expected = generation
+        let reader = directoryReader
+        let request = try CatPawAPI.request(site: site, parameters: nil)
+        let task = Task { try await reader(request) }
+        startingCatPaw[key] = task
+        defer {
+            if generation == expected { startingCatPaw[key] = nil }
+            CatalogTimings.shared.record(site, since: started)
+        }
+        let data = try await task.value
+        guard expected == generation else { throw CancellationError() }
+        initializedCatPaw.insert(key)
+        return data
+    }
+
+    func dispose() {
+        generation = UUID()
+        for task in startingCatPaw.values { task.cancel() }
+        startingCatPaw.removeAll()
+        initializedCatPaw.removeAll()
+        ruleCache.removeAll()
+        extensionCache.removeAll()
+    }
+
+    func mediaCookies(site: SourceSite, url: URL) -> [HTTPCookie] {
+        guard let base = URL(string: site.api), SourceConfiguration.sameServer(url, as: base),
+              !site.isCompanion, !site.isDirectoryFeed, !site.isCatPawServer, [0,1,4].contains(site.type) else { return [] }
+        return (session.configuration.httpCookieStorage?.cookies(for: url) ?? []).filter { MediaPolicy.matches($0, url: url) }
+    }
     private var preferredHomes = [String: URL]()
     private let directoryReader: @Sendable (URLRequest) async throws -> Data
 
@@ -317,6 +353,10 @@ public actor CatalogRepository {
         return try JSONDecoder().decode(CatalogResponse.self, from: VODResponse.normalize(data))
     }
     public func requestData(site: SourceSite, parameters: [String: String]) async throws -> Data {
+        try await invoke(SourceOperation(parameters: parameters), site: site, parameters: parameters, trace: nil)
+    }
+
+    func transport(site: SourceSite, parameters: [String: String], trace: PlaybackTrace?) async throws -> Data {
         if site.isDirectoryFeed {
             var request = try Self.makeRequest(site: site, address: site.api, parameters: parameters)
             request.allHTTPHeaderFields = ["User-Agent": "CatTV/0.1.0 (iOS)"]
@@ -324,11 +364,9 @@ public actor CatalogRepository {
             return try await directoryPage(request)
         }
         if site.isCatPawServer {
-            if !initializedCatPaw.contains(site.api) {
-                let started = ProcessInfo.processInfo.systemUptime
-                defer { CatalogTimings.shared.record(site, since: started) }
-                _ = try await directoryPage(CatPawAPI.request(site: site, parameters: nil))
-                initializedCatPaw.insert(site.api)
+            if !initializedCatPaw.contains(site.key + "\n" + site.api) {
+                _ = try await invoke(.initialize, site: site, parameters: [:], trace: trace)
+                try Task.checkCancellation()
             }
             let bytes = try await directoryPage(CatPawAPI.request(site: site, parameters: parameters))
             return try CatPawAPI.response(bytes, parameters: parameters)
@@ -355,7 +393,7 @@ public actor CatalogRepository {
             }
             if !text.isEmpty { parameters["extend"] = text }
         }
-        return try await transfer(Self.makeRequest(site: site, address: site.api, parameters: parameters))
+        return try await transfer(Self.makeRequest(site: site, address: site.api, parameters: parameters), trace: trace)
     }
     public static func makeRequest(site: SourceSite, address: String, parameters: [String: String]) throws -> URLRequest {
         guard var components = URLComponents(string: address), ["https", "http"].contains(components.scheme?.lowercased() ?? ""), components.host != nil else { throw SourceError.invalidURL }
@@ -379,9 +417,10 @@ public actor CatalogRepository {
         }
         return request
     }
-    private func transfer(_ request: URLRequest) async throws -> Data {
+    private func transfer(_ request: URLRequest, trace: PlaybackTrace? = nil) async throws -> Data {
         let (data, response) = try await session.data(for: request, delegate: MediaRedirectPolicy())
         guard let http = response as? HTTPURLResponse else { throw SourceError.invalidURL }
+        trace?.http(.parser, code: http.statusCode, type: http.mimeType)
         guard (200..<300).contains(http.statusCode) else { throw SourceError.httpStatus(http.statusCode) }
         return data
     }

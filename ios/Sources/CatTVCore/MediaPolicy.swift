@@ -89,6 +89,10 @@ final class MediaRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Se
             }
         }
         if let jar = session.configuration.httpCookieStorage {
+            if let field = response.value(forHTTPHeaderField: "Set-Cookie") {
+                let received = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": field], for: source)
+                jar.setCookies(received, for: source, mainDocumentURL: source)
+            }
             let updates = (jar.cookies(for: dest) ?? []).filter { MediaPolicy.matches($0, url: dest) }
             next.setValue(MediaPolicy.cookieHeader(next.value(forHTTPHeaderField: "Cookie"), updates: updates), forHTTPHeaderField: "Cookie")
         }

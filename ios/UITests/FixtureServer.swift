@@ -238,6 +238,21 @@ final class FixtureServer: @unchecked Sendable {
             case "/epg":
                 let guide: [String: Any] = ["epg_data": [["title": "CI Programme", "start": "00:00", "end": "23:59"]]]
                 send(connection, data: try JSONSerialization.data(withJSONObject: guide), mime: "application/json", headOnly: method == "HEAD")
+            case "/gate.mp4":
+                guard headers["referer"] == baseURL + "/entry", headers["origin"] == baseURL,
+                      headers["user-agent"] == "CatTVFixture", headers["cookie"]?.contains("initial=one") == true else {
+                    send(connection, data: Data(), mime: "text/plain", status: 403, headOnly: method == "HEAD")
+                    return
+                }
+                send(connection, data: Data(), mime: "text/plain", status: 302,
+                     extra: ["Location": baseURL + "/secure/test.mp4", "Set-Cookie":"grant=two; Path=/secure; HttpOnly"],
+                     headOnly: method == "HEAD")
+            case "/secure/test.mp4":
+                guard headers["cookie"]?.contains("grant=two") == true, headers["referer"] == baseURL + "/entry" else {
+                    send(connection, data: Data(), mime: "text/plain", status: 403, headOnly: method == "HEAD")
+                    return
+                }
+                fallthrough
             case "/test.mp4":
                 if let range = headers["range"], range.hasPrefix("bytes=") {
                     let bounds = range.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)

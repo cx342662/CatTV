@@ -173,6 +173,7 @@ public enum SourceError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidConfiguration(let message): return message
+        case .unsupportedSource(3): return "此插件尚未接入原生适配或配对服务，无法执行站点请求。"
         case .unsupportedSource(let type): return "尚未移植此源类型：\(type)，不能直接作为视频地址播放"
         case .invalidURL: return "需要有效的 HTTP 或 HTTPS 地址"
         case .httpStatus(let status): return "服务器返回 HTTP \(status)"

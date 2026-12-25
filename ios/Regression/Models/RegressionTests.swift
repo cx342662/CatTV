@@ -467,6 +467,44 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testProtectedRedirectRendersAndSeeks() async throws {
+        let server = try FixtureServer()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        let canvas = FullScreenCanvas(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
+        root.view.addSubview(canvas)
+        let model = PlaybackModel()
+        model.fullCanvas = canvas
+        canvas.videoLayer.player = model.player
+        defer { model.stop(); window.isHidden = true; server.stop() }
+        let config = #"{"sites":[{"key":"protected","type":1,"name":"Test","api":"\#(server.baseURL)/api","header":{"User-Agent":"CatTVFixture","Referer":"\#(server.baseURL)/entry","Origin":"\#(server.baseURL)","Cookie":"initial=one"}}]}"#
+        let source = try XCTUnwrap(SourceConfiguration.decode(Data(config.utf8)).sites.first)
+        let text = #"{"vod_id":"stream","vod_name":"Protected","vod_play_url":"Episode 1$\#(server.baseURL)/gate.mp4"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(text.utf8))
+        let part = try XCTUnwrap(video.firstFeature)
+        model.start(video: video, source: source, line: part.line, episode: part.episode, resume: { _ in 0 }, progress: { _,_ in })
+        try await waitUntil { model.outputConfirmed && model.hasVideoOutput && model.elapsedSeconds > 0 }
+        XCTAssertEqual(model.kernel, .system)
+        XCTAssertTrue(canvas.videoLayer.isReadyForDisplay)
+        model.seek(seconds: 9)
+        try await waitUntil { model.currentSeconds > 10 && model.hasVideoOutput }
+        let report = model.trace.report
+        XCTAssertTrue(report.contains("视频首帧输出"))
+        XCTAssertTrue(report.contains("206"))
+        XCTAssertFalse(report.contains("initial=one"))
+        XCTAssertFalse(report.contains("grant=two"))
+        XCTAssertFalse(report.contains(server.baseURL))
+        let id = model.trace.id
+        try model.playPersonalMedia(try XCTUnwrap(URL(string: server.baseURL + "/test.mp4")), title: "Next")
+        XCTAssertNotEqual(id, model.trace.id)
+        XCTAssertFalse(model.outputConfirmed)
+        try await waitUntil { model.outputConfirmed && model.elapsedSeconds >= 1 }
+    }
+
+    @MainActor
     func testAddressRecoveryAndQualityChange() async throws {
         let server = try FixtureServer()
         defer { server.stop() }

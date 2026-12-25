@@ -95,7 +95,7 @@ struct FullScreenVideo: UIViewRepresentable {
     func makeUIView(context: Context) -> FullScreenCanvas {
         let view = FullScreenCanvas()
         playback.fullCanvas = view
-        view.videoLayer.player = playback.player
+        playback.player.attachRenderView(view)
         view.videoLayer.videoGravity = playback.screenScale.gravity
         picture.attach(view.videoLayer, playback: playback)
         return view
@@ -109,7 +109,7 @@ struct FullScreenVideo: UIViewRepresentable {
 
     static func dismantleUIView(_ view: FullScreenCanvas, coordinator: FullScreenPicture) {
         coordinator.detach(view.videoLayer)
-        view.videoLayer.player = nil
+        view.videoLayer.player?.detachRenderView(view)
     }
 }
 

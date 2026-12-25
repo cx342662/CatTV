@@ -60,7 +60,7 @@ struct MediaTracksView: View {
         NavigationStack {
             List {
                 if model.loading { ProgressView("正在读取媒体轨道") }
-                if let failure = model.failure { Text(failure).foregroundStyle(.secondary) }
+                if playback.kernel == .system, let failure = model.failure { Text(failure).foregroundStyle(.secondary) }
                 if panel == .all {
                     KernelPicker()
                     if !playback.isLive {
@@ -86,13 +86,18 @@ struct MediaTracksView: View {
                     ExternalSubtitleSettings()
                 }
                 if playback.kernel != .system {
-                    Text("系统画中画、AirPlay 视频和手动选择内嵌音轨或字幕请使用 AVPlayer。").foregroundStyle(.secondary)
+                    if let engine = playback.engine, playback.kernel == .mpv || playback.kernel == .vlc {
+                        EmbeddedTracks(engine: engine, panel: panel)
+                        Text("系统画中画和 AirPlay 视频请使用 AVPlayer。").foregroundStyle(.secondary)
+                    } else {
+                        Text("系统画中画、AirPlay 视频和手动选择内嵌音轨或字幕请使用 AVPlayer。").foregroundStyle(.secondary)
+                    }
                     if panel != .all { KernelPicker() }
                 }
                 if panel != .subtitles && playback.kernel == .system {
                     Section("音轨") {
                         if model.audio.isEmpty && !model.loading { Text("当前媒体没有可选音轨").foregroundStyle(.secondary) }
-                        if !model.audio.isEmpty { Button("自动选择音轨") { model.automatic(subtitle: false) } }
+                        if !model.audio.isEmpty { Button("自动选择音轨") { playback.rememberTrack(nil, subtitle: false); model.automatic(subtitle: false) } }
                         ForEach(model.audio.indices, id: \.self) { index in
                             option(model.audio[index], subtitle: false)
                         }
@@ -101,8 +106,8 @@ struct MediaTracksView: View {
                 if panel != .audio && playback.kernel == .system {
                     Section("内嵌字幕") {
                         if model.subtitles.isEmpty && !model.loading { Text("当前媒体没有可选内嵌字幕").foregroundStyle(.secondary) }
-                        if !model.subtitles.isEmpty { Button("自动选择字幕") { model.automatic(subtitle: true) } }
-                        if model.canDisableSubtitles { Button("关闭字幕") { model.disableSubtitles() } }
+                        if !model.subtitles.isEmpty { Button("自动选择字幕") { playback.rememberTrack(nil, subtitle: true); model.automatic(subtitle: true) } }
+                        if model.canDisableSubtitles { Button("关闭字幕") { playback.rememberTrack(-1, subtitle: true); model.disableSubtitles() } }
                         ForEach(model.subtitles.indices, id: \.self) { index in
                             option(model.subtitles[index], subtitle: true)
                         }
@@ -114,11 +119,63 @@ struct MediaTracksView: View {
         }
     }
     private func option(_ option: AVMediaSelectionOption, subtitle: Bool) -> some View {
-        Button { model.select(option, subtitle: subtitle) } label: {
+        Button {
+            let choices = subtitle ? model.subtitles : model.audio
+            playback.rememberTrack(choices.firstIndex(of: option), subtitle: subtitle)
+            model.select(option, subtitle: subtitle)
+        } label: {
             HStack {
                 Text(option.displayName)
                 Spacer()
                 if model.selected(option, subtitle: subtitle) { Image(systemName: "checkmark") }
+            }
+        }
+    }
+}
+
+private struct EmbeddedTracks: View {
+    let engine: CTVEngine
+    let panel: MediaTracksView.Panel
+    @EnvironmentObject var playback: PlaybackModel
+    @State private var tracks: [Bool:[Int]] = [:]
+    @State private var selected: [Bool:Int] = [:]
+
+    var body: some View {
+        Group {
+            if panel != .subtitles { section(false) }
+            if panel != .audio { section(true) }
+        }
+        .task(id: ObjectIdentifier(engine)) {
+            while !Task.isCancelled && playback.engine === engine {
+                for subtitle in [false,true] {
+                    let ids = engine.trackIDs(subtitle: subtitle).map(\.intValue)
+                    if tracks[subtitle] != ids { tracks[subtitle] = ids }
+                    let current = engine.selectedTrack(subtitle: subtitle)
+                    if selected[subtitle] != current { selected[subtitle] = current }
+                }
+                do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
+            }
+        }
+    }
+
+    private func section(_ subtitle: Bool) -> some View {
+        let label = subtitle ? "字幕" : "音轨"
+        let ids = tracks[subtitle] ?? []
+        return Section(label) {
+            if ids.isEmpty { Text("暂无可选" + label).foregroundStyle(.secondary) }
+            if subtitle && !ids.isEmpty {
+                Button("关闭字幕") { playback.chooseEmbeddedTrack(-1, subtitle: true) }
+            }
+            ForEach(ids.indices, id: \.self) { index in
+                Button {
+                    playback.chooseEmbeddedTrack(index, subtitle: subtitle)
+                } label: {
+                    HStack {
+                        Text("\(label) \(index + 1)")
+                        Spacer()
+                        if selected[subtitle] == ids[index] { Image(systemName: "checkmark") }
+                    }
+                }
             }
         }
     }

@@ -84,4 +84,38 @@ final class PlaybackPipelineTests: XCTestCase {
         XCTAssertTrue(session.report.isEmpty)
         XCTAssertNotEqual(PlaybackTrace().id, session.id)
     }
+
+    func testRuntimeClassifiesButDoesNotExecuteUntrustedScripts() async throws {
+        let raw = #"{"sites":[{"key":"js","type":3,"api":"https://site.invalid/index.mjs"},{"key":"py","type":3,"api":"https://site.invalid/a.py"},{"key":"jar","type":3,"api":"csp_CustomGuard"}]}"#
+        let catalog = CatalogRepository()
+        let sites = try SourceConfiguration.decode(Data(raw.utf8)).sites
+        XCTAssertEqual(sites.count, 3)
+        for site in sites {
+            XCTAssertFalse(site.canLoadCatalog)
+            XCTAssertTrue(site.executionMode.contains("仅识别"))
+            do {
+                _ = try await catalog.invoke(.playerContent, site: site, parameters: ["play":"id"], trace: nil)
+                XCTFail("Unbound script executed")
+            } catch SourceError.unsupportedSource(3) {}
+        }
+        await catalog.dispose()
+    }
+
+    func testCacheIsScopedAndDoesNotCacheRangedOrPrivateMedia() throws {
+        let url = try XCTUnwrap(URL(string: "https://cdn.invalid/path/\(UUID().uuidString).ts"))
+        var request = URLRequest(url: url)
+        let first = SegmentCache.partition("first")
+        let second = SegmentCache.partition("second")
+        let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type":"video/mp2t","Cache-Control":"public, max-age=60"]))
+        let sample = Data([1,2,3])
+        first.storeCachedResponse(CachedURLResponse(response: response, data: sample), for: request)
+        XCTAssertNil(second.cachedResponse(for: request))
+        XCTAssertEqual(first.cachedResponse(for: request)?.data, sample)
+        first.removeCachedResponse(for: request)
+        request.setValue("bytes=0-3", forHTTPHeaderField: "Range")
+        XCTAssertFalse(SegmentCache.eligible(request))
+        request.setValue(nil, forHTTPHeaderField: "Range")
+        request.setValue("user=a", forHTTPHeaderField: "Cookie")
+        XCTAssertFalse(SegmentCache.eligible(request))
+    }
 }

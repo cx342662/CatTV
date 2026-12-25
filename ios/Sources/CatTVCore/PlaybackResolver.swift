@@ -178,13 +178,17 @@ public struct ResolvedPlayback: Sendable {
     public let requiresWebParsing: Bool
     public let title: String
     public let backups: [ResolvedPlayback]
-    public let cookies: [HTTPCookie]
+    public var cookies: [HTTPCookie]
     public var line = ""
     public var start = 0.0
     public var live = false
     public var audio: [String] = []
     public var subtitles: [String] = []
-    public var headerValue: (String) -> String? { { name in headers.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value } }
+    public func headerValue(_ name: String) -> String? { headers.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value }
+    public var userAgent: String? { headerValue("User-Agent") }
+    public var referer: String? { headerValue("Referer") }
+    public var origin: String? { headerValue("Origin") }
+    public var cookie: String? { MediaPolicy.cookieHeader(headerValue("Cookie"), updates: cookies.filter { MediaPolicy.matches($0, url: url) }) }
     public var contentType: String? { headerValue("Content-Type") }
     public var format: String { url.pathExtension.lowercased() }
     public var needsProxy: Bool {
@@ -263,8 +267,11 @@ public actor PlaybackResolver {
     public func resolve(site: SourceSite, episode: Episode, line: String) async throws -> URL {
         try await resolveResource(site: site, episode: episode, line: line).url
     }
-    public func prepare(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil) async throws -> (ResolvedPlayback, [URL: Data]) {
-        let resource = try await resolveResource(site: site, episode: episode, line: line, parser: parser)
+    public func prepare(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil, trace: PlaybackTrace? = nil) async throws -> (ResolvedPlayback, [URL: Data]) {
+        var resource = try await resolveResource(site: site, episode: episode, line: line, parser: parser, trace: trace)
+        resource.line = line
+        resource.cookies += await repository.mediaCookies(site: site, url: resource.url)
+        try Task.checkCancellation()
         guard site.catPawHasEpisodes || site.isDirectoryFeed, resource.url.pathExtension.lowercased() == "m3u8" else {
             return (resource, [:])
         }
@@ -272,7 +279,7 @@ public actor PlaybackResolver {
         return (resource, playlists)
     }
 
-    public func resolveResource(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil) async throws -> ResolvedPlayback {
+    public func resolveResource(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil, trace: PlaybackTrace? = nil) async throws -> ResolvedPlayback {
         if site.isDirectoryFeed {
             guard let media = URL(string: episode.address), CatPawDirectory.external(media),
                   ["m3u8","mp4","mov","m4v","mkv"].contains(media.pathExtension.lowercased()) else {
@@ -301,7 +308,7 @@ public actor PlaybackResolver {
         var prefix = site.playUrl
         var declared = [String: String]()
         if site.type == 4 {
-            let data = try await repository.requestData(site: site, parameters: ["play": address, "flag": line])
+            let data = try await repository.invoke(.playerContent, site: site, parameters: ["play": address, "flag": line], trace: trace)
             let descriptor = try JSONDecoder().decode(PlaybackDescriptor.self, from: data)
             if site.isCompanion, let url = URL(string: descriptor.url), url.scheme == "cattv-media",
                url.host == site.companionProfile {
@@ -324,7 +331,7 @@ public actor PlaybackResolver {
             requiresWeb = !["mp4","mov","m3u8","m4v","mp3","m4a","aac"].contains(url.pathExtension.lowercased())
         } else if [0, 1].contains(site.type) {
             requiresWeb = prefix?.isEmpty == false
-         } else if site.type == 3, let candidate = URL(string: String(address.prefix { $0 != "|" })),
+        } else if site.type == 3, let candidate = URL(string: String(address.prefix { $0 != "|" })),
                   ["http","https"].contains(candidate.scheme?.lowercased() ?? ""), candidate.host != nil,
                   ["m3u8","mp4","mov","m4v","mkv","webm","m4a","mp3","flac","ts"].contains(candidate.pathExtension.lowercased()) {
             headers = MediaPolicy.fields(headers, from: URL(string: site.api), to: candidate)

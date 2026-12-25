@@ -56,7 +56,12 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         let expected = generation
         pageURL = resource.url
         headers = resource.headers
-        webView.customUserAgent = resource.headers.first { $0.key.lowercased() == "user-agent" }?.value
+        webView.customUserAgent = resource.userAgent
+        for cookie in resource.cookies.prefix(64) where MediaPolicy.matches(cookie, url: resource.url) {
+            await webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+            try Task.checkCancellation()
+            guard generation == expected else { throw CancellationError() }
+        }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 self.continuation = continuation

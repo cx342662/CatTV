@@ -1,0 +1,66 @@
+import Foundation
+
+public enum SourceOperation: String, Sendable {
+    case initialize = "init", homeContent, homeVideoContent, categoryContent, searchContent, detailContent, playerContent, proxyLocal
+
+    init(parameters: [String:String]) {
+        if parameters["play"] != nil { self = .playerContent }
+        else if parameters["ids"] != nil { self = .detailContent }
+        else if parameters["wd"] != nil { self = .searchContent }
+        else if parameters["t"] != nil { self = .categoryContent }
+        else { self = .homeContent }
+    }
+}
+
+protocol SourceRuntime: Sendable {
+    func invoke(_ operation: SourceOperation, site: SourceSite, parameters: [String:String], trace: PlaybackTrace?) async throws -> Data
+    func dispose() async
+}
+
+extension SourceSite {
+    public var executionMode: String {
+        if isCompanion { return "已配对助手" }
+        if isCatPawServer { return "猫爪 HTTP" }
+        if isDirectoryFeed { return "原生目录" }
+        if isCatPawDirectory { return "猫源原生适配" }
+        if isHuBan { return "原生网盘目录" }
+        if htmlRuleSource { return "网页规则" }
+        if hasBiliPlayer { return "原生平台" }
+        if isDouban { return "豆瓣预告" }
+        switch type {
+        case 0: return "XML 采集"
+        case 1: return "JSON 采集"
+        case 4: return "扩展 HTTP"
+        case 3: return pluginKind + "（仅识别）"
+        default: return "未适配"
+        }
+    }
+}
+
+extension CatalogRepository: SourceRuntime {
+    func invoke(_ operation: SourceOperation, site: SourceSite, parameters: [String:String], trace: PlaybackTrace?) async throws -> Data {
+        try Task.checkCancellation()
+        if operation == .proxyLocal {
+            throw SourceError.invalidConfiguration("此站点要求插件的 proxyLocal，通用 HTTP 代理不能代替插件运行时。")
+        }
+        if operation == .homeVideoContent {
+            throw SourceError.invalidConfiguration("此接口仅支持首页合并返回，不提供独立的 homeVideoContent。")
+        }
+        if operation == .initialize {
+            guard site.isCatPawServer else { throw SourceError.unsupportedSource(site.type) }
+            return try await initializeCatPaw(site)
+        }
+        guard SourceOperation(parameters: parameters) == operation else { throw SourceError.invalidConfiguration("接口操作与参数不匹配。") }
+        if site.type == 3 && !site.isCompanion && !site.isDirectoryFeed {
+            throw SourceError.unsupportedSource(site.type)
+        }
+        let started = trace?.elapsed ?? 0
+        trace?.mark(operation.rawValue + " 开始")
+        defer {
+            if let trace { trace.set(operation.rawValue + " 耗时", "\(trace.elapsed - started) ms") }
+        }
+        let data = try await transport(site: site, parameters: parameters, trace: trace)
+        try Task.checkCancellation()
+        return data
+    }
+}

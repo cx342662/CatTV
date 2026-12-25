@@ -212,6 +212,51 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
     });
 }
 
+- (NSArray<NSNumber *> *)trackIDs:(BOOL)subtitle {
+    if (_closed || !_loaded) return @[];
+    NSMutableArray<NSNumber *> *result = [NSMutableArray array];
+    if (_vlc) {
+        NSArray *ids = subtitle ? _vlc.videoSubTitlesIndexes : _vlc.audioTrackIndexes;
+        for (NSNumber *identifier in ids) {
+            if ([identifier isKindOfClass:NSNumber.class] && identifier.integerValue >= 0) [result addObject:identifier];
+        }
+    } else if (_mpv) {
+        int64_t count = 0;
+        if (mpv_get_property(_mpv, "track-list/count", MPV_FORMAT_INT64, &count) < 0) return @[];
+        for (int i = 0; i < MIN(count, 128); ++i) {
+            NSString *path = [NSString stringWithFormat:@"track-list/%d", i];
+            char *type = mpv_get_property_string(_mpv, [path stringByAppendingString:@"/type"].UTF8String);
+            if (!type) continue;
+            BOOL wanted = strcmp(type, subtitle ? "sub" : "audio") == 0;
+            mpv_free(type);
+            int64_t track = 0;
+            if (wanted && mpv_get_property(_mpv, [path stringByAppendingString:@"/id"].UTF8String, MPV_FORMAT_INT64, &track) >= 0)
+                [result addObject:@(track)];
+        }
+    }
+    return result;
+}
+
+- (NSInteger)selectedTrack:(BOOL)subtitle {
+    if (_closed) return -1;
+    if (_vlc) return subtitle ? _vlc.currentVideoSubTitleIndex : _vlc.currentAudioTrackIndex;
+    int64_t track = -1;
+    if (_mpv && mpv_get_property(_mpv, subtitle ? "sid" : "aid", MPV_FORMAT_INT64, &track) >= 0) return track;
+    return -1;
+}
+
+- (BOOL)chooseTrack:(NSInteger)identifier subtitle:(BOOL)subtitle {
+    if (_closed || (!(subtitle && identifier == -1) && ![[self trackIDs:subtitle] containsObject:@(identifier)])) return NO;
+    if (_vlc) {
+        if (subtitle) _vlc.currentVideoSubTitleIndex = (int)identifier;
+        else _vlc.currentAudioTrackIndex = (int)identifier;
+        return YES;
+    }
+    if (!_mpv) return NO;
+    NSString *selection = identifier == -1 ? @"no" : @(identifier).stringValue;
+    return mpv_set_property_string(_mpv, subtitle ? "sid" : "aid", selection.UTF8String) >= 0;
+}
+
 - (BOOL)mediaLoaded { return _loaded; }
 
 - (NSDictionary<NSString *, NSString *> *)metrics {

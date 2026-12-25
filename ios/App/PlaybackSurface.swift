@@ -15,7 +15,8 @@ struct KernelPicker: View {
 }
 
 private final class EngineContainer: UIView {
-    weak var surface: UIView?
+    weak var engine: CTVEngine?
+    var surface: UIView? { engine?.surface }
     weak var previous: EngineContainer?
 
     override func didMoveToWindow() {
@@ -27,7 +28,7 @@ private final class EngineContainer: UIView {
                 attach(surface)
             }
         } else if surface.superview === self {
-            surface.removeFromSuperview()
+            engine?.detachRenderView(self)
             if let previous, previous.window != nil, previous.surface === surface {
                 previous.attach(surface)
             }
@@ -35,18 +36,17 @@ private final class EngineContainer: UIView {
     }
 
     func attach(_ surface: UIView) {
-        surface.frame = bounds
-        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        addSubview(surface)
+        engine?.attachRenderView(self)
     }
 }
 
 private struct EngineSurface: UIViewRepresentable {
-    let surface: UIView
+    let engine: CTVEngine
+    var surface: UIView { engine.surface }
     func makeUIView(context: Context) -> EngineContainer {
         let container = EngineContainer()
         container.backgroundColor = .black
-        container.surface = surface
+        container.engine = engine
         return container
     }
     func updateUIView(_ view: EngineContainer, context: Context) {
@@ -60,7 +60,7 @@ struct PlaybackSurface: View {
     var body: some View {
         if let engine = playback.engine {
             ZStack {
-                EngineSurface(surface: engine.surface)
+                EngineSurface(engine: engine)
                     .id(ObjectIdentifier(engine)).allowsHitTesting(false)
                 let subtitle = SubtitleDocument.text(at: playback.elapsedSeconds, offset: playback.subtitleOffset, cues: playback.subtitleCues)
                 if !subtitle.isEmpty {

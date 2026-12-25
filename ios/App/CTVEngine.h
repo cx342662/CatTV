@@ -5,6 +5,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithName:(NSString *)name NS_SWIFT_NAME(init(name:));
 - (BOOL)openURL:(NSURL *)url NS_SWIFT_NAME(open(_:));
 - (void)poll;
+- (NSArray<NSNumber *> *)trackIDs:(BOOL)subtitle NS_SWIFT_NAME(trackIDs(subtitle:));
+- (NSInteger)selectedTrack:(BOOL)subtitle NS_SWIFT_NAME(selectedTrack(subtitle:));
+- (BOOL)chooseTrack:(NSInteger)identifier subtitle:(BOOL)subtitle NS_SWIFT_NAME(chooseTrack(_:subtitle:));
 - (void)resume;
 - (void)pause;
 - (void)seekTo:(double)seconds NS_SWIFT_NAME(seek(_:));
