@@ -46,6 +46,7 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
 @property(nonatomic, readwrite) BOOL failed;
 @property(nonatomic, readwrite) BOOL ended;
 @property(nonatomic, readwrite) BOOL videoOutput;
+@property(nonatomic, readwrite) NSInteger frameSerial;
 @property(nonatomic, readwrite) double position;
 @property(nonatomic, readwrite) double duration;
 @end
@@ -108,7 +109,7 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
             name:IJKMPMoviePlayerPlaybackDidFinishNotification object:_ijk];
         [_ijk prepareToPlay];
     } else if ([_name isEqualToString:@"VLC"]) {
-        _vlc = [[VLCMediaPlayer alloc] init];
+        _vlc = [[VLCMediaPlayer alloc] initWithOptions:@[@"--stats"]];
         if (!_vlc) return NO;
         _vlc.drawable = _surface;
         _vlc.media = [VLCMedia mediaWithURL:url];
@@ -186,7 +187,8 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
     int64_t w = 0, h = 0;
     mpv_get_property(_mpv, "dwidth", MPV_FORMAT_INT64, &w);
     mpv_get_property(_mpv, "dheight", MPV_FORMAT_INT64, &h);
-    if (w <= 0 || h <= 0 || w > 32768 || h > 32768) { w = 640; h = 360; }
+    BOOL validVideo = w > 0 && h > 0 && w <= 32768 && h <= 32768;
+    if (!validVideo) { w = 640; h = 360; }
     double ratio = MIN(1.0, MIN(1920.0 / MAX(w,h), 1080.0 / MIN(w,h)));
     int width = MAX(2, (int)(w * ratio) & ~1);
     int height = MAX(2, (int)(h * ratio) & ~1);
@@ -200,7 +202,7 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
                     [CATransaction setDisableActions:YES];
                     self.surface.layer.contents = (__bridge id)frame;
                     [CATransaction commit];
-                    self.videoOutput = YES;
+                    if (validVideo) self.frameSerial++;
                 }
                 CGImageRelease(frame);
             }
@@ -210,13 +212,50 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
     });
 }
 
+- (BOOL)mediaLoaded { return _loaded; }
+
+- (NSDictionary<NSString *, NSString *> *)metrics {
+    if (_closed) return @{};
+    NSMutableDictionary *values = [NSMutableDictionary dictionary];
+    if (_mpv) {
+        NSDictionary *names = @{@"video-format":@"视频编码", @"audio-codec-name":@"音频编码", @"hwdec-current":@"实际硬解"};
+        NSSet *allowed = [NSSet setWithArray:@[@"h264",@"h265",@"hevc",@"av1",@"vp9",@"vp8",@"mpeg2video",@"mpeg4",
+                                              @"aac",@"aac_latm",@"mp3",@"opus",@"flac",@"ac3",@"eac3",@"dts",@"vorbis",
+                                              @"videotoolbox",@"videotoolbox-copy",@"no"]];
+        for (NSString *property in names) {
+            char *raw = mpv_get_property_string(_mpv, property.UTF8String);
+            if (!raw) continue;
+            NSString *value = [NSString stringWithUTF8String:raw];
+            mpv_free(raw);
+            if (value && [allowed containsObject:value]) values[names[property]] = value;
+        }
+        int64_t number;
+        NSDictionary *counters = @{@"frame-drop-count":@"掉帧", @"dwidth":@"视频宽", @"dheight":@"视频高"};
+        for (NSString *property in counters) {
+            if (mpv_get_property(_mpv, property.UTF8String, MPV_FORMAT_INT64, &number) >= 0)
+                values[counters[property]] = @(number).stringValue;
+        }
+        double fps = 0;
+        if (mpv_get_property(_mpv, "estimated-vf-fps", MPV_FORMAT_DOUBLE, &fps) >= 0 && isfinite(fps))
+            values[@"帧率"] = [NSString stringWithFormat:@"%.2f", fps];
+    } else if (_vlc) {
+        values[@"掉帧"] = @(_vlc.media.statistics.lostPictures).stringValue;
+        values[@"已显示帧"] = @(_vlc.media.statistics.displayedPictures).stringValue;
+        values[@"已播放音频缓冲"] = @(_vlc.media.statistics.playedAudioBuffers).stringValue;
+    } else if (_ijk) {
+        values[@"已显示帧"] = @(_ijkSurface.displayedCount).stringValue;
+    }
+    return values;
+}
+
 - (void)poll {
     if (_closed) return;
     if (_ijk) {
         _playing = _ijk.isPlaying;
         _position = _ijk.currentPlaybackTime;
         _duration = _ijk.duration;
-        _videoOutput = _videoOutput || _ijkSurface.displayedVideo;
+        _videoOutput = _ijkSurface.displayedVideo;
+        _frameSerial = _ijkSurface.displayedCount;
         _loaded = _ijk.isPreparedToPlay;
     } else if (_vlc) {
         _playing = _vlc.isPlaying;
@@ -224,7 +263,8 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
         _duration = _vlc.media.length.intValue / 1000.0;
         _failed = _failed || _vlc.state == VLCMediaPlayerStateError;
         _ended = _ended || _vlc.state == VLCMediaPlayerStateEnded;
-        _videoOutput = _videoOutput || _vlc.hasVideoOut;
+        _frameSerial = _vlc.media.statistics.displayedPictures;
+        _videoOutput = _frameSerial > 0 && _vlc.drawable == _surface && _surface.window && !CGRectIsEmpty(_surface.bounds);
         _loaded = _loaded || _playing;
         if (!CGSizeEqualToSize(_lastSize, _surface.bounds.size) || !CGSizeEqualToSize(_lastVideo, _vlc.videoSize)) {
             self.sizing = _sizing;
@@ -247,6 +287,7 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
         int paused = 0, buffering = 0;
         mpv_get_property(_mpv, "pause", MPV_FORMAT_FLAG, &paused);
         mpv_get_property(_mpv, "paused-for-cache", MPV_FORMAT_FLAG, &buffering);
+        _videoOutput = _frameSerial > 0 && _surface.layer.contents && _surface.window && !CGRectIsEmpty(_surface.bounds);
         _playing = _loaded && !paused && !buffering && !_ended;
     }
     if (!isfinite(_position) || _position < 0) _position = 0;

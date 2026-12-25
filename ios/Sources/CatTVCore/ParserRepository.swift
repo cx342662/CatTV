@@ -40,59 +40,36 @@ public actor ParserRepository {
         }
         return request
     }
-    public static func decode(_ data: Data, input: String, headers: [String: String]) throws -> ResolvedPlayback {
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw SourceError.invalidConfiguration("解析结果不是 JSON 对象") }
-        let payload = (root["data"] as? [String: Any]) ?? root
+    public static func decode(_ data: Data, input: String, headers: [String: String], responseURL: URL? = nil) throws -> ResolvedPlayback {
         let descriptor = try JSONDecoder().decode(PlaybackDescriptor.self, from: data)
         if descriptor.choices.isEmpty, let share = descriptor.shares.first {
             throw DrivePlaybackRequest(share: share, alternatives: descriptor.shares)
         }
         var address = descriptor.url
-        if address.hasPrefix("//") { address = "https:" + address }
-        guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { throw SourceError.invalidURL }
+        if address.hasPrefix("//") && responseURL == nil { address = "https:" + address }
+        let target = String(address.prefix { $0 != "|" })
+        guard let url = URL(string: target, relativeTo: responseURL)?.absoluteURL,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { throw SourceError.invalidURL }
         if address == input && !["m3u8", "mp4", "m4a", "mp3", "mov", "mkv", "flv"].contains(url.pathExtension.lowercased()) { throw SourceError.invalidConfiguration("解析器原样返回了非媒体页面") }
-        var merged = headers
-        func put(_ name: String, _ value: Any) {
-            guard let text = value as? String, HeaderPolicy.isSendable(name: name, value: text) else { return }
-            let previous = merged.keys.filter { $0.caseInsensitiveCompare(name) == .orderedSame }
-            for key in previous { merged.removeValue(forKey: key) }
-            merged[name] = text
+        var merged = MediaPolicy.fields(headers, from: URL(string: input), to: url)
+        for (name, value) in descriptor.headers ?? [:] {
+            if let text = value.text { MediaPolicy.put(name, text, into: &merged) }
         }
-        let layers = (root["data"] as? [String: Any]).map { [root, $0] } ?? [root]
-        for layer in layers {
-            for key in ["header", "headers"] {
-                if let values = layer[key] as? [String: Any] {
-                    for (name, value) in values { put(name, value) }
-                }
-            }
-            for (name, value) in layer {
-                switch name.lowercased() {
-                case "user-agent": put("User-Agent", value)
-                case "referer": put("Referer", value)
-                default: break
-                }
-            }
-        }
-        let flags = [payload["parse"] ?? root["parse"], payload["jx"] ?? root["jx"]]
-        let needsWeb = flags.contains { value in
-            if let value = value as? NSNumber { return value.intValue == 1 }
-            if let value = value as? String { return value == "1" || value == "true" }
-            return false
-        }
-        return try PlaybackResolver.direct(descriptor.choices, base: nil, headers: [:], declared: merged, web: needsWeb)
+        return try PlaybackResolver.direct(descriptor.choices, base: responseURL ?? url, headers: [:], declared: merged, web: descriptor.requiresParser)
     }
     public func resolve(endpoint: ParserEndpoint, input: String, headers: [String: String]) async throws -> ResolvedPlayback {
         let request = try Self.makeRequest(endpoint: endpoint, input: input)
         if endpoint.type == 0 {
             guard let url = request.url else { throw SourceError.invalidURL }
-            let merged = headers.merging(request.allHTTPHeaderFields ?? [:]) { _, new in new }
+            var merged = MediaPolicy.fields(headers, from: URL(string: input), to: url)
+            for (key, value) in request.allHTTPHeaderFields ?? [:] { MediaPolicy.put(key, value, into: &merged) }
             return ResolvedPlayback(url: url, headers: merged, requiresWebParsing: true)
         }
         guard endpoint.type == 1 else { throw SourceError.invalidConfiguration("尚未移植解析器类型：\(endpoint.type)") }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: MediaRedirectPolicy())
         guard let response = response as? HTTPURLResponse else { throw SourceError.invalidURL }
         guard (200..<300).contains(response.statusCode) else { throw SourceError.httpStatus(response.statusCode) }
-        return try Self.decode(data, input: input, headers: headers)
+        return try Self.decode(data, input: input, headers: headers, responseURL: response.url)
     }
     public func resolve(endpoints: [ParserEndpoint], input: String, headers: [String: String]) async throws -> ResolvedPlayback {
         let json = endpoints.filter { $0.type == 1 }

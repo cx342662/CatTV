@@ -80,6 +80,7 @@ struct MediaTracksView: View {
                     NavigationLink("弹幕") { CommentSettings() }.accessibilityIdentifier("comment-settings")
                     NavigationLink("播放信息与缓冲") { PlaybackInfo() }
                     NavigationLink("播放与手势") { PlayerPreferences() }
+                    NavigationLink("播放诊断") { PlaybackDiagnostics() }
                 }
                 if panel != .audio {
                     ExternalSubtitleSettings()

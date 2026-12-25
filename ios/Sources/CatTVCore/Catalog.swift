@@ -133,6 +133,8 @@ public actor CatalogRepository {
     private var chartLimits: [String: Int] = [:]
 
     public func detail(_ video: Video, site: SourceSite) async throws -> Video {
+        let started = ProcessInfo.processInfo.systemUptime
+        defer { CatalogTimings.shared.record(site, videoID: video.id, since: started) }
         if site.isWidgetFeed || site.platform == .douyu || site.platform == .huya { return video }
         do {
             let response = try await request(site: site, query: CatalogQuery(ids: video.id))
@@ -323,6 +325,8 @@ public actor CatalogRepository {
         }
         if site.isCatPawServer {
             if !initializedCatPaw.contains(site.api) {
+                let started = ProcessInfo.processInfo.systemUptime
+                defer { CatalogTimings.shared.record(site, since: started) }
                 _ = try await directoryPage(CatPawAPI.request(site: site, parameters: nil))
                 initializedCatPaw.insert(site.api)
             }
@@ -376,7 +380,7 @@ public actor CatalogRepository {
         return request
     }
     private func transfer(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: MediaRedirectPolicy())
         guard let http = response as? HTTPURLResponse else { throw SourceError.invalidURL }
         guard (200..<300).contains(http.statusCode) else { throw SourceError.httpStatus(http.statusCode) }
         return data

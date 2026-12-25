@@ -4,5 +4,6 @@
 
 @interface CTVIJKSurface : UIView <IJKSDLGLViewProtocol>
 @property(nonatomic, readonly) BOOL displayedVideo;
+@property(nonatomic, readonly) NSInteger displayedCount;
 - (void)invalidate;
 @end

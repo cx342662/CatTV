@@ -15,6 +15,22 @@ public struct PlaybackDescriptor: Decodable, Sendable {
     public let choices: [Choice]
     public let shares: [CloudShare]
 
+    private static func unpack(_ input: JSONValue) -> JSONValue {
+        var result = input
+        for _ in 0..<4 {
+            guard case .string(let raw) = result, raw.utf8.count <= 2_000_000 else { break }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.lowercased().hasPrefix("https%3a%2f%2f") || trimmed.lowercased().hasPrefix("http%3a%2f%2f") {
+                if let decoded = trimmed.removingPercentEncoding { result = .string(decoded) }
+                break
+            }
+            guard let first = trimmed.first, ["{","[","\""].contains(first),
+                  let value = try? JSONDecoder().decode(JSONValue.self, from: Data(trimmed.utf8)) else { break }
+            result = value
+        }
+        return result
+    }
+
     private static func options(_ source: JSONValue?, record: [String: JSONValue]) -> ([Choice], [CloudShare]) {
         var choices = [Choice]()
         var shares = [CloudShare]()
@@ -28,7 +44,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
         func visit(_ value: JSONValue?, label: String = "", fields: [String: JSONValue] = [:], depth: Int = 0) {
             guard let value, budget > 0, depth < 5, choices.count < 16, shares.count < 64 else { return }
             budget -= 1
-            switch value {
+            switch unpack(value) {
             case .object(let row):
                 let name = row["name"]?.text ?? row["quality"]?.text ?? row["title"]?.text ?? label
                 let target = row["url"] ?? row["play_url"] ?? row["videoUrl"] ?? row["shareUrl"]
@@ -44,7 +60,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             case .array(let list):
                 var pending = ""
                 for entry in list.prefix(96) {
-                    if case .string(let v) = entry, !addressLike(ConfigurationImport.clean(v)) {
+                    if case .string(let v) = unpack(entry), !addressLike(ConfigurationImport.clean(v)) {
                         pending = v.utf8.count < 65 && !v.contains("://") ? v : ""
                     } else {
                         visit(entry, label: pending.isEmpty ? label : pending, fields: fields, depth: depth + 1)
@@ -67,7 +83,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             }
         }
         visit(source)
-        for key in ["backup_url", "backupUrl", "backupUrls", "backup_urls"] {
+        for key in ["backup_url", "backupUrl", "backupUrls", "backup_urls", "backups", "backup"] {
             if let value = record[key] { visit(value, depth: 1) }
         }
         let keys = ["panUrls","pan_urls","panUrl","pan_url","shareUrls","share_urls","shareUrl","share_url"]
@@ -82,10 +98,46 @@ public struct PlaybackDescriptor: Decodable, Sendable {
         return (choices, shares)
     }
     public init(from decoder: Decoder) throws {
-        guard case .object(let root) = try JSONValue(from: decoder) else { throw SourceError.invalidConfiguration("播放接口未返回有效对象。") }
-        var record = root
-        if case .object(let nested) = root["data"] { record.merge(nested) { _, new in new } }
-        if case .object(let nested) = record["url"], nested["url"] != nil { record.merge(nested) { _, new in new } }
+        var node = Self.unpack(try JSONValue(from: decoder))
+        var record = [String:JSONValue]()
+        var combined = [String:JSONValue]()
+        for _ in 0..<6 {
+            guard case .object(let row) = node else {
+                record["url"] = node
+                break
+            }
+            record.merge(row) { _, new in new }
+            func put(_ name: String, _ value: JSONValue) {
+                combined = combined.filter { $0.key.lowercased() != name.lowercased() }
+                combined[name] = value
+            }
+            for key in ["header", "headers"] {
+                if let field = row[key], case .object(let values) = Self.unpack(field) {
+                    for (name, value) in values { put(name, value) }
+                }
+            }
+            for (name, value) in row {
+                switch name.lowercased() {
+                case "user-agent": put("User-Agent", value)
+                case "referer": put("Referer", value)
+                case "origin": put("Origin", value)
+                case "cookie": put("Cookie", value)
+                default: break
+                }
+            }
+            if let raw = row["url"] {
+                let url = Self.unpack(raw)
+                if case .object(let child) = url, child["url"] != nil { node = url; continue }
+                record["url"] = url
+                break
+            }
+            if let nested = row["data"] {
+                node = Self.unpack(nested)
+                if case .object = node { continue }
+                record["data"] = node
+            }
+            break
+        }
         let address = record["url"] ?? record["play_url"] ?? record["videoUrl"]
         let fallback: JSONValue?
         switch record["data"] {
@@ -111,9 +163,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             return nil
         }
         header = fields(record["header"])
-        var extra = fields(record["headers"]) ?? [:]
-        for key in ["User-Agent", "user-agent", "Referer", "referer"] where record[key] != nil { extra[key] = record[key] }
-        headers = extra
+        headers = combined
     }
     public var requiresParser: Bool {
         [parse, jx].contains { value in
@@ -128,8 +178,23 @@ public struct ResolvedPlayback: Sendable {
     public let requiresWebParsing: Bool
     public let title: String
     public let backups: [ResolvedPlayback]
+    public let cookies: [HTTPCookie]
+    public var line = ""
+    public var start = 0.0
+    public var live = false
+    public var audio: [String] = []
+    public var subtitles: [String] = []
+    public var headerValue: (String) -> String? { { name in headers.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value } }
+    public var contentType: String? { headerValue("Content-Type") }
+    public var format: String { url.pathExtension.lowercased() }
+    public var needsProxy: Bool {
+        guard !url.isFileURL else { return false }
+        return !headers.isEmpty || !cookies.isEmpty || url.scheme == "cattv-media" ||
+            (["", "php", "asp", "aspx", "do", "jsp"].contains(format) && !requiresWebParsing)
+    }
     public init(url: URL, headers: [String: String], requiresWebParsing: Bool = false,
-                title: String = "", backups: [ResolvedPlayback] = []) {
+                title: String = "", backups: [ResolvedPlayback] = [], cookies: [HTTPCookie] = []) {
+        self.cookies = cookies
         self.title = title
         self.backups = backups
         self.url = url; self.headers = headers; self.requiresWebParsing = requiresWebParsing
@@ -149,6 +214,9 @@ public actor PlaybackResolver {
     private let repository: CatalogRepository
     private let parserRepository = ParserRepository()
     public init(repository: CatalogRepository = CatalogRepository()) { self.repository = repository }
+    private static func allowedInline(_ name: String, _ value: String) -> Bool {
+        MediaPolicy.transferable.contains(name.lowercased()) || (name.lowercased() == "cookie" && value.contains("="))
+    }
     static func direct(_ options: [PlaybackDescriptor.Choice], base: URL?, headers: [String: String],
                        declared: [String: String], web: Bool = false) throws -> ResolvedPlayback {
         var seen = Set<URL>()
@@ -163,20 +231,13 @@ public actor PlaybackResolver {
                   ["https","http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
                   url.user == nil, url.password == nil, !address.contains("\\"),
                   CloudShare(url.absoluteString) == nil, seen.insert(url).inserted else { continue }
-            var values = headers
-            let privateKeys = ["authorization", "cookie", "x-api-key", "x-emby-token", "proxy-authorization"]
-            if let base, !SourceConfiguration.sameServer(url, as: base) {
-                values = values.filter { !privateKeys.contains($0.key.lowercased()) }
-            }
+            var values = MediaPolicy.fields(headers, from: base ?? url, to: url)
             func merge(_ name: String, _ value: String, local: Bool) {
-                let key = name.lowercased()
-                guard !["connection","host","transfer-encoding","content-length"].contains(key),
-                      HeaderPolicy.isSendable(name: name, value: value) else { return }
-                if !local && privateKeys.contains(key) && resources.first.map({ !SourceConfiguration.sameServer(url, as: $0.url) }) == true { return }
-                values = values.filter { $0.key.lowercased() != key }
-                values[name] = value
+                MediaPolicy.put(name, value, into: &values)
             }
-            for (key, value) in declared { merge(key, value, local: false) }
+            for (key, value) in MediaPolicy.fields(declared, from: resources.first?.url ?? url, to: url) {
+                merge(key, value, local: false)
+            }
             for header in ["header", "headers"] {
                 if case .object(let fields) = part.fields[header] {
                     for (key, value) in fields { if let text = value.text { merge(key, text, local: true) } }
@@ -185,8 +246,8 @@ public actor PlaybackResolver {
             if pieces.count == 2 {
                 for field in pieces[1].split(separator: "&") {
                     let pair = field.split(separator: "=", maxSplits: 1)
-                    guard pair.count == 2, ["referer","origin","user-agent","accept"].contains(pair[0].lowercased()),
-                          let value = String(pair[1]).removingPercentEncoding else { continue }
+                    guard pair.count == 2, let value = String(pair[1]).removingPercentEncoding,
+                          Self.allowedInline(String(pair[0]), value) else { continue }
                     merge(String(pair[0]), value, local: true)
                 }
             }
@@ -263,6 +324,11 @@ public actor PlaybackResolver {
             requiresWeb = !["mp4","mov","m3u8","m4v","mp3","m4a","aac"].contains(url.pathExtension.lowercased())
         } else if [0, 1].contains(site.type) {
             requiresWeb = prefix?.isEmpty == false
+         } else if site.type == 3, let candidate = URL(string: String(address.prefix { $0 != "|" })),
+                  ["http","https"].contains(candidate.scheme?.lowercased() ?? ""), candidate.host != nil,
+                  ["m3u8","mp4","mov","m4v","mkv","webm","m4a","mp3","flac","ts"].contains(candidate.pathExtension.lowercased()) {
+            headers = MediaPolicy.fields(headers, from: URL(string: site.api), to: candidate)
+            prefix = nil
         } else { throw SourceError.unsupportedSource(site.type) }
         if !requiresWeb, parser == nil, !options.isEmpty {
             return try Self.direct(options, base: URL(string: site.api), headers: headers, declared: declared)
@@ -276,7 +342,7 @@ public actor PlaybackResolver {
                     let pair = field.split(separator: "=", maxSplits: 1)
                     guard pair.count == 2, let value = String(pair[1]).removingPercentEncoding else { continue }
                     let name = String(pair[0])
-                    if ["referer", "user-agent", "origin", "accept"].contains(name.lowercased()),
+                    if Self.allowedInline(name, value),
                        HeaderPolicy.isSendable(name: name, value: value) { declared[name] = value }
                 }
             }
@@ -284,7 +350,7 @@ public actor PlaybackResolver {
         if requiresWeb, parser == nil, let prefix, !prefix.isEmpty { address = prefix + address }
         if let base = URL(string: site.api), let dest = URL(string: address, relativeTo: base)?.absoluteURL {
             if !SourceConfiguration.sameServer(dest, as: base) {
-                headers = headers.filter { !["authorization", "cookie", "x-emby-token", "x-api-key"].contains($0.key.lowercased()) }
+                headers = MediaPolicy.fields(headers, from: base, to: dest)
             }
             if address.hasPrefix("/") || address.hasPrefix("./") || address.hasPrefix("../") ||
                 (!requiresWeb && parser == nil && dest.scheme != nil && ["mp4","mov","m3u8","m4v","mp3","m4a"].contains(dest.pathExtension.lowercased())) {

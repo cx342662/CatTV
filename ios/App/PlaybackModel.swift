@@ -127,7 +127,40 @@ final class PlaybackModel: ObservableObject {
     @Published private(set) var engine: CTVEngine?
     var engineSurface: UIView? { engine?.surface }
     var displayedFrame: UIImage? { engine?.displayedFrame }
-    var hasVideoOutput: Bool { engine?.videoOutput ?? ((player.currentItem?.presentationSize.width ?? 0) > 0) }
+    weak var inlineHost: AVPlayerViewController?
+    weak var fullCanvas: FullScreenCanvas?
+    @Published private(set) var trace = PlaybackTrace()
+    @Published private(set) var outputConfirmed = false
+    private var bufferCount = 0
+    private var refreshed = false
+    private var renderAttached: Bool {
+        if let engine { return engine.surface.window != nil }
+        return fullCanvas?.window != nil || inlineHost?.viewIfLoaded?.window != nil
+    }
+    var hasVideoOutput: Bool {
+        if let engine { return engine.videoOutput }
+        guard player.currentItem?.status == .readyToPlay else { return false }
+        if let view = fullCanvas, view.window != nil, view.videoLayer.player === player {
+            return view.videoLayer.isReadyForDisplay && !view.bounds.isEmpty
+        }
+        guard let host = inlineHost, host.player === player, host.viewIfLoaded?.window != nil else { return false }
+        return host.isReadyForDisplay
+    }
+
+    private func newTrace(_ kind: String, session: PlaybackTrace? = nil) {
+        trace = session ?? PlaybackTrace()
+        refreshed = false
+        bufferCount = 0
+        trace.set("运行方式", kind)
+        trace.set("缓冲次数", "0")
+        trace.mark("开始播放请求")
+    }
+
+    private func selectDefault(for url: URL) {
+        guard sessionKernel == nil, UserDefaults.standard.object(forKey: "CatTV.kernel") == nil,
+              recovery.kernels.isEmpty else { return }
+        if ["mkv","webm","avi","flv","ass","mka"].contains(url.pathExtension.lowercased()) { kernel = .mpv }
+    }
     private var polling: Task<Void, Never>?
     private var mediaURL: URL?
     private var wantedPosition: Double?
@@ -201,6 +234,7 @@ final class PlaybackModel: ObservableObject {
     private func finishEpisode() {
         guard !skipEndApplied else { return }
         skipEndApplied = true
+        trace.mark("播放结束")
         if enabled("playNext") && hasAdjacent(1) { advance(1) }
         else { stop() }
     }
@@ -290,26 +324,92 @@ final class PlaybackModel: ObservableObject {
     }
 
     var waitingForFirstFrame: Bool {
-        hasItem && !pausedByUser && !hasVideoOutput && !isPlaying && !isLive
+        hasItem && !pausedByUser && !outputConfirmed && !hasVideoOutput && !isLive
     }
 
     private func monitorOpening(_ episode: Episode) {
         opening?.cancel()
         let expected = token
+        let attempt = trace.elapsed
+        var watchdog = FrameWatchdog()
         opening = Task { @MainActor [weak self] in
-            var waiting = 0
+            var loaded = false
+            var buffering = false
+            var lastSample = -2000
+            var previous = ProcessInfo.processInfo.systemUptime
+            var onlyAudio = false
+            var softWarning = false
             while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
                 guard let self, self.token == expected, self.hasItem else { return }
-                if self.pausedByUser || self.interruptedPlaying { continue }
-                if self.isPlaying && (self.hasVideoOutput || self.elapsedSeconds > self.requestedPosition + 0.2) {
-                    self.recoveryNotice = nil
-                    return
+                let now = ProcessInfo.processInfo.systemUptime
+                defer { previous = now }
+                let item = self.player.currentItem
+                let engine = self.engine
+                if !loaded && (engine?.mediaLoaded == true || item?.status == .readyToPlay) {
+                    self.trace.mark("媒体已打开")
+                    loaded = true
                 }
-                waiting += 1
-                if waiting >= 20 {
-                    self.recoverMedia(episode, message: "等待媒体打开超时")
+                if loaded && self.trace.elapsed - lastSample >= 1000 {
+                    lastSample = self.trace.elapsed
+                    if let engine {
+                        let info = engine.metrics
+                        for (key, value) in info { self.trace.set(key, value) }
+                        if !softWarning && info["实际硬解"] == "no" && (Int(info["视频宽"] ?? "") ?? 0) >= 3840 {
+                            self.trace.mark("高分辨率视频当前使用软解")
+                            self.recoveryNotice = "4K 当前为软件解码，可能掉帧或发热"
+                            softWarning = true
+                        }
+                    } else if let item {
+                        let tracks = item.tracks.compactMap(\.assetTrack)
+                        onlyAudio = tracks.contains { $0.mediaType == .audio } && !tracks.contains { $0.mediaType == .video } &&
+                            self.mediaURL?.pathExtension != "m3u8" && !self.isLive
+                        for track in tracks where track.mediaType == .audio || track.mediaType == .video {
+                            if let formats = track.formatDescriptions as? [CMFormatDescription], let first = formats.first {
+                                let number = CMFormatDescriptionGetMediaSubType(first)
+                                let codec = String(bytes: [24,16,8,0].map { UInt8(truncatingIfNeeded: number >> $0) }, encoding: .ascii)
+                                if let codec, ["avc1","avc3","hvc1","hev1","dvh1","dvhe","av01","vp09","aac ","mp4a","ac-3","ec-3","alac","flac","Opus"].contains(codec) {
+                                    self.trace.set(track.mediaType == .video ? "视频编码" : "音频编码", codec)
+                                }
+                            }
+                        }
+                        if let entry = item.accessLog()?.events.last {
+                            self.trace.set("掉帧", String(entry.numberOfDroppedVideoFrames))
+                            self.trace.set("系统停滞次数", String(entry.numberOfStalls))
+                        }
+                    }
+                }
+                let audio = onlyAudio || ["mp3","m4a","aac","flac","wav","ogg","opus"].contains(self.mediaURL?.pathExtension.lowercased() ?? "")
+                let suspended = self.pausedByUser || self.interruptedPlaying || self.player.isExternalPlaybackActive ||
+                    UIApplication.shared.applicationState != .active ||
+                    (!audio && !self.renderAttached && self.isPlaying)
+                let state = watchdog.observe(interval: now - previous, running: self.isPlaying, time: self.currentSeconds,
+                                              picture: self.hasVideoOutput, serial: engine?.frameSerial,
+                                              audioOnly: audio, suspended: suspended)
+                if suspended { continue }
+                let waiting = item != nil ? self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate : loaded && !self.isPlaying
+                if waiting != buffering {
+                    buffering = waiting
+                    if waiting {
+                        self.bufferCount += 1
+                        self.trace.set("缓冲次数", String(self.bufferCount))
+                        self.trace.mark("开始缓冲")
+                    } else { self.trace.mark("结束缓冲") }
+                }
+                switch state {
+                case .firstVideo, .audioOnly:
+                    self.outputConfirmed = true
+                    if !softWarning { self.recoveryNotice = nil }
+                    if state == .firstVideo {
+                        self.trace.set("本次内核首帧", "\(self.trace.elapsed - attempt) ms")
+                        self.trace.mark("视频首帧输出")
+                    } else { self.trace.mark("纯音频时钟开始推进") }
+                case .noPicture, .stalled:
+                    let reason = state == .noPicture ? "视频渲染未输出或画面停滞" : "媒体连接或播放停滞"
+                    self.trace.mark(reason)
+                    self.recoverMedia(episode, message: reason)
                     return
+                default: break
                 }
             }
         }
@@ -318,6 +418,7 @@ final class PlaybackModel: ObservableObject {
     private func switchFailedKernel() -> Bool {
         guard enabled("autoKernel"), !player.isExternalPlaybackActive,
               let next = recovery.nextKernel(after: kernel) else { return false }
+        trace.mark("内核恢复 " + kernel.rawValue + " → " + next.rawValue)
         recoveryNotice = "正在尝试 " + next.rawValue
         kernel = next
         return true
@@ -327,6 +428,30 @@ final class PlaybackModel: ObservableObject {
         guard let url = mediaURL, currentEpisode?.address == episode.address else { return }
         if useEmbeddedPlayer(episode) { return }
         let seconds = isLive ? 0 : max(0, wantedPosition ?? (elapsedSeconds > 0 ? elapsedSeconds : requestedPosition))
+        let status = player.currentItem?.errorLog()?.events.last?.errorStatusCode
+        let http = trace.failedHTTP ?? status.flatMap { (400...599).contains($0) ? $0 : nil }
+        if let http {
+            trace.mark("请求失败 HTTP \(http)")
+            if [401,403,404,410].contains(http), !refreshed, source?.type == 4, recovery.remaining > 0,
+               enabled("autoAddress") {
+                refreshed = true
+                recovery.remaining -= 1
+                trace.mark("重新取得播放地址")
+                open(episode, inheritedPosition: seconds, retrying: true, paused: pausedByUser)
+                return
+            }
+            if recoverAddress(episode, at: seconds) { return }
+            recoverRoute(episode, position: seconds, message: "媒体请求失败（HTTP \(http)），请检查线路或登录状态。")
+            return
+        }
+        if let error = player.currentItem?.error as NSError? {
+            trace.mark("系统播放错误编号 \(error.code)")
+            if error.domain == NSURLErrorDomain {
+                if recoverAddress(episode, at: seconds) { return }
+                recoverRoute(episode, position: seconds, message: message)
+                return
+            }
+        } else { trace.mark("媒体打开、解码或渲染失败") }
         if recoverAddress(episode, at: seconds) { return }
         let external = player.allowsExternalPlayback
         if switchFailedKernel() {
@@ -351,6 +476,7 @@ final class PlaybackModel: ObservableObject {
     }
 
     private func offerRetry(_ episode: Episode, position: Double, message: String) {
+        trace.mark("没有更多可自动尝试的地址、内核或线路")
         guard !isLive, alternatives != nil else { stop(); failure = message; return }
         saveProgress()
         task?.cancel()
@@ -484,6 +610,7 @@ final class PlaybackModel: ObservableObject {
 
     private func applyKernel(_ next: Kernel) {
         guard next != kernel else { return }
+        if hasItem { trace.mark("手动切换内核 " + next.rawValue) }
         clearPreload()
         beginEpisode()
         kernel = next
@@ -687,8 +814,7 @@ final class PlaybackModel: ObservableObject {
             }
         })
         rateObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-            let playing = player.timeControlStatus == .playing
-            Task { @MainActor [weak self] in guard let self, self.engine == nil else { return }; self.isPlaying = playing; self.updateNowPlaying() }
+            Task { @MainActor [weak self] in guard let self, self.engine == nil else { return }; self.isPlaying = self.player.timeControlStatus == .playing; self.updateNowPlaying() }
         }
         installRemoteCommands()
     }
@@ -739,6 +865,19 @@ final class PlaybackModel: ObservableObject {
         resolving = true
         failure = nil
         guard let source, let line, let video else { resolving = false; return }
+        if !retrying {
+            let kind = source.isCompanion ? "外部助手" : source.isCatPawServer ? "猫源 HTTP" :
+                source.isDirectoryFeed ? "目录" : source.htmlRuleSource ? "网页规则" : source.hasBiliPlayer ? "原生平台" :
+                source.isDouban ? "豆瓣预告" : source.type == 4 ? "扩展 HTTP" : source.type == 0 ? "XML" : source.type == 1 ? "JSON" : "站点适配"
+            newTrace(kind)
+        }
+        trace.newAddress()
+        trace.set("站点类型", String(source.type))
+        trace.set("直播", isLive ? "是" : "否")
+        trace.set("取得地址", "否")
+        CatalogTimings.shared.attach(trace, site: source, videoID: video.id)
+        let resolvingAt = trace.elapsed
+        trace.mark(choice == nil ? "解析播放地址" : "切换备用地址")
         saveProgress()
         detachItem()
         activeEpisodeID = episode.id
@@ -760,23 +899,39 @@ final class PlaybackModel: ObservableObject {
                 guard !Task.isCancelled, token == expected else { return }
                 if let share = CloudShare(resource.url.absoluteString) { throw DrivePlaybackRequest(share: share) }
                 if choice == nil { accept(resource) }
-                if resource.requiresWebParsing { resource = try await resolvePage(resource, timeout: source.timeout ?? 30, expected: expected) }
+                trace.set("网页解析", resource.requiresWebParsing ? "是" : "否")
+                if resource.requiresWebParsing {
+                    trace.mark("开始网页解析")
+                    resource = try await resolvePage(resource, timeout: source.timeout ?? 30, expected: expected)
+                }
                 guard !Task.isCancelled, token == expected else { return }
+                resource.start = position
+                resource.line = line.name
+                resource.live = isLive
+                trace.set("取得地址", "是")
+                trace.set("解析耗时", "\(trace.elapsed - resolvingAt) ms")
+                trace.set("备用地址数", String(max(0, resources.count - 1)))
+                trace.describe(headers: resource.headers)
+                trace.mark("取得媒体地址")
+                if choice == nil { selectDefault(for: resource.url) }
                 let nextProxy: MediaHTTPProxy?
                 let url: URL
                 let limit = UserDefaults.standard.integer(forKey: "CatTV.segmentMB")
                 let cache = !isLive && [128, 256, 512, 1024].contains(limit) && resource.url.pathExtension.lowercased() == "m3u8"
                 if cache { SegmentCache.store.diskCapacity = limit * 1024 * 1024 }
-                if resource.headers.isEmpty && !cache && resource.url.scheme != "cattv-media" { nextProxy = nil; url = resource.url }
+                if !resource.needsProxy && !cache && playlists.isEmpty { nextProxy = nil; url = resource.url }
                 else {
-                    let created = MediaHTTPProxy(origin: resource.url, headers: resource.headers, exposure: useLANProxy ? .localNetwork : .loopback, cacheSegments: cache, initialPlaylists: playlists)
+                    let created = MediaHTTPProxy(origin: resource.url, headers: resource.headers, exposure: useLANProxy ? .localNetwork : .loopback, cacheSegments: cache, initialPlaylists: playlists, trace: trace,
+                                                 cacheScope: [source.key, source.api, resource.line, resource.url.absoluteString].joined(separator: "\n"),
+                                                 cookies: resource.cookies)
                     do { url = try await created.start() }
                     catch { await created.stop(); throw error }
                     nextProxy = created
                 }
                 guard !Task.isCancelled, token == expected else { await nextProxy?.stop(); return }
                 if nextProxy != nil && useLANProxy && !allowLANProxy { await nextProxy?.stop(); throw CancellationError() }
-                do { try play(url: url, episode: episode, position: position) }
+                trace.set("代理", nextProxy == nil ? "否" : useLANProxy ? "局域网" : "回环")
+                do { try play(url: url, episode: episode, position: resource.start) }
                 catch { await nextProxy?.stop(); throw error }
                 if paused { pauseMedia() }
                 usingLANProxy = nextProxy != nil && useLANProxy
@@ -787,11 +942,15 @@ final class PlaybackModel: ObservableObject {
             } catch let request as DrivePlaybackRequest {
                 guard !Task.isCancelled, token == expected else { return }
                 let owner = alternatives?.owner
+                trace.mark("网盘分享，转到文件选择")
                 stop()
                 if let owner { pendingDrive = (owner, request.share, request.shares) }
                 else { failure = request.localizedDescription }
             } catch {
                 if !Task.isCancelled, token == expected, !useEmbeddedPlayer(episode) {
+                    if case SourceError.httpStatus(let code) = error { trace.http(.parser, code: code, type: nil) }
+                    else if case SourceError.unsupportedSource = error { trace.mark("站点尚无可执行适配器") }
+                    else { trace.mark("地址解析或代理建立失败，错误编号 \((error as NSError).code)") }
                     if recoverAddress(episode, at: position) { return }
                     recoverRoute(episode, position: position, message: error.localizedDescription)
                 }
@@ -817,6 +976,12 @@ final class PlaybackModel: ObservableObject {
     }
 
     private func play(url: URL, episode: Episode, position: Double) throws {
+        outputConfirmed = false
+        trace.set("内核", kernel.rawValue)
+        for field in ["实际硬解","视频编码","音频编码","掉帧","本次内核首帧","视频宽","视频高","帧率","已显示帧","已播放音频缓冲","系统停滞次数"] {
+            trace.set(field, "未知")
+        }
+        trace.mark("建立连接 " + kernel.rawValue)
         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try AVAudioSession.sharedInstance().setActive(true)
         if let timeObserver { player.removeTimeObserver(timeObserver); self.timeObserver = nil }
@@ -987,20 +1152,29 @@ final class PlaybackModel: ObservableObject {
         clearSubtitles()
         resetComments()
         beginEpisode()
+        newTrace("本地文件")
+        trace.set("取得地址", "是")
+        trace.set("代理", "否")
+        selectDefault(for: file)
         let key = PrivateSettings.key(["files", file.standardizedFileURL.path])
         onProgress = { _, seconds in ProgressClock.save(seconds, for: key) }
         try play(url: file, episode: batch.line.episodes[index], position: ProgressClock.read(key))
     }
     func playLibraryMedia(_ resource: ResolvedPlayback, title: String, progressKey: String? = nil) async throws {
-        guard !resource.headers.isEmpty else {
+        guard resource.needsProxy else {
             try playPersonalMedia(resource.url, title: title, progressKey: progressKey)
             return
         }
-        let local = MediaHTTPProxy(origin: resource.url, headers: resource.headers, session: FileLibrary.session())
+        let expected = token
+        let session = PlaybackTrace()
+        session.describe(headers: resource.headers)
+        session.mark("启动媒体库代理")
+        let local = MediaHTTPProxy(origin: resource.url, headers: resource.headers, session: FileLibrary.session(), trace: session)
         do {
             let url = try await local.start()
             try Task.checkCancellation()
-            try playPersonalMedia(url, title: title, progressKey: progressKey)
+            guard expected == token else { throw CancellationError() }
+            try playPersonalMedia(url, title: title, progressKey: progressKey, session: session)
             proxy = local
             player.allowsExternalPlayback = false
         } catch {
@@ -1008,7 +1182,7 @@ final class PlaybackModel: ObservableObject {
             throw error
         }
     }
-    func playPersonalMedia(_ url: URL, title: String, progressKey: String? = nil) throws {
+    func playPersonalMedia(_ url: URL, title: String, progressKey: String? = nil, session: PlaybackTrace? = nil) throws {
         guard url.isFileURL || (["https", "http"].contains(url.scheme?.lowercased() ?? "") && url.host != nil) else {
             throw SourceError.invalidURL
         }
@@ -1029,6 +1203,10 @@ final class PlaybackModel: ObservableObject {
         activeLineID = 0
         skipSettings = PlaybackSkipSettings()
         beginEpisode()
+        newTrace(label, session: session)
+        trace.set("取得地址", "是")
+        trace.set("代理", session == nil ? "否" : "回环")
+        selectDefault(for: url)
         player.allowsExternalPlayback = !url.isFileURL
         if let key = progressKey { onProgress = { _, seconds in ProgressClock.save(seconds, for: key) } }
         do { try play(url: url, episode: episode, position: progressKey.map(ProgressClock.read) ?? 0) }
@@ -1036,6 +1214,9 @@ final class PlaybackModel: ObservableObject {
     }
 
     func stop() {
+        if hasItem || resolving { trace.mark("停止并释放媒体") }
+        opening?.cancel()
+        outputConfirmed = false
         embeddedURL = nil
         officialEpisodePage = nil
         resetComments()
@@ -1144,6 +1325,7 @@ final class PlaybackModel: ObservableObject {
 }
 struct PlayerHost: UIViewControllerRepresentable {
     let player: AVPlayer
+    var playback: PlaybackModel? = nil
     var subtitles: [SubtitleCue] = []
     var subtitleOffset = 0.0
     var videoGravity: AVLayerVideoGravity = .resizeAspect
@@ -1152,6 +1334,7 @@ struct PlayerHost: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
+        playback?.inlineHost = controller
         controller.showsPlaybackControls = systemControls
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true

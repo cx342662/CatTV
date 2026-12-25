@@ -116,6 +116,7 @@ static CVPixelBufferRef CTVCopyFrame(const IJKOverlay *frame) CF_RETURNS_RETAINE
 - (void)displayImage:(CGImageRef)image {
     _imageView.image = [UIImage imageWithCGImage:image];
     _frameCount++;
+    _displayedCount++;
     CFTimeInterval now = CACurrentMediaTime();
     if (!_lastUpdate) _lastUpdate = now;
     if (now - _lastUpdate >= 1) {

@@ -94,6 +94,7 @@ struct FullScreenVideo: UIViewRepresentable {
 
     func makeUIView(context: Context) -> FullScreenCanvas {
         let view = FullScreenCanvas()
+        playback.fullCanvas = view
         view.videoLayer.player = playback.player
         view.videoLayer.videoGravity = playback.screenScale.gravity
         picture.attach(view.videoLayer, playback: playback)

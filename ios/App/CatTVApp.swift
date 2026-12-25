@@ -441,6 +441,7 @@ struct ConfigurationView: View {
             Section("偏好设置") {
                 KernelPicker()
                 NavigationLink("播放与手势") { PlayerPreferences() }
+                NavigationLink("播放诊断") { PlaybackDiagnostics() }
                 Picker("界面布局", selection: $mode) {
                     Text("自动适配").tag("auto")
                     Text("手机模式").tag("phone")

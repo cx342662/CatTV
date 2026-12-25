@@ -35,7 +35,7 @@ final class ParserTests: XCTestCase {
         let result = try ParserRepository.decode(data, input: "https://page.invalid/watch", headers: ["X-Site": "kept"])
         XCTAssertEqual(result.url.absoluteString, "https://media.invalid/a.m3u8")
         XCTAssertEqual(result.headers["User-Agent"], "Media Agent")
-        XCTAssertEqual(result.headers["X-Site"], "kept")
+        XCTAssertNil(result.headers["X-Site"])
     }
     func testRejectsUnchangedWebPageResult() {
         XCTAssertThrowsError(try ParserRepository.decode(Data(#"{"url":"https://page.invalid/watch"}"#.utf8), input: "https://page.invalid/watch", headers: [:]))
@@ -56,6 +56,6 @@ final class ParserTests: XCTestCase {
         let good = try endpoint(#"{"name":"Good","type":1,"url":"https://parser-fixture.invalid/good?url="}"#)
         let result = try await repository.resolve(endpoints: [bad, good], input: "https://page.invalid/watch", headers: ["Authorization": "site-only"])
         XCTAssertEqual(result.url.absoluteString, "https://media.invalid/video.m3u8")
-        XCTAssertEqual(result.headers["Authorization"], "site-only")
+        XCTAssertNil(result.headers["Authorization"])
     }
 }

@@ -13,13 +13,13 @@ enum CatPawStream {
         guard CatPawDirectory.external(url) else { throw SourceError.invalidURL }
         var request = URLRequest(url: url, timeoutInterval: 8)
         request.httpShouldHandleCookies = false
-        for key in ["User-Agent", "Referer"] {
-            request.setValue(resource.headers[key], forHTTPHeaderField: key)
+        for (key, value) in MediaPolicy.fields(resource.headers, from: resource.url, to: url) {
+            request.setValue(value, forHTTPHeaderField: key)
         }
         let data = try await repository.directoryPage(request)
         try Task.checkCancellation()
         guard data.count <= 2_000_000, let raw = String(data: data, encoding: .utf8) else { throw invalid }
-        let text = raw.hasPrefix("\u{feff}") ? String(raw.dropFirst()) : raw
+        let text = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
         let rows = text.split(whereSeparator: { $0.isNewline })
         guard rows.first?.trimmingCharacters(in: .whitespaces) == "#EXTM3U" else { throw invalid }
         var variants = [URL]()

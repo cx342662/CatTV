@@ -74,4 +74,38 @@ final class MediaProxyTests: XCTestCase {
             await proxy.stop()
         } catch { await proxy.stop(); throw error }
     }
+
+    func testExtensionlessWrongMimeAndOpaqueChild() async throws {
+        ProxyFixtureProtocol.install { request in
+            if request.url?.path == "/stream" {
+                return (200, ["Content-Type":"text/plain"], Data("\u{FEFF} \n#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=90\nvideo?id=1\n".utf8))
+            }
+            XCTAssertEqual(request.url?.query, "id=1")
+            return (200, ["Content-Type":"application/octet-stream"], Data("#EXTM3U\n#EXTINF:1,\nmedia.ts\n".utf8))
+        }
+        let trace = PlaybackTrace()
+        let proxy = MediaHTTPProxy(origin: try XCTUnwrap(URL(string:"https://proxy-fixture.invalid/stream")), headers: [:], session: upstream(), trace: trace)
+        let local = try await proxy.start()
+        XCTAssertEqual(local.pathExtension, "m3u8")
+        let (data, response) = try await URLSession.shared.data(from: local)
+        XCTAssertEqual(response.mimeType, "application/vnd.apple.mpegurl")
+        let last = try XCTUnwrap(String(decoding: data, as: UTF8.self).split(separator:"\n").last)
+        let (child, _) = try await URLSession.shared.data(from: XCTUnwrap(URL(string: String(last))))
+        XCTAssertTrue(String(decoding: child, as: UTF8.self).contains("127.0.0.1"))
+        XCTAssertTrue(trace.report.contains("HLS 主列表"))
+        XCTAssertTrue(trace.report.contains("HLS 子列表"))
+        await proxy.stop()
+    }
+
+    func testPreservesBinaryPrefixAndLength() async throws {
+        let bytes = Data((0..<131_073).map { UInt8(truncatingIfNeeded: $0) })
+        ProxyFixtureProtocol.install { _ in
+            (200, ["Content-Type":"video/mp4","Content-Length":String(bytes.count)], bytes)
+        }
+        let proxy = MediaHTTPProxy(origin: try XCTUnwrap(URL(string:"https://proxy-fixture.invalid/movie.mp4")), headers: [:], session: upstream())
+        let local = try await proxy.start()
+        let (data, _) = try await URLSession.shared.data(from: local)
+        XCTAssertEqual(data, bytes)
+        await proxy.stop()
+    }
 }

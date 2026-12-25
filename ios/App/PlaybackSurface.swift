@@ -14,17 +14,44 @@ struct KernelPicker: View {
     }
 }
 
+private final class EngineContainer: UIView {
+    weak var surface: UIView?
+    weak var previous: EngineContainer?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard let surface else { return }
+        if window != nil {
+            if surface.superview !== self {
+                previous = surface.superview as? EngineContainer
+                attach(surface)
+            }
+        } else if surface.superview === self {
+            surface.removeFromSuperview()
+            if let previous, previous.window != nil, previous.surface === surface {
+                previous.attach(surface)
+            }
+        }
+    }
+
+    func attach(_ surface: UIView) {
+        surface.frame = bounds
+        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(surface)
+    }
+}
+
 private struct EngineSurface: UIViewRepresentable {
     let surface: UIView
-    func makeUIView(context: Context) -> UIView {
-        let container = UIView()
+    func makeUIView(context: Context) -> EngineContainer {
+        let container = EngineContainer()
         container.backgroundColor = .black
-        surface.frame = container.bounds
-        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        container.addSubview(surface)
+        container.surface = surface
         return container
     }
-    func updateUIView(_ uiView: UIView, context: Context) {}
+    func updateUIView(_ view: EngineContainer, context: Context) {
+        if view.window != nil && surface.superview == nil { view.attach(surface) }
+    }
 }
 
 struct PlaybackSurface: View {
@@ -62,7 +89,7 @@ struct PlaybackSurface: View {
                 }
             }
         } else {
-            PlayerHost(player: playback.player, subtitles: playback.subtitleCues,
+            PlayerHost(player: playback.player, playback: playback, subtitles: playback.subtitleCues,
                        subtitleOffset: playback.subtitleOffset, videoGravity: playback.screenScale.gravity,
                        systemControls: inlineControls)
         }

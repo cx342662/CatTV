@@ -9,6 +9,7 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
     private var deadline: Task<Void, Never>?
     private var generation = UUID()
     private var activeNavigation: WKNavigation?
+    private var pageURL: URL?
     private var headers: [String: String] = [:]
     override init() {
         let controller = WKUserContentController()
@@ -53,6 +54,7 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         generation = UUID()
         installDetector()
         let expected = generation
+        pageURL = resource.url
         headers = resource.headers
         webView.customUserAgent = resource.headers.first { $0.key.lowercased() == "user-agent" }?.value
         return try await withTaskCancellationHandler {
@@ -105,15 +107,13 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == expected, self.continuation != nil else { return }
-                var result = self.headers
-                if let referer = self.webView.url?.absoluteString { result["Referer"] = referer }
-                let selected = cookies.filter { cookie in
-                    let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-                    let host = url.host?.lowercased() ?? ""
-                    return (host == domain || host.hasSuffix("." + domain)) && url.path.hasPrefix(cookie.path) && (!cookie.isSecure || url.scheme == "https")
+                var input = self.headers
+                if let referer = self.webView.url ?? self.pageURL {
+                    MediaPolicy.put("Referer", referer.absoluteString, into: &input)
                 }
-                for (key, value) in HTTPCookie.requestHeaderFields(with: selected) { result[key] = value }
-                self.finish(.success(ResolvedPlayback(url: url, headers: result)))
+                let result = MediaPolicy.fields(input, from: self.pageURL, to: url)
+                let selected = cookies.filter { MediaPolicy.matches($0, url: url) }
+                self.finish(.success(ResolvedPlayback(url: url, headers: result, cookies: selected)))
             }
         }
     }

@@ -3,6 +3,11 @@ import Network
 
 public actor MediaHTTPProxy {
     private let origin: URL
+    private let trace: PlaybackTrace?
+    private var stages: [URL: PlaybackTrace.HTTPStage] = [:]
+    private var playlistBases: [URL: URL] = [:]
+    private var closed = false
+    private var redirects: MediaRedirectPolicy?
     private let externalOnly: Bool
     private var initialPlaylists: [URL: Data]
     public nonisolated let exposure: MediaProxyExposure
@@ -17,7 +22,8 @@ public actor MediaHTTPProxy {
     private var reverseRoutes: [URL: String] = [:]
     private var connections: [UUID: NWConnection] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
-    public init(origin: URL, headers: [String: String], session: URLSession? = nil, exposure: MediaProxyExposure = .loopback, cacheSegments: Bool = false, initialPlaylists: [URL: Data] = [:]) {
+    public init(origin: URL, headers: [String: String], session: URLSession? = nil, exposure: MediaProxyExposure = .loopback, cacheSegments: Bool = false, initialPlaylists: [URL: Data] = [:], trace: PlaybackTrace? = nil, cacheScope: String = "", cookies: [HTTPCookie] = []) {
+        self.trace = trace
         self.externalOnly = !initialPlaylists.isEmpty
         self.initialPlaylists = initialPlaylists
         self.origin = origin
@@ -25,10 +31,15 @@ public actor MediaHTTPProxy {
         self.headers = headers
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        for cookie in cookies where MediaPolicy.matches(cookie, url: origin) {
+            configuration.httpCookieStorage?.setCookie(cookie)
+        }
         self.session = session ?? URLSession(configuration: configuration)
-        if cacheSegments && session == nil && headers.keys.allSatisfy({ $0.lowercased() == "user-agent" }) {
+        if cacheSegments && session == nil && !cacheScope.isEmpty && cookies.isEmpty && headers.keys.allSatisfy({ $0.lowercased() == "user-agent" }) {
             let media = URLSessionConfiguration.default
-            media.urlCache = SegmentCache.store
+            media.urlCache = SegmentCache.partition(cacheScope)
             media.httpCookieStorage = nil
             media.urlCredentialStorage = nil
             media.timeoutIntervalForRequest = 30
@@ -36,6 +47,7 @@ public actor MediaHTTPProxy {
         } else { segmentSession = nil }
     }
     public func start() async throws -> URL {
+        guard !closed, listener == nil else { throw CancellationError() }
         if exposure == .loopback { advertisedHost = "127.0.0.1" }
         else { advertisedHost = try LocalNetworkAddress.ipv4() }
         let parameters = NWParameters.tcp
@@ -59,10 +71,21 @@ public actor MediaHTTPProxy {
             }
             server.start(queue: queue)
         }
+        guard !closed else { throw CancellationError() }
         port = assigned
+        redirects = MediaRedirectPolicy(restricted: externalOnly, localPort: Int(assigned), host: advertisedHost)
+        if origin.scheme != "cattv-media", initialPlaylists[origin] == nil,
+           !["mp4","mkv","m3u8","mov","flv","ts","mp3","m4a","aac","m4v","webm","avi","mpd","flac","wav"].contains(origin.pathExtension.lowercased()) {
+            await inspectOrigin()
+        }
+        try Task.checkCancellation()
         return try address(for: origin)
     }
     public func stop() {
+        closed = true
+        port = nil
+        stages.removeAll()
+        playlistBases.removeAll()
         listener?.cancel(); listener = nil
         for task in tasks.values { task.cancel() }
         for connection in connections.values { connection.cancel() }
@@ -74,11 +97,12 @@ public actor MediaHTTPProxy {
     private func address(for url: URL) throws -> URL {
         let relay = origin.scheme == "cattv-media" && url.scheme == "cattv-media" && url.host == origin.host
         guard relay || ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, let port else { throw SourceError.invalidURL }
+        guard url.user == nil, url.password == nil, !MediaPolicy.isLoop(url, port: Int(port), host: advertisedHost) else { throw SourceError.invalidURL }
         let path: String
         if let existing = reverseRoutes[url] { path = existing }
         else {
             guard routes.count < 50_000 else { throw SourceError.invalidConfiguration("播放代理资源数达到上限，请重新播放") }
-            let suffix = url.pathExtension.lowercased()
+            let suffix = initialPlaylists[url] != nil || stages[url] == .child ? "m3u8" : url.pathExtension.lowercased()
             let known = ["m3u8", "mp4", "mov", "m4v", "mkv", "ts", "m4s", "aac", "mp3", "vtt", "webvtt", "m4a"]
             path = UUID().uuidString + (known.contains(suffix) ? "." + suffix : "")
             routes[path] = url
@@ -88,7 +112,7 @@ public actor MediaHTTPProxy {
         return local
     }
     private func accept(_ connection: NWConnection) {
-        guard connections.count < 32 else { connection.cancel(); return }
+        guard !closed, connections.count < 32 else { connection.cancel(); return }
         let id = UUID()
         connection.start(queue: queue)
         connections[id] = connection
@@ -97,8 +121,50 @@ public actor MediaHTTPProxy {
             await self.serve(connection, id: id)
         }
     }
+    private func upstream(_ url: URL, method: String = "GET") -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        let fields = MediaPolicy.fields(headers, from: origin, to: url)
+        for (name, value) in fields { request.setValue(value, forHTTPHeaderField: name) }
+        let jar = session.configuration.httpCookieStorage
+        let updates = (jar?.cookies(for: url) ?? []).filter { MediaPolicy.matches($0, url: url) }
+        let value = MediaPolicy.cookieHeader(request.value(forHTTPHeaderField: "Cookie"), updates: updates)
+        request.setValue(value, forHTTPHeaderField: "Cookie")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        return request
+    }
+
+    private func inspectOrigin() async {
+        let request = upstream(origin)
+        do {
+            let (bytes, response) = try await session.bytes(for: request, delegate: redirects)
+            defer { bytes.task.cancel() }
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return }
+            var probe = Data()
+            var iterator = bytes.makeAsyncIterator()
+            while probe.count < 512, let byte = try await iterator.next() {
+                probe.append(byte)
+                if probe.count >= 12 && HLSPlaylistRewriter.isPlaylist(probe) { break }
+                if probe.count >= 16 && !probe.allSatisfy({ [9,10,13,32,239,187,191].contains($0) }) && !probe.contains(35) { return }
+            }
+            guard HLSPlaylistRewriter.isPlaylist(probe) else { return }
+            while let byte = try await iterator.next() {
+                guard probe.count < 2_000_000 else { return }
+                probe.append(byte)
+            }
+            guard !closed else { return }
+            playlistBases[origin] = response.url ?? origin
+            initialPlaylists[origin] = probe
+            trace?.http(.media, code: http.statusCode, type: http.mimeType)
+            trace?.mark("内容探测识别 HLS")
+        } catch {}
+    }
+
     private func playlist(_ data: Data, base: URL, headOnly: Bool) throws -> Data {
-        let rewritten = try HLSPlaylistRewriter.rewrite(data, baseURL: base) { target in
+        let master = data.range(of: Data("#EXT-X-STREAM-INF".utf8)) != nil
+        trace?.http(master ? .master : .child, code: 200, type: "application/vnd.apple.mpegurl")
+        let rewritten = try HLSPlaylistRewriter.rewriteResources(data, baseURL: base) { target, kind in
+            stages[target] = kind
             if externalOnly && !CatPawDirectory.external(target) { throw SourceError.invalidURL }
             return try address(for: target).absoluteString
         }
@@ -121,21 +187,17 @@ public actor MediaHTTPProxy {
                 return
             }
             if let data = initialPlaylists[url] {
-                let response = try playlist(data, base: url, headOnly: first[0] == "HEAD")
+                let response = try playlist(data, base: playlistBases[url] ?? url, headOnly: first[0] == "HEAD")
                 if first[0] == "GET" { initialPlaylists.removeValue(forKey: url) }
                 responseStarted = true
                 try await send(response, connection)
                 return
             }
             let relay = url.scheme == "cattv-media" ? try CompanionLink.shared.media(url) : nil
-            var request = relay?.1 ?? URLRequest(url: url)
+            var request = relay?.1 ?? upstream(url)
             request.httpMethod = String(first[0])
-            for (name, value) in headers {
-                if ["authorization", "cookie", "x-emby-token", "x-emby-authorization"].contains(name.lowercased()), !SourceConfiguration.sameServer(url, as: origin) { continue }
-                if HeaderPolicy.isSendable(name: name, value: value) { request.setValue(value, forHTTPHeaderField: name) }
-            }
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-            if url.pathExtension.lowercased() != "m3u8" {
+            if url.pathExtension.lowercased() != "m3u8" && stages[url] != .child {
                 for line in lines.dropFirst() {
                     let pair = line.split(separator: ":", maxSplits: 1)
                     if pair.count == 2, ["range", "if-range"].contains(pair[0].lowercased()) {
@@ -143,21 +205,39 @@ public actor MediaHTTPProxy {
                     }
                 }
             }
-            let activeSession = relay?.0 ?? (SegmentCache.eligible(request) ? (segmentSession ?? session) : session)
-            let (bytes, response) = try await activeSession.bytes(for: request)
+            let stage = stages[url] ?? .media
+            let cacheable = stage == .segment && SegmentCache.eligible(request)
+            let activeSession = relay?.0 ?? (cacheable ? (segmentSession ?? session) : session)
+            let (bytes, response) = try await activeSession.bytes(for: request, delegate: relay == nil ? redirects : nil)
+            defer { bytes.task.cancel() }
             guard let response = response as? HTTPURLResponse else { throw SourceError.invalidURL }
             let mime = response.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
-            let manifest = mime.lowercased().contains("mpegurl") || url.pathExtension.lowercased() == "m3u8"
-            if manifest && request.httpMethod != "HEAD" && (200..<300).contains(response.statusCode) {
-                var data = Data()
-                for try await byte in bytes {
-                    guard data.count < 2_000_000 else { throw SourceError.invalidConfiguration("播放列表过大") }
-                    data.append(byte)
+            let finalURL = response.url ?? url
+            trace?.http(stage, code: response.statusCode, type: mime)
+            let hint = mime.lowercased().contains("mpegurl") || finalURL.pathExtension.lowercased() == "m3u8"
+                || url.pathExtension.lowercased() == "m3u8" || stage == .child
+            var iterator = bytes.makeAsyncIterator()
+            var buffer = Data(capacity: 65_536)
+            if request.httpMethod != "HEAD" && response.statusCode == 200 && (stage == .media || stage == .child || hint) {
+                while buffer.count < 512, let byte = try await iterator.next() {
+                    buffer.append(byte)
+                    if buffer.count >= 12 && HLSPlaylistRewriter.isPlaylist(buffer) { break }
+                    if buffer.count >= 16 && !hint && !buffer.contains(35) && buffer.contains(where: { ![9,10,13,32,239,187,191].contains($0) }) { break }
                 }
-                let body = try playlist(data, base: response.url ?? url, headOnly: false)
+            }
+            if HLSPlaylistRewriter.isPlaylist(buffer) {
+                while let byte = try await iterator.next() {
+                    guard buffer.count < 2_000_000 else { throw SourceError.invalidConfiguration("播放列表过大") }
+                    buffer.append(byte)
+                }
+                let body = try playlist(buffer, base: finalURL, headOnly: false)
                 responseStarted = true
                 try await send(body, connection)
                 return
+            }
+            if hint && request.httpMethod != "HEAD" && response.statusCode == 200 && (mime.contains("html") || buffer.first == 60) {
+                trace?.mark("播放列表返回网页")
+                throw SourceError.invalidURL
             }
             var fields = "HTTP/1.1 \(response.statusCode) Status\r\nConnection: close\r\n"
             for name in ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"] {
@@ -168,8 +248,7 @@ public actor MediaHTTPProxy {
             responseStarted = true
             try await send(Data((fields + "\r\n").utf8), connection)
             if request.httpMethod == "HEAD" { return }
-            var buffer = Data(capacity: 65_536)
-            for try await byte in bytes {
+            while let byte = try await iterator.next() {
                 buffer.append(byte)
                 if buffer.count >= 65_536 {
                     try Task.checkCancellation()
@@ -180,6 +259,7 @@ public actor MediaHTTPProxy {
             if !buffer.isEmpty { try await sendBody(buffer, chunked: chunked, connection) }
             if chunked { try await send(Data("0\r\n\r\n".utf8), connection) }
         } catch {
+            if !Task.isCancelled { trace?.mark(responseStarted ? "媒体传输中断" : "代理未取得有效响应") }
             if !Task.isCancelled && !responseStarted {
                 let body = Data("媒体代理请求失败".utf8)
                 let head = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
