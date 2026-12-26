@@ -1,15 +1,16 @@
 import Foundation
 
 enum CatPawPlayer {
+    private static let patterns = [
+        #"^/(?:index\.php/)?(?:vodplay|play)/([0-9]{1,16})-([0-9]{1,6})-([0-9]{1,6})\.html$"#,
+        #"^/(?:index\.php/)?vod/play/id/([0-9]{1,16})/sid/([0-9]{1,6})/nid/([0-9]{1,6})\.html$"#
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
     static func identity(_ url: URL) -> [Int]? {
         guard CatPawDirectory.external(url), url.query == nil else { return nil }
         let path = url.path
-        let patterns = [
-            #"^/(?:index\.php/)?(?:vodplay|play)/([0-9]{1,16})-([0-9]{1,6})-([0-9]{1,6})\.html$"#,
-            #"^/(?:index\.php/)?vod/play/id/([0-9]{1,16})/sid/([0-9]{1,6})/nid/([0-9]{1,6})\.html$"#
-        ]
         for pattern in patterns {
-            guard let match = try? NSRegularExpression(pattern: pattern).firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) else { continue }
+            guard let match = pattern.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) else { continue }
             let values = (1...3).compactMap { i in Range(match.range(at: i), in: path).flatMap { Int(path[$0]) } }
             if values.count == 3 { return values }
         }
@@ -19,7 +20,7 @@ enum CatPawPlayer {
     static func isEpisode(_ url: URL) -> Bool { identity(url) != nil }
 
     static func request(_ site: SourceSite, _ address: String) throws -> URLRequest {
-        guard site.catPawHasEpisodes, let url = URL(string: address), isEpisode(url),
+        guard site.isCatPawDirectory, let url = URL(string: address), isEpisode(url),
               let base = site.catPawHomes.first(where: { SourceConfiguration.sameServer(url, as: $0) }) else {
             throw SourceError.invalidURL
         }
@@ -57,7 +58,12 @@ enum CatPawPlayer {
                 throw SourceError.invalidConfiguration("该集未明确提供免费、非试看且未加密的播放地址，请换线或使用官方服务。")
             }
             guard let raw = fields["url"] as? String else { reason = "本集地址为空"; continue }
-            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Decode only an encoded outer URL. Signed query bytes in a normal URL are opaque.
+            if value.lowercased().hasPrefix("https%3a%2f%2f") || value.lowercased().hasPrefix("http%3a%2f%2f") {
+                value = value.removingPercentEncoding ?? ""
+            }
+            if let share = CloudShare(value) { throw DrivePlaybackRequest(share: share) }
             guard !value.isEmpty, !value.contains("\\"),
                   let url = URL(string: value, relativeTo: page)?.absoluteURL,
                   CatPawDirectory.external(url), CloudShare(url.absoluteString) == nil,

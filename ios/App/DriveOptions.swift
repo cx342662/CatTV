@@ -88,22 +88,39 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var listingHint: String?
     @Published private(set) var inFolder = false
     @Published private(set) var status: ShareVideoStatus?
+    @Published private(set) var visitingAccount = false
     private var monitor: Task<Void, Never>?
+    private var reading = false
+    private var listingID = UUID()
     private var command: Task<Void, Never>?
 
     private func watchVideo() {
         monitor?.cancel()
         monitor = Task { @MainActor [weak self] in
+            var tick = 0
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 800_000_000) } catch { return }
                 guard let self, let share = self.current, let page = self.web.url else { return }
                 guard !self.web.isLoading, ShareDirectory.sameFolder(page, share: share) else {
                     self.status = nil
+                    if self.inFolder {
+                        self.files = []
+                        self.inFolder = false
+                        self.listedURL = nil
+                        self.listingHint = nil
+                    }
                     continue
                 }
                 let result = try? await ShareVideoControl.send(.inspect, web: self.web, page: page)
                 guard !Task.isCancelled, self.current == share else { return }
-                if self.web.url == page && self.status != result { self.status = result }
+                guard self.web.url == page else { continue }
+                if self.status != result { self.status = result }
+                tick += 1
+                guard result == nil, !self.reading, tick.isMultiple(of: 3) else { continue }
+                let changed = await ShareDirectory.changed(self.web, at: page)
+                guard !Task.isCancelled, !self.reading, self.web.url == page,
+                      changed || self.listedURL != page else { continue }
+                self.readFiles(automatic: true)
             }
         }
     }
@@ -124,9 +141,10 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
-    init(store: WKWebsiteDataStore? = nil) {
+    init(store: WKWebsiteDataStore? = nil, desktop: Bool = false) {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store ?? .nonPersistent()
+        config.defaultWebpagePreferences.preferredContentMode = desktop ? .desktop : .recommended
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
         web = WKWebView(frame: .zero, configuration: config)
@@ -141,6 +159,8 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
         status = nil
         refreshTask?.cancel()
         refreshTask = nil
+        listingID = UUID()
+        reading = false
         files = []
         listedURL = nil
         listingHint = nil
@@ -149,6 +169,9 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
 
     func readFiles(choosing row: ShareFileRow? = nil, automatic: Bool = false) {
         refreshTask?.cancel()
+        let requestID = UUID()
+        listingID = requestID
+        reading = false
         guard let share = current, let url = web.url, !web.isLoading,
               ShareDirectory.sameFolder(url, share: share) else { resetFolder(); return }
         inFolder = true
@@ -158,23 +181,23 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
             return
         }
         listingHint = nil
+        reading = true
         refreshTask = Task { [weak self] in
+            defer { if self?.listingID == requestID { self?.reading = false } }
             do {
-                for delay in (automatic ? [350, 1250, 2200] : [0]) {
-                    try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
-                    guard let self, self.current == share, self.web.url == url, !self.web.isLoading else { return }
-                    let result = try await ShareDirectory.read(self.web, at: url, choosing: row)
-                    guard !Task.isCancelled, self.web.url == url, self.current == share else { return }
-                    if let row {
-                        self.listingHint = result.first?.name == row.name ? nil : "文件列表已更新，请重新读取后选集。"
-                        if result.isEmpty { self.files = [] }
-                        return
-                    }
-                    self.listedURL = url
-                    self.files = result
-                    if !result.isEmpty { return }
-                    if !automatic { self.listingHint = "当前页面未显示视频文件名。请进入文件夹，或在网盘页面选文件。" }
+                if automatic { try await Task.sleep(nanoseconds: 350_000_000) }
+                guard let self, self.current == share, self.web.url == url, !self.web.isLoading else { return }
+                let result = try await ShareDirectory.read(self.web, at: url, choosing: row)
+                guard !Task.isCancelled, self.web.url == url, self.current == share else { return }
+                if let row {
+                    self.listingHint = result.first?.name == row.name ? nil : "文件列表已更新，请重新读取后选集。"
+                    if result.isEmpty { self.files = [] }
+                    return
                 }
+                self.listedURL = url
+                if self.files != result { self.files = result }
+                if !result.isEmpty { return }
+                if !automatic { self.listingHint = "当前页面未显示视频文件名。请进入文件夹，或在网盘页面选文件。" }
             } catch {
                 if !Task.isCancelled, !automatic { self?.listingHint = "请在网盘页面内选文件。" }
             }
@@ -186,11 +209,22 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard current != nil, !visitingAccount else { return }
         readFiles(automatic: true)
         watchVideo()
     }
 
+    func openAccount() {
+        guard let share = current else { return }
+        resetFolder()
+        visitingAccount = true
+        failure = nil
+        web.pauseAllMediaPlayback(completionHandler: nil)
+        web.load(URLRequest(url: DriveVisit(provider: share.provider, desktop: true).origin, timeoutInterval: 25))
+    }
+
     func open(_ share: CloudShare) {
+        visitingAccount = false
         resetFolder()
         failure = nil
         current = share
@@ -200,6 +234,7 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
 
     func stop() {
         current = nil
+        visitingAccount = false
         resetFolder()
         web.navigationDelegate = nil
         web.pauseAllMediaPlayback(completionHandler: nil)
@@ -259,33 +294,51 @@ struct DriveSheet: View {
     let share: CloudShare
     var choices: [CloudShare] = []
     @State private var selection: CloudShare?
+    @ObservedObject private var accounts = DriveAccounts.shared
+    @State private var desktopOverride: Bool?
+    @State private var temporaryStore = WKWebsiteDataStore.nonPersistent()
 
     var body: some View {
         let active = selection ?? share
-        DriveSession(share: active, choices: choices, select: { selection = $0 })
-            .id(active.id)
+        let retained = accounts.enabled(active.provider)
+        let desktop = desktopOverride ?? retained
+        DriveSession(share: active, choices: choices, desktop: desktop, retained: retained, temporaryStore: temporaryStore,
+                     changeMode: { desktopOverride = !desktop },
+                     select: { temporaryStore = .nonPersistent(); desktopOverride = nil; selection = $0 })
+            .id(active.id.absoluteString + (desktop ? "-desktop" : "-mobile") + (retained ? "-saved" : "-temporary"))
     }
 }
 
 private struct DriveSession: View {
     let share: CloudShare
     let choices: [CloudShare]
+    let desktop: Bool
+    let retained: Bool
+    let changeMode: () -> Void
     let select: (CloudShare) -> Void
+    @State private var confirmSession = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @StateObject private var browser: ShareBrowser
 
-    @MainActor init(share: CloudShare, choices: [CloudShare], select: @escaping (CloudShare) -> Void) {
+    @MainActor init(share: CloudShare, choices: [CloudShare], desktop: Bool, retained: Bool, temporaryStore: WKWebsiteDataStore, changeMode: @escaping () -> Void, select: @escaping (CloudShare) -> Void) {
         self.share = share
         self.choices = choices
         self.select = select
-        _browser = StateObject(wrappedValue: ShareBrowser(store: DriveAccounts.shared.store(for: share.provider)))
+        self.desktop = desktop
+        self.retained = retained
+        self.changeMode = changeMode
+        _browser = StateObject(wrappedValue: ShareBrowser(store: retained ? DriveAccounts.shared.store(for: share.provider) : temporaryStore, desktop: desktop))
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let failure = browser.failure { Text(failure).font(.footnote).padding(10) }
+                if browser.visitingAccount {
+                    Button("登录完成，返回原分享") { browser.open(share) }
+                        .buttonStyle(.borderedProminent).padding(8)
+                }
                 ShareWebSurface(browser: browser)
                 if let status = browser.status {
                     ShareVideoBar(browser: browser, status: status)
@@ -329,6 +382,16 @@ private struct DriveSession: View {
                             }
                         } label: { Image(systemName: "list.bullet") }.accessibilityLabel("切换网盘线路")
                     }
+                    Menu {
+                        Button(retained ? "查看网盘账号 / 重新登录" : "在本次分享中登录") { browser.openAccount() }
+                        if !retained {
+                            Button("启用会话保留") { confirmSession = true }
+                        }
+                        Button(desktop ? "切换为默认网页" : "切换为桌面网页") {
+                            browser.stop()
+                            changeMode()
+                        }
+                    } label: { Image(systemName: "person.crop.circle") }.accessibilityLabel("网盘账号与网页模式")
                     Button { browser.open(share) } label: { Image(systemName: "arrow.clockwise") }
                         .accessibilityLabel("重新载入")
                     Button {
@@ -338,6 +401,12 @@ private struct DriveSession: View {
                     } label: { Image(systemName: "safari") }
                         .accessibilityLabel("在网盘应用或浏览器打开")
                 }
+            }
+        }
+        .confirmationDialog("启用后将切换到该网盘的独立会话，临时登录不会迁移。iOS 16 仅在运行期间保留。", isPresented: $confirmSession, titleVisibility: .visible) {
+            Button("启用并重新打开分享") {
+                browser.stop()
+                DriveAccounts.shared.set(true, for: share.provider)
             }
         }
         .onAppear { browser.open(share) }

@@ -92,6 +92,16 @@ public extension SourceSite {
 
     func directCatalog(baseURL: URL?) -> SourceSite? {
         guard !htmlRuleSource else { return nil }
+        // An explicit relative API belongs to this subscription's server. A CSP
+        // class name or a protocol-relative link to another host is not an API.
+        let directURL: URL? = {
+            guard let url = try? ConfigurationImport.address(api, relativeTo: baseURL),
+                  url.user == nil, url.password == nil else { return nil }
+            if URL(string: api)?.scheme != nil { return url }
+            guard let baseURL, SourceConfiguration.sameServer(url, as: baseURL),
+                  api.hasPrefix("/") || api.hasPrefix("./") || api.hasPrefix("../") else { return nil }
+            return url
+        }()
         let key = api.lowercased()
         let known = ["csp_t4", "csp_t4guard", "csp_catvod", "csp_caiji", "csp_diyvod", "csp_diyvodguard"].contains(key)
         var options = ext
@@ -107,7 +117,7 @@ public extension SourceSite {
             } else if case .string(let text) = options, known { raw = text }
             let explicit = raw.flatMap { try? ConfigurationImport.address($0, relativeTo: baseURL) } == candidate
             let inferred = Self.inferredType(candidate)
-            if CatPawAPI.base(candidate), (api == candidate.absoluteString || explicit || known),
+            if CatPawAPI.base(candidate), (directURL == candidate || explicit || known),
                let native = try? CSPRouting.direct(candidate, type: 4, name: name) {
                 var resolved = native
                 resolved.key = self.key
@@ -118,14 +128,14 @@ public extension SourceSite {
             let supportedType = declared.flatMap { [0, 1, 4].contains($0) ? $0 : nil }
             if explicit && (known || supportedType != nil) {
                 type = key.hasPrefix("csp_t4") || key == "csp_catvod" ? 4 : (supportedType ?? inferred ?? 1)
-            } else if let inferred, inferred != 4 || api == candidate.absoluteString {
+            } else if let inferred, inferred != 4 || directURL == candidate {
                 type = inferred
             } else {
                 continue
             }
             var native = self
             native.type = type
-            if api != candidate.absoluteString { native.header = nil; native.ext = nil }
+            if directURL != candidate { native.header = nil; native.ext = nil }
             native.api = candidate.absoluteString
             return native
         }

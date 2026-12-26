@@ -14,6 +14,36 @@ final class CSPRoutingTests: XCTestCase {
         return entry
     }
 
+    func testAppV7ConfigIsolatesModulesEvenWithIdenticalDisplayNames() throws {
+        let codes = ["AppV7Dsx","AppV7Fz","AppV7Zjdr","AppV7Xyz","AppV7Mtq","AppV7Xhr"]
+        let modules = ["appv7dashixiong","appv7fenzhu","appv7zhuijudaren","appv7xiaoyouzi","appv7mengtaiqi","appv7xiaohuangren"]
+        var sources = [SourceSite]()
+        var targets = [SourceSite]()
+        for (index, code) in codes.enumerated() {
+            var source = try plugin("csp_WexAppV7Guard", key: "s\(index)", name: "师兄")
+            source.ext = .object(["config":.string(code)])
+            XCTAssertTrue(source.needsPlugin)
+            XCTAssertEqual(source.moduleKey, modules[index])
+            sources.append(source)
+            targets.append(try target(code, key: "t\(index)"))
+        }
+        let matches = CSPRouting.matches(sources: sources, targets: Array(targets.reversed()))
+        XCTAssertEqual(matches.map { $0.target.moduleKey ?? "" }, modules)
+        var local = try SourceConfiguration.decode(JSONEncoder().encode(["sites":sources]))
+        let home = try XCTUnwrap(URL(string: "https://catalog.invalid/"))
+        CatPawDirectory(homes: [modules[1]: [home]], hasCharts: false, hasDrives: false).apply(to: &local)
+        XCTAssertEqual(local.sites[1].moduleKey, modules[1])
+        XCTAssertEqual(local.sites[1].catPawHomes, [home])
+        XCTAssertTrue(local.sites[0].needsPlugin)
+        var unknown = sources[0]
+        unknown.ext = .object(["config":.string("AppV7Unknown")])
+        XCTAssertTrue(CSPRouting.matches(sources: [unknown], targets: targets).isEmpty)
+        var wrong = targets[1]
+        wrong.key = sources[0].key
+        wrong.name = sources[0].name
+        XCTAssertTrue(CSPRouting.matches(sources: [sources[0]], targets: [wrong]).isEmpty)
+    }
+
     func testSavedRouteMatchesOnlyCorrespondingProviderAndPreservesSubscription() throws {
         let source = try plugin("csp_WexAiGuaZiGuard", key: "gua", name: "瓜子")
         let doc = try ConfigurationDocument(name: "Original", origin: nil, data: JSONEncoder().encode(["sites":[source]]))

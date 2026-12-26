@@ -29,15 +29,28 @@ public extension SourceSite {
         return !isCatPawServer || CatPawAPI.base(url)
     }
 
+    // WexAppV7 uses one Spider class for multiple unrelated services.
+    // Match the declared config code before considering a display name.
+    internal static let appV7Modules = [
+        "appv7dsx":"appv7dashixiong", "appv7fz":"appv7fenzhu",
+        "appv7zjdr":"appv7zhuijudaren", "appv7xyz":"appv7xiaoyouzi",
+        "appv7mtq":"appv7mengtaiqi", "appv7xhr":"appv7xiaohuangren"
+    ]
+
     internal var moduleKey: String? {
         if isCatPawServer, let url = URL(string: api), CatPawAPI.base(url) {
-            return url.deletingLastPathComponent().lastPathComponent.lowercased()
+            let module = url.deletingLastPathComponent().lastPathComponent.lowercased()
+            return Self.appV7Modules[module] ?? module
         }
         if api.hasPrefix("catpaw:"), isCatPawDirectory { return String(api.dropFirst(7)).lowercased() }
         guard isCSP else { return nil }
         var value = String(api.dropFirst(4)).lowercased()
         if value.hasSuffix("guard") { value.removeLast(5) }
         if value == "wexappv7" {
+            if case .object(let fields) = ext, let code = fields["config"] {
+                guard let value = code.text?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return nil }
+                return Self.appV7Modules[value]
+            }
             let label = name.filter { $0.isLetter }
             let names = ["师兄":"dashixiong","粉猪":"fenzhu","追剧":"zhuijudaren","柚子":"xiaoyouzi","太奇":"mengtaiqi","黄人":"xiaohuangren"]
             guard let suffix = names.first(where: { label.hasPrefix($0.key) })?.value else { return nil }
@@ -76,7 +89,9 @@ public enum CSPRouting {
         var result = [CSPMatch]()
         for site in sources where site.isCSP {
             if let options = keys[site.key], options.count == 1, let remote = options.first,
-               remote.name == site.name {
+               remote.name == site.name,
+               !remote.isCatPawServer || site.api.lowercased() != "csp_wexappv7guard" ||
+                   (site.moduleKey != nil && site.moduleKey == remote.moduleKey) {
                 result.append(CSPMatch(source: site, target: remote))
                 continue
             }

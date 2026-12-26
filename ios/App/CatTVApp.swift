@@ -39,6 +39,7 @@ private struct SourcePicker: View {
     @State private var localOnly = false
     @State private var onlyReturned = false
     @StateObject private var check = SourceCheck()
+    @State private var browsing: SourceSite?
 
     private func status(_ site: SourceSite) -> String {
         if site.isCompanion { return site.canLoadCatalog ? "安卓助手" : "待配对" }
@@ -60,7 +61,7 @@ private struct SourcePicker: View {
     private var matches: [SourceSite] {
         let word = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return sites.filter { site in
-            let local = !site.isCompanion && (site.canLoadCatalog || site.nativePlugin || site.localAction != nil)
+            let local = !site.isCompanion && (site.canLoadCatalog || site.nativePlugin || site.localAction != nil || site.publicCSPHome != nil)
             guard !localOnly || local else { return false }
             if onlyReturned && check.results[site.key]?.returnedItems != true { return false }
             return word.isEmpty || site.name.localizedCaseInsensitiveContains(word)
@@ -86,7 +87,10 @@ private struct SourcePicker: View {
                 }
                 if matches.isEmpty { Text("没有匹配的影视源").foregroundStyle(.secondary) }
                 ForEach(matches) { site in
-                    Button { select(site); dismiss() } label: {
+                    Button {
+                        if site.publicCSPHome != nil { browsing = site }
+                        else { select(site); dismiss() }
+                    } label: {
                         HStack {
                             Text(site.name).foregroundStyle(.primary)
                             Spacer()
@@ -102,6 +106,10 @@ private struct SourcePicker: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("source-row-\(site.key)")
                         .disabled(updatingCatPaw && site.isCatPawCandidate)
                         .contextMenu {
+                            if site.cspBrowseHome != nil {
+                                Button("在应用内打开网页") { browsing = site }
+                                Button("站点信息") { inspect(site); dismiss() }
+                            }
                             if site.isHuBan {
                                 Button("虎斑网页入口") { inspect(site); dismiss() }
                             }
@@ -111,6 +119,14 @@ private struct SourcePicker: View {
             .navigationTitle("影视源（\(sites.count)）").navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索全部影视源")
             .toolbar { Button("关闭") { dismiss() }.accessibilityIdentifier("source-close") }
+            .sheet(item: $browsing) { site in
+                if let url = site.cspBrowseHome {
+                    NavigationStack {
+                        CSPWebsite(home: url, title: site.name)
+                            .toolbar { Button("关闭") { browsing = nil } }
+                    }
+                }
+            }
             .onDisappear { check.cancel() }
         }
     }

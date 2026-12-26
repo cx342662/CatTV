@@ -83,6 +83,15 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             }
         }
         visit(source)
+        // Some endpoints return the original folder in url and playable
+        // renditions in a separate field. Keep the folder out of the decoder.
+        if choices.isEmpty {
+            for key in ["play_url", "videoUrl", "urls", "playUrls"] {
+                if let candidate = record[key], candidate != source {
+                    visit(candidate, depth: 1)
+                }
+            }
+        }
         for key in ["backup_url", "backupUrl", "backupUrls", "backup_urls", "backups", "backup"] {
             if let value = record[key] { visit(value, depth: 1) }
         }
@@ -128,8 +137,14 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             if let raw = row["url"] {
                 let url = Self.unpack(raw)
                 if case .object(let child) = url, child["url"] != nil { node = url; continue }
-                record["url"] = url
-                break
+                if case .string(let text) = url, ConfigurationImport.clean(text).isEmpty {
+                    record.removeValue(forKey: "url")
+                } else if case .null = url {
+                    record.removeValue(forKey: "url")
+                } else {
+                    record["url"] = url
+                    break
+                }
             }
             if let nested = row["data"] {
                 node = Self.unpack(nested)
@@ -272,7 +287,7 @@ public actor PlaybackResolver {
         resource.line = line
         resource.cookies += await repository.mediaCookies(site: site, url: resource.url)
         try Task.checkCancellation()
-        guard site.catPawHasEpisodes || site.isDirectoryFeed, resource.url.pathExtension.lowercased() == "m3u8" else {
+        guard site.isCatPawDirectory || site.isDirectoryFeed, resource.url.pathExtension.lowercased() == "m3u8" else {
             return (resource, [:])
         }
         let playlists = try await CatPawStream.load(resource, using: repository)
@@ -287,7 +302,8 @@ public actor PlaybackResolver {
             }
             return ResolvedPlayback(url: media, headers: ["User-Agent": "CatTV/0.1.0 (iOS)"])
         }
-        if site.catPawHasEpisodes {
+        if site.isCatPawDirectory {
+            if let share = CloudShare(episode.address) { throw DrivePlaybackRequest(share: share) }
             let request = try CatPawPlayer.request(site, episode.address)
             guard let page = request.url else { throw SourceError.invalidURL }
             let data = try await repository.directoryPage(request)
@@ -296,6 +312,9 @@ public actor PlaybackResolver {
                 let result = try CatPawPlayer.decode(data, page: page)
                 trace?.mark("网页匹配本集公开直链")
                 return result
+            } catch let request as DrivePlaybackRequest {
+                trace?.mark("本集返回网盘分享")
+                throw request
             } catch {
                 trace?.mark("播放页面未通过本集地址校验")
                 throw error

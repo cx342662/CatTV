@@ -220,6 +220,78 @@ final class CatPawTests: XCTestCase {
         }
     }
 
+    func testRelativeSpiderFromFlatSitesRunsThroughPlay() async throws {
+        let origin = try XCTUnwrap(URL(string: "https://library.invalid/config"))
+        let raw = #"{"sites":[{"key":"films","type":3,"api":"/spider/films/3"},{"key":"other","api":"./spider/shows/3"},{"key":"foreign","type":3,"api":"//elsewhere.invalid/spider/films/3"},{"key":"jar","type":3,"api":"csp_OnlyJar"},{"key":"t4","type":3,"api":"/t4"}]}"#
+        let prepared = try ConfigurationImport.prepare(Data(raw.utf8), origin: origin)
+        let sites = try SourceConfiguration.decode(prepared.data, baseURL: origin).sites
+        XCTAssertEqual(sites.map(\.isCatPawServer), [true, true, false, false, false])
+        XCTAssertFalse(sites[2].canLoadCatalog)
+        XCTAssertTrue(sites[3].needsPlugin)
+        XCTAssertEqual(sites[4].type, 4)
+        let repo = CatalogRepository(directoryReader: { req in
+            XCTAssertEqual(req.url?.host, "library.invalid")
+            XCTAssertEqual(req.httpMethod, "POST")
+            XCTAssertFalse(req.httpShouldHandleCookies)
+            switch req.url?.path {
+            case "/spider/films/3/init": return Data("{}".utf8)
+            case "/spider/films/3/search":
+                return Data(#"{"list":[{"vod_id":"42","vod_name":"Series"}]}"#.utf8)
+            case "/spider/films/3/detail":
+                return Data(#"{"data":{"list":[{"vod_name":"Series","vod_play_from":"HD","vod_play_url":"01$ep1"}]}}"#.utf8)
+            case "/spider/films/3/play":
+                let body = try JSONDecoder().decode([String:String].self, from: XCTUnwrap(req.httpBody))
+                XCTAssertEqual(body, ["id":"ep1", "flag":"HD"])
+                return Data(#"{"parse":0,"url":"","data":{"url":"https://media.invalid/current.m3u8"}}"#.utf8)
+            default: throw SourceError.invalidURL
+            }
+        })
+        let results = try await repo.request(site: sites[0], parameters: ["wd":"Series"])
+        let detail = try await repo.detail(XCTUnwrap(results.videos.first), site: sites[0])
+        let choice = try XCTUnwrap(detail.firstFeature)
+        let media = try await PlaybackResolver(repository: repo).resolveResource(site: sites[0], episode: choice.episode, line: choice.line.name)
+        XCTAssertEqual(media.url.absoluteString, "https://media.invalid/current.m3u8")
+        let conflicting = Data(#"{"data":{"list":[{"vodId":77,"vod_name":"Series"}]}}"#.utf8)
+        XCTAssertEqual(try CatPawAPI.response(conflicting, parameters: ["ids":"42"]), conflicting)
+    }
+
+    func testDriveCatalogKeepsMixedEpisodeLinesAndShares() async throws {
+        let raw = #"{"sites":[{"key":"drive","type":3,"api":"csp_AiNewHuBanGuard","ext":{"catpawHomes":["https://catalog.invalid/"]}}]}"#
+        let site = try XCTUnwrap(SourceConfiguration.decode(Data(raw.utf8)).sites.first)
+        let repo = CatalogRepository(directoryReader: { req in
+            switch req.url?.path {
+            case "/voddetail/42.html":
+                return Data("""
+                <h1>Movie</h1><div>
+                <a href="/play/42-2-2.html">02</a><a href="/vodplay/42-1-1.html">01</a>
+                <a href="/play/42-2-1.html">01</a><a href="/vodplay/42-2-2.html">duplicate</a>
+                <a href="/play/41-2-1.html">wrong</a><a href="https://elsewhere.invalid/play/42-2-3.html">foreign</a>
+                <a href="https://pan.quark.cn/s/demo123">drive</a></div>
+                """.utf8)
+            case "/play/42-2-1.html":
+                return Data(#"<script>player_info={"flag":"play","id":42,"sid":2,"nid":1,"points":0,"trysee":0,"encrypt":0,"url":"https%3A%2F%2Fmedia.invalid%2Fmovie.mp4%3Fx%3Da%252Fb"}</script>"#.utf8)
+            case "/vodplay/42-1-1.html":
+                return Data(#"<script>player_info={"flag":"play","id":42,"sid":1,"nid":1,"points":0,"trysee":0,"encrypt":0,"url":"https://115.com/s/demo456"}</script>"#.utf8)
+            default: throw SourceError.invalidURL
+            }
+        })
+        let result = try await repo.request(site: site, parameters: ["ids":"https://catalog.invalid/voddetail/42.html"])
+        let item = try XCTUnwrap(result.videos.first)
+        XCTAssertEqual(item.lines.map { $0.episodes.count }, [2,1,1])
+        XCTAssertEqual(item.cloudShares.map(\.provider), [.quark])
+        let first = try XCTUnwrap(item.firstFeature)
+        let resolver = PlaybackResolver(repository: repo)
+        let media = try await resolver.resolveResource(site: site, episode: first.episode, line: first.line.name)
+        XCTAssertEqual(media.url.absoluteString, "https://media.invalid/movie.mp4?x=a%2Fb")
+        let second = try XCTUnwrap(item.lines.dropFirst().first)
+        do {
+            _ = try await resolver.resolveResource(site: site, episode: XCTUnwrap(second.episodes.first), line: second.name)
+            XCTFail("Drive folder sent to player")
+        } catch let request as DrivePlaybackRequest {
+            XCTAssertEqual(request.share.provider, .drive115)
+        }
+    }
+
     func testCatPawServerSameOriginAndFilterBody() throws {
         let origin = URL(string:"https://library.invalid/config")!
         let input = Data(#"{"video":{"sites":[{"key":"nodejs_test","type":3,"name":"CatTV","api":"/spider/test/3"},{"key":"bad","type":3,"api":"https://elsewhere.invalid/spider/else/3"}]}}"#.utf8)

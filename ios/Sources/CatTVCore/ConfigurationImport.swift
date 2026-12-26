@@ -142,7 +142,12 @@ public enum ConfigurationImport {
                         site["type"] = 3
                     } else if let url = try? address(api, relativeTo: origin), url.user == nil, url.password == nil,
                               api.hasPrefix("/") || api.hasPrefix("./") || api.hasPrefix("../") || api.contains("://") {
-                        site["type"] = SourceSite.inferredType(url) ?? 1
+                        if CatPawAPI.base(url) {
+                            // Let directCatalog validate the origin and select the JSON POST runtime.
+                            site["type"] = 3
+                        } else {
+                            site["type"] = SourceSite.inferredType(url) ?? 1
+                        }
                     }
                 }
                 if site["key"] == nil, let name = site["name"] as? String, !name.isEmpty {

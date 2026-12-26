@@ -638,6 +638,33 @@ final class RegressionTests: XCTestCase {
     func testMPVPlayback() async throws { try await verifyPlayer(.mpv) }
 
     @MainActor
+    func testOldCatPawIndexRefreshesOnceAndKeepsOriginalSubscription() async throws {
+        let path = try directory().appendingPathComponent("old-index.json")
+        let origin = try XCTUnwrap(URL(string: "https://movies.invalid/old.json"))
+        let raw = #"{"sites":[{"key":"one","type":3,"api":"csp_AiNewHuBanGuard"},{"key":"two","type":3,"api":"csp_AiNewWoggGuard"},{"key":"three","type":3,"api":"csp_AiNewPianKuGuard"},{"key":"four","type":3,"api":"csp_WexAiGuaZiGuard"}]}"#
+        var doc = try ConfigurationDocument(name: "Saved", origin: origin, data: Data(raw.utf8))
+        let old = #"{"homes":{"pianku":["https://catalog.invalid/"]},"hasCharts":false,"hasDrives":false,"schema":3}"#
+        doc.catPawDirectory = try JSONDecoder().decode(CatPawDirectory.self, from: Data(old.utf8))
+        var collection = ConfigurationCollection()
+        try collection.upsert(doc)
+        try collection.selectSource("three")
+        try JSONEncoder().encode(collection).write(to: path)
+        let model = LibraryModel(storage: path, readDirectory: { _ in
+            let updated = #"{"homes":{"pianku":["https://catalog.invalid/"],"guazi":["https://video.invalid/"]},"hasCharts":false,"hasDrives":false,"schema":4}"#
+            return try JSONDecoder().decode(CatPawDirectory.self, from: Data(updated.utf8))
+        })
+        await model.waitForCatPaw()
+        XCTAssertEqual(model.collection.active?.data, doc.data)
+        XCTAssertEqual(model.site?.key, "three")
+        XCTAssertTrue(model.configuration?.sites.first { $0.key == "four" }?.catPawHasEpisodes == true)
+        let restored = LibraryModel(storage: path, readDirectory: { _ in
+            XCTFail("Already upgraded")
+            throw SourceError.invalidURL
+        })
+        XCTAssertFalse(restored.updatingCatPaw)
+    }
+
+    @MainActor
     func testOldJSONWaitsForCatPawBeforeMatchingThenReopensOffline() async throws {
         let path = try directory().appendingPathComponent("csp.json")
         let origin = "https://movies.invalid/old.json"
@@ -966,6 +993,36 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testPublicCSPWebLinksStayIsolatedUntilSelected() async throws {
+        let session = CSPWebSession()
+        defer { session.stop() }
+        XCTAssertFalse(session.web.configuration.websiteDataStore.isPersistent)
+        XCTAssertFalse(session.web.configuration.defaultWebpagePreferences.allowsContentJavaScript)
+        let html = """
+        <title>Public</title><body>
+        <a href="https://pan.quark.cn/s/demo123">Folder</a>
+        <span data-clipboard-text="https://115.com/s/demo456">Copy</span>
+        <a href="https://pan.quark.cn.invalid/s/spoofed">Fake</a>
+        <script>document.title = 'Unexpected'</script></body>
+        """
+        session.web.loadHTMLString(html, baseURL: nil)
+        try await waitUntil { session.web.title == "Public" && !session.web.isLoading }
+        let value: String = try await withCheckedThrowingContinuation { continuation in
+            session.web.callAsyncJavaScript(CSPWebSession.readLinks, arguments: [:], in: nil, in: .defaultClient) { result in
+                switch result {
+                case .success(let raw): continuation.resume(returning: raw as? String ?? "")
+                case .failure(let error): continuation.resume(throwing: error)
+                }
+            }
+        }
+        let links = CloudShare.extract(value)
+        XCTAssertEqual(links.map(\.provider), [.quark, .drive115])
+        XCTAssertNil(session.selected)
+        session.choose(try XCTUnwrap(links.first))
+        XCTAssertEqual(session.selected?.provider, .quark)
+    }
+
+    @MainActor
     func testShareBrowserIsolationAndDismissal() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -1001,8 +1058,15 @@ final class RegressionTests: XCTestCase {
         XCTAssertEqual(chosen.first?.name, selection.name)
         try await waitUntil { browser.web.title == "Selected" }
         _ = try await browser.web.evaluateJavaScript("document.querySelectorAll('button')[1].innerText = 'changed.mp4'")
+        let dirty = await ShareDirectory.changed(browser.web, at: url)
+        XCTAssertTrue(dirty)
         let stale = try await ShareDirectory.read(browser.web, at: url, choosing: selection)
         XCTAssertTrue(stale.isEmpty)
+        _ = try await browser.web.evaluateJavaScript("document.body.insertAdjacentHTML('beforeend','<span title=Episode03.mp4>Episode…</span>')")
+        let updatedFiles = try await ShareDirectory.read(browser.web, at: url)
+        XCTAssertTrue(updatedFiles.contains { $0.name == "Episode03.mp4" })
+        let clean = await ShareDirectory.changed(browser.web, at: url)
+        XCTAssertFalse(clean)
         let count = "document.querySelectorAll('video').length"
         let before = try await browser.web.evaluateJavaScript(count)
         XCTAssertEqual(before as? Int, 1)

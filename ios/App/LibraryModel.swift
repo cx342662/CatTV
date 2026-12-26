@@ -382,13 +382,16 @@ final class LibraryModel: ObservableObject {
         catPawTask = nil
         updatingCatPaw = false
         catPawDocument = document
-        let older = document.catPawDirectory?.schema == nil &&
-            configuration?.sites.contains(where: { $0.api.lowercased().hasPrefix("csp_aipan1me") && $0.needsPlugin }) == true
         let standalone = CatPawDirectory.recognizes(origin)
+        let standaloneVersion: Int
+        if standalone, let object = try? JSONSerialization.jsonObject(with: document.data) as? [String: Any] {
+            standaloneVersion = object["catpawSchema"] as? Int ?? 0
+        } else { standaloneVersion = 0 }
         let oldIndex = standalone && configuration?.sites.contains(where: { $0.api.hasPrefix("catpaw:") }) == true &&
-            (try? JSONSerialization.jsonObject(with: document.data) as? [String: Any])?["catpawSchema"] == nil
-        if oldIndex || (!standalone && (document.catPawDirectory == nil || older || document.catPawDirectory?.schema == 2)) {
-            refreshCatPaw()
+            standaloneVersion < CatPawDirectory.currentSchema
+        let stale = document.catPawDirectory.map { ($0.schema ?? 0) < CatPawDirectory.currentSchema } ?? false
+        if oldIndex || (!standalone && (document.catPawDirectory == nil || stale)) {
+            refreshCatPaw(preserveSelection: oldIndex || stale)
         } else {
             showCatPawCount()
         }
@@ -400,7 +403,9 @@ final class LibraryModel: ObservableObject {
         catPawStatus = "已读取 \(count) 个猫源目录、\(feeds) 个直连接口。仅有选集的影片可直接起播。"
     }
 
-    func refreshCatPaw() {
+    func refreshCatPaw() { refreshCatPaw(preserveSelection: false) }
+
+    private func refreshCatPaw(preserveSelection: Bool) {
         guard !updatingCatPaw, let document = collection.active, let url = catPawURL else { return }
         catPawDocument = document
         updatingCatPaw = true
@@ -418,6 +423,11 @@ final class LibraryModel: ObservableObject {
                     updated.catPawDirectory = directory
                 }
                 let previous = self.site
+                if preserveSelection, let selected = self.collection.sourceKeys[document.id.uuidString],
+                   previous?.key == selected, previous?.isCatPawDirectory == true,
+                   try !updated.configuration().sites.contains(where: { $0.key == selected && $0.canLoadCatalog }) {
+                    throw SourceError.invalidConfiguration("新目录缺少当前使用的站点，已保留上次可用的目录。")
+                }
                 var next = self.collection
                 try next.upsert(updated)
                 self.catPawDocument = updated

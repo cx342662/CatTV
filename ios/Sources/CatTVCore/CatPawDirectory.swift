@@ -7,8 +7,12 @@ enum CatPawSite: String, CaseIterable, Sendable {
 
     case hanxiaoquan, guazi, gulu, wexduboku, wexyueyue, wencai, wexfengye4k, jianpian, pingguo, juzhi, juxiafan, yiyingshi, rebo, bobo
 
+    case yidong4k, zhinan4k, woniu4k
+    case appv7dashixiong, appv7fenzhu, appv7zhuijudaren, appv7xiaoyouzi, appv7mengtaiqi, appv7xiaohuangren
+
     var episodePages: Bool {
         switch self {
+        case .appv7dashixiong, .appv7fenzhu, .appv7zhuijudaren, .appv7xiaoyouzi, .appv7mengtaiqi, .appv7xiaohuangren: return true
         case .pianku, .hanxiaoquan, .guazi, .gulu, .wexduboku, .wexyueyue, .wencai, .wexfengye4k, .jianpian, .pingguo, .juzhi, .juxiafan, .yiyingshi, .rebo, .bobo: return true
         default: return false
         }
@@ -23,6 +27,15 @@ enum CatPawSite: String, CaseIterable, Sendable {
 
     var label: String {
         switch self {
+        case .yidong4k: return "逸动"
+        case .zhinan4k: return "指南"
+        case .woniu4k: return "蜗牛"
+        case .appv7dashixiong: return "师兄"
+        case .appv7fenzhu: return "粉猪"
+        case .appv7zhuijudaren: return "追剧"
+        case .appv7xiaoyouzi: return "柚子"
+        case .appv7mengtaiqi: return "太奇"
+        case .appv7xiaohuangren: return "黄人"
         case .hanxiaoquan: return "韩剧"
         case .guazi: return "瓜子"
         case .gulu: return "咕噜"
@@ -64,6 +77,7 @@ enum CatPawSite: String, CaseIterable, Sendable {
             if value == "panku" { return .pianku }
             if ["aipan1me", "123pan"].contains(value) { return .pan123ziyuan }
             if ["aiqwmkv", "qiwei"].contains(value) { return .qwmkv }
+            if let module = SourceSite.appV7Modules[value] { return Self(rawValue: module) }
             if let site = Self(rawValue: value) { return site }
         }
         return nil
@@ -74,6 +88,7 @@ public extension SourceSite {
     var isCatPawCandidate: Bool { catPawKind != nil && !canLoadCatalog && publicCSPHome == nil }
     var isCatPawDirectory: Bool { catPawKind?.webOnly == false && !catPawHomes.isEmpty }
     var publicCSPHome: URL? { catPawKind?.webOnly == true ? catPawHomes.first : nil }
+    var cspBrowseHome: URL? { catPawHomes.first }
     var catPawHasEpisodes: Bool { isCatPawDirectory && catPawKind?.episodePages == true }
 
     internal var catPawKind: CatPawSite? {
@@ -88,7 +103,7 @@ public extension SourceSite {
         guard let kind = catPawKind, case .object(let fields) = ext else { return [] }
         let values: [JSONValue]
         if case .array(let homes) = fields["catpawHomes"] { values = homes }
-        else if kind.episodePages { values = ["home", "baseUrl"].compactMap { fields[$0] } }
+        else if kind.episodePages || kind.webOnly { values = ["home", "baseUrl"].compactMap { fields[$0] } }
         else { return [] }
         return values.prefix(5).compactMap { value in
             guard let url = value.text.flatMap(HuBanCatalog.home), CatPawDirectory.external(url) else { return nil }
@@ -101,6 +116,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
     let homes: [String: [URL]]
     let hasCharts: Bool
     let hasDrives: Bool
+    public static let currentSchema = 4
     public var schema: Int? = nil
     var feeds: [URL]? = nil
 
@@ -135,7 +151,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         if hasDrives {
             sites.append(["key":"catpaw.mypan","name":"我的网盘","type":3,"api":"csp_MyPanGuard","searchable":0])
         }
-        return try JSONSerialization.data(withJSONObject: ["sites":sites, "catpawSchema":3], options: [.sortedKeys,.withoutEscapingSlashes])
+        return try JSONSerialization.data(withJSONObject: ["sites":sites, "catpawSchema":Self.currentSchema], options: [.sortedKeys,.withoutEscapingSlashes])
     }
 
     func apply(to config: inout SourceConfiguration) {
@@ -144,7 +160,14 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
             let site = config.sites[i]
             guard let key = site.catPawKind, !site.canLoadCatalog,
                   let list = homes[key.rawValue], !list.isEmpty else { continue }
-            config.sites[i].ext = .object(["catpawHomes":.array(list.map { .string($0.absoluteString) })])
+            var fields: [String: JSONValue] = [:]
+            // WexAppV7 needs its config discriminator on subsequent lookups.
+            if case .object(let original) = site.ext, let code = original["config"],
+               let value = code.text, SourceSite.appV7Modules[value.lowercased()] != nil {
+                fields["config"] = code
+            }
+            fields["catpawHomes"] = .array(list.map { .string($0.absoluteString) })
+            config.sites[i].ext = .object(fields)
             config.sites[i].header = nil
             config.sites[i].playUrl = nil
             config.sites[i].parsers = nil
@@ -301,6 +324,6 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         }
         let charts = script.contains("key:\"douban\"") || script.contains("key:'douban'")
         let drives = script.contains("key:\"mypan\"") || script.contains("key:'mypan'")
-        return Self(homes: groups, hasCharts: charts, hasDrives: drives, schema: 3, feeds: feeds)
+        return Self(homes: groups, hasCharts: charts, hasDrives: drives, schema: Self.currentSchema, feeds: feeds)
     }
 }

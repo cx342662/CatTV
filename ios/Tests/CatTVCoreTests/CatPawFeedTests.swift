@@ -28,7 +28,7 @@ final class CatPawFeedTests: XCTestCase {
             default: XCTFail("Unexpected candidate"); throw SourceError.invalidURL
             }
         }
-        XCTAssertEqual(directory.schema, 3)
+        XCTAssertEqual(directory.schema, CatPawDirectory.currentSchema)
         var config = try SourceConfiguration.decode(directory.configurationData())
         directory.apply(to: &config)
         XCTAssertEqual(config.sites.count, 1)

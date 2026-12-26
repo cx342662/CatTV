@@ -177,22 +177,30 @@ struct HuBanCatalog {
 
     private func episodeGroups(_ doc: Document, detail: URL) throws -> [(String, String)] {
         guard let id = Int(detail.deletingPathExtension().lastPathComponent) else { return [] }
-        var groups = [(String, String)]()
-        var seen = Set<URL>()
-        for node in try doc.select(".source-pane, .module-play-list, .stui-content__playlist, .myui-content__list").array().prefix(24) {
-            var entries = [String]()
-            for anchor in try node.select("a[href]").array().prefix(1500) {
-                guard let page = localURL(try anchor.attr("href")),
-                      CatPawPlayer.identity(page)?.first == id,
-                      seen.insert(page).inserted else { continue }
-                let label = try anchor.text().replacingOccurrences(of: "#", with: "＃")
-                    .replacingOccurrences(of: "$", with: "＄")
-                let name = label.isEmpty ? "第\(entries.count + 1)集" : String(label.prefix(100))
-                entries.append(name + "$" + page.absoluteString)
+        // Some templates flatten all lines into one panel, others split a line
+        // across multiple panels. Use the validated SID/NID, not the CSS order.
+        var order = [Int]()
+        var groups = [Int: [Int: String]]()
+        let selector = "a[href*=/vodplay/], a[href*=/play/]"
+        for anchor in try doc.select(selector).array().prefix(6000) {
+            guard let page = localURL(try anchor.attr("href")),
+                  let parts = CatPawPlayer.identity(page), parts[0] == id else { continue }
+            let sid = parts[1], nid = parts[2]
+            guard sid > 0, nid > 0, groups[sid]?[nid] == nil else { continue }
+            if groups[sid] == nil {
+                guard order.count < 24 else { continue }
+                order.append(sid)
             }
-            if !entries.isEmpty { groups.append(("线路 \(groups.count + 1)", entries.joined(separator: "#"))) }
+            guard (groups[sid]?.count ?? 0) < 1500 else { continue }
+            let label = try anchor.text().replacingOccurrences(of: "#", with: "＃")
+                .replacingOccurrences(of: "$", with: "＄")
+            let name = label.isEmpty ? "第\(nid)集" : String(label.prefix(100))
+            groups[sid, default: [:]][nid] = name + "$" + page.absoluteString
         }
-        return groups
+        return order.enumerated().map { offset, sid in
+            let entries = (groups[sid] ?? [:]).sorted { $0.key < $1.key }.map(\.value)
+            return ("线路 \(offset + 1)", entries.joined(separator: "#"))
+        }
     }
 
     private func detail(_ doc: Document, address: String) throws -> [String: String] {
@@ -200,14 +208,8 @@ struct HuBanCatalog {
         let heading = try doc.select(".module-info-heading h1, .video-info-header h1, h1").first()
         let title = cleanTitle(try kind?.episodePages == true ? (heading?.ownText() ?? "") : (heading?.text() ?? ""))
         let intro = try doc.select(".module-info-introduction-content, .video-info-content").first()?.text() ?? ""
-        if kind?.episodePages == true {
-            let groups = try episodeGroups(doc, detail: url)
-            if !groups.isEmpty {
-                return ["vod_id":url.absoluteString,"vod_name":title,"vod_content":intro,
-                        "vod_play_from":groups.map { $0.0 }.joined(separator:"$$$"),
-                        "vod_play_url":groups.map { $0.1 }.joined(separator:"$$$")]
-            }
-        }
+        // A drive directory can also advertise public episode pages. Keep both.
+        let groups: [(String, String)] = kind == nil ? [] : try episodeGroups(doc, detail: url)
         var shares: [CloudShare] = []
         var seen = Set<String>()
         let selector: String
@@ -224,7 +226,7 @@ struct HuBanCatalog {
             }
             if shares.count >= 64 { break }
         }
-        guard !shares.isEmpty else {
+        guard !shares.isEmpty || !groups.isEmpty else {
             if kind?.episodePages == true {
                 throw SourceError.invalidConfiguration("详情页未提供可识别的公开选集或网盘分享。")
             }
@@ -238,8 +240,8 @@ struct HuBanCatalog {
             }.joined(separator: "#")
         }
         return ["vod_id": url.absoluteString, "vod_name": title, "vod_content": intro,
-                "vod_play_from": providers.map(\.rawValue).joined(separator: "$$$"),
-                "vod_play_url": lines.joined(separator: "$$$")]
+                "vod_play_from": (groups.map { $0.0 } + providers.map(\.rawValue)).joined(separator: "$$$"),
+                "vod_play_url": (groups.map { $0.1 } + lines).joined(separator: "$$$")]
     }
 
     func decode(_ data: Data, parameters: [String: String]) throws -> CatalogResponse {

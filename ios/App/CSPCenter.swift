@@ -215,7 +215,8 @@ struct CSPEndpointView: View {
             Section("订阅站点") {
                 if let current = library.configuration?.sites.first(where: { $0.key == site.key }),
                    let home = current.publicCSPHome {
-                    Link("打开站点网页", destination: home)
+                    NavigationLink("在应用内查看网盘线路") { CSPWebsite(home: home, title: site.name) }
+                    Link("在浏览器中打开", destination: home)
                 }
                 Text(site.pluginDiagnostic).font(.footnote).textSelection(.enabled)
                 if let current = library.configuration?.sites.first(where: { $0.key == site.key }), current.isCompanion {

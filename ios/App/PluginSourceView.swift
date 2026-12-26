@@ -48,8 +48,9 @@ struct PluginSourceView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if let url = site.publicCSPHome {
-                        Link(destination: url) { Label("打开站点网页", systemImage: "safari") }
-                        Text("该站点仅提供网页入口。需要在网页中操作，未接入应用内选集。")
+                        NavigationLink("在应用内查看网盘线路") { CSPWebsite(home: url, title: site.name) }
+                        Link(destination: url) { Label("在浏览器中打开", systemImage: "safari") }
+                        Text("可从网页打开公开分享。选集与播放取决于网盘授权。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if site.needsPlugin {

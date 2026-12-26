@@ -10,17 +10,23 @@ struct ShareVideoStatus: Equatable {
 
 @MainActor
 enum ShareVideoControl {
-    enum Action: String { case inspect, toggle, seek, speed }
+    enum Action: String { case inspect, toggle, seek, speed, fullscreen }
 
     private static let action = #"""
     if (location.href !== expected || !document.body || document.querySelector('input[type=password]')) return null;
     const videos = Array.from(document.querySelectorAll('video')).filter(v => {
       const rect = v.getBoundingClientRect();
       return rect.width >= 120 && rect.height >= 64 && !v.closest('[hidden],form,[inert]') &&
-        getComputedStyle(v).visibility === 'visible' && v.readyState > 0;
+        getComputedStyle(v).visibility === 'visible' && !v.error &&
+        (v.readyState > 0 || v.currentSrc || v.getAttribute('src') || v.querySelector('source[src]'));
     });
     if (videos.length !== 1) return null;
     const video = videos[0];
+    if (op === 'fullscreen') {
+      if (video.webkitEnterFullscreen && video.readyState > 0) video.webkitEnterFullscreen();
+      else if (video.requestFullscreen) await video.requestFullscreen();
+      else throw new Error('Fullscreen unavailable');
+    }
     if (op === 'toggle') {
       if (video.paused) { await video.play(); } else { video.pause(); }
     }
@@ -71,6 +77,9 @@ struct ShareVideoBar: View {
                     Button(String(format: "%g×", Double(rate))) { browser.control(.speed, value: Double(rate)) }
                 }
             }.accessibilityLabel("网盘播放倍速")
+            Button { browser.control(.fullscreen) } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 32, height: 44)
+            }.accessibilityLabel("网盘视频全屏")
         }.padding(.horizontal, 12).background { CatGlassSurface(shape: Capsule()) }
             .padding(.horizontal, 8).padding(.vertical, 5)
     }

@@ -18,12 +18,23 @@ enum ShareDirectory {
 
     private static let list = #"""
     if (location.href !== expected || !document.body || document.querySelector('input[type="password"]')) return [];
+    if (!globalThis.catTVListing) {
+        const state = {dirty:false};
+        const observer = new MutationObserver(() => { state.dirty = true; });
+        observer.observe(document.documentElement, {childList:true, subtree:true, characterData:true,
+            attributes:true, attributeFilter:['hidden','aria-hidden','title','data-name']});
+        globalThis.catTVListing = state;
+    }
+    globalThis.catTVListing.dirty = false;
     const found = [];
-    const items = document.querySelectorAll('a,button,span,div,p,strong,[role="button"]');
+    const items = document.querySelectorAll('a,button,span,div,p,strong,b,em,li,td,[role="button"]');
     for (let pos=0;pos<Math.min(items.length,6000) && found.length<300;pos++) {
         const node = items[pos];
         if (!(node instanceof HTMLElement) || node.childElementCount || !node.getClientRects().length) continue;
-        const name = node.innerText.trim();
+        const label = node.innerText.trim();
+        const title = (node.getAttribute('title') || '').trim();
+        const name = title && label && /(?:…|\.\.\.)/.test(label) &&
+            title.startsWith(label.split(/…|\.\.\./)[0]) ? title : label;
         if (!name || name.length>220 || !/\.(mp4|mov|m4v|mkv|avi|ts|webm|flv|wmv|m2ts|mpeg|mpg)$/i.test(name)) continue;
         if (/[\r\n/:\\]/.test(name) || node.closest('form,[contenteditable],[hidden],[inert],[aria-hidden="true"],[disabled],a[download],label')) continue;
         const style = getComputedStyle(node);
@@ -40,6 +51,17 @@ enum ShareDirectory {
     row.node.click();
     return [row.name];
     """#
+
+    // Share pages often change folders or finish login without a navigation.
+    // Use the isolated client world. Never read form values or account cookies.
+    static func changed(_ web: WKWebView, at url: URL) async -> Bool {
+        let script = "return location.href === expected && (!globalThis.catTVListing || globalThis.catTVListing.dirty);"
+        return await withCheckedContinuation { continuation in
+            web.callAsyncJavaScript(script, arguments: ["expected": url.absoluteString], in: nil, in: .defaultClient) { result in
+                continuation.resume(returning: (try? result.get() as? Bool) == true)
+            }
+        }
+    }
 
     static func read(_ web: WKWebView, at url: URL, choosing row: ShareFileRow? = nil) async throws -> [ShareFileRow] {
         let values: [String: Any] = ["expected": url.absoluteString, "position": row?.id ?? -1, "selectedName": row?.name ?? ""]

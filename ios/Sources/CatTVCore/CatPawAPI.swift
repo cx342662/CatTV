@@ -70,10 +70,21 @@ enum CatPawAPI {
     }
 
     static func response(_ data: Data, parameters: [String: String]) throws -> Data {
-        guard let id = parameters["ids"], var root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              var items = root["list"] as? [[String: Any]], items.count == 1, items[0]["vod_id"] == nil else { return data }
+        guard let id = parameters["ids"] else { return data }
+        // Some servers wrap detail in data.list (or return the list itself).
+        // Supply the requested ID only for an unambiguous single result.
+        guard data.count <= 16_000_000 else { throw SourceError.invalidConfiguration("详情数据超过大小限制。") }
+        let decoded = try JSONSerialization.jsonObject(with: data)
+        var root = decoded as? [String: Any] ?? ["list": decoded]
+        let nested = root["list"] == nil && root["vod_list"] == nil
+        var body = nested ? (root["data"] as? [String: Any] ?? root) : root
+        let key = body["list"] != nil ? "list" : (body["vod_list"] != nil ? "vod_list" : "data")
+        guard var items = body[key] as? [[String: Any]], items.count == 1,
+              items[0]["vod_id"] == nil, items[0]["vodId"] == nil else { return data }
         items[0]["vod_id"] = id
-        root["list"] = items
+        body[key] = items
+        if nested, root["data"] is [String: Any] { root["data"] = body }
+        else { root = body }
         return try JSONSerialization.data(withJSONObject: root)
     }
 }

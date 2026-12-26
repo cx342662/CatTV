@@ -85,6 +85,19 @@ final class EditionTests: XCTestCase {
         }
     }
 
+    func testDriveFolderDoesNotHidePlayableAlternatives() throws {
+        let body = #"{"url":"https://pan.quark.cn/s/sample","playUrls":[{"name":"原画","url":"https://cdn.invalid/v.m3u8"},{"name":"预告片","url":"https://cdn.invalid/trailer.mp4"}]}"#
+        let result = try JSONDecoder().decode(PlaybackDescriptor.self, from: Data(body.utf8))
+        XCTAssertEqual(result.shares.map(\.provider), [.quark])
+        XCTAssertEqual(result.choices.map(\.address), ["https://cdn.invalid/v.m3u8"])
+        XCTAssertEqual(result.url, "https://cdn.invalid/v.m3u8")
+        for empty in ["null", "\"\""] {
+            let nested = #"{"url":\#(empty),"data":{"url":"https://cdn.invalid/v.mp4","parse":0}}"#
+            let media = try JSONDecoder().decode(PlaybackDescriptor.self, from: Data(nested.utf8))
+            XCTAssertEqual(media.url, "https://cdn.invalid/v.mp4")
+        }
+    }
+
     func testDrivesAreNeverDecoderChoices() throws {
         let body = #"{"shareUrls":["https://pan.quark.cn/s/example","https://www.alipan.com/s/test","https://115.com/s/abc"]}"#
         let result = try JSONDecoder().decode(PlaybackDescriptor.self, from: Data(body.utf8))
