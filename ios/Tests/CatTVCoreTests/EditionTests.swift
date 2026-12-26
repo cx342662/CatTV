@@ -21,6 +21,26 @@ final class EditionTests: XCTestCase {
         XCTAssertEqual(result.editions(for: try XCTUnwrap(list.first)).map(\.id), ["1", "2"])
     }
 
+    func testSameSiteRecoverySkipsOnlyAttemptedEdition() throws {
+        let config = #"{"sites":[{"key":"a","name":"片库 4K","type":1,"api":"https://example.invalid/api"}]}"#
+        let site = try XCTUnwrap(SourceConfiguration.decode(Data(config.utf8)).sites.first)
+        let list = try page(#"""
+        {"vodList":[{"vodId":"1","vodName":"雪中悍刀行","vodYear":2021,"vodPlayFrom":"线路1","vodPlayUrl":"第1集$first"},
+        {"vodId":"2","vodName":"雪中悍刀行","vodYear":2021,"vodPlayFrom":"线路1","vodPlayUrl":"第01集$second#第02集$next"},
+        {"vodId":"3","vodName":"雪中悍刀行","vodYear":1990,"vodPlayFrom":"线路1","vodPlayUrl":"第1集$wrong"}]}
+        """#)
+        let result = SearchSourceResult(site: site, videos: list, failure: nil)
+        let original = try XCTUnwrap(list.first)
+        let episode = try XCTUnwrap(original.firstFeature?.episode)
+        XCTAssertNil(result.recoveryEdition(for: original, excluding: []))
+        var tried: Set<String> = [LibraryIdentity.video(source: site, videoID: original.id)]
+        let other = try XCTUnwrap(result.recoveryEdition(for: original, excluding: tried))
+        let line = try XCTUnwrap(other.firstFeature?.line)
+        XCTAssertEqual(other.equivalentEpisode(to: episode, season: nil, on: line)?.address, "second")
+        tried.insert(LibraryIdentity.video(source: site, videoID: other.id))
+        XCTAssertNil(result.recoveryEdition(for: original, excluding: tried))
+    }
+
     func testFileGroupsSharesAndSeasonBoundaries() throws {
         let list = try page(#"""
         {"data":{"vodId":"42","vodName":"测试","vodPlayList":[

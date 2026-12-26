@@ -5,6 +5,17 @@ final class CatPawTests: XCTestCase {
     private let entry = URL(string: "https://feed.invalid/cat/index.js.md5")!
     private let json = Data(#"{"sites":[{"key":"one","type":3,"api":"csp_AiNewHuaJuanGuard"},{"key":"two","type":3,"api":"csp_AiNewHuBanGuard"},{"key":"three","type":3,"api":"csp_AiNewPianKuGuard"},{"key":"other","type":3,"api":"csp_NotSupported"}],"lives":[{"name":"Saved"}]}"#.utf8)
 
+    func testQiWeiHomeDoesNotEnableEpisodeResolution() throws {
+        let input = #"{"sites":[{"key":"q","type":3,"api":"csp_AiNewQiWeiGuard"},{"key":"web","type":3,"api":"csp_AiNewQiWeiGuard","ext":{"catpawHomes":["https://film.invalid/"]}}]}"#
+        let sites = try SourceConfiguration.decode(Data(input.utf8)).sites
+        XCTAssertNil(try XCTUnwrap(sites.first).publicCSPHome)
+        XCTAssertEqual(try XCTUnwrap(sites.last).publicCSPHome?.host, "film.invalid")
+        for site in sites {
+            XCTAssertFalse(site.isCatPawDirectory)
+            XCTAssertFalse(site.catPawHasEpisodes)
+        }
+    }
+
     private func loader() -> [String: Data] {
         let code = Data("const CONFIG_URL = 'https://feed.invalid/settings'; module.exports = catpaw".utf8)
         let bundle = Data(#"["/spider/","/config","https://info.invalid/ioswex.txt",{key:"douban"},{key:"mypan"}]"#.utf8)
@@ -24,6 +35,22 @@ final class CatPawTests: XCTestCase {
             guard let bytes = files[url.path] else { throw SourceError.invalidURL }
             return bytes
         }
+    }
+
+    func testFormattedCurrentEpisodeAfterUnrelatedPlayer() throws {
+        let page = try XCTUnwrap(URL(string: "https://catalog.invalid/vodplay/42-1-1.html"))
+        let html = """
+        <script>player_x={"flag":"play","id":9,"sid":1,"nid":1}</script>
+        <script>var player_aaaa = {
+          "flag":"play", "encrypt":0, "trysee":"0", "points":0,
+          "id":"42", "sid":1, "nid":"01", "url":" /media/a.m3u8?episode=1 ",
+          "url_next":"https://media.invalid/next.mp4"
+        }; </script>
+        """
+        let result = try CatPawPlayer.decode(Data(html.utf8), page: page)
+        XCTAssertEqual(result.url.absoluteString, "https://catalog.invalid/media/a.m3u8?episode=1")
+        let missing = html.replacingOccurrences(of: "\"points\":0", with: "\"unknown\":0")
+        XCTAssertThrowsError(try CatPawPlayer.decode(Data(missing.utf8), page: page))
     }
 
     func testSubscriptionAndAutomaticCSPAssociation() async throws {
@@ -115,6 +142,21 @@ final class CatPawTests: XCTestCase {
         let resource = try await PlaybackResolver(repository:repository).resolveResource(site: config.sites[2], episode: second, line: "线路 1")
         XCTAssertEqual(resource.url.absoluteString, "https://media.invalid/current.m3u8")
         XCTAssertFalse(resource.requiresWebParsing)
+    }
+
+    func testInlinePlayerInitializationAndQuotedDelimiters() throws {
+        let page = try XCTUnwrap(URL(string: "https://catalog.invalid/vodplay/42-1-1.html"))
+        let html = #"""
+        <script>var player_meta={"flag":"preview"};
+        var player_aaaa={"flag":"play","encrypt":0,"trysee":0,"points":0,"id":42,"sid":1,"nid":"01","meta":{"title":"a }; \"b\""},"url":"/media/current.m3u8"};
+        startPlayer(player_aaaa);</script>
+        """#
+        let resolved = try CatPawPlayer.decode(Data(html.utf8), page: page)
+        XCTAssertEqual(resolved.url.absoluteString, "https://catalog.invalid/media/current.m3u8")
+        let plain = html.replacingOccurrences(of: "<script>", with: "<p>")
+        XCTAssertThrowsError(try CatPawPlayer.decode(Data(plain.utf8), page: page))
+        let computed = html.replacingOccurrences(of: "};\nstartPlayer", with: "} + other;\nstartPlayer")
+        XCTAssertThrowsError(try CatPawPlayer.decode(Data(computed.utf8), page: page))
     }
 
     func testRejectsPreviewPaidEncryptedAndWrongEpisode() throws {

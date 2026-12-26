@@ -20,9 +20,10 @@ struct LibraryEntry: Codable, Identifiable {
 final class UserLibrary: ObservableObject {
     @Published private(set) var history: [LibraryEntry] = []
     @Published private(set) var following: [LibraryEntry] = []
+    @Published private(set) var favorites: [LibraryEntry] = []
     @Published var failure: String?
     private let file: URL
-    private struct Snapshot: Codable { var history: [LibraryEntry]; var following: [LibraryEntry] }
+    private struct Snapshot: Codable { var history: [LibraryEntry]; var following: [LibraryEntry]; var favorites: [LibraryEntry]? }
     init(file: URL = URL.applicationSupportDirectory.appendingPathComponent("CatTV/library.json")) {
         self.file = file
         do {
@@ -30,8 +31,18 @@ final class UserLibrary: ObservableObject {
                 let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: file))
                 history = snapshot.history
                 following = snapshot.following
+                favorites = snapshot.favorites ?? []
             }
         } catch { failure = "记录读取失败：\(error.localizedDescription)" }
+    }
+    func isFavorite(source: SourceSite, video: Video) -> Bool {
+        favorites.contains { $0.id == LibraryIdentity.video(source: source, videoID: video.id) }
+    }
+    func toggleFavorite(source: SourceSite, video: Video) {
+        let entry = LibraryEntry(source: source, video: video, position: 0, updatedAt: Date())
+        if isFavorite(source: source, video: video) { favorites.removeAll { $0.id == entry.id } }
+        else { favorites.insert(entry, at: 0) }
+        save()
     }
     func isFollowing(source: SourceSite, video: Video) -> Bool {
         let id = LibraryIdentity.video(source: source, videoID: video.id)
@@ -101,7 +112,7 @@ final class UserLibrary: ObservableObject {
     private func save() {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Snapshot(history: history, following: following))
+            let data = try JSONEncoder().encode(Snapshot(history: history, following: following, favorites: favorites))
             try data.write(to: file, options: .atomic)
         } catch { failure = "记录保存失败：\(error.localizedDescription)" }
     }

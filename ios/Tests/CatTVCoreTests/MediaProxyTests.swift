@@ -97,6 +97,28 @@ final class MediaProxyTests: XCTestCase {
         await proxy.stop()
     }
 
+    func testExtensionlessLiveRefreshIgnoresRangeAfterProbe() async throws {
+        let live = Data("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\npart.ts\n".utf8)
+        ProxyFixtureProtocol.install { request in
+            XCTAssertNil(request.value(forHTTPHeaderField: "Range"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "If-Range"))
+            return (200, ["Content-Type":"text/plain"], live)
+        }
+        let origin = try XCTUnwrap(URL(string: "https://proxy-fixture.invalid/live"))
+        let proxy = MediaHTTPProxy(origin: origin, headers: [:], session: upstream())
+        do {
+            let local = try await proxy.start()
+            _ = try await URLSession.shared.data(from: local)
+            var refresh = URLRequest(url: local, cachePolicy: .reloadIgnoringLocalCacheData)
+            refresh.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+            refresh.setValue("\"v1\"", forHTTPHeaderField: "If-Range")
+            let (data, response) = try await URLSession.shared.data(for: refresh)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("http://127.0.0.1:"))
+            await proxy.stop()
+        } catch { await proxy.stop(); throw error }
+    }
+
     func testPreservesBinaryPrefixAndLength() async throws {
         let bytes = Data((0..<131_073).map { UInt8(truncatingIfNeeded: $0) })
         ProxyFixtureProtocol.install { _ in

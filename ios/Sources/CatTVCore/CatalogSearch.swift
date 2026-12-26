@@ -45,6 +45,15 @@ public struct SearchSourceResult: Identifiable, Sendable {
         }
     }
 
+    // Exclude attempted editions before checking for ambiguous matches.
+    public func recoveryEdition(for item: Video, excluding attempted: Set<String>) -> Video? {
+        let remaining = editions(for: item).filter {
+            !attempted.contains(LibraryIdentity.video(source: site, videoID: $0.id)) && $0.firstFeature != nil
+        }
+        let filtered = SearchSourceResult(site: site, videos: remaining, failure: failure)
+        return filtered.featureMatch(for: item) ?? (remaining.count == 1 ? remaining.first : nil)
+    }
+
     public func featureMatch(for item: Video) -> Video? {
         func normalized(_ value: String) -> String {
             HTMLSummary.plainText(value).folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))

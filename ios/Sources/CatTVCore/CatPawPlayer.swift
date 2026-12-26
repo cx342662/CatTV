@@ -21,19 +21,41 @@ enum CatPawPlayer {
     static func decode(_ data: Data, page: URL) throws -> ResolvedPlayback {
         guard data.count <= 1_500_000, isEpisode(page) else { throw SourceError.invalidURL }
         let text = try LiveCatalog.decodeText(data)
-        let pattern = #"\bplayer_[A-Za-z0-9_]{1,40}\s*=\s*(\{[^<>\r\n]*?\})\s*;?\s*</script>"#
+        // Accept formatted JSON and multiple player blocks, never execute page scripts.
+        // A page can append initialization after the assignment. A quoted
+        // string (including escaped quotes) cannot terminate the JSON block.
+        let pattern = #"(?i)\bplayer_[a-z0-9_]{1,40}\s*=\s*(\{(?:[^"<>}]++|"(?:[^"\\]++|\\.)*"|\}(?!\s*(?:;|</script\s*>)))*\})(?=\s*(?:;|</script\s*>))"#
         let regex = try NSRegularExpression(pattern: pattern)
-        let parts = page.deletingPathExtension().lastPathComponent.split(separator: "-").map(String.init)
-        guard let hit = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let range = Range(hit.range(at: 1), in: text),
-              let fields = try? JSONSerialization.jsonObject(with: Data(text[range].utf8)) as? [String: Any],
-              fields["flag"] as? String == "play",
-              ["encrypt","points","trysee"].allSatisfy({ String(describing: fields[$0] ?? "") == "0" }),
-              ["id","sid","nid"].map({ String(describing: fields[$0] ?? "") }) == parts,
-              let raw = fields["url"] as? String, let url = URL(string: raw),
-              CatPawDirectory.external(url), ["m3u8","mp4","m4v","mov","mkv"].contains(url.pathExtension.lowercased()) else {
-            throw SourceError.invalidConfiguration("该线路没有返回本集的公开播放地址，请切换线路或站点。")
+        let scripts = try NSRegularExpression(pattern: #"(?is)<script\b[^>]*>(.*?)</script\s*>"#)
+        let parts = page.deletingPathExtension().lastPathComponent.split(separator: "-").compactMap { Int($0) }
+        var reason = "页面缺少可识别的播放数据"
+        var blocks = [NSTextCheckingResult]()
+        for script in scripts.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            blocks.append(contentsOf: regex.matches(in: text, range: script.range).prefix(32 - blocks.count))
+            if blocks.count == 32 { break }
         }
-        return ResolvedPlayback(url: url, headers: ["Referer":page.absoluteString, "User-Agent":"CatTV/0.1.0 (iOS)"])
+        for hit in blocks {
+            guard let range = Range(hit.range(at: 1), in: text),
+                  let fields = try? JSONSerialization.jsonObject(with: Data(text[range].utf8)) as? [String: Any],
+                  fields["flag"] as? String == "play" else { continue }
+            guard ["id","sid","nid"].compactMap({ Int(String(describing: fields[$0] ?? "")) }) == parts else {
+                reason = "返回的影片、线路或集数不匹配"
+                continue
+            }
+            guard ["encrypt","points","trysee"].allSatisfy({ String(describing: fields[$0] ?? "") == "0" }) else {
+                throw SourceError.invalidConfiguration("该集未明确提供免费、非试看且未加密的播放地址，请换线或使用官方服务。")
+            }
+            guard let raw = fields["url"] as? String else { reason = "本集地址为空"; continue }
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, !value.contains("\\"),
+                  let url = URL(string: value, relativeTo: page)?.absoluteURL,
+                  CatPawDirectory.external(url), CloudShare(url.absoluteString) == nil,
+                  ["m3u8","mp4","m4v","mov","mkv"].contains(url.pathExtension.lowercased()) else {
+                reason = "本集地址不是受支持的公开媒体直链"
+                continue
+            }
+            return ResolvedPlayback(url: url, headers: ["Referer":page.absoluteString, "User-Agent":"CatTV/0.1.0 (iOS)"])
+        }
+        throw SourceError.invalidConfiguration("片库解析失败，" + reason + "。请切换线路或站点。")
     }
 }

@@ -18,6 +18,13 @@ protocol SourceRuntime: Sendable {
 }
 
 extension SourceSite {
+    // Only ask the site's own playback endpoint for a share it supplied.
+    // Never forward extraction codes, account cookies or links from another site.
+    public func canResolveShare(_ share: CloudShare) -> Bool {
+        guard type == 4, !isHuBan, !isDirectoryFeed, !isCatPawDirectory, share.url.query == nil else { return false }
+        return isCompanion || (URL(string: api)?.scheme?.lowercased() == "https")
+    }
+
     public var executionMode: String {
         if isCompanion { return "已配对助手" }
         if isCatPawServer { return "猫爪 HTTP" }

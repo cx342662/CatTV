@@ -64,6 +64,10 @@ final class GlobalSearchModel: ObservableObject {
             if generation == expected { busy = false }
         }
     }
+    func removeTerm(_ term: String) {
+        history.removeAll { $0 == term }
+        UserDefaults.standard.set(history, forKey: "CatTV.searchHistory")
+    }
     func clearHistory() { history = []; UserDefaults.standard.removeObject(forKey: "CatTV.searchHistory") }
     func cancel() { task?.cancel(); generation = UUID(); busy = false }
 }
@@ -72,6 +76,33 @@ struct GlobalSearchView: View {
     let sites: [SourceSite]
     @StateObject private var model = GlobalSearchModel()
     @State private var editingScope = false
+    @State private var sourceID: String?
+
+    private var shownResults: [SearchSourceResult] {
+        if let sourceID, let result = model.results.first(where: { $0.id == sourceID }) { return [result] }
+        return model.results.filter { !$0.videos.isEmpty } + model.results.filter { $0.videos.isEmpty }
+    }
+
+    private func submit(_ text: String) {
+        sourceID = nil
+        model.start(sites: SearchScope.filtered(sites), query: text)
+    }
+
+    private var filters: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 8) {
+                Button("全部") { sourceID = nil }.buttonStyle(CatalogChipStyle(selected: sourceID == nil))
+                ForEach(model.results.filter { !$0.videos.isEmpty }) { result in
+                    Button {
+                        sourceID = sourceID == result.id ? nil : result.id
+                    } label: {
+                        Text(result.site.name + " · " + String(result.videos.count))
+                    }.buttonStyle(CatalogChipStyle(selected: sourceID == result.id))
+                }
+            }
+        }
+    }
+
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -89,11 +120,21 @@ struct GlobalSearchView: View {
                 if sites.isEmpty { Text("请先导入影视源配置") }
                 if query.isEmpty && !model.history.isEmpty {
                     Section("搜索历史") {
-                        ForEach(model.history, id: \.self) { term in Button(term) { query = term; model.start(sites: SearchScope.filtered(sites), query: term) } }
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                            ForEach(model.history, id: \.self) { term in
+                                Button { query = term; submit(term) } label: {
+                                    Text(term).lineLimit(1).frame(maxWidth: .infinity)
+                                }.buttonStyle(CatalogChipStyle(selected: false))
+                                    .contextMenu {
+                                        Button("删除这条搜索", role: .destructive) { model.removeTerm(term) }
+                                    }
+                            }
+                        }
                         Button("清空搜索历史", role: .destructive) { model.clearHistory() }
                     }
                 }
-                ForEach(model.results.filter { !$0.videos.isEmpty } + model.results.filter { $0.videos.isEmpty }) { result in
+                if model.results.contains(where: { !$0.videos.isEmpty }) { filters }
+                ForEach(shownResults) { result in
                     Section(result.site.name) {
                         if let failure = result.failure { Text(failure).font(.caption).foregroundStyle(.secondary) }
                         else if result.videos.isEmpty { Text("无搜索结果").foregroundStyle(.secondary) }
@@ -118,7 +159,7 @@ struct GlobalSearchView: View {
                 }
             }.navigationTitle("搜索")
                 .searchable(text: $query, prompt: "搜索影视")
-                .onSubmit(of: .search) { model.start(sites: SearchScope.filtered(sites), query: query) }
+                .onSubmit(of: .search) { submit(query) }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("关闭") { model.cancel(); dismiss() } }
                     ToolbarItem(placement: .primaryAction) {
@@ -126,9 +167,9 @@ struct GlobalSearchView: View {
                     }
                 }
                 .sheet(isPresented: $editingScope) {
-                    SearchSources(sites: sites) { model.start(sites: SearchScope.filtered(sites), query: query) }
+                    SearchSources(sites: sites) { submit(query) }
                 }
-                .task { if model.lastQuery == nil { query = initialQuery; model.start(sites: SearchScope.filtered(sites), query: query) } }
+                .task { if model.lastQuery == nil { query = initialQuery; submit(query) } }
                 .onDisappear { model.cancel() }
         }
     }

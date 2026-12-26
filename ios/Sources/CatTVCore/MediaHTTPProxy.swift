@@ -4,6 +4,7 @@ import Network
 public actor MediaHTTPProxy {
     private let origin: URL
     private let trace: PlaybackTrace?
+    private let traceAddress: UUID?
     private var stages: [URL: PlaybackTrace.HTTPStage] = [:]
     private var playlistBases: [URL: URL] = [:]
     private var closed = false
@@ -24,6 +25,7 @@ public actor MediaHTTPProxy {
     private var tasks: [UUID: Task<Void, Never>] = [:]
     public init(origin: URL, headers: [String: String], session: URLSession? = nil, exposure: MediaProxyExposure = .loopback, cacheSegments: Bool = false, initialPlaylists: [URL: Data] = [:], trace: PlaybackTrace? = nil, cacheScope: String = "", cookies: [HTTPCookie] = []) {
         self.trace = trace
+        self.traceAddress = trace?.currentAddressID
         self.externalOnly = !initialPlaylists.isEmpty
         self.initialPlaylists = initialPlaylists
         self.origin = origin
@@ -155,14 +157,14 @@ public actor MediaHTTPProxy {
             guard !closed else { return }
             playlistBases[origin] = response.url ?? origin
             initialPlaylists[origin] = probe
-            trace?.http(.media, code: http.statusCode, type: http.mimeType)
+            trace?.http(.media, code: http.statusCode, type: http.mimeType, route: nil, address: traceAddress)
             trace?.mark("内容探测识别 HLS")
         } catch {}
     }
 
     private func playlist(_ data: Data, base: URL, headOnly: Bool) throws -> Data {
         let master = data.range(of: Data("#EXT-X-STREAM-INF".utf8)) != nil
-        trace?.http(master ? .master : .child, code: 200, type: "application/vnd.apple.mpegurl")
+        trace?.http(master ? .master : .child, code: 200, type: "application/vnd.apple.mpegurl", route: nil, address: traceAddress, headOnly: headOnly)
         let rewritten = try HLSPlaylistRewriter.rewriteResources(data, baseURL: base) { target, kind in
             stages[target] = kind
             if externalOnly && !CatPawDirectory.external(target) { throw SourceError.invalidURL }
@@ -197,7 +199,14 @@ public actor MediaHTTPProxy {
             var request = relay?.1 ?? upstream(url)
             request.httpMethod = String(first[0])
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-            if url.pathExtension.lowercased() != "m3u8" && stages[url] != .child {
+            // The local playlist route survives consumption of the initial probe.
+            // Byte offsets into rewritten manifests never match upstream offsets.
+            let manifest = path.hasSuffix(".m3u8") || playlistBases[url] != nil ||
+                url.pathExtension.lowercased() == "m3u8" || stages[url] == .child
+            if manifest {
+                request.setValue(nil, forHTTPHeaderField: "Range")
+                request.setValue(nil, forHTTPHeaderField: "If-Range")
+            } else {
                 for line in lines.dropFirst() {
                     let pair = line.split(separator: ":", maxSplits: 1)
                     if pair.count == 2, ["range", "if-range"].contains(pair[0].lowercased()) {
@@ -213,7 +222,7 @@ public actor MediaHTTPProxy {
             guard let response = response as? HTTPURLResponse else { throw SourceError.invalidURL }
             let mime = response.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
             let finalURL = response.url ?? url
-            trace?.http(stage, code: response.statusCode, type: mime)
+            trace?.http(stage, code: response.statusCode, type: mime, route: path, address: traceAddress, headOnly: request.httpMethod == "HEAD")
             let hint = mime.lowercased().contains("mpegurl") || finalURL.pathExtension.lowercased() == "m3u8"
                 || url.pathExtension.lowercased() == "m3u8" || stage == .child
             var iterator = bytes.makeAsyncIterator()
@@ -231,6 +240,7 @@ public actor MediaHTTPProxy {
                     buffer.append(byte)
                 }
                 let body = try playlist(buffer, base: finalURL, headOnly: false)
+                playlistBases[url] = finalURL
                 responseStarted = true
                 try await send(body, connection)
                 return
@@ -248,16 +258,7 @@ public actor MediaHTTPProxy {
             responseStarted = true
             try await send(Data((fields + "\r\n").utf8), connection)
             if request.httpMethod == "HEAD" { return }
-            while let byte = try await iterator.next() {
-                buffer.append(byte)
-                if buffer.count >= 65_536 {
-                    try Task.checkCancellation()
-                    try await sendBody(buffer, chunked: chunked, connection)
-                    buffer.removeAll(keepingCapacity: true)
-                }
-            }
-            if !buffer.isEmpty { try await sendBody(buffer, chunked: chunked, connection) }
-            if chunked { try await send(Data("0\r\n\r\n".utf8), connection) }
+            try await pump(iterator, prefix: buffer, chunked: chunked, connection: connection)
         } catch {
             if !Task.isCancelled { trace?.mark(responseStarted ? "媒体传输中断" : "代理未取得有效响应") }
             if !Task.isCancelled && !responseStarted {
@@ -267,11 +268,33 @@ public actor MediaHTTPProxy {
             }
         }
     }
-    private func sendBody(_ data: Data, chunked: Bool, _ connection: NWConnection) async throws {
+    // Keep per-byte AsyncBytes iteration off the proxy actor. A slow segment must
+    // not serialize reads from the new seek target or the audio playlist.
+    private nonisolated func pump<I: AsyncIteratorProtocol>(_ input: I, prefix: Data,
+        chunked: Bool, connection: NWConnection) async throws where I.Element == UInt8 {
+        var iterator = input
+        var bytes = Array(prefix)
+        bytes.reserveCapacity(65_536)
+        var threshold = 8_192
+        while let byte = try await iterator.next() {
+            bytes.append(byte)
+            if bytes.count >= threshold {
+                try Task.checkCancellation()
+                try await sendBody(Data(bytes), chunked: chunked, connection)
+                bytes.removeAll(keepingCapacity: true)
+                threshold = 65_536
+            }
+        }
+        try Task.checkCancellation()
+        if !bytes.isEmpty { try await sendBody(Data(bytes), chunked: chunked, connection) }
+        if chunked { try await send(Data("0\r\n\r\n".utf8), connection) }
+    }
+
+    private nonisolated func sendBody(_ data: Data, chunked: Bool, _ connection: NWConnection) async throws {
         if chunked { try await send(Data((String(data.count, radix: 16) + "\r\n").utf8) + data + Data("\r\n".utf8), connection) }
         else { try await send(data, connection) }
     }
-    private func send(_ data: Data, _ connection: NWConnection) async throws {
+    private nonisolated func send(_ data: Data, _ connection: NWConnection) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             connection.send(content: data, completion: .contentProcessed { error in
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }

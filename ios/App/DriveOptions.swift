@@ -15,12 +15,31 @@ struct DriveOptions: View {
     @State private var selected: CloudShare?
     @State private var showFiles = false
     @Binding var playing: Bool
+    var source: SourceSite? = nil
+    var resolve: ((CloudShare) -> Void)? = nil
     @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !links.isEmpty {
                 Text("网盘线路").font(.headline)
+            }
+            if let source, let resolve {
+                let eligible = links.filter { source.canResolveShare($0) }
+                if !eligible.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(eligible) { link in
+                                Button {
+                                    resolve(link)
+                                } label: {
+                                    Label("站内播放 · \(link.provider.rawValue) \((eligible.firstIndex(of: link) ?? 0) + 1)", systemImage: "play.fill")
+                                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                            }
+                        }
+                    }
+                    Text("由当前站点解析分享。若仅返回文件夹，可在下方打开网盘。").font(.footnote).foregroundStyle(.secondary)
+                }
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 130))], spacing: 10) {
                 ForEach(links) { link in
@@ -38,7 +57,7 @@ struct DriveOptions: View {
                 }
             }
             if !links.isEmpty {
-                Text("打开官方分享页后，按网盘提示选择文件、登录或输入提取码。")
+                Text("已授权的网盘会沿用本机网页会话。能否直接观看由网盘决定，登录过期或需转存时请按官网提示操作。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Button { showFiles = true } label: { Label("从「文件」选集播放", systemImage: "folder") }

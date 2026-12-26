@@ -351,7 +351,7 @@ final class PlaybackModel: ObservableObject {
 
     private func beginEpisode() {
         recovery = PlaybackRecovery()
-        if let source { recovery.beginSource(source.key) }
+        if let source, let video { recovery.beginSource(LibraryIdentity.video(source: source, videoID: video.id)) }
         if let line { recovery.beginLine(line.id) }
         kernel = preferredKernel
         recoveryNotice = nil
@@ -409,6 +409,10 @@ final class PlaybackModel: ObservableObject {
                             }
                         }
                         if let entry = item.accessLog()?.events.last {
+                            for (key, rate) in [("实测带宽 kbps", entry.observedBitrate), ("视频标称码率 kbps", entry.indicatedBitrate)]
+                            where rate.isFinite && rate > 0 && rate < 1e12 {
+                                self.trace.set(key, String(Int(rate / 1000)))
+                            }
                             self.trace.set("掉帧", String(entry.numberOfDroppedVideoFrames))
                             self.trace.set("系统停滞次数", String(entry.numberOfStalls))
                         }
@@ -561,7 +565,7 @@ final class PlaybackModel: ObservableObject {
         token = UUID()
         let expected = token
         resolving = true
-        recoveryNotice = "正在查找其他站点的同一集"
+        recoveryNotice = "正在查找同集的其他版本和站点"
         task = Task { @MainActor [weak self] in
             let matches = await alternatives.choices(for: video)
             guard let self, !Task.isCancelled, self.token == expected else { return }
@@ -587,7 +591,7 @@ final class PlaybackModel: ObservableObject {
         let results = await alternatives.choices(for: video)
         guard !Task.isCancelled, session == token else { return [] }
         return MatchingEpisode.candidates(results, session: session, video: video, episode: currentEpisode,
-                                           season: video.seasonNumber(of: currentEpisode, in: line), excluding: [source.key])
+                                           season: video.seasonNumber(of: currentEpisode, in: line), excluding: [LibraryIdentity.video(source: source, videoID: video.id)])
     }
 
     func switchSource(_ candidate: MatchingEpisode) -> Bool {
@@ -601,7 +605,7 @@ final class PlaybackModel: ObservableObject {
     }
 
     private func useMatch(_ match: MatchingEpisode, alternatives: PlaybackAlternatives, history: UserLibrary, position: Double) {
-        recovery.beginSource(match.site.key)
+        recovery.beginSource(match.id)
         recovery.beginLine(match.line.id)
         source = match.site
         video = match.video
@@ -813,6 +817,7 @@ final class PlaybackModel: ObservableObject {
     private var line: PlaybackLine?
     private var task: Task<Void, Never>?
     private var token = UUID()
+    var seekSession: UUID { token }
     private var timeObserver: Any?
     private var observation: NSKeyValueObservation?
     private var rateObservation: NSKeyValueObservation?
@@ -1014,7 +1019,7 @@ final class PlaybackModel: ObservableObject {
     private func play(url: URL, episode: Episode, position: Double) throws {
         outputConfirmed = false
         trace.set("内核", kernel.rawValue)
-        for field in ["实际硬解","视频编码","音频编码","掉帧","本次内核首帧","视频宽","视频高","帧率","已显示帧","已播放音频缓冲","系统停滞次数"] {
+        for field in ["实测带宽 kbps","视频标称码率 kbps","实际硬解","视频编码","音频编码","掉帧","本次内核首帧","视频宽","视频高","帧率","已显示帧","已播放音频缓冲","系统停滞次数"] {
             trace.set(field, "未知")
         }
         trace.mark("建立连接 " + kernel.rawValue)
@@ -1096,6 +1101,7 @@ final class PlaybackModel: ObservableObject {
         guard !isLive, !resolving, seconds.isFinite, durationSeconds > 0 else { return }
         let target = min(durationSeconds, max(0, seconds))
         wantedPosition = nil
+        trace.mark("拖动至 " + String(Int(min(target, 1e9))) + " 秒")
         driver.jump(to: target)
     }
     func sameEpisode(on target: PlaybackLine) -> Episode? {

@@ -126,6 +126,15 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
 }
 
 public extension Video {
+    func shareEpisode(_ share: CloudShare) -> (line: PlaybackLine, episode: Episode)? {
+        for line in lines {
+            if let episode = line.episodes.first(where: { CloudShare($0.address) == share }) {
+                return (PlaybackLine(id: line.id, name: line.name, episodes: [episode]), episode)
+            }
+        }
+        return nil
+    }
+
     var cloudShares: [CloudShare] {
         var seen = Set<URL>()
         return lines.flatMap(\.episodes).compactMap { episode in

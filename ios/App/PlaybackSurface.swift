@@ -57,6 +57,7 @@ private struct EngineSurface: UIViewRepresentable {
 struct PlaybackSurface: View {
     @EnvironmentObject private var playback: PlaybackModel
     var inlineControls = true
+    @State private var seekPreview: Double?
     var body: some View {
         if let engine = playback.engine {
             ZStack {
@@ -77,9 +78,15 @@ struct PlaybackSurface: View {
                                 .frame(width: 44, height: 44)
                         }.accessibilityLabel(playback.isPlaying ? "暂停" : "播放")
                         if !playback.isLive {
-                            Slider(value: Binding(get: { min(playback.elapsedSeconds, playback.durationSeconds) },
-                                                  set: { playback.seek(seconds: $0) }),
-                                   in: 0...max(1, playback.durationSeconds))
+                            Slider(value: Binding(get: { min(seekPreview ?? playback.elapsedSeconds, playback.durationSeconds) },
+                                                  set: { seekPreview = $0 }),
+                                   in: 0...max(1, playback.durationSeconds)) { editing in
+                                guard !editing, let target = seekPreview else { return }
+                                seekPreview = nil
+                                playback.seek(seconds: target)
+                            }
+                                .onChange(of: playback.seekSession) { _ in seekPreview = nil }
+                                .onDisappear { seekPreview = nil }
                                 .disabled(playback.durationSeconds <= 0).accessibilityLabel("播放进度")
                         } else { Spacer() }
                         Text(playback.kernel.rawValue).font(.caption.bold())

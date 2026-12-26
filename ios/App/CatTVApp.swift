@@ -122,6 +122,7 @@ struct RootView: View {
     @EnvironmentObject var library: LibraryModel
     @EnvironmentObject var chrome: NavigationChrome
     @State private var selectedTab = 0
+    @State private var brandSearch = false
     @State private var search = ""
     @State private var showFilters = false
     @State private var showSearch = false
@@ -140,14 +141,14 @@ struct RootView: View {
     }
     var body: some View {
         GeometryReader { proxy in
-            tabs(WindowLayout(width: proxy.size.width, height: proxy.size.height, mode: mode, posters: posters), height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
+            tabs(WindowLayout(width: proxy.size.width, height: proxy.size.height, mode: mode, posters: posters), width: proxy.size.width, height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
         }
     }
-    private func tabs(_ layout: WindowLayout, height: CGFloat) -> some View {
+    private func tabs(_ layout: WindowLayout, width: CGFloat, height: CGFloat) -> some View {
         let slides = spotlightVideos
         let slideIDs = [library.site?.key ?? "", library.site?.api ?? ""] + slides.flatMap { [$0.id, $0.poster] }
         let featured = !slides.isEmpty
-        let heroHeight: CGFloat = layout.tablet ? min(530, height * 0.48) : min(730, max(335, height * 0.68))
+        let heroHeight: CGFloat = layout.tablet ? min(530, height * 0.48) : min(560, max(360, height * 0.68))
         return ZStack {
             if selectedTab == 0 {
             NavigationStack {
@@ -162,6 +163,9 @@ struct RootView: View {
                             Button { immersive = true } label: {
                                 Label("开启沉浸式海报", systemImage: "rectangle.expand.vertical")
                             }.buttonStyle(.bordered).accessibilityIdentifier("enable-immersive")
+                        }
+                        if library.showingHome {
+                            HomeRecentHistory(cardWidth: layout.tablet ? 200 : min(200, max(128, width * 0.36)))
                         }
                         if let platform = library.site?.platform {
                             Text(platform == .series ? "哔哩影视 · 支持应用内选集" : platform.rawValue + " · 官方页面播放").font(.footnote).foregroundStyle(.secondary)
@@ -258,23 +262,34 @@ struct RootView: View {
                             ToolbarItem(placement: .navigationBarTrailing) { searchButton }
                         }
                     }
-                    .sheet(isPresented: $showSearch) { GlobalSearchView(initialQuery: search, sites: library.searchSites) }
                     .refreshable { library.load() }
                     .task { if !library.busy && library.videos.isEmpty && library.catalogFailure == nil { library.load() } }
             }
             } else if selectedTab == 1 {
-                NavigationStack { SavedLibraryView(following: false) }
+                NavigationStack { StudioCatalogView(searching: $brandSearch) }
             } else if selectedTab == 2 {
-                NavigationStack { SavedLibraryView(following: true) }
+                NavigationStack { RecordsHub() }
             } else {
                 NavigationStack { ConfigurationView() }
             }
         }.overlay(alignment: .bottom) {
             if !chrome.detailVisible {
-                FloatingNavigation(selection: $selectedTab) { showLive = true }
-                    .frame(maxWidth: layout.navigationWidth.map { CGFloat($0 + 32) })
+                HStack(spacing: 12) {
+                    if layout.navigationWidth != nil { Color.clear.frame(width: 64, height: 64).allowsHitTesting(false) }
+                    FloatingNavigation(selection: $selectedTab) { showLive = true }
+                        .frame(maxWidth: layout.navigationWidth.map { CGFloat($0) })
+                    Button {
+                        if selectedTab == 1 { brandSearch.toggle() }
+                        else { search = ""; showSearch = true }
+                    } label: {
+                        Image(systemName: "magnifyingglass").font(.system(size: 22, weight: .medium))
+                            .frame(width: width < 350 ? 48 : 64, height: width < 350 ? 48 : 64)
+                            .background { CatGlassSurface(shape: Circle()) }
+                    }.buttonStyle(.plain).accessibilityLabel(selectedTab == 1 ? "搜索厂牌" : "全局搜索").accessibilityIdentifier("nav-search")
+                }.padding(.horizontal, 12).padding(.bottom, 12)
             }
         }.sheet(isPresented: $showLive) { LiveView() }
+        .sheet(isPresented: $showSearch) { GlobalSearchView(initialQuery: search, sites: library.searchSites) }
         .sheet(item: $libraryShortcut) { LibraryShortcutView(item: $0) }
         .sheet(isPresented: $showSources, onDismiss: {
             if let inspected = configureSite { configureSite = nil; library.pluginToInspect = inspected }
@@ -365,6 +380,7 @@ struct ConfigurationView: View {
     @AppStorage("CatTV.immersivePosters") private var immersive = true
     @AppStorage("CatTV.heroCount") private var heroCount = 7
     @AppStorage("CatTV.heroRotate") private var heroRotate = true
+    @AppStorage("CatTV.homeHistoryVisible") private var homeHistoryVisible = true
     @AppStorage("CatTV.layout") private var mode = "auto"
     @AppStorage("CatTV.homeColumns") private var posters = 0
     @AppStorage("CatTV.epgURL") private var epgURL = ""
@@ -406,6 +422,11 @@ struct ConfigurationView: View {
                 Button("手动新增") { editor = nil; showEditor = true }
                 Button("导入配置文件") { addressFocused = false; showFileImporter = true }
                 Button("扫描二维码") { showScanner = true }
+                NavigationLink {
+                    DriveCenter()
+                } label: {
+                    Label("网盘授权与我的文件", systemImage: "icloud")
+                }.accessibilityIdentifier("configuration-drive-center")
                 if library.collection.active?.origin != nil { Button("配置二维码") { showQRCode = true } }
             }
             Section("已保存配置") {
@@ -447,6 +468,7 @@ struct ConfigurationView: View {
                     Text("手机模式").tag("phone")
                     Text("平板模式").tag("tablet")
                 }
+                Toggle("首页历史观看", isOn: $homeHistoryVisible)
                 Toggle("沉浸式海报", isOn: $immersive)
                 if immersive {
                     Toggle("自动轮播", isOn: $heroRotate)
@@ -644,7 +666,10 @@ struct VideoDetails: View {
             if video.firstFeature == nil && chooser == nil {
                 CloudFeaturePlay(item: video)
             }
-            DriveOptions(links: video.cloudShares, playing: $expanded)
+            DriveOptions(links: video.cloudShares, playing: $expanded, source: source, resolve: { share in
+                guard let source, let match = video.shareEpisode(share) else { return }
+                play(video, source: source, line: match.line, episode: match.episode)
+            })
         }
         VStack(alignment: .leading, spacing: 8) {
             Text((video ?? summary).name).font(.title3.bold())
@@ -668,6 +693,9 @@ struct VideoDetails: View {
                 }.accessibilityIdentifier("continue-last-playback")
             }
             if let source {
+                Button(userLibrary.isFavorite(source: source, video: video) ? "取消收藏" : "收藏") {
+                    userLibrary.toggleFavorite(source: source, video: video)
+                }
                 Button(userLibrary.isFollowing(source: source, video: video) ? "取消追剧" : "追剧") { userLibrary.toggleFollowing(source: source, video: video) }
             }
             InfoControls(info: info, item: video)
@@ -802,29 +830,125 @@ struct VideoDetails: View {
     }
 }
 
+private struct RecordsHub: View {
+    @State private var tab = 0
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Button("历史") { tab = 0 }.buttonStyle(CatalogChipStyle(selected: tab == 0))
+                Button("收藏") { tab = 1 }.buttonStyle(CatalogChipStyle(selected: tab == 1))
+                    .accessibilityIdentifier("nav-favorites")
+                Button("追剧") { tab = 2 }.buttonStyle(CatalogChipStyle(selected: tab == 2))
+                    .accessibilityIdentifier("nav-following")
+            }.padding(.top, 8)
+            SavedLibraryView(following: tab == 2, favorites: tab == 1).id(tab)
+        }.navigationTitle("记录").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct SavedLibraryView: View {
     let following: Bool
+    var favorites = false
+    private var removalTitle: String { favorites ? "取消收藏" : following ? "取消追剧" : "删除记录" }
     @EnvironmentObject var userLibrary: UserLibrary
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private func remove(_ entry: LibraryEntry) {
+        if favorites {
+            guard userLibrary.isFavorite(source: entry.source, video: entry.video) else { return }
+            userLibrary.toggleFavorite(source: entry.source, video: entry.video)
+        } else if following {
+            guard userLibrary.following.contains(where: { $0.id == entry.id }) else { return }
+            userLibrary.toggleFollowing(source: entry.source, video: entry.video)
+        } else if let index = userLibrary.history.firstIndex(where: { $0.id == entry.id }) {
+            userLibrary.removeHistory(at: IndexSet(integer: index))
+        }
+    }
+
+    private func card(_ entry: LibraryEntry) -> some View {
+        NavigationLink {
+            DetailView(summary: entry.video, source: entry.source)
+        } label: {
+            SavedPosterRow(entry: entry, following: following || favorites)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(removalTitle, role: .destructive) { remove(entry) }
+        }
+    }
+
     var body: some View {
-        List {
-            let entries = following ? userLibrary.following : userLibrary.history
-            if entries.isEmpty { Text(following ? "暂无追剧" : "暂无播放记录").foregroundStyle(.secondary) }
-            ForEach(entries) { entry in
-                NavigationLink {
-                    DetailView(summary: entry.video, source: entry.source)
-                } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(entry.video.name)
-                        Text(entry.source.name).font(.caption).foregroundStyle(.secondary)
-                        if !following { Text("播放至 \(Int(entry.position)) 秒").font(.caption).foregroundStyle(.secondary) }
+        let entries = favorites ? userLibrary.favorites : following ? userLibrary.following : userLibrary.history
+        GeometryReader { geo in
+            List {
+                if following {
+                    NavigationLink {
+                        FollowCalendarView()
+                    } label: {
+                        Label("追更台历", systemImage: "calendar.badge.clock").font(.headline)
+                            .foregroundStyle(Color.accentColor).padding(12)
+                    }
+                    .accessibilityIdentifier("following-calendar")
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
+                if entries.isEmpty {
+                    Text(favorites ? "暂无收藏" : following ? "暂无追剧" : "暂无播放记录").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity).padding(.vertical, 44)
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                } else if geo.size.width >= 720 && !typeSize.isAccessibilitySize {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 12)], spacing: 12) {
+                        ForEach(entries) { entry in card(entry) }
+                    }.listRowBackground(Color.clear).listRowSeparator(.hidden)
+                } else {
+                    ForEach(entries) { entry in
+                        card(entry)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                            .swipeActions {
+                                Button(removalTitle, role: .destructive) { remove(entry) }
+                            }
                     }
                 }
-            }.onDelete { offsets in
-                if following {
-                    for offset in offsets { let entry = entries[offset]; userLibrary.toggleFollowing(source: entry.source, video: entry.video) }
-                } else { userLibrary.removeHistory(at: offsets) }
+                Color.clear.frame(height: 100).listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }.listStyle(.plain)
+        }
+    }
+}
+
+private struct SavedPosterRow: View {
+    let entry: LibraryEntry
+    let following: Bool
+    @EnvironmentObject private var library: UserLibrary
+
+    var body: some View {
+        let video = entry.video
+        let last = library.lastViewed(source: entry.source, video: video, lines: video.lines)
+        let percent = last.flatMap { library.percent(source: entry.source, video: video, episode: $0.episode) }
+        let seconds = last?.seconds ?? entry.position
+        HStack(spacing: 12) {
+            SearchPoster(address: video.poster, site: entry.source)
+                .frame(width: 64, height: 96).clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay {
+                    if !following {
+                        Image(systemName: "play.fill").font(.system(size: 18)).foregroundStyle(.white)
+                            .frame(width: 34, height: 34).background(.black.opacity(0.46), in: Circle())
+                    }
+                }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(video.name).font(.headline).lineLimit(2)
+                Text(entry.source.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if following && !video.remarks.isEmpty {
+                    Text(video.remarks).font(.caption).foregroundStyle(Color.accentColor).lineLimit(1)
+                }
+                if let last { Text(last.episode.name).font(.subheadline).lineLimit(1) }
+                if let percent { ProgressView(value: Double(percent), total: 100) }
+                if seconds.isFinite && seconds > 0 && seconds < 1e9 {
+                    Text("播放至 \(Int(seconds)) 秒").font(.caption).foregroundStyle(.secondary)
+                }
             }
-            Color.clear.frame(height: 100).listRowBackground(Color.clear).listRowSeparator(.hidden)
-        }.navigationTitle(following ? "追剧" : "记录").navigationBarTitleDisplayMode(.inline)
+            Spacer(minLength: 0)
+        }.padding(12).background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
+            .contentShape(Rectangle())
     }
 }

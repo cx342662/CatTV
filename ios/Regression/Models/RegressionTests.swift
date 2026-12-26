@@ -1204,7 +1204,15 @@ final class RegressionTests: XCTestCase {
             library.record(source: source, video: video, episode: a, position: position)
         }
         XCTAssertNil(library.failure)
+        // Reopen a pre-favorites snapshot, then save a separate collection.
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        legacy.removeValue(forKey: "favorites")
+        try JSONSerialization.data(withJSONObject: legacy).write(to: file)
+        let migrated = UserLibrary(file: file)
+        XCTAssertTrue(migrated.favorites.isEmpty)
+        migrated.toggleFavorite(source: source, video: video)
         let reopened = UserLibrary(file: file)
+        XCTAssertTrue(reopened.isFavorite(source: source, video: video))
         XCTAssertTrue(reopened.isFollowing(source: source, video: video))
         XCTAssertEqual(reopened.history.count, 1)
         XCTAssertEqual(reopened.resumePosition(source: source, video: video, episode: a), 42.5)
@@ -1214,6 +1222,9 @@ final class RegressionTests: XCTestCase {
         let empty = UserLibrary(file: file)
         XCTAssertTrue(empty.history.isEmpty)
         XCTAssertTrue(empty.following.isEmpty)
+        XCTAssertTrue(empty.isFavorite(source: source, video: video))
+        empty.toggleFavorite(source: source, video: video)
+        XCTAssertTrue(UserLibrary(file: file).favorites.isEmpty)
     }
 
     @MainActor

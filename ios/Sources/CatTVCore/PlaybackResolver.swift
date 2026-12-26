@@ -292,9 +292,17 @@ public actor PlaybackResolver {
             guard let page = request.url else { throw SourceError.invalidURL }
             let data = try await repository.directoryPage(request)
             try Task.checkCancellation()
-            return try CatPawPlayer.decode(data, page: page)
+            do {
+                let result = try CatPawPlayer.decode(data, page: page)
+                trace?.mark("片库匹配本集公开直链")
+                return result
+            } catch {
+                trace?.mark("片库页面未通过本集地址校验")
+                throw error
+            }
         }
-        guard CloudShare(episode.address) == nil, !site.isHuBan else {
+        let inputShare = CloudShare(episode.address)
+        guard !site.isHuBan, inputShare.map({ site.canResolveShare($0) }) ?? true else {
             throw SourceError.invalidConfiguration("请在网盘线路里打开对应的分享文件夹。")
         }
         if site.isDouban {
@@ -304,7 +312,7 @@ public actor PlaybackResolver {
         var options = [PlaybackDescriptor.Choice]()
         var requiresWeb = false
         var headers = site.headers
-        var address = ConfigurationImport.clean(episode.address)
+        var address = inputShare?.url.absoluteString ?? ConfigurationImport.clean(episode.address)
         var prefix = site.playUrl
         var declared = [String: String]()
         if site.type == 4 {
@@ -317,6 +325,10 @@ public actor PlaybackResolver {
             }
             if descriptor.choices.isEmpty, let share = descriptor.shares.first {
                 throw DrivePlaybackRequest(share: share, alternatives: descriptor.shares)
+            }
+            if let inputShare, descriptor.requiresParser {
+                // Never pass a drive link to a third-party web parser.
+                throw DrivePlaybackRequest(share: inputShare)
             }
             options = descriptor.choices
             requiresWeb = descriptor.requiresParser
@@ -337,7 +349,7 @@ public actor PlaybackResolver {
             headers = MediaPolicy.fields(headers, from: URL(string: site.api), to: candidate)
             prefix = nil
         } else { throw SourceError.unsupportedSource(site.type) }
-        if !requiresWeb, parser == nil, !options.isEmpty {
+        if !requiresWeb, (parser == nil || inputShare != nil), !options.isEmpty {
             return try Self.direct(options, base: URL(string: site.api), headers: headers, declared: declared)
         }
         if let share = CloudShare(String(address.prefix { $0 != "|" })) { throw DrivePlaybackRequest(share: share) }

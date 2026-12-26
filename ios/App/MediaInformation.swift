@@ -44,6 +44,13 @@ final class MediaInformation: ObservableObject {
     }
     var seasonInfo: TMDBItem.Season? { details?.seasons.first { $0.id == selected } }
 
+    func savedSelection(for item: Video, site: SourceSite?) -> Selection {
+        let id = PrivateSettings.key([site.map(LibraryIdentity.source) ?? "", item.id])
+        return preferences.data(forKey: "CatTV.metadata." + id).flatMap {
+            try? JSONDecoder().decode(Selection.self, from: $0)
+        } ?? Selection()
+    }
+
     func attach(_ item: Video, site: SourceSite?, recent: String?) {
         let id = PrivateSettings.key([site.map(LibraryIdentity.source) ?? "", item.id])
         let storage = "CatTV.metadata." + id
@@ -51,7 +58,7 @@ final class MediaInformation: ObservableObject {
         key = storage
         video = item
         seasons = item.availableSeasons
-        choice = preferences.data(forKey: storage).flatMap { try? JSONDecoder().decode(Selection.self, from: $0) } ?? Selection()
+        choice = savedSelection(for: item, site: site)
         if !choice.manualSeason {
             choice.season = item.preferredSeason(available: seasons, recent: recent)
         }

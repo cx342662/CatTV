@@ -93,6 +93,11 @@ struct EditionDetail: View {
                         .accessibilityValue(resume.map { ProgressClock.label($0.seconds) } ?? "")
                 }
             }
+            let favorite = history.isFavorite(source: site, video: item)
+            Button { history.toggleFavorite(source: site, video: item) } label: {
+                Image(systemName: favorite ? "star.fill" : "star").frame(width: 44, height: 44)
+                    .background { CatGlassSurface(shape: Circle()) }
+            }.accessibilityLabel(favorite ? "取消收藏" : "收藏")
             let saved = history.isFollowing(source: site, video: item)
             Button { history.toggleFollowing(source: site, video: item) } label: {
                 Image(systemName: saved ? "heart.fill" : "heart").frame(width: 44, height: 44)
@@ -210,7 +215,12 @@ struct EditionDetail: View {
                 if item.firstFeature == nil && !item.cloudShares.isEmpty {
                     QuickPlayButton(routes: routes)
                 }
-                if !item.cloudShares.isEmpty { DriveOptions(links: item.cloudShares, playing: $expanded) }
+                if !item.cloudShares.isEmpty {
+                    DriveOptions(links: item.cloudShares, playing: $expanded, source: site, resolve: { share in
+                        guard let match = item.shareEpisode(share) else { return }
+                        play(match.line, match.episode)
+                    })
+                }
                 if let line {
                     sourceBar(lines, selected: line)
                     episodeBar(line)

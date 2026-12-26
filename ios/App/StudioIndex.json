@@ -1,0 +1,2425 @@
+{
+  "categories": [
+    "影视",
+    "动画",
+    "流媒体",
+    "华语",
+    "日韩",
+    "香港",
+    "台湾"
+  ],
+  "brands": [
+    {
+      "id": "c420",
+      "name": "漫威影业",
+      "originalName": "Marvel Studios",
+      "aliases": [
+        "漫威",
+        "MCU"
+      ],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#632E43",
+      "works": [
+        {
+          "title": "复仇者联盟4：终局之战",
+          "year": 2019,
+          "mediaType": "movie"
+        },
+        {
+          "title": "黑豹",
+          "year": 2018,
+          "mediaType": "movie"
+        },
+        {
+          "title": "格鲁特的第一步",
+          "year": 2022,
+          "mediaType": "movie"
+        },
+        {
+          "title": "银河护卫队",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "美国队长3",
+          "year": 2016,
+          "mediaType": "movie"
+        },
+        {
+          "title": "复仇者联盟",
+          "year": 2012,
+          "mediaType": "movie"
+        },
+        {
+          "title": "复仇者联盟2：奥创纪元",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "钢铁侠",
+          "year": 2008,
+          "mediaType": "movie"
+        },
+        {
+          "title": "蚁人",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "雷神2：黑暗世界",
+          "year": 2013,
+          "mediaType": "movie"
+        },
+        {
+          "title": "雷神",
+          "year": 2011,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c41077",
+      "name": "A24",
+      "originalName": "A24",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#244451",
+      "works": [
+        {
+          "title": "将你吞噬之际",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "独角兽之死",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "Warfare",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "机械姬",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "房间",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "至暴之年",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "皮囊之下",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "好景当前",
+          "year": 2013,
+          "mediaType": "movie"
+        },
+        {
+          "title": "年轻时候",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "长牙",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "西部慢调",
+          "year": 2015,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c3",
+      "name": "皮克斯",
+      "originalName": "Pixar",
+      "aliases": [
+        "皮克斯动画"
+      ],
+      "categories": [
+        "动画"
+      ],
+      "themeColor": "#56432F",
+      "works": [
+        {
+          "title": "头脑特工队2",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "寻梦环游记",
+          "year": 2017,
+          "mediaType": "movie"
+        },
+        {
+          "title": "头脑特工队",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "勇敢传说",
+          "year": 2012,
+          "mediaType": "movie"
+        },
+        {
+          "title": "怪兽电力公司",
+          "year": 2001,
+          "mediaType": "movie"
+        },
+        {
+          "title": "飞屋环游记",
+          "year": 2009,
+          "mediaType": "movie"
+        },
+        {
+          "title": "怪兽大学",
+          "year": 2013,
+          "mediaType": "movie"
+        },
+        {
+          "title": "虫虫危机",
+          "year": 1998,
+          "mediaType": "movie"
+        },
+        {
+          "title": "海底总动员",
+          "year": 2003,
+          "mediaType": "movie"
+        },
+        {
+          "title": "赛车总动员",
+          "year": 2006,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c185004",
+      "name": "Netflix",
+      "originalName": "Netflix",
+      "aliases": [
+        "网飞",
+        "奈飞"
+      ],
+      "categories": [
+        "流媒体",
+        "日韩"
+      ],
+      "themeColor": "#492543",
+      "works": [
+        {
+          "title": "新干线惊爆倒数",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "鬼城杀",
+          "year": 2025,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c174",
+      "name": "华纳兄弟",
+      "originalName": "Warner Bros. Pictures",
+      "aliases": [
+        "WB"
+      ],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#223C60",
+      "works": [
+        {
+          "title": "The Alto Knights",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "罪人",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "会计刺客",
+          "year": 2016,
+          "mediaType": "movie"
+        },
+        {
+          "title": "霍比特人3：五军之战",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "霍比特人1：意外之旅",
+          "year": 2012,
+          "mediaType": "movie"
+        },
+        {
+          "title": "霍比特人2：史矛革之战",
+          "year": 2013,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c521",
+      "name": "梦工厂动画",
+      "originalName": "DreamWorks Animation",
+      "aliases": [],
+      "categories": [
+        "动画"
+      ],
+      "themeColor": "#235247",
+      "works": [
+        {
+          "title": "功夫熊猫4",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "驯龙高手",
+          "year": 2010,
+          "mediaType": "movie"
+        },
+        {
+          "title": "驯龙高手",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "驯龙高手2",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "功夫熊猫",
+          "year": 2008,
+          "mediaType": "movie"
+        },
+        {
+          "title": "马达加斯加的企鹅",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "超级大坏蛋",
+          "year": 2010,
+          "mediaType": "movie"
+        },
+        {
+          "title": "怪物史瑞克",
+          "year": 2001,
+          "mediaType": "movie"
+        },
+        {
+          "title": "疯狂原始人",
+          "year": 2013,
+          "mediaType": "movie"
+        },
+        {
+          "title": "疯狂外星人",
+          "year": 2015,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c4",
+      "name": "派拉蒙影业",
+      "originalName": "Paramount Pictures",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#51416D",
+      "works": [
+        {
+          "title": "双虎屠龙",
+          "year": 1962,
+          "mediaType": "movie"
+        },
+        {
+          "title": "无痛凯恩",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "教父",
+          "year": 1972,
+          "mediaType": "movie"
+        },
+        {
+          "title": "星际穿越",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "终结者：创世纪",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "复仇者联盟",
+          "year": 2012,
+          "mediaType": "movie"
+        },
+        {
+          "title": "忍者神龟：变种时代",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "阿甘正传",
+          "year": 1994,
+          "mediaType": "movie"
+        },
+        {
+          "title": "变形金刚4：绝迹重生",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "碟中谍5：神秘国度",
+          "year": 2015,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c33",
+      "name": "环球影业",
+      "originalName": "Universal Pictures",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#632E43",
+      "works": [
+        {
+          "title": "The Woman in the Yard",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "欢乐好声音：战栗",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "无耻混蛋",
+          "year": 2009,
+          "mediaType": "movie"
+        },
+        {
+          "title": "小黄人大眼萌",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "神偷奶爸2",
+          "year": 2013,
+          "mediaType": "movie"
+        },
+        {
+          "title": "超体",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "神偷奶爸",
+          "year": 2010,
+          "mediaType": "movie"
+        },
+        {
+          "title": "冒牌天神",
+          "year": 2003,
+          "mediaType": "movie"
+        },
+        {
+          "title": "辛德勒的名单",
+          "year": 1993,
+          "mediaType": "movie"
+        },
+        {
+          "title": "速度与激情7",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "角斗士",
+          "year": 2000,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c5",
+      "name": "哥伦比亚影业",
+      "originalName": "Columbia Pictures",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#244451",
+      "works": [
+        {
+          "title": "功夫梦：融合之道",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "狂怒",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "蜘蛛侠：英雄归来",
+          "year": 2017,
+          "mediaType": "movie"
+        },
+        {
+          "title": "像素大战",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "超能查派",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "蜘蛛侠3",
+          "year": 2007,
+          "mediaType": "movie"
+        },
+        {
+          "title": "第五元素",
+          "year": 1997,
+          "mediaType": "movie"
+        },
+        {
+          "title": "007：幽灵党",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "007：大破天幕杀机",
+          "year": 2012,
+          "mediaType": "movie"
+        },
+        {
+          "title": "黑衣人2",
+          "year": 2002,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c2",
+      "name": "迪士尼影业",
+      "originalName": "Walt Disney Pictures",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#56432F",
+      "works": [
+        {
+          "title": "头脑特工队2",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "星际宝贝史迪奇",
+          "year": 2002,
+          "mediaType": "movie"
+        },
+        {
+          "title": "海洋奇缘2",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "加勒比海盗",
+          "year": 2003,
+          "mediaType": "movie"
+        },
+        {
+          "title": "超能陆战队",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "冰雪奇缘",
+          "year": 2013,
+          "mediaType": "movie"
+        },
+        {
+          "title": "加勒比海盗2",
+          "year": 2006,
+          "mediaType": "movie"
+        },
+        {
+          "title": "加勒比海盗3",
+          "year": 2007,
+          "mediaType": "movie"
+        },
+        {
+          "title": "加勒比海盗4",
+          "year": 2011,
+          "mediaType": "movie"
+        },
+        {
+          "title": "明日世界",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "头脑特工队",
+          "year": 2015,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c12",
+      "name": "新线影业",
+      "originalName": "New Line Cinema",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#492543",
+      "works": [
+        {
+          "title": "死神来了4",
+          "year": 2009,
+          "mediaType": "movie"
+        },
+        {
+          "title": "死神来了5",
+          "year": 2011,
+          "mediaType": "movie"
+        },
+        {
+          "title": "死神来了：血脉诅咒",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "指环王1：护戒使者",
+          "year": 2001,
+          "mediaType": "movie"
+        },
+        {
+          "title": "指环王3：王者无敌",
+          "year": 2003,
+          "mediaType": "movie"
+        },
+        {
+          "title": "霍比特人3：五军之战",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "霍比特人1：意外之旅",
+          "year": 2012,
+          "mediaType": "movie"
+        },
+        {
+          "title": "指环王2：双塔奇兵",
+          "year": 2002,
+          "mediaType": "movie"
+        },
+        {
+          "title": "末日崩塌",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "冒牌家庭",
+          "year": 2013,
+          "mediaType": "movie"
+        },
+        {
+          "title": "霍比特人2：史矛革之战",
+          "year": 2013,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c82819",
+      "name": "天空之舞",
+      "originalName": "Skydance Media",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#223C60",
+      "works": [
+        {
+          "title": "青春之泉",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "海滩游侠",
+          "year": 2017,
+          "mediaType": "movie"
+        },
+        {
+          "title": "大地惊雷",
+          "year": 2010,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c25",
+      "name": "20世纪福克斯",
+      "originalName": "20th Century Fox",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#235247",
+      "works": [
+        {
+          "title": "天国王朝",
+          "year": 2005,
+          "mediaType": "movie"
+        },
+        {
+          "title": "移动迷宫",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "猩球崛起3：终极之战",
+          "year": 2017,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c47",
+      "name": "康斯坦丁影业",
+      "originalName": "Constantin Film",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#51416D",
+      "works": [
+        {
+          "title": "Woodwalkers",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "失落之地",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "荒野大镖客",
+          "year": 1964,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c1632",
+      "name": "狮门影业",
+      "originalName": "Lionsgate",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#632E43",
+      "works": [
+        {
+          "title": "Wick Is Pain",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "疾速追杀：芭蕾杀姬",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "疾速追杀4",
+          "year": 2023,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c3475",
+      "name": "迪士尼电视动画",
+      "originalName": "Disney Television Animation",
+      "aliases": [],
+      "categories": [
+        "动画"
+      ],
+      "themeColor": "#244451",
+      "works": [
+        {
+          "title": "星际宝贝史迪奇",
+          "year": 2003,
+          "mediaType": "movie"
+        },
+        {
+          "title": "星际宝贝2：史迪奇有问题",
+          "year": 2005,
+          "mediaType": "movie"
+        },
+        {
+          "title": "星际宝贝：终极任务",
+          "year": 2006,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c210099",
+      "name": "亚马逊米高梅",
+      "originalName": "Amazon MGM Studios",
+      "aliases": [],
+      "categories": [
+        "流媒体"
+      ],
+      "themeColor": "#56432F",
+      "works": [
+        {
+          "title": "二十国集团",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "你的错误",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "Viaje de fin de curso: Mallorca",
+          "year": 2025,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c6704",
+      "name": "照明娱乐",
+      "originalName": "Illumination",
+      "aliases": [],
+      "categories": [
+        "动画"
+      ],
+      "themeColor": "#492543",
+      "works": [
+        {
+          "title": "欢乐好声音：战栗",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "欢乐好声音",
+          "year": 2016,
+          "mediaType": "movie"
+        },
+        {
+          "title": "欢乐好声音2",
+          "year": 2021,
+          "mediaType": "movie"
+        },
+        {
+          "title": "小黄人大眼萌",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "神偷奶爸2",
+          "year": 2013,
+          "mediaType": "movie"
+        },
+        {
+          "title": "神偷奶爸",
+          "year": 2010,
+          "mediaType": "movie"
+        },
+        {
+          "title": "爱宠大机密",
+          "year": 2016,
+          "mediaType": "movie"
+        },
+        {
+          "title": "拯救小兔",
+          "year": 2011,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c7",
+      "name": "梦工厂影业",
+      "originalName": "DreamWorks Pictures",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#223C60",
+      "works": [
+        {
+          "title": "绿皮书",
+          "year": 2018,
+          "mediaType": "movie"
+        },
+        {
+          "title": "怪物史瑞克",
+          "year": 2001,
+          "mediaType": "movie"
+        },
+        {
+          "title": "拯救大兵瑞恩",
+          "year": 1998,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c2918",
+      "name": "集英社",
+      "originalName": "Shueisha",
+      "aliases": [],
+      "categories": [
+        "影视",
+        "日韩"
+      ],
+      "themeColor": "#235247",
+      "works": [
+        {
+          "title": "我推的孩子：最终章",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "死亡笔记特别篇2",
+          "year": 2009,
+          "mediaType": "movie"
+        },
+        {
+          "title": "航海王：红发歌姬",
+          "year": 2022,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c3172",
+      "name": "布伦屋",
+      "originalName": "Blumhouse Productions",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#51416D",
+      "works": [
+        {
+          "title": "The Woman in the Yard",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "Drop",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "爆裂鼓手",
+          "year": 2014,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c508",
+      "name": "摄政娱乐",
+      "originalName": "Regency Enterprises",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#632E43",
+      "works": [
+        {
+          "title": "The Last Stand of Ellen Cole",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "荒野猎人",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "波西米亚狂想曲",
+          "year": 2018,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c81",
+      "name": "B计划影业",
+      "originalName": "Plan B Entertainment",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#244451",
+      "works": [
+        {
+          "title": "Bono: Stories of Surrender",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "月光男孩",
+          "year": 2016,
+          "mediaType": "movie"
+        },
+        {
+          "title": "特洛伊",
+          "year": 2004,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c128064",
+      "name": "DC 影业",
+      "originalName": "DC Films",
+      "aliases": [
+        "DC"
+      ],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#56432F",
+      "works": [
+        {
+          "title": "神奇女侠",
+          "year": 2017,
+          "mediaType": "movie"
+        },
+        {
+          "title": "X特遣队：全员集结",
+          "year": 2021,
+          "mediaType": "movie"
+        },
+        {
+          "title": "神奇女侠1984",
+          "year": 2020,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c43",
+      "name": "福克斯探照灯",
+      "originalName": "Fox Searchlight Pictures",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#492543",
+      "works": [
+        {
+          "title": "性别之战",
+          "year": 2017,
+          "mediaType": "movie"
+        },
+        {
+          "title": "乔乔的异想世界",
+          "year": 2019,
+          "mediaType": "movie"
+        },
+        {
+          "title": "准备好了没",
+          "year": 2019,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c194232",
+      "name": "苹果影业",
+      "originalName": "Apple Studios",
+      "aliases": [],
+      "categories": [
+        "流媒体"
+      ],
+      "themeColor": "#223C60",
+      "works": [
+        {
+          "title": "花月杀手",
+          "year": 2023,
+          "mediaType": "movie"
+        },
+        {
+          "title": "拿破仑",
+          "year": 2023,
+          "mediaType": "movie"
+        },
+        {
+          "title": "峡谷",
+          "year": 2025,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c21",
+      "name": "米高梅",
+      "originalName": "Metro-Goldwyn-Mayer",
+      "aliases": [
+        "MGM"
+      ],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#235247",
+      "works": [
+        {
+          "title": "你的错误",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "豪勇七蛟龙",
+          "year": 2016,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c5822",
+      "name": "东映",
+      "originalName": "Toei Company",
+      "aliases": [],
+      "categories": [
+        "影视",
+        "日韩"
+      ],
+      "themeColor": "#51416D",
+      "works": [
+        {
+          "title": "我推的孩子：最终章",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "航海王：红发歌姬",
+          "year": 2022,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c923",
+      "name": "传奇影业",
+      "originalName": "Legendary Pictures",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#632E43",
+      "works": [
+        {
+          "title": "金刚：骷髅岛",
+          "year": 2017,
+          "mediaType": "movie"
+        },
+        {
+          "title": "我的世界大电影",
+          "year": 2025,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c491",
+      "name": "顶峰娱乐",
+      "originalName": "Summit Entertainment",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#244451",
+      "works": [
+        {
+          "title": "爱乐之城",
+          "year": 2016,
+          "mediaType": "movie"
+        },
+        {
+          "title": "血战钢锯岭",
+          "year": 2016,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c3341",
+      "name": "富士电视台",
+      "originalName": "Fuji Television Network",
+      "aliases": [],
+      "categories": [
+        "影视",
+        "日韩"
+      ],
+      "themeColor": "#56432F",
+      "works": [
+        {
+          "title": "欢乐好声音",
+          "year": 2016,
+          "mediaType": "movie"
+        },
+        {
+          "title": "航海王：红发歌姬",
+          "year": 2022,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c9996",
+      "name": "辛考皮",
+      "originalName": "Syncopy",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#492543",
+      "works": [
+        {
+          "title": "敦刻尔克",
+          "year": 2017,
+          "mediaType": "movie"
+        },
+        {
+          "title": "奥本海默",
+          "year": 2023,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c56",
+      "name": "安培林娱乐",
+      "originalName": "Amblin Entertainment",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#223C60",
+      "works": [
+        {
+          "title": "辛德勒的名单",
+          "year": 1993,
+          "mediaType": "movie"
+        },
+        {
+          "title": "拯救大兵瑞恩",
+          "year": 1998,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c3464",
+      "name": "疯房子动画",
+      "originalName": "Madhouse",
+      "aliases": [
+        "MADHOUSE"
+      ],
+      "categories": [
+        "动画",
+        "日韩"
+      ],
+      "themeColor": "#235247",
+      "works": [
+        {
+          "title": "死亡笔记特别篇",
+          "year": 2009,
+          "mediaType": "movie"
+        },
+        {
+          "title": "死亡笔记特别篇2",
+          "year": 2009,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c127541",
+      "name": "Climax Studios",
+      "originalName": "Climax Studios",
+      "aliases": [],
+      "categories": [
+        "影视",
+        "日韩"
+      ],
+      "themeColor": "#51416D",
+      "works": [
+        {
+          "title": "이 별에 필요한",
+          "year": 2025,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c86981",
+      "name": "SLL",
+      "originalName": "SLL",
+      "aliases": [],
+      "categories": [
+        "影视",
+        "日韩"
+      ],
+      "themeColor": "#632E43",
+      "works": [
+        {
+          "title": "이 별에 필요한",
+          "year": 2025,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c8870",
+      "name": "威望国际",
+      "originalName": "CatchPlay",
+      "aliases": [],
+      "categories": [
+        "影视",
+        "华语",
+        "台湾"
+      ],
+      "themeColor": "#244451",
+      "works": [
+        {
+          "title": "荒野猎人",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "海瑟",
+          "year": 2010,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c81620",
+      "name": "腾讯影业",
+      "originalName": "Tencent Pictures",
+      "aliases": [],
+      "categories": [
+        "影视",
+        "华语"
+      ],
+      "themeColor": "#56432F",
+      "works": [
+        {
+          "title": "金刚：骷髅岛",
+          "year": 2017,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c5542",
+      "name": "东映动画",
+      "originalName": "Toei Animation",
+      "aliases": [],
+      "categories": [
+        "动画",
+        "日韩"
+      ],
+      "themeColor": "#492543",
+      "works": [
+        {
+          "title": "航海王：红发歌姬",
+          "year": 2022,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c155586",
+      "name": "万代",
+      "originalName": "Bandai",
+      "aliases": [],
+      "categories": [
+        "动画",
+        "日韩"
+      ],
+      "themeColor": "#223C60",
+      "works": [
+        {
+          "title": "航海王：红发歌姬",
+          "year": 2022,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c216687",
+      "name": "Domain Entertainment",
+      "originalName": "Domain Entertainment",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#235247",
+      "works": [
+        {
+          "title": "The Alto Knights",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "无痛凯恩",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "罪人",
+          "year": 2025,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c22213",
+      "name": "TSG Entertainment",
+      "originalName": "TSG Entertainment",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#51416D",
+      "works": [
+        {
+          "title": "移动迷宫",
+          "year": 2014,
+          "mediaType": "movie"
+        },
+        {
+          "title": "猩球崛起3：终极之战",
+          "year": 2017,
+          "mediaType": "movie"
+        },
+        {
+          "title": "X战警：黑凤凰",
+          "year": 2019,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c2527",
+      "name": "Marc Platt Productions",
+      "originalName": "Marc Platt Productions",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#632E43",
+      "works": [
+        {
+          "title": "驯龙高手",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "爱乐之城",
+          "year": 2016,
+          "mediaType": "movie"
+        },
+        {
+          "title": "魔法坏女巫",
+          "year": 2024,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c507",
+      "name": "Atlas Entertainment",
+      "originalName": "Atlas Entertainment",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#244451",
+      "works": [
+        {
+          "title": "神奇女侠",
+          "year": 2017,
+          "mediaType": "movie"
+        },
+        {
+          "title": "X特遣队：全员集结",
+          "year": 2021,
+          "mediaType": "movie"
+        },
+        {
+          "title": "神奇女侠1984",
+          "year": 2020,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c7076",
+      "name": "Chernin Entertainment",
+      "originalName": "Chernin Entertainment",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#56432F",
+      "works": [
+        {
+          "title": "恐惧街：舞会王后",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "猩球崛起3：终极之战",
+          "year": 2017,
+          "mediaType": "movie"
+        },
+        {
+          "title": "隐藏人物",
+          "year": 2016,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c32485",
+      "name": "Pokeepsie Films",
+      "originalName": "Pokeepsie Films",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#492543",
+      "works": [
+        {
+          "title": "我的错误",
+          "year": 2023,
+          "mediaType": "movie"
+        },
+        {
+          "title": "你的错误",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "我的错误：伦敦版",
+          "year": 2025,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c23008",
+      "name": "87Eleven",
+      "originalName": "87Eleven",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#223C60",
+      "works": [
+        {
+          "title": "Wick Is Pain",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "疾速追杀：芭蕾杀姬",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "疾速追杀4",
+          "year": 2023,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c1778",
+      "name": "dentsu",
+      "originalName": "dentsu",
+      "aliases": [],
+      "categories": [
+        "影视",
+        "日韩"
+      ],
+      "themeColor": "#235247",
+      "works": [
+        {
+          "title": "欢乐好声音",
+          "year": 2016,
+          "mediaType": "movie"
+        },
+        {
+          "title": "欢乐好声音2",
+          "year": 2021,
+          "mediaType": "movie"
+        },
+        {
+          "title": "航海王：红发歌姬",
+          "year": 2022,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c333",
+      "name": "Original Film",
+      "originalName": "Original Film",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#51416D",
+      "works": [
+        {
+          "title": "速度与激情10",
+          "year": 2023,
+          "mediaType": "movie"
+        },
+        {
+          "title": "极限特工",
+          "year": 2002,
+          "mediaType": "movie"
+        },
+        {
+          "title": "刺猬索尼克3",
+          "year": 2024,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c94",
+      "name": "ARTE France Cinéma",
+      "originalName": "ARTE France Cinéma",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#632E43",
+      "works": [
+        {
+          "title": "我仍在此",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "猫猫的奇幻漂流",
+          "year": 2024,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c10039",
+      "name": "Anonymous Content",
+      "originalName": "Anonymous Content",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#244451",
+      "works": [
+        {
+          "title": "Pangolin: Kulu's Journey",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "荒野猎人",
+          "year": 2015,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c126588",
+      "name": "Radio Silence",
+      "originalName": "Radio Silence",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#56432F",
+      "works": [
+        {
+          "title": "青春之泉",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "准备好了没",
+          "year": 2019,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c83",
+      "name": "France 2 Cinéma",
+      "originalName": "France 2 Cinéma",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#492543",
+      "works": [
+        {
+          "title": "Les femmes au balcon",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "狂爱",
+          "year": 2024,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c11565",
+      "name": "The Safran Company",
+      "originalName": "The Safran Company",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#223C60",
+      "works": [
+        {
+          "title": "猴子",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "X特遣队：全员集结",
+          "year": 2021,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c3431",
+      "name": "Lifetime",
+      "originalName": "Lifetime",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#235247",
+      "works": [
+        {
+          "title": "Blue Lagoon: The Awakening",
+          "year": 2012,
+          "mediaType": "movie"
+        },
+        {
+          "title": "Bad Sister",
+          "year": 2015,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c22146",
+      "name": "Black Bear Pictures",
+      "originalName": "Black Bear Pictures",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#51416D",
+      "works": [
+        {
+          "title": "A Working Man",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "绝密型战",
+          "year": 2024,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c829",
+      "name": "Vertigo Entertainment",
+      "originalName": "Vertigo Entertainment",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#632E43",
+      "works": [
+        {
+          "title": "直到黎明",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "我的世界大电影",
+          "year": 2025,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c284",
+      "name": "DNA Films",
+      "originalName": "DNA Films",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#244451",
+      "works": [
+        {
+          "title": "Warfare",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "美国内战",
+          "year": 2024,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c89394",
+      "name": "RadicalMedia",
+      "originalName": "RadicalMedia",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#56432F",
+      "works": [
+        {
+          "title": "Bono: Stories of Surrender",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "The Seat",
+          "year": 2025,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c1645",
+      "name": "Scott Free Productions",
+      "originalName": "Scott Free Productions",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#492543",
+      "works": [
+        {
+          "title": "天国王朝",
+          "year": 2005,
+          "mediaType": "movie"
+        },
+        {
+          "title": "黑鹰坠落",
+          "year": 2001,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c308",
+      "name": "The Weinstein Company",
+      "originalName": "The Weinstein Company",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#223C60",
+      "works": [
+        {
+          "title": "无耻混蛋",
+          "year": 2009,
+          "mediaType": "movie"
+        },
+        {
+          "title": "被解救的姜戈",
+          "year": 2012,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c59",
+      "name": "A Band Apart",
+      "originalName": "A Band Apart",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#235247",
+      "works": [
+        {
+          "title": "无耻混蛋",
+          "year": 2009,
+          "mediaType": "movie"
+        },
+        {
+          "title": "低俗小说",
+          "year": 1994,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c562",
+      "name": "Appian Way",
+      "originalName": "Appian Way",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#51416D",
+      "works": [
+        {
+          "title": "荒野猎人",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "花月杀手",
+          "year": 2023,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c41624",
+      "name": "RatPac Entertainment",
+      "originalName": "RatPac Entertainment",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#632E43",
+      "works": [
+        {
+          "title": "荒野猎人",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "会计刺客",
+          "year": 2016,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c84041",
+      "name": "Pascal Pictures",
+      "originalName": "Pascal Pictures",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#244451",
+      "works": [
+        {
+          "title": "蜘蛛侠：英雄归来",
+          "year": 2017,
+          "mediaType": "movie"
+        },
+        {
+          "title": "毒液：最后一舞",
+          "year": 2024,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c3281",
+      "name": "GK Films",
+      "originalName": "GK Films",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#56432F",
+      "works": [
+        {
+          "title": "波西米亚狂想曲",
+          "year": 2018,
+          "mediaType": "movie"
+        },
+        {
+          "title": "兰戈",
+          "year": 2011,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c3528",
+      "name": "Thunder Road",
+      "originalName": "Thunder Road",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#492543",
+      "works": [
+        {
+          "title": "疾速追杀：芭蕾杀姬",
+          "year": 2025,
+          "mediaType": "movie"
+        },
+        {
+          "title": "疾速追杀4",
+          "year": 2023,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c497",
+      "name": "Revolution Studios",
+      "originalName": "Revolution Studios",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#223C60",
+      "works": [
+        {
+          "title": "极限特工",
+          "year": 2002,
+          "mediaType": "movie"
+        },
+        {
+          "title": "黑鹰坠落",
+          "year": 2001,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c130",
+      "name": "Jerry Bruckheimer Films",
+      "originalName": "Jerry Bruckheimer Films",
+      "aliases": [],
+      "categories": [
+        "影视"
+      ],
+      "themeColor": "#235247",
+      "works": [
+        {
+          "title": "绝密型战",
+          "year": 2024,
+          "mediaType": "movie"
+        },
+        {
+          "title": "黑鹰坠落",
+          "year": 2001,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c6755",
+      "name": "Nippon Television Network Corporation",
+      "originalName": "Nippon Television Network Corporation",
+      "aliases": [],
+      "categories": [
+        "影视",
+        "日韩"
+      ],
+      "themeColor": "#51416D",
+      "works": [
+        {
+          "title": "死亡笔记特别篇2",
+          "year": 2009,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c77884",
+      "name": "Marza Animation Planet",
+      "originalName": "Marza Animation Planet",
+      "aliases": [],
+      "categories": [
+        "动画",
+        "日韩"
+      ],
+      "themeColor": "#632E43",
+      "works": [
+        {
+          "title": "刺猬索尼克3",
+          "year": 2024,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c113750",
+      "name": "SEGA",
+      "originalName": "SEGA",
+      "aliases": [],
+      "categories": [
+        "动画",
+        "日韩"
+      ],
+      "themeColor": "#244451",
+      "works": [
+        {
+          "title": "刺猬索尼克3",
+          "year": 2024,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c2521",
+      "name": "嘉禾电影",
+      "originalName": "Golden Harvest Company",
+      "aliases": [
+        "紅番區"
+      ],
+      "categories": [
+        "影视",
+        "华语",
+        "香港"
+      ],
+      "themeColor": "#235350",
+      "works": [
+        {
+          "title": "红番区",
+          "year": 1995,
+          "mediaType": "movie"
+        },
+        {
+          "title": "忍者神龟2",
+          "year": 1991,
+          "mediaType": "movie"
+        },
+        {
+          "title": "一个好人",
+          "year": 1997,
+          "mediaType": "movie"
+        },
+        {
+          "title": "未来先锋",
+          "year": 1982,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c5552",
+      "name": "寰亚电影",
+      "originalName": "Media Asia Films",
+      "aliases": [
+        "寰亞"
+      ],
+      "categories": [
+        "影视",
+        "华语",
+        "香港"
+      ],
+      "themeColor": "#6A3746",
+      "works": [
+        {
+          "title": "无间道风云",
+          "year": 2006,
+          "mediaType": "movie"
+        },
+        {
+          "title": "放·逐",
+          "year": 2006,
+          "mediaType": "movie"
+        },
+        {
+          "title": "刺客聂隐娘",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "投名状",
+          "year": 2007,
+          "mediaType": "movie"
+        },
+        {
+          "title": "剑雨",
+          "year": 2010,
+          "mediaType": "movie"
+        },
+        {
+          "title": "南京！南京！",
+          "year": 2009,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c26492",
+      "name": "泽东电影",
+      "originalName": "Jet Tone Films",
+      "aliases": [
+        "澤東"
+      ],
+      "categories": [
+        "影视",
+        "华语",
+        "香港"
+      ],
+      "themeColor": "#6A3746",
+      "works": [
+        {
+          "title": "一代宗师",
+          "year": 2013,
+          "mediaType": "movie"
+        },
+        {
+          "title": "2046",
+          "year": 2004,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c122289",
+      "name": "英皇电影",
+      "originalName": "Emperor Motion Pictures",
+      "aliases": [
+        "英皇電影"
+      ],
+      "categories": [
+        "影视",
+        "华语",
+        "香港"
+      ],
+      "themeColor": "#40365D",
+      "works": [
+        {
+          "title": "功夫梦",
+          "year": 2010,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c5686",
+      "name": "银都机构",
+      "originalName": "Sil-Metropole Organisation",
+      "aliases": [
+        "銀都"
+      ],
+      "categories": [
+        "影视",
+        "华语",
+        "香港"
+      ],
+      "themeColor": "#40365D",
+      "works": [
+        {
+          "title": "刺客聂隐娘",
+          "year": 2015,
+          "mediaType": "movie"
+        },
+        {
+          "title": "风暴",
+          "year": 2013,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c3618",
+      "name": "电影工作室",
+      "originalName": "Film Workshop",
+      "aliases": [
+        "徐克"
+      ],
+      "categories": [
+        "影视",
+        "华语",
+        "香港"
+      ],
+      "themeColor": "#40365D",
+      "works": [
+        {
+          "title": "K.O.雷霆一击",
+          "year": 1998,
+          "mediaType": "movie"
+        },
+        {
+          "title": "三城记",
+          "year": 2015,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c5798",
+      "name": "邵氏兄弟",
+      "originalName": "Shaw Brothers",
+      "aliases": [
+        "邵氏"
+      ],
+      "categories": [
+        "影视",
+        "华语",
+        "香港"
+      ],
+      "themeColor": "#78472F",
+      "works": [
+        {
+          "title": "少林三十六房",
+          "year": 1978,
+          "mediaType": "movie"
+        },
+        {
+          "title": "新独臂刀",
+          "year": 1971,
+          "mediaType": "movie"
+        },
+        {
+          "title": "南北少林",
+          "year": 1986,
+          "mediaType": "movie"
+        },
+        {
+          "title": "银翼杀手",
+          "year": 1982,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "c25345",
+      "name": "台湾中影",
+      "originalName": "Central Motion Pictures",
+      "aliases": [
+        "中央電影公司"
+      ],
+      "categories": [
+        "影视",
+        "华语",
+        "台湾"
+      ],
+      "themeColor": "#235350",
+      "works": [
+        {
+          "title": "刺客聂隐娘",
+          "year": 2015,
+          "mediaType": "movie"
+        }
+      ]
+    },
+    {
+      "id": "n48",
+      "name": "TVB",
+      "originalName": "TVB Jade",
+      "aliases": [
+        "无线电视",
+        "翡翠台",
+        "無綫電視",
+        "TVB Jade"
+      ],
+      "categories": [
+        "香港",
+        "华语",
+        "影视"
+      ],
+      "themeColor": "#205673",
+      "works": [
+        {
+          "title": "溏心风暴",
+          "year": 2007,
+          "mediaType": "tv"
+        }
+      ]
+    },
+    {
+      "id": "n461",
+      "name": "ATV",
+      "originalName": "Asia Television",
+      "aliases": [
+        "亚视",
+        "亚洲电视",
+        "亞洲電視",
+        "亞視"
+      ],
+      "categories": [
+        "香港",
+        "华语",
+        "影视"
+      ],
+      "themeColor": "#7D3344",
+      "works": [
+        {
+          "title": "我和僵尸有个约会",
+          "year": 1998,
+          "mediaType": "tv"
+        }
+      ]
+    }
+  ]
+}

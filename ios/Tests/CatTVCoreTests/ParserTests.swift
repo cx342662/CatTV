@@ -7,6 +7,12 @@ private final class ParserFixtureProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: url.path == "/bad" ? 500 : 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"]) else { return }
+        if url.path == "/play" {
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertEqual(query.first { $0.name == "play" }?.value, "https://pan.quark.cn/s/example")
+            XCTAssertEqual(query.first { $0.name == "flag" }?.value, "quark")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+        }
         XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(#"{"data":{"url":"https://media.invalid/video.m3u8"},"referer":"https://page.invalid/"}"#.utf8))
@@ -24,6 +30,23 @@ final class ParserTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "Parser Agent")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Referer"), "https://parser.invalid/")
     }
+    func testSiteCanResolveItsOwnShareWithoutWebAccount() async throws {
+        let config = try SourceConfiguration.decode(Data(#"{"sites":[{"key":"s","name":"S","type":4,"api":"https://parser-fixture.invalid/play"}]}"#.utf8))
+        let site = try XCTUnwrap(config.sites.first)
+        let setup = URLSessionConfiguration.ephemeral
+        setup.protocolClasses = [ParserFixtureProtocol.self]
+        let session = URLSession(configuration: setup)
+        defer { session.invalidateAndCancel() }
+        let resolver = PlaybackResolver(repository: CatalogRepository(session: session))
+        let episode = Episode(id: 1, name: "1", address: "https://pan.quark.cn/s/example")
+        let result = try await resolver.resolveResource(site: site, episode: episode, line: "quark")
+        XCTAssertEqual(result.url.absoluteString, "https://media.invalid/video.m3u8")
+        XCTAssertFalse(site.canResolveShare(try XCTUnwrap(CloudShare(episode.address + "?pwd=1234"))))
+        var unsupported = site
+        unsupported.type = 3
+        XCTAssertFalse(unsupported.canResolveShare(try XCTUnwrap(CloudShare(episode.address))))
+    }
+
     func testNestedPlaybackMetadataOverridesOuterDefaults() throws {
         let data = Data(#"{"parse":0,"referer":"old","data":{"url":"https://media.invalid/watch","parse":1,"headers":{"referer":"new","X-Invalid":"bad\r\nvalue"},"User-Agent":"Player"}}"#.utf8)
         let result = try ParserRepository.decode(data, input: "source", headers: ["REFERER": "site"])

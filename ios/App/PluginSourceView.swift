@@ -43,6 +43,10 @@ struct PluginSourceView: View {
                 }
                 Section("站点依赖") {
                     Text(site.pluginKind)
+                    if site.type == 3 && !site.isHuBan {
+                        Text("网盘扫码只授权访问文件。插件站点还需要兼容的播放接口或已配对的助手。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     if let url = site.publicCSPHome {
                         Link(destination: url) { Label("打开站点网页", systemImage: "safari") }
                         Text("该站点仅提供网页入口。需要在网页中操作，未接入应用内选集。")
@@ -59,7 +63,7 @@ struct PluginSourceView: View {
                         if library.importing { ProgressView("正在核对站点") }
                         if !site.isHuBan, let problem { Text(problem).foregroundStyle(.red) }
                     } else if !site.isHuBan {
-                        Text("当前版本无法执行此插件。可导入站点提供的兼容接口或配置文件。")
+                        Text("本站需要插件解析影片。iOS 当前没有对应的执行环境，登录网盘不能启用插件。请在配置中心导入站点提供的兼容接口。")
                     }
                     Text(site.pluginDiagnostic).font(.footnote).textSelection(.enabled)
                     ShareLink(item: site.pluginDiagnostic) { Label("分享格式信息（不含地址）", systemImage: "square.and.arrow.up") }

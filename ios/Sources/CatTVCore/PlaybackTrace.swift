@@ -11,12 +11,20 @@ public final class PlaybackTrace: @unchecked Sendable {
     private var properties: [String:String] = [:]
     private var disabled = false
     private var firstSegment = false
-    private var httpError: Int?
+    private var addressID = UUID()
+    var currentAddressID: UUID {
+        lock.lock(); defer { lock.unlock() }
+        return addressID
+    }
+    private var httpError: (stage: HTTPStage, route: String?, code: Int)?
     public init() {}
     public var elapsed: Int { Int((ProcessInfo.processInfo.systemUptime - started) * 1000) }
     public func mark(_ event: String) {
         lock.lock(); defer { lock.unlock() }
         guard !disabled else { return }
+        appendLocked(event)
+    }
+    private func appendLocked(_ event: String) {
         if events.count >= 120 { events.remove(at: 12) }
         events.append("+\(elapsed) ms  " + event)
     }
@@ -37,23 +45,40 @@ public final class PlaybackTrace: @unchecked Sendable {
         set("请求头名称", names.sorted().joined(separator: ", "))
     }
     public func http(_ stage: HTTPStage, code: Int, type: String?) {
-        lock.lock()
-        if code >= 400 { httpError = code }
-        if stage == .segment && firstSegment && code < 400 { lock.unlock(); return }
+        http(stage, code: code, type: type, route: nil)
+    }
+    func http(_ stage: HTTPStage, code: Int, type: String?, route: String?,
+              address: UUID? = nil, headOnly: Bool = false) {
+        lock.lock(); defer { lock.unlock() }
+        if let address, address != addressID { return }
+        if code >= 400 && !headOnly {
+            httpError = (stage, route, code)
+        } else if !headOnly, (200..<300).contains(code), let route,
+                  httpError?.stage == stage, httpError?.route == route {
+            // A failed range probe may be followed by a successful GET.
+            // Keep the diagnostic event, but don't misclassify a later decoder failure.
+            httpError = nil
+        }
+        if disabled { return }
+        if headOnly {
+            if code >= 400 { appendLocked(stage.rawValue + " HEAD HTTP \(code)") }
+            return
+        }
+        if stage == .segment && firstSegment && code < 400 { return }
         if stage == .segment { firstSegment = true }
-        lock.unlock()
         let result = "\(code) " + Self.mime(type)
-        set(stage.rawValue, result)
-        if code >= 400 || stage != .media { mark(stage.rawValue + " HTTP " + result) }
+        properties[stage.rawValue] = result
+        if code >= 400 || stage != .media { appendLocked(stage.rawValue + " HTTP " + result) }
     }
     public var failedHTTP: Int? {
         lock.lock(); defer { lock.unlock() }
-        return httpError
+        return httpError?.code
     }
     public func newAddress() {
         lock.lock(); defer { lock.unlock() }
         httpError = nil
         firstSegment = false
+        addressID = UUID()
     }
     public func clear() {
         lock.lock(); defer { lock.unlock() }

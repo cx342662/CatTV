@@ -72,6 +72,37 @@ final class PlaybackPipelineTests: XCTestCase {
         XCTAssertFalse(HLSPlaylistRewriter.isPlaylist(Data("#EXTM3U-not-a-manifest".utf8)))
     }
 
+    func testLateProxyAndHeadProbesCannotOverrideRecovery() {
+        let trace = PlaybackTrace()
+        let old = trace.currentAddressID
+        trace.newAddress()
+        trace.http(.media, code: 403, type: nil, route: "old", address: old)
+        trace.http(.media, code: 405, type: nil, route: "current", headOnly: true)
+        XCTAssertNil(trace.failedHTTP)
+        XCTAssertFalse(trace.report.contains("403"))
+        XCTAssertTrue(trace.report.contains("HEAD HTTP 405"))
+        trace.http(.media, code: 401, type: nil, route: "current")
+        trace.http(.media, code: 200, type: nil, route: "current", headOnly: true)
+        XCTAssertEqual(trace.failedHTTP, 401)
+    }
+
+    func testOnlySuccessfulRetryOfSameResourceClearsHTTPFailure() {
+        let trace = PlaybackTrace()
+        trace.http(.media, code: 405, type: nil, route: "local-probe")
+        trace.http(.segment, code: 200, type: nil, route: "other")
+        trace.http(.media, code: 302, type: nil, route: "local-probe")
+        XCTAssertEqual(trace.failedHTTP, 405)
+        trace.http(.media, code: 206, type: nil, route: "local-probe")
+        XCTAssertNil(trace.failedHTTP)
+        XCTAssertTrue(trace.report.contains("405"))
+        XCTAssertFalse(trace.report.contains("local-probe"))
+        trace.http(.segment, code: 403, type: nil, route: "one")
+        trace.http(.segment, code: 200, type: nil, route: "two")
+        XCTAssertEqual(trace.failedHTTP, 403)
+        trace.newAddress()
+        XCTAssertNil(trace.failedHTTP)
+    }
+
     func testReportPrivacyAndClearing() {
         let session = PlaybackTrace()
         session.describe(headers: ["Cookie":"private","X-private-key":"private","authorization":"private"])

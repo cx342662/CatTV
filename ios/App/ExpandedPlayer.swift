@@ -297,6 +297,7 @@ struct ExpandedPlayer: View {
                             reveal()
                         }
                     }.disabled(playback.durationSeconds <= 0).accessibilityLabel("播放进度")
+                        .onChange(of: playback.seekSession) { _ in preview = nil }
                     Text(clock(playback.durationSeconds))
                 }.font(.caption.monospacedDigit()).padding(.horizontal, 12)
                 HStack(spacing: 0) {

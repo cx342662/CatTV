@@ -22,10 +22,12 @@ public struct TMDBEpisode: Sendable {
     public let number: Int
     public let name: String
     public let still: URL?
+    public let airDay: Date?
 
     init?(_ row: [String: Any], season: Int) {
         guard let part = row["episode_number"] as? Int, (1...9999).contains(part) else { return nil }
         if let actual = row["season_number"] as? Int, actual != season { return nil }
+        airDay = BroadcastMonth.day(row["air_date"] as? String)
         number = part
         name = row["name"] as? String ?? ""
         still = TMDBArtwork.url(row["still_path"], size: "w300")

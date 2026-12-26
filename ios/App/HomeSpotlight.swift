@@ -153,3 +153,60 @@ private struct SpotlightPage: View {
             .padding(.horizontal, layout.split ? layout.inset + 8 : 24).padding(.bottom, 53)
     }
 }
+
+private struct HomeRecentCard: View {
+    @EnvironmentObject private var library: UserLibrary
+    let entry: LibraryEntry
+    let width: CGFloat
+
+    var body: some View {
+        let video = entry.video
+        let last = library.lastViewed(source: entry.source, video: video, lines: video.lines)
+        let percent = last.flatMap { library.percent(source: entry.source, video: video, episode: $0.episode) }
+        NavigationLink {
+            DetailView(summary: video, source: entry.source)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack {
+                    SearchPoster(address: video.poster, site: entry.source)
+                    LinearGradient(colors: [.black.opacity(0.58), .clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        HStack {
+                            Text(entry.source.name)
+                            Spacer(minLength: 4)
+                            if let last { Text(last.episode.name).frame(maxWidth: width * 0.43) }
+                        }.lineLimit(1)
+                        Spacer()
+                        if let percent {
+                            Text("\(percent)%")
+                            ProgressView(value: Double(percent), total: 100).tint(.white)
+                        } else if entry.position > 0 { Text(ProgressClock.label(entry.position)) }
+                    }.font(.system(size: 11, weight: .medium)).foregroundStyle(.white).padding(9)
+                }.frame(width: width, height: width * 0.6).clipShape(RoundedRectangle(cornerRadius: 12))
+                Text(video.name).font(.subheadline.weight(.medium)).lineLimit(1)
+            }.frame(width: width, alignment: .leading)
+        }.buttonStyle(.plain)
+    }
+}
+
+struct HomeRecentHistory: View {
+    let cardWidth: CGFloat
+    @EnvironmentObject private var library: UserLibrary
+    @AppStorage("CatTV.homeHistoryVisible") private var visible = true
+    @AppStorage("CatTV.rememberProgress") private var remember = true
+
+    var body: some View {
+        if visible && remember && !library.history.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("历史观看").font(.title2.bold()).padding(.horizontal, 16)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(Array(library.history.prefix(12))) { entry in
+                            HomeRecentCard(entry: entry, width: cardWidth)
+                        }
+                    }.padding(.horizontal, 16)
+                }
+            }
+        }
+    }
+}

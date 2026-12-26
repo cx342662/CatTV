@@ -67,15 +67,18 @@ struct MatchingEpisode: Identifiable {
     let video: Video
     let line: PlaybackLine
     let episode: Episode
-    var id: String { site.key }
+    var id: String { LibraryIdentity.video(source: site, videoID: video.id) }
 
     static func candidates(_ results: [SearchSourceResult], session: UUID, video: Video, episode: Episode,
                            season: Int?, excluding: Set<String>) -> [MatchingEpisode] {
         results.compactMap { result in
-            guard !excluding.contains(result.id), !result.site.hasBiliPlayer, result.site.platform == nil,
-                  let replacement = result.featureMatch(for: video) else { return nil }
+            guard !result.site.hasBiliPlayer, result.site.platform == nil,
+                  let replacement = result.recoveryEdition(for: video, excluding: excluding) else { return nil }
             for line in replacement.playbackLines(season: season).compactMap(\.mediaOnly) {
-                if let same = replacement.equivalentEpisode(to: episode, season: season, on: line) {
+                if !PlaybackLine.isPreview(line.name),
+                   let same = replacement.equivalentEpisode(to: episode, season: season, on: line),
+                   !PlaybackLine.isPreview(same.name),
+                   !(same.address == episode.address && excluding.contains(LibraryIdentity.video(source: result.site, videoID: video.id))) {
                     return MatchingEpisode(session: session, site: result.site, video: replacement, line: line, episode: same)
                 }
             }
