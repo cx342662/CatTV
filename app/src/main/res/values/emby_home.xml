@@ -1,0 +1,9 @@
+<resources>
+    <string name="emby_resume">继续观看</string>
+    <string name="emby_all">查看全部</string>
+    <string name="emby_hearts">收藏</string>
+    <string name="emby_remaining">剩余 %1$d 分 %2$d 秒</string>
+    <string name="library_latest">最近加入</string>
+    <string name="library_use_home">切换到首页</string>
+    <string name="library_mount_tip">请先将网盘挂载到 AList 或 OpenList，再用 WebDAV 接入首页。官网登录仅供网页浏览。</string>
+</resources>

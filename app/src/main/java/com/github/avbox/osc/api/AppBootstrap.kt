@@ -33,7 +33,7 @@ object AppBootstrap {
 
     sealed interface Boot {
         data object Loading : Boot
-        data class Ready(val epoch: Long) : Boot
+        data class Ready(val epoch: Long, val background: Boolean = false) : Boot
         data class Error(val msg: String) : Boot
     }
 
@@ -234,7 +234,7 @@ object AppBootstrap {
                 ApiConfig.get().warmSearchSpiders()
                 SearchSourcesState.refresh()
                 AppLog.debugI("echo-config-refresh: applied")
-                _state.value = Boot.Ready(bootGeneration.next())
+                _state.value = Boot.Ready(bootGeneration.next(), background = true)
             }
         }
     }

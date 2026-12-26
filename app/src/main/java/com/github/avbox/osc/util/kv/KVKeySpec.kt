@@ -156,6 +156,7 @@ class KVKeySpec : KVDecoder.TypeRegistry {
             register(KVKeys.AUTO_DEINTERLACE, false)
             register(KVKeys.KERNEL_PREWARM, false)
             register(KVKeys.EXO_VIDEO_DYNAMIC_SCHEDULING, false)
+            register(KVKeys.SEAMLESS_NEXT, false)
             register(KVKeys.PRELOAD_NEXT_EPISODE, false)
             register(KVKeys.ISO_LPCM, true)
             register(KVKeys.ISO_TRUEHD_CORE, true)

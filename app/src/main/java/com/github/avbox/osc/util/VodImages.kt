@@ -57,6 +57,7 @@ object VodImages {
 
     private val posterCalls = object : Call.Factory {
         override fun newCall(request: Request): Call {
+            LibrarySources.call(request)?.let { return it }
             if (request.header(HERO_HEADER) == null) return sharedPicClient.newCall(request)
             return heroClient.newCall(request.newBuilder().removeHeader(HERO_HEADER).build())
         }

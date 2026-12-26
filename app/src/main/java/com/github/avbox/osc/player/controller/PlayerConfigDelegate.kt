@@ -31,7 +31,7 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
 
     private data class PendingDecode(val value: String, val at: Long, val generation: Int)
 
-    private var aspectOrientationAutomatic = false
+    internal var aspectOrientationAutomatic = true
 
     fun markOrientationManual() { aspectOrientationAutomatic = false }
 

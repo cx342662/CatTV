@@ -1,0 +1,4 @@
+<resources>
+    <string name="seamless_next">Seamless next episode</string>
+    <string name="seamless_next_hint">Queue the next episode for continuous playback. Available for supported ExoPlayer sources. Off by default.</string>
+</resources>

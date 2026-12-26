@@ -881,7 +881,9 @@ class PlaybackController {
         if (reusePlayer) {
             val base = playTimeoutBasePosition()
             view.skipPositionWhenPlay((if (sameContent) view.resumePositionForReplay(base) else base).toInt())
-            view.replay(false)
+            val advanced = !sameContent && (view.mediaPlayer as? ExoPlayer)
+                ?.advanceQueued(progressKey(), url, headers, base) == true
+            if (!advanced) view.replay(false)
         } else if (recoveryStart != null) view.startWithPositionOverride(recoveryStart)
         else view.start()
         PlaybackSpeed.start(playerCfg, view.mediaPlayer)

@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -161,6 +163,8 @@ internal fun HeroSpotlight(
     loadDoubanRating: suspend (Movie.Video) -> Double? = { null },
 ) {
     if (videos.isEmpty()) return
+    val events = com.github.avbox.osc.ui.page.LocalEvents.current
+    val hasBulletin = events != null && events.visible.isNotEmpty()
     val count = videos.size
     val dual by com.github.avbox.osc.util.HomeSettings.dualAtmosphere.collectAsState()
     val immersive = dual && fadeToBackdrop
@@ -316,9 +320,17 @@ internal fun HeroSpotlight(
             .fillMaxWidth()
             .height(heroHeight),
     ) {
+        val noticeGlass = hasBulletin && com.github.avbox.osc.ui.theme.LiquidGlassState.config.navbarEnabled &&
+            android.os.Build.VERSION.SDK_INT >= 31
+        val noticeLayer = if (noticeGlass) rememberLayerBackdrop() else null
+        val bandHeight = with(androidx.compose.ui.platform.LocalDensity.current) { 86.dp.toPx() }
+        val band: (androidx.compose.ui.geometry.Size) -> androidx.compose.ui.geometry.Rect? = remember(bandHeight) {
+            { size -> androidx.compose.ui.geometry.Rect(0f, (size.height - bandHeight).coerceAtLeast(0f), size.width, size.height) }
+        }
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize()
+                .then(if (noticeLayer != null) Modifier.layerBackdrop(noticeLayer, band, { false }) else Modifier)
                 .then(if (split) Modifier.wrapContentHeight(Alignment.Top, unbounded = true)
                     .requiredHeight(heroHeight + extension) else Modifier)
                 .then(
@@ -423,7 +435,7 @@ internal fun HeroSpotlight(
                 }
                 .fillMaxWidth(if (split) .44f else 1f)
                 .padding(start = if (split) window.homeInset.dp + 8.dp else 0.dp)
-                .padding(bottom = extension + if (count > 1) 34.dp else 12.dp),
+                .padding(bottom = extension + if (hasBulletin) 39.dp else if (count > 1) 34.dp else 12.dp),
             horizontalAlignment = if (split) Alignment.Start else Alignment.CenterHorizontally,
         ) {
             val info = captions.getOrPut(video) { HeroSession.Caption() }
@@ -455,7 +467,13 @@ internal fun HeroSpotlight(
         }
             }
         }
-        if (count > 1) {
+        if (hasBulletin) {
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp)) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalTopBarGlassBackdrop provides noticeLayer) {
+                    com.github.avbox.osc.ui.page.BulletinStrip()
+                }
+            }
+        } else if (count > 1) {
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) {
                 HeroSpotlightDots(count, pagerState.currentPage % count)
             }

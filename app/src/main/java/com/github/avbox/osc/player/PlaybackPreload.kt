@@ -28,7 +28,12 @@ class PlaybackPreload(private val host: Host) {
     fun init() {
         if (host.sourceViewModel() == null) host.ensureFetch()
         val vm = host.sourceViewModel()
-        preloadCoordinator = PreloadCoordinator(vm) { showReadyTip() }
+        preloadCoordinator = PreloadCoordinator(vm, queueNext = { snapshot, url, headers, start ->
+            val view = host.view()
+            val current = view?.buildPreloadSnapshot()
+            current != null && current.currentKey == snapshot.currentKey && current.nextKey == snapshot.nextKey &&
+                (view.mediaPlayer() as? ExoPlayer)?.queueEpisode(snapshot.nextKey, url, headers, start) == true
+        }) { showReadyTip() }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         if (vm != null) {
             collectJob = scope.launch {

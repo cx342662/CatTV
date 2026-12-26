@@ -1,0 +1,4 @@
+<resources>
+    <string name="seamless_next">无缝下一集</string>
+    <string name="seamless_next_hint">提前把下一集加入播放列表，播完自动接上。仅支持部分 ExoPlayer 片源，默认关闭。</string>
+</resources>

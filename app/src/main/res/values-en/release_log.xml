@@ -5,17 +5,19 @@
     <string name="release_log_improved">Improvements</string>
     <string name="release_log_fixed">Fixes</string>
     <string name="release_log_node">Node.js 24.22.1 is included. Local comment matching and Cat sources that use Node.js no longer need a separate runtime download.</string>
+    <string name="cattv_official_site">CatTV website</string>
+    <string name="cattv_site_copied">No browser available. Website address copied.</string>
     <string-array name="release_log_features">
-        <item>Release notes appear once on first launch. With automatic checks enabled, the next launch also shows any new update found in the background.</item>
-        <item>Choose from 23 comment effects in five categories, including a kitten, water drops, koi and fireworks.</item>
-        <item>Preview or shuffle effects and adjust their frequency and intensity in comment settings. Effects are off by default.</item>
+        <item>Browse short dramas by source, category and episode.</item>
+        <item>The calendar shows available updates and watch history by date.</item>
+        <item>Connect Emby or WebDAV in Resources and Services to browse from Home. Mount cloud drives in AList or OpenList first.</item>
+        <item>Home adds scrolling notices and holiday effects. About now links to the CatTV website.</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>Battery level and the mini progress bar are now off by default. Saved preferences are preserved.</item>
-        <item>For some sources, if the first playback request takes over five seconds, the player retries once and uses the first valid link.</item>
+        <item>Full-screen playback starts in landscape and adapts to portrait videos. Seamless next episode is optional.</item>
+        <item>Smaller artwork with the complete runtime included.</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>Fixed missing entrance animations for posters and titles in the lower rows on larger grids.</item>
-        <item>Media3 now reports network traffic for the current stream over the last second, excluding local files and cache reads.</item>
+        <item>Fixed stream links expiring after browsing many posters and reduced duplicate Emby requests.</item>
     </string-array>
 </resources>

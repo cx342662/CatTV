@@ -81,6 +81,10 @@ object ConfigParser {
     @JvmOverloads
     fun parseSites(infoJson: JsonObject, base: String = ""): List<SourceBean> {
         val sites: MutableList<SourceBean> = ArrayList()
+        val suppressPanel = runCatching {
+            val uri = java.net.URI(base.trim())
+            uri.host.equals("yc.wya6.cn", true) && uri.path == "/wykj.php"
+        }.getOrDefault(false)
         for (opt in infoJson.get("sites").asJsonArray) {
             val obj = opt as JsonObject
             if (!obj.has("key") || !obj.has("type") || !obj.has("api")) {
@@ -91,6 +95,10 @@ object ConfigParser {
             val siteKey = obj.get("key").asString.trim { it <= ' ' }
             sb.key = siteKey
             sb.name = if (obj.has("name")) obj.get("name").asString.trim { it <= ' ' } else siteKey
+            sb.skipAutomaticDetail = suppressPanel && listOf(sb.name, siteKey).any { value ->
+                    val label = value.orEmpty().filter { it.isLetterOrDigit() }
+                    label.contains("设置中心") || label.contains("配置中心") || label.contains("設置中心")
+                }
             sb.type = obj.get("type").asInt
             sb.api = obj.get("api").asString.trim { it <= ' ' }
             sb.searchable = DefaultConfig.safeJsonInt(obj, "searchable", 1)

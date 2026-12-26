@@ -148,6 +148,7 @@ class SettingsViewModel : ViewModel() {
 @Composable
 fun SettingsPage(
     vm: SettingsViewModel = viewModel(),
+    onLibraryConnected: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
     val navStart = contentPadding.calculateStartPadding(LocalLayoutDirection.current)
@@ -208,7 +209,16 @@ fun SettingsPage(
 
     val transfer by UpdateDownloadService.state.collectAsState()
 
-    CatSettingsHub(versionName, navStart, navBottom) { section, openUpdates ->
+    var library by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Boolean?>(null) }
+    library?.let { emby ->
+        val home: HomeViewModel = viewModel()
+        PersonalMedia(emby, { account, root ->
+            home.switchLibrary(account, root)
+            library = null
+            onLibraryConnected()
+        }, home::forgetLibrary) { library = null }
+    }
+    CatSettingsHub(versionName, navStart, navBottom, openLibrary = { library = it }) { section, openUpdates ->
         when (section) {
             0 -> ResourceControls()
             1 -> LiveControls()
@@ -314,13 +324,14 @@ fun SettingsPage(
                         title = stringResource(R.string.settings_default_page),
                         subtitle = stringResource(R.string.settings_default_page_subtitle),
                         iconRes = R.drawable.ic_settings_start,
-                        valueText = stringResource(if (uiConfig.defaultLoadLive) R.string.common_live else R.string.common_vod),
+                        valueText = stringResource(if (uiConfig.defaultDrama) R.string.short_play_title else if (uiConfig.defaultLoadLive) R.string.common_live else R.string.common_vod),
                         options = listOf(
                             stringResource(R.string.common_vod),
                             stringResource(R.string.common_live),
+                            stringResource(R.string.short_play_title),
                         ),
-                        selectedIndex = if (uiConfig.defaultLoadLive) 1 else 0,
-                        onSelect = { idx -> UiSettingsState.defaultLoadLive = idx == 1 },
+                        selectedIndex = if (uiConfig.defaultDrama) 2 else if (uiConfig.defaultLoadLive) 1 else 0,
+                        onSelect = { idx -> UiSettingsState.selectLaunchPage(idx) },
                     )
                 }
                 SettingsCard(SettingsCardPosition.MIDDLE) {
@@ -445,6 +456,20 @@ fun SettingsPage(
                         onClick = { disclaimer = true },
                     )
                 }
+                val browser = androidx.compose.ui.platform.LocalUriHandler.current
+                SettingsRow(
+                    title = stringResource(R.string.cattv_official_site),
+                    subtitle = "www.cattv.abrdns.com",
+                    onClick = {
+                        runCatching { browser.openUri("https://www.cattv.abrdns.com/") }
+                            .onFailure {
+                                android.content.ClipboardManager::class.java.let { type ->
+                                    context.getSystemService(type)?.setPrimaryClip(android.content.ClipData.newPlainText("CatTV", "https://www.cattv.abrdns.com/"))
+                                }
+                                Toast.makeText(context, R.string.cattv_site_copied, Toast.LENGTH_SHORT).show()
+                            }
+                    },
+                )
                 TextButton({ aboutSheet = true }) { Text("项目主页 · GitHub") }
                 SupportEntry()
                 SettingsCard(SettingsCardPosition.LAST) {

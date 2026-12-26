@@ -207,6 +207,17 @@ class ControlSortingTest {
         capture("updates-download")
     }
 
+    @Test fun resourcesOpenBothPersonalLibraries() {
+        val app = compose.activity.applicationContext
+        val opened = mutableListOf<Boolean>()
+        compose.setContent {
+            Surface { CatSettingsHub("Test", 0.dp, 0.dp, openLibrary = { opened.add(it) }) { _, _ -> error("wrong section") } }
+        }
+        compose.onNodeWithText(app.getString(R.string.media_server)).performScrollTo().performClick()
+        compose.onNodeWithText(app.getString(R.string.media_drives)).performScrollTo().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(listOf(true, false), opened) }
+    }
+
     @Test fun personalizationOpensIconLibraryWithSeparateCacheControl() {
         val app = compose.activity.applicationContext
         val feed = java.io.File(app.filesDir, "icon-feed.json")

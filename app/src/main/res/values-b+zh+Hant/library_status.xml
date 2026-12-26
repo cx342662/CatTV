@@ -1,0 +1,7 @@
+<resources>
+    <string name="mount_hint">填寫已掛載網盤的 AList 或 OpenList 位址，將自動補上 /dav/。請使用該服務的帳號並確認已開啟 WebDAV。</string>
+    <string name="library_no_match">目前目錄沒有符合的項目</string>
+    <string name="library_path_error">服務路徑不正確或傳回網頁，請檢查連接埠和路徑</string>
+    <string name="library_tls">憑證驗證或安全連線失敗，請檢查 HTTPS 設定</string>
+    <string name="library_network">無法連線至伺服器，請檢查位址、連接埠和網路</string>
+</resources>

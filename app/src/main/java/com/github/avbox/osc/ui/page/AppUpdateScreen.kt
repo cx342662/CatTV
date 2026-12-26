@@ -319,6 +319,16 @@ internal fun StartupUpdatePrompt() {
         }
         if (checks.pendingOffer() != null) show = true
     }
+    val events = LocalEvents.current
+    var prompted by rememberSaveable { mutableStateOf(false) }
+    if (!show && !logVisible && !prompted && events != null) {
+        events.offer?.let { item ->
+            BulletinDialog(item) {
+                events.read(item)
+                prompted = true
+            }
+        }
+    }
     if (!show) return
     val info = remember(show) { checks.cached() }
     if (info == null) {

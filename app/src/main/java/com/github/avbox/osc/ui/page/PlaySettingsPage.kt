@@ -248,6 +248,15 @@ internal fun PlayControls(section: Int) {
                     )
                 }
                 SettingsCard(SettingsCardPosition.MIDDLE) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.seamless_next),
+                        leadingIconRes = R.drawable.ic_preload_next,
+                        subtitle = stringResource(R.string.seamless_next_hint),
+                        checked = config.seamlessNext,
+                        onCheckedChange = { PlaybackSettingsState.seamlessNext = it },
+                    )
+                }
+                SettingsCard(SettingsCardPosition.MIDDLE) {
                     SettingsSliderRow(
                         title = stringResource(R.string.preload_duration),
                         leadingIconRes = R.drawable.ic_preload_duration,

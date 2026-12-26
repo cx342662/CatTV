@@ -38,6 +38,7 @@ data class PlaybackSettingsConfig(
     val bufferTimes: Int,
     val playCache: Boolean,
     val exoCacheSizeMb: Int,
+    val seamlessNext: Boolean = false,
     val preloadNextEpisode: Boolean,
     val preloadDuration: Int,
     val anime4kEnabled: Boolean,
@@ -102,6 +103,7 @@ object PlaybackSettingsState {
         bufferTimes = KV.get(KVKeys.BUFFER_TIMES, KVKeys.BUFFER_TIMES_DEFAULT),
         playCache = KV.get(KVKeys.PLAY_CACHE, false),
         exoCacheSizeMb = KV.get(KVKeys.EXO_CACHE_SIZE_MB, KVKeys.EXO_CACHE_SIZE_MB_DEFAULT),
+        seamlessNext = KV.get(KVKeys.SEAMLESS_NEXT, false),
         preloadNextEpisode = KV.get(KVKeys.PRELOAD_NEXT_EPISODE, false),
         preloadDuration = KV.get(KVKeys.PRELOAD_DURATION, KVKeys.PRELOAD_DURATION_DEFAULT),
         anime4kEnabled = KV.get(KVKeys.ANIME4K_ENABLED, false),
@@ -342,6 +344,13 @@ object PlaybackSettingsState {
         set(value) {
             KV.put(KVKeys.EXO_CACHE_SIZE_MB, value)
             current = current.copy(exoCacheSizeMb = value)
+        }
+
+    var seamlessNext: Boolean
+        get() = current.seamlessNext
+        set(value) {
+            KV.put(KVKeys.SEAMLESS_NEXT, value)
+            current = current.copy(seamlessNext = value)
         }
 
     var preloadNextEpisode: Boolean

@@ -18,6 +18,7 @@ data class UiSettingsConfig(
     val longPressSpeed: Int,
     val musicAutoOpenPage: Boolean,
     val dohIndex: Int,
+    val defaultDrama: Boolean = false,
 )
 
 object UiSettingsState {
@@ -29,6 +30,7 @@ object UiSettingsState {
     private fun load(): UiSettingsConfig = UiSettingsConfig(
         navAnimationDisabled = KV.get(KVKeys.NAV_ANIMATION_DISABLED, false),
         navLiveHidden = KV.get(KVKeys.NAV_LIVE_HIDDEN, false),
+        defaultDrama = KV.get("default_drama", false),
         defaultLoadLive = KV.get(KVKeys.DEFAULT_LOAD_LIVE, false),
         collectColumns = KV.get(KVKeys.COLLECT_COLUMNS, 3),
         hideStatusBar = KV.get(KVKeys.HIDE_STATUS_BAR, false),
@@ -57,6 +59,12 @@ object UiSettingsState {
             KV.put(KVKeys.NAV_LIVE_HIDDEN, value)
             current = current.copy(navLiveHidden = value)
         }
+
+    fun selectLaunchPage(index: Int) {
+        defaultLoadLive = index == 1
+        KV.put("default_drama", index == 2)
+        current = current.copy(defaultDrama = index == 2)
+    }
 
     var defaultLoadLive: Boolean
         get() = current.defaultLoadLive

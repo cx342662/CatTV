@@ -1,0 +1,24 @@
+<resources>
+    <string name="wx_today">今日天氣</string>
+    <string name="wx_short">天氣</string>
+    <string name="wx_loading">正在取得當地天氣…</string>
+    <string name="wx_permission">天氣未授權。允許使用大概位置即可顯示當地天氣，不影響觀影。</string>
+    <string name="wx_disabled">系統定位已關閉，請開啟後重試。</string>
+    <string name="wx_fix">暫時無法確定位置，請檢查網絡與定位服務後重試。</string>
+    <string name="wx_network">暫時無法取得天氣資料，請稍後重試。</string>
+    <string name="wx_privacy">僅在前台使用大概位置。經緯度保留一位小數後傳送至 Open-Meteo 查詢天氣，不儲存座標。</string>
+    <string name="wx_settings">開啟系統設定</string>
+    <string name="wx_allow">允許定位</string>
+    <string name="wx_refresh">重新整理</string>
+    <string name="wx_at">天氣時間 %1$s</string>
+    <string name="wx_off">天氣未授權</string>
+    <string name="wx_gps">定位已關</string>
+    <string name="wx_error">天氣不可用</string>
+    <string name="wx_sun">晴</string>
+    <string name="wx_night">晴夜</string>
+    <string name="wx_cloud">多雲</string>
+    <string name="wx_fog">霧</string>
+    <string name="wx_rain">雨</string>
+    <string name="wx_snow">雪</string>
+    <string name="wx_storm">雷雨</string>
+</resources>

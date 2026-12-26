@@ -19,7 +19,7 @@ import com.github.avbox.osc.ui.components.glassTopBarSurface
 
 @Composable
 internal fun HomeQuickMenu(expanded: Boolean, dismiss: () -> Unit, menuColors: ColorScheme,
-    lists: List<Pair<String,String>>, selected: String, editLayout: (() -> Unit)?, choose: (String) -> Unit) {
+    lists: List<Pair<String,String>>, selected: String, openDrama: () -> Unit, editLayout: (() -> Unit)?, choose: (String) -> Unit) {
     val count by HomeSettings.heroCount.collectAsStateWithLifecycle()
     val filter by HomeSettings.filterVisible.collectAsStateWithLifecycle()
     val current = lists.firstOrNull { it.first == selected } ?: ("" to "推荐")
@@ -70,6 +70,8 @@ internal fun HomeQuickMenu(expanded: Boolean, dismiss: () -> Unit, menuColors: C
                 QuickToggle(platform.uppercase(), RatingDisplaySettings.visible(platform)) { RatingDisplaySettings.setVisible(platform, it) }
             }
             else -> {
+            DropdownMenuItem(text = { Text(stringResource(R.string.short_play_drawer_title)) },
+                onClick = { dismiss(); openDrama() })
             if (editLayout != null) DropdownMenuItem(text = { Text(stringResource(R.string.discovery_edit_layout)) },
                     onClick = { dismiss(); editLayout() })
                 DropdownMenuItem(text = { Text("卡片选择") }, onClick = { dismiss(); picker = "cards" })

@@ -20,8 +20,11 @@ import org.json.JSONObject
 
 class PreloadCoordinator(
     private val sourceViewModel: SourceViewModel?,
+    private val queueNext: (Snapshot, String, Map<String, String>?, Long) -> Boolean = { _, _, _, _ -> false },
     private val onReplayReady: () -> Unit,
 ) {
+
+    private fun enabled() = PreloadManagerHolder.enabled() || KV.get(KVKeys.SEAMLESS_NEXT, false)
 
     class Snapshot(
         @JvmField val context: Context,
@@ -57,7 +60,7 @@ class PreloadCoordinator(
     }
 
     fun scheduleEvaluate(snapshot: Snapshot?) {
-        if (snapshot == null || !PreloadManagerHolder.enabled()) {
+        if (snapshot == null || !enabled()) {
             AppLog.i("echo-preload-skip: " + if (snapshot == null) "no next episode" else "switch off")
             return
         }
@@ -87,7 +90,7 @@ class PreloadCoordinator(
     }
 
     fun onMainPlayerBuffering() {
-        if (!PreloadManagerHolder.enabled()) return
+        if (!enabled()) return
         bufferingCooldownUntil = System.currentTimeMillis() + BUFFERING_COOLDOWN_MS
         replayReadyPending = true
         handler.removeCallbacks(bufferingYield)
@@ -105,7 +108,7 @@ class PreloadCoordinator(
     }
 
     private fun evaluate(snapshot: Snapshot) {
-        if (!PreloadManagerHolder.enabled()) return
+        if (!enabled()) return
         if (!snapshot.exoKernel) {
             AppLog.i("echo-preload-skip: non-exo kernel")
             return
@@ -234,6 +237,7 @@ class PreloadCoordinator(
             gaveUp(snapshot)
             return
         }
+        if (activeSnapshot !== snapshot || !enabled()) return
         preloadedKey = snapshot.nextKey
         AppLog.i("echo-preload-resolve-ok: " + url)
         Preconnect.warm(url, headers)
@@ -244,12 +248,13 @@ class PreloadCoordinator(
             AppLog.d("PreloadCoordinator", "mark preload result keys failed")
         }
         putCache(snapshot.nextKey, info)
-        PreloadManagerHolder.preload(snapshot.context, url, headers, startPos)
+        if (KV.get(KVKeys.SEAMLESS_NEXT, false) && queueNext(snapshot, url, headers, startPos)) return
+        if (PreloadManagerHolder.enabled()) PreloadManagerHolder.preload(snapshot.context, url, headers, startPos)
     }
 
     fun consumeResult(realKey: String?): JSONObject? {
         if (realKey == null) return null
-        if (!PreloadManagerHolder.enabled()) {
+        if (!enabled()) {
             if (cache.isNotEmpty()) cache.clear()
             return null
         }

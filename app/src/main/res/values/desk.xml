@@ -1,0 +1,14 @@
+<resources>
+    <string name="desk_title">追更台历</string>
+    <string name="desk_list">‹ 列表</string>
+    <string name="desk_today">今天</string>
+    <string name="desk_none">暂无已确认的播出日期</string>
+    <string name="desk_week">本周提醒 · 非播出记录</string>
+    <string name="desk_next">即将更新</string>
+    <string name="desk_missing">缺少排期 · 请检查 TMDB 绑定、季数或网络</string>
+    <string name="desk_done">已看</string>
+    <string name="desk_wait">待看</string>
+    <string name="desk_failed">标记失败，请重试</string>
+    <string name="desk_note">数字为 TMDB 播出集数，✓ 为全部标记已看，• 为本周提醒。排期不代表站点已上线。点按待看可手动标记。</string>
+    <string name="desk_pending">本月其他待看</string>
+</resources>

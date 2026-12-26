@@ -13,6 +13,19 @@ import org.junit.Test
 import java.util.function.Supplier
 
 class ConfigParserTest {
+    @Test
+    fun onlySkipAutomaticPanelDetailsForWykj() {
+        val data = json("""{"sites":[
+            {"key":"panel","name":"🌸 设置｜中心","type":3,"api":"csp_settings"},
+            {"key":"vod","name":"影视","type":3,"api":"csp_video"}
+        ]}""")
+        val sites = ConfigParser.parseSites(data, "https://yc.wya6.cn/wykj.php?a=1")
+        assertEquals(listOf("panel", "vod"), sites.map { it.key })
+        assertEquals(listOf(true, false), sites.map { it.skipAutomaticDetail })
+        assertFalse(ConfigParser.parseSites(data, "https://other.example/wykj.php").first().skipAutomaticDetail)
+        assertFalse(ConfigParser.parseSites(data, "https://yc.wya6.cn/other.php").first().skipAutomaticDetail)
+    }
+
 
     private fun json(text: String): JsonObject = GSON.fromJson(text, JsonObject::class.java)
 

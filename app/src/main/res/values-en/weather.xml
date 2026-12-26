@@ -1,0 +1,24 @@
+<resources>
+    <string name="wx_today">Today’s weather</string>
+    <string name="wx_short">Weather</string>
+    <string name="wx_loading">Getting local weather…</string>
+    <string name="wx_permission">Allow approximate location to see local weather. Playback works without it.</string>
+    <string name="wx_disabled">Turn on location services and retry.</string>
+    <string name="wx_fix">Location unavailable. Check network and location services, then retry.</string>
+    <string name="wx_network">Weather unavailable. Please try again later.</string>
+    <string name="wx_privacy">Approximate location is used in the foreground only. Coordinates are rounded to one decimal place and sent to Open-Meteo. CatTV does not store them.</string>
+    <string name="wx_settings">Open settings</string>
+    <string name="wx_allow">Allow location</string>
+    <string name="wx_refresh">Refresh</string>
+    <string name="wx_at">Weather at %1$s</string>
+    <string name="wx_off">Weather off</string>
+    <string name="wx_gps">Location off</string>
+    <string name="wx_error">Unavailable</string>
+    <string name="wx_sun">Sunny</string>
+    <string name="wx_night">Clear night</string>
+    <string name="wx_cloud">Cloudy</string>
+    <string name="wx_fog">Fog</string>
+    <string name="wx_rain">Rain</string>
+    <string name="wx_snow">Snow</string>
+    <string name="wx_storm">Thunderstorm</string>
+</resources>

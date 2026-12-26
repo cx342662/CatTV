@@ -234,7 +234,12 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 
+    private fun skipPanelPrefetch(video: Movie.Video): Boolean =
+        (video.sourceKey?.takeIf { it.isNotBlank() }?.let { ApiConfig.get().getSource(it) }
+            ?: currentSource.value)?.skipAutomaticDetail == true
+
     suspend fun heroDoubanRating(video: Movie.Video): Double? {
+        if (skipPanelPrefetch(video)) return null
         val ratings = com.github.avbox.osc.api.DoubanRatings
         val title = video.name.orEmpty().trim()
         val found = ratings.sourceScore(video, ApiConfig.get().getSource(video.sourceKey)?.let {
@@ -352,6 +357,10 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     private val _activeSortId = MutableStateFlow<String?>(null)
     val activeSortId: StateFlow<String?> = _activeSortId.asStateFlow()
 
+    private val _dramaOpen = MutableStateFlow(false)
+    val dramaOpen = _dramaOpen.asStateFlow()
+    fun showDrama(open: Boolean) { _dramaOpen.value = open }
+
     var defaultLiveLaunched = false
         private set
 
@@ -404,11 +413,11 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         }
         scope.launch {
             AppBootstrap.subscriptionCid.drop(1).collect {
-                configReloading = true
-                reload()
+                configReloading = AppBootstrap.state.value !is AppBootstrap.Boot.Ready
+                SourceRuntimeState.clearRuntimeCache()
             }
         }
-        _sources.value = ApiConfig.get().switchSourceBeanList()
+        _sources.value = homeSites()
         _currentSource.value = ApiConfig.get().homeSourceBean()
         refreshSubscribes()
         scope.launch {
@@ -416,7 +425,14 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
                 bootReady.value = it is AppBootstrap.Boot.Ready
                 if (it is AppBootstrap.Boot.Ready) {
                     configReloading = false
-                    loadHome()
+                    val home = ApiConfig.get().homeSourceBean()
+                    if (it.background && !_sortLoadFailed.value && sameHomeSource(_currentSource.value, home) && loadGeneration > 0) {
+                        _sources.value = homeSites()
+                        _currentSource.value = home
+                        refreshSubscribes()
+                    } else {
+                        loadHome()
+                    }
                 }
             }
         }
@@ -451,6 +467,24 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         com.github.avbox.osc.api.SearchSourcesState.refresh()
         loadHome()
         return true
+    }
+
+    internal fun switchLibrary(account: com.github.avbox.osc.util.LibraryAccount, root: List<com.github.avbox.osc.util.LibraryItem>) {
+        switchSource(com.github.avbox.osc.util.LibrarySources.register(account,root))
+    }
+
+    internal fun forgetLibrary(account: com.github.avbox.osc.util.LibraryAccount) {
+        val registry = com.github.avbox.osc.util.LibrarySources
+        registry.remove(account)
+        val config = ApiConfig.get()
+        if (config.homeSourceBean().key == registry.key(account)) {
+            config.disconnectLibrary(registry.key(account))
+            val normal = config.switchSourceBeanList().firstOrNull()
+            if (normal != null) switchSource(normal) else {
+                _currentSource.value = config.homeSourceBean()
+                loadHome()
+            }
+        }
     }
 
     fun switchSource(bean: SourceBean) {
@@ -535,8 +569,16 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 
+    private fun homeSites(): List<SourceBean> {
+        val config = ApiConfig.get()
+        val active = config.homeSourceBean()
+        return config.switchSourceBeanList().ifEmpty {
+            if (com.github.avbox.osc.util.LibrarySources.privateKey(active.key)) listOf(active) else emptyList()
+        }
+    }
+
     fun loadHome() {
-        _sources.value = ApiConfig.get().switchSourceBeanList()
+        _sources.value = homeSites()
         refreshSubscribes()
         val home = ApiConfig.get().homeSourceBean()
         loadingSourceKey = if (home.key.isNullOrEmpty()) null else home.key
@@ -923,3 +965,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 }
+
+internal fun sameHomeSource(old: SourceBean?, next: SourceBean): Boolean =
+    old != null && !old.key.isNullOrEmpty() && old.key == next.key &&
+        old.type == next.type && old.api == next.api && old.categories == next.categories

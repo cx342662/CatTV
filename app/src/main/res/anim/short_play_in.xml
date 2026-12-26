@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 主页右滑进入短剧模式：整页从左侧滑入 -->
+<translate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="280"
+    android:fromXDelta="-100%"
+    android:toXDelta="0"
+    android:interpolator="@android:interpolator/decelerate_quint" />

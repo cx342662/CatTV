@@ -1,0 +1,9 @@
+<resources>
+    <string name="emby_resume">Continue watching</string>
+    <string name="emby_all">See all</string>
+    <string name="emby_hearts">Favorites</string>
+    <string name="emby_remaining">%1$d min %2$d sec left</string>
+    <string name="library_latest">Recently added</string>
+    <string name="library_use_home">Open in Home</string>
+    <string name="library_mount_tip">Mount this drive on AList or OpenList and connect via WebDAV for Home. Website login only opens the web version.</string>
+</resources>

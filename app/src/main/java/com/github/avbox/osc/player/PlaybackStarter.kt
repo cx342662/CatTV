@@ -174,7 +174,9 @@ class PlaybackStarter(private val host: Host) {
             host.view()?.clearLyric()
             if (reusePlayer) {
                 savePreviousContentProgress()
-                host.view()?.clearVideoFrame()
+                val targetKey = vod.sourceKey + vod.id + vod.playFlag + vod.playIndex + vs.name
+                val exo = host.view()?.mediaPlayer() as? ExoPlayer
+                if (reset || exo?.holdForNext(targetKey) != true) host.view()?.clearVideoFrame()
             } else if (kernelPresent) {
                 host.view()?.releasePlayer()
             }

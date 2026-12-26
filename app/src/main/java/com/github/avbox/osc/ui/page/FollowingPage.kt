@@ -189,6 +189,36 @@ internal fun FollowingTab(navStart: Dp, navBottom: Dp, listState: LazyGridState)
         }
     }
 
+    var calendar by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val openFollow: (FollowEntry) -> Unit = { entry ->
+        val follow = entry.follow
+        val cid = follow.cid.orEmpty()
+        when {
+            cid.isEmpty() || cid == AppGraph.followRepository.currentCid() ->
+                context.jumpToDetail(
+                    follow.vodId, follow.sourceKey, follow.name, follow.pic,
+                )
+
+            SubscribeList.vodUrls().contains(cid) ->
+                scope.launch {
+                    reopenViaSubscription(
+                        context = context,
+                        cid = cid,
+                        sourceKey = follow.sourceKey,
+                        vodId = follow.vodId,
+                        name = follow.name,
+                        pic = follow.pic,
+                    )
+                }
+
+            else -> context.jumpToSearch(follow.name.orEmpty())
+        }
+    }
+    if (calendar && !editMode) {
+        BackHandler { calendar = false }
+        FollowCalendar(vm::refresh, items, navStart, navBottom, { calendar = false }, openFollow)
+        return
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         if (items.isNotEmpty()) {
             WeekdayFilterBar(
@@ -205,6 +235,10 @@ internal fun FollowingTab(navStart: Dp, navBottom: Dp, listState: LazyGridState)
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (!editMode) FilterChip(
+                    selected = false, onClick = { calendar = true },
+                    label = { Text(stringResource(R.string.desk_title)) },
+                )
                 Text(
                     text = if (currentDay == null) {
                         stringResource(R.string.following_section_week, visible.size)
@@ -295,27 +329,7 @@ internal fun FollowingTab(navStart: Dp, navBottom: Dp, listState: LazyGridState)
                                     if (editMode) {
                                         vm.toggleSelected(follow.id)
                                     } else {
-                                        val cid = follow.cid.orEmpty()
-                                        when {
-                                            cid.isEmpty() || cid == AppGraph.followRepository.currentCid() ->
-                                                context.jumpToDetail(
-                                                    follow.vodId, follow.sourceKey, follow.name, follow.pic,
-                                                )
-
-                                            SubscribeList.vodUrls().contains(cid) ->
-                                                scope.launch {
-                                                    reopenViaSubscription(
-                                                        context = context,
-                                                        cid = cid,
-                                                        sourceKey = follow.sourceKey,
-                                                        vodId = follow.vodId,
-                                                        name = follow.name,
-                                                        pic = follow.pic,
-                                                    )
-                                                }
-
-                                            else -> context.jumpToSearch(follow.name.orEmpty())
-                                        }
+                                        openFollow(entry)
                                     }
                                 },
                                 onLongClick = {

@@ -82,6 +82,7 @@ class SourceViewModel : ViewModel() {
     }
 
     internal suspend fun lookupDetail(sourceKey: String, id: String): Movie.Video? {
+        if (ApiConfig.get().getSource(sourceKey)?.skipAutomaticDetail == true) return null
         val result = SourceChannel<AbsXml?>()
         val parser = SourceResultParser(gson, SourceChannel(), result, PushDetailResolver(gson, result))
         DetailLoader(gson, SourceRuntimeState.extendCache, result, parser).getDetail(sourceKey, id, fallback = true)

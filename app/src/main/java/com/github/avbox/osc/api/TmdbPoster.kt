@@ -630,20 +630,37 @@ object TmdbPoster {
         return decodeFreshImages(raw)
     }
 
-    internal suspend fun scheduleDates(tvId: Int, season: Int): List<String> {
+    internal suspend fun scheduleDates(tvId: Int, season: Int): List<String> =
+        scheduleEpisodes(tvId, season).mapNotNull { it.airDate }
+
+    // Avoid a new fuzzy title search or assuming the last season belongs to this source.
+    internal suspend fun calendarEpisodes(source: String?, id: String?, name: String, year: Int, force: Boolean): Pair<Int, List<TmdbEpisode>>? {
+        if (!isActive() || name.isBlank()) return null
+        val hit = cardBinding(source, id, name, year) ?: cachedHits(name).orEmpty()
+            .filter { it.mediaType == "tv" && (it.title == name || it.originalTitle == name) && (year <= 0 || year == it.year) }
+            .distinctBy { it.id }.singleOrNull() ?: return null
+        if (hit.mediaType != "tv" || hit.id <= 0) return null
+        val season = hit.selectedSeason ?: TmdbApi.parseSeasonHint(name)
+            ?: cachedDetail(name, year, match = hit)?.seasons?.filter { it.seasonNumber > 0 }?.singleOrNull()?.seasonNumber
+            ?: return null
+        if (season <= 0) return null
+        return hit.id to scheduleEpisodes(hit.id, season, force).filter { it.seasonNumber == season }
+    }
+
+    internal suspend fun scheduleEpisodes(tvId: Int, season: Int, force: Boolean = false): List<TmdbEpisode> {
         if (!isActive() || onBackoff()) return emptyList()
         val key = seasonKey(tvId, season)
         val stamp = key + "_schedule_time"
-        if (System.currentTimeMillis() - KV.get(stamp, 0L) in 0 until 6 * 3600_000L) {
-            readCached(key)?.let { return decodeEpisodesValue(it).orEmpty().mapNotNull { row -> row.airDate } }
+        if (!force && System.currentTimeMillis() - KV.get(stamp, 0L) in 0 until 6 * 3600_000L) {
+            readCached(key)?.let { return decodeEpisodesValue(it).orEmpty() }
         }
         val raw = requestShared(key) { fetchSeason(tvId, season) } ?: return emptyList()
-        val dates = decodeEpisodesValue(raw).orEmpty().mapNotNull { it.airDate }
-        if (dates.isNotEmpty()) {
+        val rows = decodeEpisodesValue(raw).orEmpty()
+        if (rows.any { !it.airDate.isNullOrBlank() }) {
             writeCached(key, raw)
             KV.put(stamp, System.currentTimeMillis())
         }
-        return dates
+        return rows
     }
 
     private suspend fun ensureSeason(tvId: Int, seasonNumber: Int): List<TmdbEpisode> {

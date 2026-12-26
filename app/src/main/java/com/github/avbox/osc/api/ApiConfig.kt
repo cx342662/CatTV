@@ -748,7 +748,13 @@ class ApiConfig private constructor() {
         return danmaku ?: ""
     }
 
+    internal fun disconnectLibrary(key: String) {
+        if (homeSource?.key == key) homeSource = null
+    }
+
     fun getCSP(sourceBean: SourceBean): Spider {
+        if (com.github.avbox.osc.util.LibrarySources.privateKey(sourceBean.key))
+            return com.github.avbox.osc.util.LibrarySources.spider(sourceBean.key) ?: Spider()
         return spiderLoader.getCSP(sourceBean)
     }
 
@@ -808,6 +814,8 @@ class ApiConfig private constructor() {
     }
 
     fun getSource(key: String?): SourceBean? {
+        if (com.github.avbox.osc.util.LibrarySources.privateKey(key))
+            return com.github.avbox.osc.util.LibrarySources.spider(key)?.bean
         if (!sourceBeanList.containsKey(key)) {
             if ("push_agent" == key) {
                 val sourceBean = SourceBean()
@@ -841,6 +849,7 @@ class ApiConfig private constructor() {
 
     fun setSourceBean(sourceBean: SourceBean) {
         this.homeSource = sourceBean
+        if (com.github.avbox.osc.util.LibrarySources.privateKey(sourceBean.key)) return
         KV.put(KVKeys.HOME_API, sourceBean.key)
         KV.put(KVKeys.HOME_API + ":" + KV.get(KVKeys.API_URL, ""), sourceBean.key)
     }

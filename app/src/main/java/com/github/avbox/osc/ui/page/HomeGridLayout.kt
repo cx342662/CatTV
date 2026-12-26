@@ -182,6 +182,7 @@ internal fun HomeGridLayout(
                 verticalArrangement = Arrangement.spacedBy(HomeGridItemSpacing),
             ) {
                 item(key = "recent_history", span = { GridItemSpan(maxLineSpan) }) {
+                    BulletinStrip()
                     HomeRecentHistory()
                 }
                 if (tabSort != null && tabSort.filters.isNotEmpty()) {

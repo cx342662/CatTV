@@ -1,0 +1,9 @@
+<resources>
+    <string name="emby_resume">繼續觀看</string>
+    <string name="emby_all">查看全部</string>
+    <string name="emby_hearts">收藏</string>
+    <string name="emby_remaining">剩餘 %1$d 分 %2$d 秒</string>
+    <string name="library_latest">最近加入</string>
+    <string name="library_use_home">切換到首頁</string>
+    <string name="library_mount_tip">請先將網盤掛載到 AList 或 OpenList，再用 WebDAV 接入首頁。官網登入僅供網頁瀏覽。</string>
+</resources>

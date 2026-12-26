@@ -594,11 +594,23 @@ class PlayerEngine(
         return exo
     }
 
+    internal fun nextSource(url: String, headers: Map<String, String>?): MediaSource? {
+        if (liveSource || isoSession || MediaSources.isIsoUri(url) || MediaSources.isoHeaders(headers)) return null
+        return mediaSources.getMediaSource(url, copyHeaders(headers))
+    }
+
+    internal fun adoptNext(url: String, headers: Map<String, String>?, source: MediaSource, start: Long) {
+        setDataSource(url, headers, false, source)
+        startPositionMs = start
+        startPositionApplied = true
+        prepareClockMs = android.os.SystemClock.elapsedRealtime()
+    }
+
     fun setDataSource(path: String, headers: Map<String, String>?) {
         setDataSource(path, headers, false)
     }
 
-    fun setDataSource(path: String, headers: Map<String, String>?, isLive: Boolean) {
+    fun setDataSource(path: String, headers: Map<String, String>?, isLive: Boolean, queued: MediaSource? = null) {
         restoreVideoLimit()
         uhdRecovery.reset()
         liveSource = isLive
@@ -626,6 +638,10 @@ class PlayerEngine(
         if (isoSession) {
             mediaSource = null
             AppLog.i("echo-iso-play-skip-cache: $playPath")
+            return
+        }
+        if (queued != null) {
+            mediaSource = queued
             return
         }
         mediaSource = mediaSources.getMediaSource(playPath, copyHeaders(currentHeaders))

@@ -4,6 +4,8 @@ import java.util.ArrayList
 import java.util.Collections
 
 class SourceBean {
+    @Transient internal var skipAutomaticDetail = false
+
 
     var key: String? = null
         get() = safeString(field)

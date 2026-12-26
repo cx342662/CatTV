@@ -180,9 +180,7 @@ class PlayContainer(
 
     private fun notifyVideoSizeReady(portraitVideo: Boolean) {
         val deliver = Runnable {
-            val listener = videoSizeReadyListener
-            videoSizeReadyListener = null
-            listener?.invoke(portraitVideo)
+            videoSizeReadyListener?.invoke(portraitVideo)
         }
         if (Looper.myLooper() == Looper.getMainLooper()) deliver.run() else post(deliver)
     }
@@ -673,6 +671,13 @@ class PlayContainer(
 
     override fun onBackPressed(): Boolean {
         return playerController.onBackPressed()
+    }
+
+    fun autoVideoOrientation(reset: Boolean = false): Boolean {
+        if (!::playerController.isInitialized) return true
+        val controls = playerController as? VideoPlayerController ?: return true
+        if (reset) controls.config.aspectOrientationAutomatic = true
+        return controls.config.aspectOrientationAutomatic
     }
 
     fun isPortraitVideo(): Boolean {

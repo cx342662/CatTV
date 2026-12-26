@@ -87,7 +87,8 @@ class SortLoader(
     }
 
     private fun shouldBypassSortCache(sourceKey: String?, sourceBean: SourceBean?): Boolean {
-        return SourceHelper.isHomeSource(sourceKey) && SourceHelper.isDoubanSource(sourceBean)
+        return com.github.avbox.osc.util.LibrarySources.privateKey(sourceKey) ||
+            (SourceHelper.isHomeSource(sourceKey) && SourceHelper.isDoubanSource(sourceBean))
     }
 
     suspend fun getSort(sourceKey: String?) {

@@ -50,6 +50,18 @@ fun Modifier.glassSurface(
 ): Modifier = glassSurface(emptyBackdrop(), shape, fallbackColor, pressEffect)
 
 @Composable
+internal fun Modifier.dockSearchGlass(): Modifier {
+    val base = MaterialTheme.colorScheme.surfaceContainer
+    val layer = LocalTopBarGlassBackdrop.current ?: return background(base, com.kyant.capsule.ContinuousCapsule)
+    val config = LiquidGlassState.config
+    return glassSurface(
+        backdrop = layer, shape = com.kyant.capsule.ContinuousCapsule,
+        fallbackColor = base, pressEffect = false, surfaceTint = base.copy(alpha = .4f * config.containerAlphaScale),
+        navigation = true
+    )
+}
+
+@Composable
 private fun Modifier.glassSurface(
     backdrop: Backdrop?,
     shape: Shape,
@@ -57,10 +69,11 @@ private fun Modifier.glassSurface(
     pressEffect: Boolean,
     surfaceTint: Color? = null,
     forceGlass: Boolean = false,
+    navigation: Boolean = false,
 ): Modifier {
     val config = LiquidGlassState.config
     val glassEnabled = backdrop != null &&
-        (config.controlsEnabled || forceGlass) &&
+        (if (navigation) config.navbarEnabled else config.controlsEnabled || forceGlass) &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     if (!glassEnabled) {
         return this.clip(shape).background(fallbackColor)

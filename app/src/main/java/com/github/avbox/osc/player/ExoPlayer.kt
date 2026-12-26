@@ -142,17 +142,98 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
         stateMachine.onStartAborted()
     }
 
+    private class Pending(val target: QueuedEpisode, val source: androidx.media3.exoplayer.source.MediaSource)
+    private var pending: Pending? = null
+    private val boundary = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady || reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) return
+            val expected = pending ?: return
+            mainHandler.post {
+                if (pending === expected && engine?.player?.currentMediaItemIndex == 0 &&
+                    engine?.player?.playWhenReady == false && playState != PlayState.COMPLETED) {
+                    dispatchPlaybackState(Player.STATE_ENDED)
+                }
+            }
+        }
+    }
+
+    private fun detachQueue() {
+        pending = null
+        engine?.player?.let {
+            it.removeListener(boundary)
+            it.setPauseAtEndOfMediaItems(false)
+        }
+    }
+
+    internal fun queueEpisode(key: String, url: String, headers: Map<String, String>?, start: Long): Boolean {
+        val current = engine ?: return false
+        val exo = current.player ?: return false
+        if (exo.currentMediaItemIndex != 0 || exo.mediaItemCount != 1 || exo.isCurrentMediaItemLive ||
+            exo.playbackState != Player.STATE_READY || !url.startsWith("http")) return false
+        return try {
+            val source = current.nextSource(url, headers) ?: return false
+            val target = QueuedEpisode(key, url, headers.orEmpty().toMap(), start)
+            exo.setPauseAtEndOfMediaItems(true)
+            exo.addListener(boundary)
+            pending = Pending(target, source)
+            val seconds = KV.get(KVKeys.PRELOAD_DURATION, 60).coerceIn(20, 120)
+            exo.setPreloadConfiguration(androidx.media3.exoplayer.ExoPlayer.PreloadConfiguration(seconds * 1_000_000L))
+            exo.addMediaSource(source)
+            true
+        } catch (_: RuntimeException) {
+            if (exo.mediaItemCount > 1) exo.removeMediaItem(1)
+            detachQueue()
+            false
+        }
+    }
+
+    internal fun holdForNext(key: String): Boolean {
+        val target = pending?.target ?: return false
+        if (target.key != key || !KV.get(KVKeys.SEAMLESS_NEXT, false)) return false
+        engine?.player?.pause()
+        return true
+    }
+
+    internal fun advanceQueued(key: String?, url: String, headers: Map<String, String>?, base: Long): Boolean {
+        val next = pending ?: return false
+        val current = engine ?: return false
+        val exo = current.player ?: return false
+        if (!KV.get(KVKeys.SEAMLESS_NEXT, false) || !next.target.matches(key, url, headers) ||
+            exo.currentMediaItemIndex != 0 || exo.mediaItemCount != 2 || exo.playerError != null ||
+            exo.playbackState == Player.STATE_IDLE) return false
+        return try {
+            val start = maxOf(base, next.target.start)
+            pending = null
+            current.adoptNext(url, headers, next.source, start)
+            stateMachine.onContentReplaced()
+            stateMachine.onPrepareRequested()
+            awaitingPrepared = true
+            markStartPositionApplied()
+            exo.seekTo(1, start)
+            exo.removeMediaItem(0)
+            detachQueue()
+            exo.play()
+            if (awaitingPrepared && exo.playbackState == Player.STATE_READY) dispatchPlaybackState(Player.STATE_READY)
+            true
+        } catch (_: RuntimeException) {
+            detachQueue()
+            false
+        }
+    }
+
     fun stopForFrameClear() {
         engine?.stop()
     }
 
     override fun reset() {
+        detachQueue()
         awaitingPrepared = false
         engine?.reset()
         stateMachine.onReset()
     }
 
     override fun release() {
+        detachQueue()
         PictureEffects.onPlayerReleased(this)
         engine?.release()
         engine = null
@@ -443,4 +524,9 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
         @JvmStatic
         fun isPreferSoftwareDecode(): Boolean = CodecPreferences.preferSoftwareDecode
     }
+}
+
+internal data class QueuedEpisode(val key: String, val url: String, val headers: Map<String, String>, val start: Long) {
+    fun matches(requestedKey: String?, path: String, requestHeaders: Map<String, String>?) =
+        key == requestedKey && url == path && headers == requestHeaders.orEmpty()
 }

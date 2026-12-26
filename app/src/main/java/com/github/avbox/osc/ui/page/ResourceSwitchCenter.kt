@@ -29,7 +29,10 @@ internal fun ResourceSwitchCenter(
 ) {
     var media by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     if (media != null) {
-        PersonalMedia(media == "emby") { media = null }
+        PersonalMedia(media == "emby", { account, root ->
+            vm.switchLibrary(account, root)
+            onDismiss()
+        }, vm::forgetLibrary) { media = null }
         return
     }
     val context = androidx.compose.ui.platform.LocalContext.current

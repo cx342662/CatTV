@@ -1,0 +1,9 @@
+<resources>
+    <string name="event_center">公告中心</string>
+    <string name="event_mute">今日不再提醒</string>
+    <string name="event_bar">首页公告</string>
+    <string name="event_fx">节日特效</string>
+    <string name="event_offline">公告刷新失败，显示本地记录</string>
+    <string name="event_empty">暂无公告</string>
+    <string name="event_refresh">刷新</string>
+</resources>

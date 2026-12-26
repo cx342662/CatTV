@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.lifecycle.lifecycleScope
 import android.content.Intent
 import com.github.avbox.osc.ui.WindowSize
-import android.content.pm.ActivityInfo
 import android.app.PictureInPictureParams
 import android.os.Build
 import android.util.Rational
@@ -56,7 +55,6 @@ class DetailActivity : BaseActivity(), PageHost {
         private set
     private var appliedFullscreen = false
     private var pendingEpisodeSync = false
-    private var videoSizeWatchArmed = false
     private var enteringPictureInPicture = false
     private var wasInPictureInPicture = false
     var isPictureInPictureUi by mutableStateOf(false)
@@ -184,6 +182,7 @@ class DetailActivity : BaseActivity(), PageHost {
                 it.qualitySelectedListener = PlayContainer.OnQualitySelectedListener { position -> vm.onQualitySelectionAccepted(position) }
             }
         }
+        if (appliedFullscreen && playContainer?.videoSizeReadyListener == null) armVideoSizeWatch()
         return requireNotNull(playContainer) { "play container not created" }
     }
 
@@ -380,13 +379,14 @@ class DetailActivity : BaseActivity(), PageHost {
     fun applyFullscreen(full: Boolean) {
         if (appliedFullscreen == full) return
         appliedFullscreen = full
-        requestedOrientation = if (full && playContainer?.isPortraitVideo() != true)
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else orientationPolicyValue()
         if (full) {
+            if (playContainer?.hasVideoSize() != true && !isInPictureInPictureMode) {
+                com.github.avbox.osc.player.VideoOrientation.fullscreen(null, true)?.let { requestedOrientation = it }
+            }
             armVideoSizeWatch()
             hideSysBar()
         } else {
-            videoSizeWatchArmed = false
+            requestedOrientation = orientationPolicyValue()
             playContainer?.videoSizeReadyListener = null
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.show(WindowInsetsCompat.Type.navigationBars())
@@ -401,25 +401,16 @@ class DetailActivity : BaseActivity(), PageHost {
 
     private fun armVideoSizeWatch() {
         val container = playContainer ?: return
-        if (container.hasVideoSize()) {
-            applyVideoOrientation(container.isPortraitVideo())
-            return
+        container.autoVideoOrientation(reset = true)
+        container.videoSizeReadyListener = { portrait ->
+            if (appliedFullscreen && playContainer === container && !isInPictureInPictureMode) {
+                val target = com.github.avbox.osc.player.VideoOrientation.fullscreen(
+                    portrait, container.autoVideoOrientation()
+                )
+                if (target != null && requestedOrientation != target) requestedOrientation = target
+            }
         }
-        if (videoSizeWatchArmed) return
-        videoSizeWatchArmed = true
-        container.videoSizeReadyListener = { portraitVideo -> onVideoSizeReady(portraitVideo) }
-    }
-
-    private fun onVideoSizeReady(portraitVideo: Boolean) {
-        if (!videoSizeWatchArmed) return
-        videoSizeWatchArmed = false
-        playContainer?.videoSizeReadyListener = null
-        applyVideoOrientation(portraitVideo)
-    }
-
-    private fun applyVideoOrientation(portraitVideo: Boolean) {
-        if (!vm.fullScreen.value || portraitVideo) return
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (container.hasVideoSize()) container.videoSizeReadyListener?.invoke(container.isPortraitVideo())
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

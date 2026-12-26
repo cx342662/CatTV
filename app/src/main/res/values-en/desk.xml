@@ -1,0 +1,14 @@
+<resources>
+    <string name="desk_title">Follow calendar</string>
+    <string name="desk_list">‹ List</string>
+    <string name="desk_today">Today</string>
+    <string name="desk_none">No confirmed air dates</string>
+    <string name="desk_week">Weekly reminders · not air dates</string>
+    <string name="desk_next">Upcoming</string>
+    <string name="desk_missing">No schedule · check TMDB match, season or connection</string>
+    <string name="desk_done">Seen</string>
+    <string name="desk_wait">To watch</string>
+    <string name="desk_failed">Could not save. Try again.</string>
+    <string name="desk_note">Numbers show TMDB episode counts. ✓ All marked seen. • Weekly reminder. Air dates do not guarantee availability. Tap To watch to mark seen.</string>
+    <string name="desk_pending">Other unwatched episodes this month</string>
+</resources>

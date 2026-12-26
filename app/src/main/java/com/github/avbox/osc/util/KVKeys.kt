@@ -83,6 +83,7 @@ object KVKeys {
     const val LONG_PRESS_SPEED_DEFAULT = 3
     const val BUFFER_TIMES = "buffer_times"
     const val BUFFER_TIMES_DEFAULT = 3
+    const val SEAMLESS_NEXT = "seamless_next"
     const val PRELOAD_NEXT_EPISODE = "preload_next_episode"
     const val ISO_LPCM = "player_iso_lpcm"
     const val ISO_LPCM_DEFAULT = true

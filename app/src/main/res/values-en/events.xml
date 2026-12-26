@@ -1,0 +1,9 @@
+<resources>
+    <string name="event_center">Announcements</string>
+    <string name="event_mute">Mute today</string>
+    <string name="event_bar">Home notices</string>
+    <string name="event_fx">Holiday effects</string>
+    <string name="event_offline">Refresh failed. Showing saved notices.</string>
+    <string name="event_empty">No announcements</string>
+    <string name="event_refresh">Refresh</string>
+</resources>

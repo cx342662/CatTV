@@ -162,6 +162,10 @@ internal fun HomePage(
     val currentSource by vm.currentSource.collectAsStateWithLifecycle()
     val subscriptionIcon by vm.subscriptionIcon.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
+    val dramaOpen by vm.dramaOpen.collectAsStateWithLifecycle()
+    if (dramaOpen) {
+        DramaDialog(vm, sources, currentSource?.key.orEmpty()) { vm.showDrama(false) }
+    }
     val rec by vm.rec.collectAsStateWithLifecycle()
     val tablet = com.github.avbox.osc.ui.adaptive().tablet
     val partitions by vm.partitions.collectAsStateWithLifecycle()
@@ -356,7 +360,7 @@ internal fun HomePage(
     val topSlide = androidx.compose.animation.core.animateFloatAsState(
         if (hidden.value) 1f else 0f, androidx.compose.animation.core.tween(190), label = "homeControls")
     AppTopBarScaffold(
-        modifier = (if (ordinary) background.base(Modifier) else Modifier).nestedScroll(scroll),
+        modifier = (if (ordinary) background.base(Modifier) else Modifier).nestedScroll(scroll).dramaEntrySwipe { vm.showDrama(true) },
         topMotion = Modifier.graphicsLayer { translationY = -size.height * topSlide.value },
         collapseEnabled = false,
         topBarStartInset = navStart,
@@ -383,7 +387,7 @@ internal fun HomePage(
                         .widthIn(
                             max = minOf(
                                 HomeSourceCapsuleMaxWidth,
-                                maxWidth - HomeTopBarControlSpacing,
+                                (maxWidth - HomeTopBarControlSpacing).coerceAtLeast(0.dp),
                             ),
                         )
                         .glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.cardContainer)
@@ -446,6 +450,7 @@ internal fun HomePage(
 
             HomeMoreButton(stringResource(R.string.search_settings), { showSearchSettings = true }) {
                 HomeQuickMenu(showSearchSettings, { showSearchSettings = false }, quickMenuScheme, choices, selected.value,
+                    openDrama = { vm.showDrama(true) },
                     editLayout = if (!ordinary && currentSource != null) ({ editingLayout = true }) else null) { id ->
                     if (id == selection) heroRefresh++
                     else if (HomeSettings.setHeroList(sourceKey, id)) selected.value = id
@@ -551,7 +556,6 @@ internal fun HomePage(
                                     loadArtwork = { vm.heroArtwork(it, tablet) },
                                     cachedOverview = vm::heroOverview,
                                 )
-
                             }
                         }
                         rec.state == HomeViewModel.PartitionState.Loading -> {
@@ -583,6 +587,7 @@ internal fun HomePage(
                         }
                     }
                 }
+                        if (!com.github.avbox.osc.util.homeHeroVisible(cardConfig) || heroVideos.isEmpty()) BulletinStrip()
                     }
                 fun androidx.compose.foundation.lazy.LazyListScope.shortcuts() {
                 if (historyVisible) item(key = "recent_history") {
@@ -710,6 +715,7 @@ internal fun HomePage(
         }
         }
 
+        HolidayLayer()
         if (sources.isNotEmpty() && homeLayout == HomeSettings.HomeLayout.Horizontal) {
             HomePullRefreshIndicator(
                 state = pullState,

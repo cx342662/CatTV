@@ -1,0 +1,7 @@
+<resources>
+    <string name="mount_hint">Enter your AList or OpenList address. /dav/ is added automatically. Enable WebDAV and use your server account.</string>
+    <string name="library_no_match">No matches in this folder</string>
+    <string name="library_path_error">Check the server path and port. A web page or unexpected response was returned.</string>
+    <string name="library_tls">TLS connection failed. Check the HTTPS settings.</string>
+    <string name="library_network">Cannot connect. Check the address, port and network.</string>
+</resources>

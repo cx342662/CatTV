@@ -24,10 +24,6 @@ import com.github.avbox.osc.util.LibraryAccount
 import com.github.avbox.osc.util.LibraryItem
 import com.github.avbox.osc.util.PersonalLibrary
 import kotlinx.coroutines.*
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.PlayerView
-import com.github.avbox.osc.player.core.OkHttpDataSource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 
 internal fun serverAddress(raw: String): String? = runCatching {
@@ -39,13 +35,14 @@ internal fun serverAddress(raw: String): String? = runCatching {
 }.getOrNull()
 
 @Composable
-internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
+internal fun PersonalMedia(emby: Boolean, connected: (LibraryAccount,List<LibraryItem>) -> Unit, removed: (LibraryAccount) -> Unit, close: () -> Unit) {
     val context = LocalContext.current
     val handler = LocalUriHandler.current
     val prefs = remember(context) { context.getSharedPreferences("media_servers", 0) }
     var previous by remember { mutableStateOf(prefs.getStringSet("addresses", emptySet()).orEmpty().toList()) }
     var desktop by remember { mutableStateOf(false) }
     var active by remember { mutableStateOf<String?>(null) }
+    var mount by remember { mutableStateOf(false) }
     var form by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
@@ -88,10 +85,6 @@ internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var accounts by remember { mutableStateOf(emptyList<LibraryAccount>()) }
-    var current by remember { mutableStateOf<LibraryAccount?>(null) }
-    var trail by remember { mutableStateOf(emptyList<LibraryItem>()) }
-    var entries by remember { mutableStateOf(emptyList<LibraryItem>()) }
-    var playing by remember { mutableStateOf<LibraryItem?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -103,8 +96,7 @@ internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
             try { action() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                error = context.getString(if (e is PersonalLibrary.Status && e.code in listOf(401,403)) R.string.lib_denied else R.string.lib_failed) +
-                    if (e is PersonalLibrary.Status) " (HTTP " + e.code + ")" else ""
+                error = libraryFailure(context, e)
             } finally { busy = false }
         }
     }
@@ -112,24 +104,8 @@ internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
         accounts = withContext(Dispatchers.IO) { PersonalLibrary.all().filter { it.emby == emby } }
     }
     LaunchedEffect(emby) { work { refresh() } }
-    suspend fun open(account: LibraryAccount, folders: List<LibraryItem>) {
-        entries = withContext(Dispatchers.IO) { PersonalLibrary.list(account, folders.lastOrNull()?.path.orEmpty()) }
-        trail = folders
-        current = account
-    }
-    fun back() {
-        when {
-            busy -> close()
-            trail.isNotEmpty() -> work { open(requireNotNull(current), trail.dropLast(1)) }
-            current != null -> { current = null; entries = emptyList(); error = "" }
-            else -> close()
-        }
-    }
-    val account = current
-    val video = playing
-    if (video != null && account != null) {
-        LibraryPlayback(account, video) { playing = null }
-        return
+    suspend fun open(account: LibraryAccount) {
+        connected(account,withContext(Dispatchers.IO) { PersonalLibrary.list(account,"") })
     }
     if (form) {
         val initial = remember { runCatching { URI(address) }.getOrNull() }
@@ -138,11 +114,12 @@ internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
         var port by remember { mutableStateOf(initial?.port?.takeIf { it > 0 }?.toString().orEmpty()) }
         var path by remember { mutableStateOf(initial?.rawPath.orEmpty().trim('/')) }
         var reveal by remember { mutableStateOf(false) }
-        val valid = libraryEndpoint(host,secure,port,path)
+        val valid = libraryEndpoint(host,secure,port,path, mount)
         fun cancel() { if (!busy) { password = ""; form = false; error = "" } }
-        AlertDialog(onDismissRequest = ::cancel, title = { Text(if (emby) "Emby" else "WebDAV") },
+        AlertDialog(onDismissRequest = ::cancel, title = { Text(if (emby) "Emby" else if (mount) "AList / OpenList" else "WebDAV") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (mount) Text(stringResource(R.string.mount_hint), style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(host, { raw ->
                         val uri = if (raw.contains("://")) serverAddress(raw)?.let { URI(it) } else null
                         if (uri != null) {
@@ -171,7 +148,7 @@ internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
             },
             dismissButton = { TextButton(::cancel, enabled = !busy) { Text(stringResource(R.string.common_cancel)) } },
             confirmButton = {
-                TextButton(enabled = !busy && valid != null && name.isNotBlank(), onClick = {
+                TextButton(enabled = !busy && valid != null && (name.isNotBlank() || (!emby && password.isEmpty())), onClick = {
                             val user = name.trim()
                             val pw = password
                             work {
@@ -183,41 +160,39 @@ internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
                                 }
                                 password = ""; name = ""; address = ""
                                 refresh()
-                                entries = first
-                                current = saved; form = false
+                                form = false; connected(saved,first)
                             }
                 }) { Text(stringResource(R.string.lib_connect)) }
             })
         return
     }
-    CardPickerSheet(trail.lastOrNull()?.title ?: account?.name ?: stringResource(if (emby) R.string.media_server else R.string.media_drives), ::back) {
+    CardPickerSheet(stringResource(if (emby) R.string.media_server else R.string.media_drives), close) {
         val names = stringResource(R.string.media_providers).split(',')
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-        key(account,trail) {
+        key(emby) {
             val state = androidx.compose.foundation.lazy.rememberLazyListState()
             LazyColumn(Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp), state = state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (account != null) {
-                    if (entries.isEmpty()) item { Text(stringResource(R.string.lib_empty)) }
-                    items(entries) { item ->
-                        Card(enabled = !busy, onClick = {
-                            if (item.folder) work { open(account,trail + item) } else playing = item
-                        }, modifier = Modifier.fillMaxWidth()) {
-                            Text((if (item.folder) "▸  " else "▶  ") + item.title, Modifier.padding(16.dp))
+                    item {
+                        Button(onClick = { mount = false; address = ""; name = ""; password = ""; note = ""; error = ""; form = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("＋ " + stringResource(R.string.library_add) + if (emby) " Emby" else " WebDAV")
                         }
                     }
-                } else {
+                    if (!emby) item {
+                        OutlinedButton(onClick = { mount = true; address = ""; name = ""; password = ""; note = ""; error = ""; form = true },
+                            modifier = Modifier.fillMaxWidth()) { Text("＋ AList / OpenList · WebDAV") }
+                    }
                     items(accounts) { saved ->
                         ElevatedCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp)) {
                                 Text(saved.note.ifBlank { saved.name }, style = MaterialTheme.typography.titleMedium)
                                 Text(saved.name + "  ·  " + saved.base, style = MaterialTheme.typography.bodySmall)
                                 Row {
-                                    Button(enabled = !busy, onClick = { work { open(saved, emptyList()) } }) {
-                                        Text(stringResource(if (emby) R.string.lib_views else R.string.lib_files))
+                                    Button(enabled = !busy, onClick = { work { open(saved) } }) {
+                                        Text(stringResource(R.string.library_use_home))
                                     }
                                     TextButton(enabled = !busy, onClick = {
-                                        address = saved.base; name = saved.name; password = ""
+                                        mount = false; address = saved.base; name = saved.name; password = ""
                                         note = saved.note; error = ""; form = true
                                     }) { Text(stringResource(R.string.lib_edit)) }
                                     TextButton(enabled = !busy, onClick = {
@@ -226,7 +201,7 @@ internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
                                                 PersonalLibrary.store(saved,true)
                                                 runCatching { PersonalLibrary.logout(saved) }
                                             }
-                                            refresh()
+                                            removed(saved); refresh()
                                         }
                                     }) { Text(stringResource(R.string.lib_remove)) }
                                 }
@@ -234,6 +209,7 @@ internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
                         }
                     }
                     if (!emby) {
+                        item { Text(stringResource(R.string.lib_web), style = MaterialTheme.typography.titleMedium) }
                         val sites = listOf("https://pan.quark.cn/", "https://drive.uc.cn/", "https://pan.baidu.com/", "https://www.alipan.com/", "https://115.com/")
                         items(names.zip(sites)) { (provider, site) ->
                             if (provider == names.last()) Text(stringResource(R.string.library_extra), style = MaterialTheme.typography.titleSmall)
@@ -246,14 +222,17 @@ internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
                                         Text(provider, Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
                                         Text(stringResource(R.string.library_web), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                                     }
-                                    Text(stringResource(R.string.library_tip), style = MaterialTheme.typography.bodySmall)
+                                    Text(stringResource(R.string.library_mount_tip), style = MaterialTheme.typography.bodySmall)
+                                    OutlinedButton(onClick = {
+                                        mount = true; address = ""; name = ""; password = ""; note = provider; error = ""; form = true
+                                    }) { Text("AList / OpenList · WebDAV") }
                                     HorizontalDivider()
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         FilledTonalButton(onClick = { desktop = true; active = site }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) {
                                             Text(stringResource(R.string.library_scan))
                                         }
                                         Button(onClick = { desktop = false; active = site }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) {
-                                            Text(stringResource(R.string.lib_files))
+                                            Text(stringResource(R.string.lib_web))
                                         }
                                     }
                                 }
@@ -261,9 +240,6 @@ internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
                         }
                     }
                     item {
-                        Button(onClick = { address = ""; name = ""; password = ""; note = ""; error = ""; form = true }, modifier = Modifier.fillMaxWidth()) {
-                            Text("＋ " + stringResource(R.string.library_add) + if (emby) " Emby" else " WebDAV")
-                        }
                         if (emby) previous.forEach { old ->
                             Row {
                                 TextButton(onClick = { address = old; form = true }, modifier = Modifier.weight(1f)) { Text(old) }
@@ -274,51 +250,29 @@ internal fun PersonalMedia(emby: Boolean, close: () -> Unit) {
                             }
                         }
                     }
-                }
             }
         }
     }
 }
 
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-@Composable
-private fun LibraryPlayback(account: LibraryAccount, item: LibraryItem, close: () -> Unit) {
-    val context = LocalContext.current
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    var failed by remember { mutableStateOf(false) }
-    val player = remember(account,item) {
-        val factory = OkHttpDataSource.Factory(account.client(stream = true))
-        ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(factory)).build().apply {
-            addListener(object : androidx.media3.common.Player.Listener {
-                override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed = true }
-            })
-            setMediaItem(androidx.media3.common.MediaItem.fromUri(item.path))
-            prepare()
-            playWhenReady = true
-        }
+internal fun libraryFailure(context: android.content.Context, e: Exception): String {
+    val code = (e as? PersonalLibrary.Status)?.code
+    val reason = when {
+        code == 401 || code == 403 -> R.string.lib_denied
+        code in listOf(404,405,301,302,307,308) || e is org.json.JSONException || e is IllegalArgumentException -> R.string.library_path_error
+        e is javax.net.ssl.SSLException -> R.string.library_tls
+        e is java.net.UnknownHostException || e is java.net.ConnectException || e is java.net.SocketTimeoutException -> R.string.library_network
+        else -> R.string.lib_failed
     }
-    DisposableEffect(player,lifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) player.pause()
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); player.release() }
-    }
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            Column {
-                TextButton(onClick = close) { Text(stringResource(R.string.common_back) + "   " + item.title, maxLines = 1) }
-                if (failed) Text(stringResource(R.string.lib_failed))
-                AndroidView(factory = { PlayerView(it).also { view -> view.player = player } }, modifier = Modifier.fillMaxWidth().weight(1f))
-            }
-        }
-    }
+    return context.getString(reason) + if (code != null) " (HTTP $code)" else ""
 }
 
-internal fun libraryEndpoint(host: String, secure: Boolean, port: String, path: String): String? {
+internal fun libraryEndpoint(host: String, secure: Boolean, port: String, path: String, mount: Boolean = false): String? {
     val authority = host.trim()
     if (authority.isEmpty() || authority.any { it in "/?#@" }) return null
     if (port.isNotEmpty() && (port.toIntOrNull() ?: 0) !in 1..65535) return null
     val scheme = if (secure) "https://" else "http://"
-    return serverAddress(scheme + authority + (if (port.isEmpty()) "" else ":" + port) + "/" + path.trim().trim('/'))
+    val endpoint = serverAddress(scheme + authority + (if (port.isEmpty()) "" else ":" + port) + "/" + path.trim().trim('/')) ?: return null
+    if (!mount || URI(endpoint).path.split('/').any { it.equals("dav",true) }) return endpoint
+    return endpoint + "dav/"
 }

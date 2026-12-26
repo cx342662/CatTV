@@ -1,22 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="release_log_versions" translatable="false">1.4.5 (245) → 1.4.6 (252)</string>
+    <string name="release_log_versions" translatable="false">1.4.6 (252) → 1.4.7 (280)</string>
     <string name="release_log_title">更新日志</string>
     <string name="release_log_new">新增</string>
     <string name="release_log_improved">优化</string>
     <string name="release_log_fixed">修复</string>
     <string name="release_log_node">本版内置 Node.js 24.22.1。使用本地弹幕匹配或依赖它的猫源时，无需再单独下载运行组件。</string>
+    <string name="cattv_official_site">CatTV 官网</string>
+    <string name="cattv_site_copied">无法打开浏览器，已复制官网地址</string>
     <string-array name="release_log_features">
-        <item>首次打开新版时弹出更新日志，关闭后不再重复。开启自动检查后，后台发现的新版也会在下次启动时提醒。</item>
-        <item>弹幕新增 5 类共 23 种特效，包括星光喵喵、水滴入场、锦鲤逐浪和烟花绽放。</item>
-        <item>在「弹幕设置 → 特效」中可预览、随机混合，调整出现概率和强度。特效默认关闭。</item>
+        <item>新增短剧模式，支持切换站点、分类和选集。</item>
+        <item>追更台历按日期展示可用的更新和观看记录。</item>
+        <item>在「资源与服务」中连接 Emby 或 WebDAV，直接在 CatTV 首页浏览。网盘需要先挂载到 AList 或 OpenList。</item>
+        <item>首页新增滚动公告和节日特效，「关于 CatTV」新增官网入口。</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>播放页电量和迷你进度条默认关闭，保留已保存的开关选择。</item>
-        <item>部分站点首次获取播放地址超过 5 秒时，同一集自动重试一次，优先采用先返回的有效地址。</item>
+        <item>普通点播全屏默认横屏加载，识别到竖屏视频后自动调整。可在播放设置中开启无缝下一集。</item>
+        <item>压缩公告和桌面图标资源，保留完整运行组件。</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>修复海报数量较多时，首屏下方几排海报和片名缺少入场动画的问题。</item>
-        <item>修正 Media3 网速显示，只统计当前播放源最近一秒的网络传输，排除本地文件和缓存读取。</item>
+        <item>修复大量浏览海报后播放地址可能失效的问题，减少 Emby 详情重复请求。</item>
     </string-array>
 </resources>
