@@ -144,6 +144,44 @@ final class CatPawTests: XCTestCase {
         XCTAssertFalse(resource.requiresWebParsing)
     }
 
+    func testPathStyleEpisodeIdentity() throws {
+        let page = try XCTUnwrap(URL(string: "https://film.invalid/index.php/vod/play/id/42/sid/2/nid/01.html"))
+        XCTAssertEqual(CatPawPlayer.identity(page), [42,2,1])
+        XCTAssertNil(CatPawPlayer.identity(try XCTUnwrap(URL(string: page.absoluteString + "?nid=3"))))
+    }
+
+    func testWexRequiresDeclaredHomeAndResolvesOnlyCurrentEpisode() async throws {
+        let json = #"{"sites":[{"key":"a","name":"瓜子","type":3,"api":"csp_WexAiGuaZiGuard"},{"key":"b","name":"独播","type":3,"api":"csp_WexAiDuBoKuGuard","ext":{"home":"https://films.invalid/"}},{"key":"c","name":"师兄","type":3,"api":"csp_WexAppV7Guard","ext":{"config":"AppOnly"}}]}"#
+        var config = try SourceConfiguration.decode(Data(json.utf8))
+        XCTAssertTrue(config.sites[0].needsPlugin)
+        XCTAssertTrue(config.sites[1].catPawHasEpisodes)
+        XCTAssertTrue(config.sites[2].needsPlugin)
+        let home = try XCTUnwrap(URL(string: "https://films.invalid/"))
+        let directory = CatPawDirectory(homes: ["guazi":[home]], hasCharts: false, hasDrives: false)
+        directory.apply(to: &config)
+        let site = config.sites[0]
+        XCTAssertTrue(site.catPawHasEpisodes)
+        XCTAssertThrowsError(try CatPawPlayer.request(site, "https://unrelated.invalid/vodplay/42-1-1.html"))
+        let repo = CatalogRepository(directoryReader: { req in
+            guard let url = req.url, url.host == "films.invalid" else { throw SourceError.invalidURL }
+            switch url.path {
+            case "/vodsearch/-------------.html":
+                return Data(#"<div class="stui-vodlist__box"><a href="/voddetail/42.html" title="Series"></a></div>"#.utf8)
+            case "/voddetail/42.html":
+                return Data(#"<h1>Series</h1><ul class="stui-content__playlist"><li><a href="/vodplay/42-1-1.html">第01集</a></li></ul>"#.utf8)
+            case "/vodplay/42-1-1.html":
+                return Data(#"<script>player_data={"flag":"play","id":42,"sid":1,"nid":1,"points":0,"trysee":0,"encrypt":0,"url":"/video/1.mp4"}</script>"#.utf8)
+            default: throw SourceError.invalidURL
+            }
+        })
+        let page = try await repo.request(site: site, parameters: ["wd":"Series"])
+        let detail = try await repo.detail(XCTUnwrap(page.videos.first), site: site)
+        let first = try XCTUnwrap(detail.firstFeature)
+        let playback = try await PlaybackResolver(repository: repo).resolveResource(site: site, episode: first.episode, line: first.line.name)
+        XCTAssertEqual(playback.url.absoluteString, "https://films.invalid/video/1.mp4")
+        XCTAssertFalse(playback.requiresWebParsing)
+    }
+
     func testInlinePlayerInitializationAndQuotedDelimiters() throws {
         let page = try XCTUnwrap(URL(string: "https://catalog.invalid/vodplay/42-1-1.html"))
         let html = #"""

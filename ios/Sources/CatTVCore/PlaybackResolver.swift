@@ -287,17 +287,17 @@ public actor PlaybackResolver {
             }
             return ResolvedPlayback(url: media, headers: ["User-Agent": "CatTV/0.1.0 (iOS)"])
         }
-        if site.catPawKind == .pianku, site.isCatPawDirectory {
+        if site.catPawHasEpisodes {
             let request = try CatPawPlayer.request(site, episode.address)
             guard let page = request.url else { throw SourceError.invalidURL }
             let data = try await repository.directoryPage(request)
             try Task.checkCancellation()
             do {
                 let result = try CatPawPlayer.decode(data, page: page)
-                trace?.mark("片库匹配本集公开直链")
+                trace?.mark("网页匹配本集公开直链")
                 return result
             } catch {
-                trace?.mark("片库页面未通过本集地址校验")
+                trace?.mark("播放页面未通过本集地址校验")
                 throw error
             }
         }

@@ -260,7 +260,7 @@ public actor CatalogRepository {
                 let data = try await directoryPage(catalog.request(parameters))
                 try Task.checkCancellation()
                 let response = try catalog.decode(data, parameters: parameters)
-                if kind == .pianku, parameters["wd"] != nil, response.videos.isEmpty {
+                if kind.episodePages, parameters["wd"] != nil, response.videos.isEmpty {
                     empty = response
                     continue
                 }

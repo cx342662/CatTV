@@ -33,7 +33,7 @@ public extension SourceSite {
         if isCatPawServer, let url = URL(string: api), CatPawAPI.base(url) {
             return url.deletingLastPathComponent().lastPathComponent.lowercased()
         }
-        if isCatPawDirectory, api.hasPrefix("catpaw:") { return String(api.dropFirst(7)).lowercased() }
+        if api.hasPrefix("catpaw:"), isCatPawDirectory { return String(api.dropFirst(7)).lowercased() }
         guard isCSP else { return nil }
         var value = String(api.dropFirst(4)).lowercased()
         if value.hasSuffix("guard") { value.removeLast(5) }
@@ -132,4 +132,20 @@ public extension ConfigurationDocument {
     }
 
     mutating func resetCSP() { cspRoutes = nil }
+}
+
+public extension ConfigurationCollection {
+    // Match within each saved subscription. Never combine unrelated server keys
+    // or silently pick one of several subscriptions with the same module.
+    func savedEndpoints(for source: SourceSite) -> [(document: ConfigurationDocument, match: CSPMatch)] {
+        guard source.needsPlugin, let active, let originals = try? active.originalCSP(),
+              originals.contains(where: { $0.key == source.key && $0.api == source.api && $0.name == source.name })
+        else { return [] }
+        return documents.compactMap { document in
+            guard document.id != active.id, let sites = try? document.configuration().sites,
+                  let match = CSPRouting.matches(sources: originals, targets: sites).first(where: { $0.id == source.key })
+            else { return nil }
+            return (document, match)
+        }
+    }
 }

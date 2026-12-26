@@ -91,7 +91,7 @@ struct HuBanCatalog {
                 target = localURL("/vodsearch/\(encoded)----------\(page)---.html")
             case .huajuan where page == 1:
                 target = URL(string: "/index.php/vod/search.html?wd=\(encoded)", relativeTo: home)?.absoluteURL
-            case .pianku:
+            case let site? where site.episodePages:
                 let path = page == 1 ? "/vodsearch/-------------.html?wd=\(encoded)" : "/vodsearch/\(encoded)----------\(page)---.html"
                 target = URL(string: path, relativeTo: home)?.absoluteURL
             case .jutou:
@@ -101,7 +101,7 @@ struct HuBanCatalog {
             }
         } else if let category = parameters["t"] {
             guard category.range(of: #"\A[0-9]{1,6}\z"#, options: .regularExpression) != nil else { throw SourceError.invalidURL }
-            if kind == .wogg || kind == .pianku {
+            if kind == .wogg || kind?.episodePages == true {
                 target = localURL(page == 1 ? "/vodtype/\(category).html" : "/vodshow/\(category)--------\(page)---.html")
             } else {
                 target = localURL("/index.php/vod/show/id/\(category)/page/\(page).html")
@@ -142,7 +142,7 @@ struct HuBanCatalog {
 
     private func cards(_ doc: Document) throws -> [[String: String]] {
         let useAnchors = kind == .jutou || kind == .pan123ziyuan || kind == .leijing
-        let selector = useAnchors ? "a[href]" : ".module-item, .module-search-item, .module-card-item, .module-item-pic, .vod-item"
+        let selector = useAnchors ? "a[href]" : ".module-item, .module-search-item, .module-card-item, .module-item-pic, .vod-item, .stui-vodlist__box, .myui-vodlist__box"
         let list = try doc.select(selector)
         var seen = Set<URL>()
         var rows = [[String: String]]()
@@ -176,14 +176,14 @@ struct HuBanCatalog {
     }
 
     private func episodeGroups(_ doc: Document, detail: URL) throws -> [(String, String)] {
-        let id = detail.deletingPathExtension().lastPathComponent
+        guard let id = Int(detail.deletingPathExtension().lastPathComponent) else { return [] }
         var groups = [(String, String)]()
         var seen = Set<URL>()
-        for node in try doc.select(".source-pane, .module-play-list").array().prefix(24) {
+        for node in try doc.select(".source-pane, .module-play-list, .stui-content__playlist, .myui-content__list").array().prefix(24) {
             var entries = [String]()
             for anchor in try node.select("a[href]").array().prefix(1500) {
                 guard let page = localURL(try anchor.attr("href")),
-                      page.path.hasPrefix("/vodplay/" + id + "-"), CatPawPlayer.isEpisode(page),
+                      CatPawPlayer.identity(page)?.first == id,
                       seen.insert(page).inserted else { continue }
                 let label = try anchor.text().replacingOccurrences(of: "#", with: "＃")
                     .replacingOccurrences(of: "$", with: "＄")
@@ -198,9 +198,9 @@ struct HuBanCatalog {
     private func detail(_ doc: Document, address: String) throws -> [String: String] {
         guard let url = detailURL(address) else { throw SourceError.invalidURL }
         let heading = try doc.select(".module-info-heading h1, .video-info-header h1, h1").first()
-        let title = cleanTitle(try kind == .pianku ? (heading?.ownText() ?? "") : (heading?.text() ?? ""))
+        let title = cleanTitle(try kind?.episodePages == true ? (heading?.ownText() ?? "") : (heading?.text() ?? ""))
         let intro = try doc.select(".module-info-introduction-content, .video-info-content").first()?.text() ?? ""
-        if kind == .pianku {
+        if kind?.episodePages == true {
             let groups = try episodeGroups(doc, detail: url)
             if !groups.isEmpty {
                 return ["vod_id":url.absoluteString,"vod_name":title,"vod_content":intro,
@@ -225,6 +225,9 @@ struct HuBanCatalog {
             if shares.count >= 64 { break }
         }
         guard !shares.isEmpty else {
+            if kind?.episodePages == true {
+                throw SourceError.invalidConfiguration("详情页未提供可识别的公开选集或网盘分享。")
+            }
             throw SourceError.invalidConfiguration("这部影片的详情页没有返回可识别的网盘分享。")
         }
         var providers = [CloudShare.Provider]()

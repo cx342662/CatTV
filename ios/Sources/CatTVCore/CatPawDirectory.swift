@@ -5,6 +5,15 @@ enum CatPawSite: String, CaseIterable, Sendable {
     case huajuan, wogg, duoduo, huban, muou, kuaiying, labi, pianku, jutou
     case pan123ziyuan, leijing, guanying, qwmkv, libvio, shayang, shandian
 
+    case hanxiaoquan, guazi, gulu, wexduboku, wexyueyue, wencai, wexfengye4k, jianpian, pingguo, juzhi, juxiafan, yiyingshi, rebo, bobo
+
+    var episodePages: Bool {
+        switch self {
+        case .pianku, .hanxiaoquan, .guazi, .gulu, .wexduboku, .wexyueyue, .wencai, .wexfengye4k, .jianpian, .pingguo, .juzhi, .juxiafan, .yiyingshi, .rebo, .bobo: return true
+        default: return false
+        }
+    }
+
     var webOnly: Bool {
         switch self {
         case .guanying, .qwmkv, .libvio, .shayang, .shandian: return true
@@ -14,6 +23,20 @@ enum CatPawSite: String, CaseIterable, Sendable {
 
     var label: String {
         switch self {
+        case .hanxiaoquan: return "韩剧"
+        case .guazi: return "瓜子"
+        case .gulu: return "咕噜"
+        case .wexduboku: return "独播"
+        case .wexyueyue: return "闪电"
+        case .wencai: return "文才"
+        case .wexfengye4k: return "小枫"
+        case .jianpian: return "贱片"
+        case .pingguo: return "苹果"
+        case .juzhi: return "橘汁"
+        case .juxiafan: return "下饭"
+        case .yiyingshi: return "伊影"
+        case .rebo: return "热播"
+        case .bobo: return "伯伯"
         case .huajuan: return "花卷"
         case .wogg: return "玩偶"
         case .duoduo: return "多多"
@@ -51,15 +74,22 @@ public extension SourceSite {
     var isCatPawCandidate: Bool { catPawKind != nil && !canLoadCatalog && publicCSPHome == nil }
     var isCatPawDirectory: Bool { catPawKind?.webOnly == false && !catPawHomes.isEmpty }
     var publicCSPHome: URL? { catPawKind?.webOnly == true ? catPawHomes.first : nil }
-    var catPawHasEpisodes: Bool { isCatPawDirectory && catPawKind == .pianku }
+    var catPawHasEpisodes: Bool { isCatPawDirectory && catPawKind?.episodePages == true }
 
     internal var catPawKind: CatPawSite? {
-        type == 3 ? CatPawSite.matching(api) : nil
+        guard type == 3 else { return nil }
+        if let known = CatPawSite.matching(api) { return known }
+        guard isCSP, api.lowercased().hasPrefix("csp_wex"), let moduleKey,
+              let kind = CatPawSite(rawValue: moduleKey), kind.episodePages else { return nil }
+        return kind
     }
 
     internal var catPawHomes: [URL] {
-        guard catPawKind != nil, case .object(let fields) = ext,
-              case .array(let values) = fields["catpawHomes"] else { return [] }
+        guard let kind = catPawKind, case .object(let fields) = ext else { return [] }
+        let values: [JSONValue]
+        if case .array(let homes) = fields["catpawHomes"] { values = homes }
+        else if kind.episodePages { values = ["home", "baseUrl"].compactMap { fields[$0] } }
+        else { return [] }
         return values.prefix(5).compactMap { value in
             guard let url = value.text.flatMap(HuBanCatalog.home), CatPawDirectory.external(url) else { return nil }
             return url
@@ -97,7 +127,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         sites.append(contentsOf: feedEntries)
         for site in CatPawSite.allCases {
             guard let group = homes[site.rawValue], !group.isEmpty else { continue }
-            let name = site.webOnly || site == .pan123ziyuan || site == .leijing ? site.label : site.label + "｜4K"
+            let name = site.webOnly || (site.episodePages && site != .pianku) || site == .pan123ziyuan || site == .leijing ? site.label : site.label + "｜4K"
             sites.append(["key":"catpaw." + site.rawValue,"name":name,"type":3,
                           "api":"catpaw:" + site.rawValue,"searchable":site.webOnly || site == .leijing ? 0 : 1,
                           "ext":["catpawHomes":group.map(\.absoluteString)]])

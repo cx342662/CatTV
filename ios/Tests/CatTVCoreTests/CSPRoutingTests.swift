@@ -14,6 +14,27 @@ final class CSPRoutingTests: XCTestCase {
         return entry
     }
 
+    func testSavedRouteMatchesOnlyCorrespondingProviderAndPreservesSubscription() throws {
+        let source = try plugin("csp_WexAiGuaZiGuard", key: "gua", name: "瓜子")
+        let doc = try ConfigurationDocument(name: "Original", origin: nil, data: JSONEncoder().encode(["sites":[source]]))
+        var collection = ConfigurationCollection()
+        try collection.upsert(doc)
+        XCTAssertTrue(collection.savedEndpoints(for: source).isEmpty)
+        let remote = try target("guazi")
+        let service = try ConfigurationDocument(name: "Service", origin: nil, data: JSONEncoder().encode(["sites":[remote]]))
+        try collection.upsert(service)
+        try collection.activate(doc.id)
+        let options = collection.savedEndpoints(for: source)
+        XCTAssertEqual(options.count, 1)
+        let option = try XCTUnwrap(options.first)
+        XCTAssertEqual(option.document.id, service.id)
+        var updated = doc
+        try updated.bindCSP([option.match])
+        XCTAssertEqual(try updated.configuration().sites.first?.api, remote.api)
+        XCTAssertEqual(updated.data, doc.data)
+        XCTAssertEqual(collection.active, doc)
+    }
+
     func testAllClassNamesBindRestoreAndKeepLocalSearchScope() throws {
         var plugins = [SourceSite]()
         var servers = [SourceSite]()

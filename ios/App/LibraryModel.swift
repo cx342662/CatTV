@@ -475,6 +475,31 @@ final class LibraryModel: ObservableObject {
         resetAndLoad()
     }
 
+    func openSavedEndpoint(for source: SourceSite, documentID: UUID) async throws {
+        let snapshot = collection
+        guard !importing, !updatingCatPaw, paired == nil, var document = snapshot.active,
+              configuration?.sites.contains(source) == true,
+              let option = snapshot.savedEndpoints(for: source).first(where: { $0.document.id == documentID }) else {
+            throw SourceError.invalidConfiguration("配置已变化，请重新选择站点。")
+        }
+        try document.bindCSP([option.match])
+        guard let candidate = try document.configuration().sites.first(where: { $0.key == source.key && $0.isCSPEndpoint })
+        else { throw SourceError.invalidConfiguration("未能绑定对应站点。") }
+        let page = try await catalog.request(site: candidate, parameters: [:])
+        guard !page.videos.isEmpty || !page.categories.isEmpty else {
+            throw SourceError.invalidConfiguration("接口未返回影片或分类，已保留原配置。")
+        }
+        try Task.checkCancellation()
+        guard collection == snapshot, !importing, !updatingCatPaw, paired == nil else {
+            throw SourceError.invalidConfiguration("配置已切换，未修改站点。")
+        }
+        var next = snapshot
+        try next.upsert(document)
+        try next.selectSource(source.key)
+        try persist(next)
+        resetAndLoad()
+    }
+
     func select(_ selected: SourceSite?) {
         guard let selected else { return }
         if selected.isCatPawCandidate,

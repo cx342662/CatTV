@@ -1,13 +1,25 @@
 import Foundation
 
 enum CatPawPlayer {
-    static func isEpisode(_ url: URL) -> Bool {
-        CatPawDirectory.external(url) && url.query == nil &&
-        url.path.range(of: #"^/vodplay/[0-9]{1,16}-[0-9]{1,6}-[0-9]{1,6}\.html$"#, options: .regularExpression) != nil
+    static func identity(_ url: URL) -> [Int]? {
+        guard CatPawDirectory.external(url), url.query == nil else { return nil }
+        let path = url.path
+        let patterns = [
+            #"^/(?:index\.php/)?(?:vodplay|play)/([0-9]{1,16})-([0-9]{1,6})-([0-9]{1,6})\.html$"#,
+            #"^/(?:index\.php/)?vod/play/id/([0-9]{1,16})/sid/([0-9]{1,6})/nid/([0-9]{1,6})\.html$"#
+        ]
+        for pattern in patterns {
+            guard let match = try? NSRegularExpression(pattern: pattern).firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) else { continue }
+            let values = (1...3).compactMap { i in Range(match.range(at: i), in: path).flatMap { Int(path[$0]) } }
+            if values.count == 3 { return values }
+        }
+        return nil
     }
 
+    static func isEpisode(_ url: URL) -> Bool { identity(url) != nil }
+
     static func request(_ site: SourceSite, _ address: String) throws -> URLRequest {
-        guard site.catPawKind == .pianku, let url = URL(string: address), isEpisode(url),
+        guard site.catPawHasEpisodes, let url = URL(string: address), isEpisode(url),
               let base = site.catPawHomes.first(where: { SourceConfiguration.sameServer(url, as: $0) }) else {
             throw SourceError.invalidURL
         }
@@ -19,7 +31,7 @@ enum CatPawPlayer {
     }
 
     static func decode(_ data: Data, page: URL) throws -> ResolvedPlayback {
-        guard data.count <= 1_500_000, isEpisode(page) else { throw SourceError.invalidURL }
+        guard data.count <= 1_500_000, let parts = identity(page) else { throw SourceError.invalidURL }
         let text = try LiveCatalog.decodeText(data)
         // Accept formatted JSON and multiple player blocks, never execute page scripts.
         // A page can append initialization after the assignment. A quoted
@@ -27,7 +39,6 @@ enum CatPawPlayer {
         let pattern = #"(?i)\bplayer_[a-z0-9_]{1,40}\s*=\s*(\{(?:[^"<>}]++|"(?:[^"\\]++|\\.)*"|\}(?!\s*(?:;|</script\s*>)))*\})(?=\s*(?:;|</script\s*>))"#
         let regex = try NSRegularExpression(pattern: pattern)
         let scripts = try NSRegularExpression(pattern: #"(?is)<script\b[^>]*>(.*?)</script\s*>"#)
-        let parts = page.deletingPathExtension().lastPathComponent.split(separator: "-").compactMap { Int($0) }
         var reason = "页面缺少可识别的播放数据"
         var blocks = [NSTextCheckingResult]()
         for script in scripts.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
@@ -56,6 +67,6 @@ enum CatPawPlayer {
             }
             return ResolvedPlayback(url: url, headers: ["Referer":page.absoluteString, "User-Agent":"CatTV/0.1.0 (iOS)"])
         }
-        throw SourceError.invalidConfiguration("片库解析失败，" + reason + "。请切换线路或站点。")
+        throw SourceError.invalidConfiguration("选集解析失败，" + reason + "。请切换线路或站点。")
     }
 }

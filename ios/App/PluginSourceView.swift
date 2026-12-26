@@ -53,6 +53,7 @@ struct PluginSourceView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if site.needsPlugin {
+                        savedRoutes
                         NavigationLink("匹配兼容接口") { CSPCenter() }
                         if let original = library.cspSources.first(where: { $0.key == site.key }) {
                             NavigationLink("手动绑定点播接口") { CSPEndpointView(site: original, targets: []) }
@@ -101,6 +102,31 @@ struct PluginSourceView: View {
                 }
                 .onAppear { if home.isEmpty { home = site.huBanHome?.absoluteString ?? "" } }
                 .onDisappear { if !scan { job?.cancel() } }
+        }
+    }
+
+    @ViewBuilder private var savedRoutes: some View {
+        let options = library.collection.savedEndpoints(for: site)
+        if options.isEmpty {
+            Text("其他已保存配置中未找到同站点的兼容接口。").font(.footnote).foregroundStyle(.secondary)
+        } else {
+            ForEach(options.map { $0.document }) { document in
+                Button("验证并使用「" + document.name + "」的同站接口") {
+                    job?.cancel()
+                    checking = true
+                    problem = nil
+                    job = Task { @MainActor in
+                        defer { checking = false }
+                        do {
+                            try await library.openSavedEndpoint(for: site, documentID: document.id)
+                            dismiss()
+                        } catch {
+                            if !Task.isCancelled { problem = ConfigurationImport.errorMessage(error) }
+                        }
+                    }
+                }.disabled(checking || library.importing || library.updatingCatPaw)
+            }
+            if checking && !site.isHuBan { ProgressView("正在验证站点目录") }
         }
     }
 
