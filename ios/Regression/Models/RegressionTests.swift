@@ -1010,6 +1010,23 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testCSPPlaybackFailureOnlyAppliesToCurrentSelection() async throws {
+        let session = CSPWebSession()
+        let old = try XCTUnwrap(URL(string: "https://films.invalid/previous.mp4"))
+        let current = try XCTUnwrap(URL(string: "https://films.invalid/current.mp4"))
+        session.media = ResolvedPlayback(url: current, headers: [:])
+        session.finishOpening(old, failed: true)
+        XCTAssertEqual(session.media?.url, current)
+        XCTAssertNil(session.notice)
+        session.finishOpening(current, failed: true)
+        XCTAssertNil(session.media)
+        XCTAssertNotNil(session.notice)
+        session.media = ResolvedPlayback(url: current, headers: [:])
+        session.stop()
+        XCTAssertNil(session.media)
+    }
+
+    @MainActor
     func testPublicCSPWebLinksStayIsolatedUntilSelected() async throws {
         let session = CSPWebSession()
         defer { session.stop() }

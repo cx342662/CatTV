@@ -34,10 +34,17 @@ final class CSPWebSession: NSObject, ObservableObject, WKNavigationDelegate {
     func stop() {
         origin = nil
         generation = UUID()
+        media = nil
         web.navigationDelegate = nil
         web.stopLoading()
         web.pauseAllMediaPlayback(completionHandler: nil)
         links = []
+    }
+
+    func finishOpening(_ url: URL, failed: Bool) {
+        guard media?.url == url else { return }
+        media = nil
+        if failed { notice = "无法打开此视频，请检查站点是否允许直接播放。" }
     }
 
     func choose(_ share: CloudShare) {
@@ -167,11 +174,12 @@ struct CSPWebsite: View {
             guard let resource = session.media else { return }
             do {
                 try await playback.playLibraryMedia(resource, title: title, publicLink: true)
+                session.finishOpening(resource.url, failed: false)
                 playing = true
             } catch {
-                if !Task.isCancelled { session.notice = "无法打开此视频，请检查站点是否允许直接播放。" }
+                guard !Task.isCancelled else { return }
+                session.finishOpening(resource.url, failed: !(error is CancellationError))
             }
-            if session.media?.url == resource.url { session.media = nil }
         }
         .fullScreenCover(isPresented: $playing, onDismiss: { playback.stop() }) { ExpandedPlayer() }
         .fullScreenCover(item: $session.selected) { share in
