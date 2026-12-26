@@ -165,4 +165,47 @@ final class CSPRoutingTests: XCTestCase {
         XCTAssertFalse(config.sites[0].canLoadCatalog)
         XCTAssertTrue(config.sites[1].canLoadCatalog)
     }
+
+    func testSameSubscriptionQiWeiUsesOnlyUniqueDeclaredModule() throws {
+        let origin = try XCTUnwrap(URL(string: "https://catalog.invalid/config"))
+        func resolved(_ endpoints: [String]) throws -> SourceSite {
+            let rows = endpoints.enumerated().map { index, url in
+                ["key": "endpoint-\(index)", "type": "4", "api": url]
+            }
+            let plugin = ["key":"q","name":"七味","type":"3","api":"csp_AiNewQiWeiGuard"]
+            let bytes = try JSONSerialization.data(withJSONObject: ["sites": [plugin] + rows])
+            let document = try ConfigurationDocument(name: "CSP", origin: origin, data: bytes)
+            let result = try XCTUnwrap(document.configuration().sites.first)
+            XCTAssertEqual(document.data, bytes)
+            XCTAssertEqual(result.key, "q")
+            return result
+        }
+        let module = try resolved(["/spider/qwmkv/3"])
+        XCTAssertTrue(module.isCatPawServer)
+        XCTAssertEqual(try CatPawAPI.request(site: module, parameters: ["play":"e1"]).url?.path, "/spider/qwmkv/3/play")
+        XCTAssertTrue(try resolved(["/spider/qwmkv/3", "/other/spider/qiwei/3"]).needsPlugin)
+        XCTAssertTrue(try resolved(["https://elsewhere.invalid/spider/qwmkv/3"]).needsPlugin)
+        XCTAssertTrue(try resolved(["/spider/other/3"]).needsPlugin)
+        XCTAssertTrue(try resolved([]).needsPlugin)
+    }
+
+    func testCSPStringExtensionMustMatchClassAndOrigin() throws {
+        let raw = #"{"sites":[{"key":"a","type":3,"api":"csp_AiNewQiWeiGuard","ext":"/spider/qwmkv/3"},{"key":"b","type":3,"api":"csp_AiNewQiWeiGuard","ext":"/spider/huban/3"},{"key":"c","type":3,"api":"csp_AiNewQiWeiGuard","ext":"https://foreign.invalid/spider/qwmkv/3"},{"key":"d","type":3,"api":"csp_AiQwMkvGuard","ext":{"baseURL":"/spider/qiwei/3"}}]}"#
+        let sites = try SourceConfiguration.decode(Data(raw.utf8), baseURL: URL(string:"https://catalog.invalid/config")).sites
+        XCTAssertEqual(sites.map(\.isCatPawServer), [true, false, false, true])
+    }
+
+    func testUserSelectedPublicClipStaysOnProviderAndDropsPageQuery() throws {
+        let home = try XCTUnwrap(URL(string: "https://films.invalid/"))
+        let page = try XCTUnwrap(URL(string: "https://films.invalid/play?id=private"))
+        let clip = try XCTUnwrap(URL(string: "https://films.invalid/movie.m3u8?sig=a%2Fb"))
+        let resource = try XCTUnwrap(StaticMedia.publicLink(clip, page: page, home: home))
+        XCTAssertEqual(resource.url.absoluteString, clip.absoluteString)
+        XCTAssertEqual(resource.referer, "https://films.invalid/play")
+        XCTAssertNil(resource.cookie)
+        for raw in ["https://films.invalid/watch.html", "https://other.invalid/movie.mp4",
+                    "http://127.0.0.1/movie.mp4", "https://name@films.invalid/film.mp4"] {
+            XCTAssertNil(StaticMedia.publicLink(try XCTUnwrap(URL(string: raw)), page: page, home: home))
+        }
+    }
 }

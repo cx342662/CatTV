@@ -8,16 +8,110 @@ enum CatPawStream {
         let variants: [URL]
     }
 
-    private static func read(_ url: URL, resource: ResolvedPlayback, repository: CatalogRepository) async throws -> Playlist {
-        try Task.checkCancellation()
-        guard CatPawDirectory.external(url) else { throw SourceError.invalidURL }
-        var request = URLRequest(url: url, timeoutInterval: 8)
-        request.httpShouldHandleCookies = false
-        for (key, value) in MediaPolicy.fields(resource.headers, from: resource.url, to: url) {
-            request.setValue(value, forHTTPHeaderField: key)
+    // Per resolution, never shared with the login session or another site.
+    private final class Reader {
+        let repository: CatalogRepository
+        let resource: ResolvedPlayback
+        let session: URLSession
+        let trace: PlaybackTrace?
+        var remaining = 7
+
+        init(repository: CatalogRepository, resource: ResolvedPlayback, trace: PlaybackTrace?) {
+            self.repository = repository
+            self.resource = resource
+            self.trace = trace
+            let config = URLSessionConfiguration.ephemeral
+            config.urlCredentialStorage = nil
+            config.urlCache = nil
+            config.timeoutIntervalForResource = 12
+            for cookie in resource.cookies where MediaPolicy.matches(cookie, url: resource.url) {
+                config.httpCookieStorage?.setCookie(cookie)
+            }
+            session = URLSession(configuration: config, delegate: MediaRedirectPolicy(restricted: true), delegateQueue: nil)
         }
-        let data = try await repository.directoryPage(request)
-        try Task.checkCancellation()
+
+        func read(_ url: URL) async throws -> Playlist {
+            try Task.checkCancellation()
+            guard remaining > 0, CatPawDirectory.external(url) else { throw CatPawStream.invalid }
+            remaining -= 1
+            var request = URLRequest(url: url, timeoutInterval: 8)
+            request.httpShouldHandleCookies = false
+            for (key, value) in MediaPolicy.fields(resource.headers, from: resource.url, to: url) {
+                request.setValue(value, forHTTPHeaderField: key)
+            }
+            let updates = (session.configuration.httpCookieStorage?.cookies(for: url) ?? [])
+                .filter { MediaPolicy.matches($0, url: url) }
+            request.setValue(MediaPolicy.cookieHeader(request.value(forHTTPHeaderField: "Cookie"), updates: updates),
+                             forHTTPHeaderField: "Cookie")
+            if let reader = repository.playlistReader {
+                let data = try await reader(request)
+                try Task.checkCancellation()
+                return try CatPawStream.parse(data, for: url, final: url)
+            }
+            request.httpShouldHandleCookies = true
+            let (bytes, response) = try await session.bytes(for: request)
+            defer { bytes.task.cancel() }
+            guard let http = response as? HTTPURLResponse, let final = http.url,
+                  CatPawDirectory.external(final) else { throw SourceError.invalidURL }
+            // A rejected rendition must not mark the eventual healthy route as failed.
+            trace?.mark((url == resource.url ? "HLS 入口预检 " : "HLS 子列表预检 ") + String(http.statusCode)
+                        + " " + PlaybackTrace.mime(http.mimeType))
+            guard http.statusCode == 200 else { throw SourceError.httpStatus(http.statusCode) }
+            guard http.expectedContentLength <= 2_000_000 else { throw CatPawStream.invalid }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < 2_000_000 else { throw CatPawStream.invalid }
+                data.append(byte)
+                if data.count == 512 && !HLSPlaylistRewriter.isPlaylist(data) { throw CatPawStream.invalid }
+            }
+            try Task.checkCancellation()
+            return try CatPawStream.parse(data, for: url, final: final)
+        }
+
+        func visit(_ url: URL, parents: Set<URL> = []) async throws -> [URL: Data] {
+            guard parents.count < 4, !parents.contains(url) else { throw CatPawStream.invalid }
+            let list = try await read(url)
+            if list.variants.isEmpty { return [url: list.data] }
+            var rejected = Set<URL>()
+            var failure: Error = CatPawStream.invalid
+            for target in list.variants where remaining > 0 && rejected.count < 3 && !rejected.contains(target) {
+                do {
+                    var child = try await visit(target, parents: parents.union([url]))
+                    let body = rejected.isEmpty ? list.data : CatPawStream.excluding(rejected, from: list.data, base: url)
+                    // HLS variants must be media playlists. Collapse a redundant
+                    // wrapper without discarding an external audio/subtitle group.
+                    if let nested = child[target], nested.range(of: Data("#EXT-X-STREAM-INF:".utf8)) != nil,
+                       body.range(of: Data("#EXT-X-MEDIA:".utf8)) == nil {
+                        child[url] = try CatPawStream.absolute(nested, base: target)
+                        child.removeValue(forKey: target)
+                    } else { child[url] = body }
+                    return child
+                } catch {
+                    try Task.checkCancellation()
+                    if error is CancellationError { throw error }
+                    failure = error
+                    rejected.insert(target)
+                }
+            }
+            throw failure
+        }
+    }
+
+    private static func absolute(_ data: Data, base: URL) throws -> Data {
+        try HLSPlaylistRewriter.rewrite(data, baseURL: base) { target in
+            guard CatPawDirectory.external(target) else { throw SourceError.invalidURL }
+            return target.absoluteString
+        }
+    }
+
+    static func rebased(_ data: Data, for requested: URL, final: URL) throws -> Data {
+        guard CatPawDirectory.external(final) else { throw SourceError.invalidURL }
+        let resolved = try absolute(data, base: final)
+        return requested == final ? data : resolved
+    }
+
+    private static func parse(_ input: Data, for url: URL, final: URL) throws -> Playlist {
+        let data = try rebased(input, for: url, final: final)
         guard data.count <= 2_000_000, let raw = String(data: data, encoding: .utf8) else { throw invalid }
         let text = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
         let rows = text.split(whereSeparator: { $0.isNewline })
@@ -42,23 +136,13 @@ enum CatPawStream {
         return Playlist(data: data, variants: variants)
     }
 
-    static func load(_ resource: ResolvedPlayback, using repository: CatalogRepository) async throws -> [URL: Data] {
-        let root = resource.url
-        let master = try await read(root, resource: resource, repository: repository)
-        if master.variants.isEmpty { return [root: master.data] }
-        var rejected = Set<URL>()
-        for url in master.variants.prefix(3) where !rejected.contains(url) {
-            do {
-                let child = try await read(url, resource: resource, repository: repository)
-                guard child.variants.isEmpty else { throw invalid }
-                let body = rejected.isEmpty ? master.data : excluding(rejected, from: master.data, base: root)
-                return [root: body, url: child.data]
-            } catch {
-                try Task.checkCancellation()
-                rejected.insert(url)
-            }
-        }
-        throw invalid
+    static func load(_ resource: ResolvedPlayback, using repository: CatalogRepository,
+                     trace: PlaybackTrace?) async throws -> (lists: [URL: Data], cookies: [HTTPCookie]) {
+        let reader = Reader(repository: repository, resource: resource, trace: trace)
+        defer { reader.session.invalidateAndCancel() }
+        let lists = try await reader.visit(resource.url)
+        try Task.checkCancellation()
+        return (lists, reader.session.configuration.httpCookieStorage?.cookies ?? [])
     }
 
     private static func excluding(_ urls: Set<URL>, from data: Data, base: URL) -> Data {

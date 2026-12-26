@@ -15,7 +15,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
     public let choices: [Choice]
     public let shares: [CloudShare]
 
-    private static func unpack(_ input: JSONValue) -> JSONValue {
+    fileprivate static func unpack(_ input: JSONValue) -> JSONValue {
         var result = input
         for _ in 0..<4 {
             guard case .string(let raw) = result, raw.utf8.count <= 2_000_000 else { break }
@@ -110,6 +110,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
         var node = Self.unpack(try JSONValue(from: decoder))
         var record = [String:JSONValue]()
         var combined = [String:JSONValue]()
+        var folders = [CloudShare]()
         for _ in 0..<6 {
             guard case .object(let row) = node else {
                 record["url"] = node
@@ -137,6 +138,22 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             if let raw = row["url"] {
                 let url = Self.unpack(raw)
                 if case .object(let child) = url, child["url"] != nil { node = url; continue }
+                // A drive "url" may identify the original folder while the
+                // site's actual /play response is nested in data. Never use
+                // arbitrary metadata URLs or forward folder credentials.
+                if case .string(let text) = url,
+                   let folder = CloudShare(ConfigurationImport.clean(text)),
+                   let nested = row["data"], case .object(let child) = Self.unpack(nested),
+                   ["url","urls","playUrls","play_url","videoUrl"].contains(where: { child[$0] != nil }),
+                   !["parse", "jx"].contains(where: { ["1","true"].contains(row[$0]?.text ?? "") }) {
+                    if !folders.contains(folder) { folders.append(folder) }
+                    record.removeValue(forKey: "url")
+                    record.removeValue(forKey: "header")
+                    record.removeValue(forKey: "headers")
+                    combined.removeAll()
+                    node = .object(child)
+                    continue
+                }
                 if case .string(let text) = url, ConfigurationImport.clean(text).isEmpty {
                     record.removeValue(forKey: "url")
                 } else if case .null = url {
@@ -162,7 +179,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
         let raw = address ?? record["urls"] ?? record["playUrls"] ?? fallback
         let options = Self.options(raw, record: record)
         choices = options.0
-        shares = options.1
+        shares = options.1 + folders.filter { !options.1.contains($0) }
         guard let first = choices.first?.address ?? shares.first?.url.absoluteString else {
             throw SourceError.invalidConfiguration("播放接口没有返回视频或网盘地址。")
         }
@@ -177,8 +194,19 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             }
             return nil
         }
-        header = fields(record["header"])
-        headers = combined
+        if let rawFolder = address?.text,
+           let folder = CloudShare(ConfigurationImport.clean(rawFolder)), !choices.isEmpty {
+            // A sibling rendition may use another host. Only that rendition's
+            // own explicit headers can supply its credentials.
+            let destination = URL(string: String(first.prefix { $0 != "|" }))
+            let flat = combined.compactMapValues(\.text)
+            let allowed = destination.map { MediaPolicy.fields(flat, from: folder.url, to: $0) } ?? [:]
+            header = nil
+            headers = allowed.mapValues(JSONValue.string)
+        } else {
+            header = fields(record["header"])
+            headers = combined
+        }
     }
     public var requiresParser: Bool {
         [parse, jx].contains { value in
@@ -192,7 +220,7 @@ public struct ResolvedPlayback: Sendable {
     public let headers: [String: String]
     public let requiresWebParsing: Bool
     public let title: String
-    public let backups: [ResolvedPlayback]
+    public internal(set) var backups: [ResolvedPlayback]
     public var cookies: [HTTPCookie]
     public var line = ""
     public var start = 0.0
@@ -258,7 +286,7 @@ public actor PlaybackResolver {
                 merge(key, value, local: false)
             }
             for header in ["header", "headers"] {
-                if case .object(let fields) = part.fields[header] {
+                if let raw = part.fields[header], case .object(let fields) = PlaybackDescriptor.unpack(raw) {
                     for (key, value) in fields { if let text = value.text { merge(key, text, local: true) } }
                 }
             }
@@ -282,22 +310,57 @@ public actor PlaybackResolver {
     public func resolve(site: SourceSite, episode: Episode, line: String) async throws -> URL {
         try await resolveResource(site: site, episode: episode, line: line).url
     }
-    public func prepare(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil, trace: PlaybackTrace? = nil) async throws -> (ResolvedPlayback, [URL: Data]) {
-        var resource = try await resolveResource(site: site, episode: episode, line: line, parser: parser, trace: trace)
-        resource.line = line
-        resource.cookies += await repository.mediaCookies(site: site, url: resource.url)
-        try Task.checkCancellation()
-        guard site.isCatPawDirectory || site.isDirectoryFeed, resource.url.pathExtension.lowercased() == "m3u8" else {
-            return (resource, [:])
+    public func prepare(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil, trace: PlaybackTrace? = nil, allowBackup: Bool = true) async throws -> (ResolvedPlayback, [URL: Data]) {
+        let resource = try await candidates(site: site, episode: episode, line: line, parser: parser, trace: trace)
+        let options = [resource] + resource.backups
+        var lastError: Error = SourceError.invalidURL
+        let limit = allowBackup ? min(options.count, 4) : 1
+        for (index, choice) in options.prefix(limit).enumerated() {
+            try Task.checkCancellation()
+            do {
+                let (prepared, lists) = try await prepareChoice(choice, site: site, line: line, trace: trace)
+                var resolved = prepared
+                resolved.backups = Array(options.dropFirst(index + 1))
+                return (resolved, lists)
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError { throw error }
+                lastError = error
+                if index + 1 < limit { trace?.mark("播放列表预检失败，尝试本集备用地址") }
+            }
         }
-        let playlists = try await CatPawStream.load(resource, using: repository)
-        return (resource, playlists)
+        throw lastError
+    }
+
+    public func prepareChoice(_ choice: ResolvedPlayback, site: SourceSite, line: String, trace: PlaybackTrace? = nil) async throws -> (ResolvedPlayback, [URL: Data]) {
+        var resource = choice
+        resource.line = line
+        let updates = await repository.mediaCookies(site: site, url: resource.url)
+        if !updates.isEmpty {
+            resource.cookies.removeAll { existing in
+                updates.contains { $0.name == existing.name && $0.path == existing.path && $0.domain == existing.domain }
+            }
+            resource.cookies += updates
+        }
+        try Task.checkCancellation()
+        guard site.isCatPawDirectory || site.isDirectoryFeed,
+              !["mp4", "mov", "m4v", "mkv"].contains(resource.format) else { return (resource, [:]) }
+        let result = try await CatPawStream.load(resource, using: repository, trace: trace)
+        resource.cookies = result.cookies
+        return (resource, result.lists)
     }
 
     public func resolveResource(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint? = nil, trace: PlaybackTrace? = nil) async throws -> ResolvedPlayback {
+        let resource = try await candidates(site: site, episode: episode, line: line, parser: parser, trace: trace)
+        if (site.isCatPawDirectory || site.isDirectoryFeed) && !["m3u8","mp4","mov","m4v","mkv"].contains(resource.format) {
+            return try await prepareChoice(resource, site: site, line: line, trace: trace).0
+        }
+        return resource
+    }
+
+    private func candidates(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint?, trace: PlaybackTrace?) async throws -> ResolvedPlayback {
         if site.isDirectoryFeed {
-            guard let media = URL(string: episode.address), CatPawDirectory.external(media),
-                  ["m3u8","mp4","mov","m4v","mkv"].contains(media.pathExtension.lowercased()) else {
+            guard let media = URL(string: episode.address), CatPawPlayer.accepts(media) else {
                 throw SourceError.invalidConfiguration("本集没有返回直连视频，请更换线路。")
             }
             return ResolvedPlayback(url: media, headers: ["User-Agent": "CatTV/0.1.0 (iOS)"])

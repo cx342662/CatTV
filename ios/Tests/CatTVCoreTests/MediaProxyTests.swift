@@ -130,4 +130,59 @@ final class MediaProxyTests: XCTestCase {
         XCTAssertEqual(data, bytes)
         await proxy.stop()
     }
+
+    func testIgnoredSmallRangesUseCorrectBytesAndHeaders() async throws {
+        let payload = Data((0..<20000).map { UInt8($0 % 251) })
+        ProxyFixtureProtocol.install { _ in
+            (200, ["Content-Type":"video/mp4", "Content-Length":String(payload.count)], payload)
+        }
+        let url = try XCTUnwrap(URL(string:"https://proxy-fixture.invalid/movie.mp4"))
+        let proxy = MediaHTTPProxy(origin: url, headers: [:], session: upstream())
+        let local = try await proxy.start()
+        defer { Task { await proxy.stop() } }
+        for (value, expected) in [("bytes=2-5", 2..<6), ("bytes=0-16", 0..<17),
+                                  ("bytes=4096-99999", 4096..<20000), ("bytes=-13", 19987..<20000),
+                                  ("bytes=19998-", 19998..<20000)] {
+            var request = URLRequest(url: local)
+            request.setValue(value, forHTTPHeaderField: "Range")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let http = try XCTUnwrap(response as? HTTPURLResponse)
+            XCTAssertEqual(http.statusCode, 206)
+            XCTAssertEqual(http.value(forHTTPHeaderField: "Content-Range"), "bytes \(expected.lowerBound)-\(expected.upperBound - 1)/20000")
+            XCTAssertEqual(data, payload.subdata(in: expected))
+        }
+        var partial = URLRequest(url: local)
+        partial.setValue("bytes=20000-", forHTTPHeaderField: "Range")
+        let (empty, response) = try await URLSession.shared.data(for: partial)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 416)
+        XCTAssertTrue(empty.isEmpty)
+        partial.setValue("\"old\"", forHTTPHeaderField: "If-Range")
+        let (whole, revalidated) = try await URLSession.shared.data(for: partial)
+        XCTAssertEqual((revalidated as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(whole, payload)
+    }
+
+    func testInvalidRangesAreNotFabricated() {
+        for value in ["bytes=1-3,6-9", "values=1-2", "bytes=8-2", "bytes=-", "bytes=1--3", "bytes=0-999999999999999999999999"] {
+            XCTAssertNil(MediaHTTPProxy.requestedRange(value, length: 5))
+        }
+        XCTAssertEqual(MediaHTTPProxy.requestedRange("bytes=-99", length: 4), 0..<4)
+        XCTAssertEqual(MediaHTTPProxy.requestedRange("bytes=0-", length: 0), 0..<0)
+    }
+
+    func testValidatedVODRemainsAvailableWhenPlayerReopensAfterSeek() async throws {
+        ProxyFixtureProtocol.install { _ in
+            XCTFail("A validated VOD list should not be fetched again during this session")
+            throw SourceError.invalidURL
+        }
+        let url = try XCTUnwrap(URL(string: "https://proxy-fixture.invalid/expired"))
+        let data = Data("#EXTM3U\n#EXTINF:3,\nsegment.ts\n#EXT-X-ENDLIST\n".utf8)
+        let proxy = MediaHTTPProxy(origin: url, headers: [:], session: upstream(), initialPlaylists: [url:data])
+        let local = try await proxy.start()
+        defer { Task { await proxy.stop() } }
+        let (first, _) = try await URLSession.shared.data(from: local)
+        let (again, _) = try await URLSession.shared.data(from: local)
+        XCTAssertTrue(HLSPlaylistRewriter.isPlaylist(first))
+        XCTAssertEqual(first, again)
+    }
 }

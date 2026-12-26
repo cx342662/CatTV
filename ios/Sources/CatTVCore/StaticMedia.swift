@@ -1,6 +1,21 @@
 import Foundation
 
 public enum StaticMedia {
+    // Only for a link explicitly tapped on the provider's own public page.
+    // Do not import page credentials or put signed query strings in Referer.
+    public static func publicLink(_ url: URL, page: URL, home: URL) -> ResolvedPlayback? {
+        guard CatPawDirectory.external(url), CatPawDirectory.external(page),
+              SourceConfiguration.sameServer(page, as: home),
+              SourceConfiguration.sameServer(url, as: home),
+              CloudShare(url.absoluteString) == nil,
+              ["mp4", "m4v", "mkv", "mov", "m3u8", "webm"].contains(url.pathExtension.lowercased()),
+              var ref = URLComponents(url: page, resolvingAgainstBaseURL: true) else { return nil }
+        ref.query = nil
+        ref.fragment = nil
+        guard let safe = ref.url else { return nil }
+        return ResolvedPlayback(url: url, headers: ["Referer": safe.absoluteString, "User-Agent": "CatTV/0.1.0 (iOS)"])
+    }
+
     public static func source(in html: String, page: URL) -> URL? {
         guard let expression = try? NSRegularExpression(pattern: #"<(?:video|audio|source)\b[^<>]*?\ssrc\s*=\s*["']([^"'<>]+)["']"#, options: .caseInsensitive) else { return nil }
         for match in expression.matches(in: html, range: NSRange(html.startIndex..., in: html)) {

@@ -22,10 +22,27 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
             }
         }
         catPawDirectory?.apply(to: &config)
+        let declared = config.sites.filter(\.isCatPawServer)
         if let routes = cspRoutes {
             for i in config.sites.indices {
                 let site = config.sites[i]
                 if let resolved = routes[site.key]?.resolved(site) { config.sites[i] = resolved }
+            }
+        }
+        // Only use an explicitly listed, unique HTTP module in this same
+        // subscription. Never guess an endpoint or pair unrelated saved accounts.
+        if !declared.isEmpty, let origin, let host = origin.host, !host.isEmpty {
+            let targets = declared.filter {
+                guard let endpoint = URL(string: $0.api) else { return false }
+                return SourceConfiguration.sameServer(endpoint, as: origin)
+            }
+            let pending = config.sites.filter(\.needsPlugin)
+            for match in CSPRouting.matches(sources: pending, targets: targets) {
+                guard let module = match.source.moduleKey, module == match.target.moduleKey,
+                      let index = config.sites.firstIndex(where: { $0.key == match.source.key }),
+                      let route = try? CSPRoute(source: match.source, target: match.target),
+                      let resolved = route.resolved(match.source) else { continue }
+                config.sites[index] = resolved
             }
         }
         return config

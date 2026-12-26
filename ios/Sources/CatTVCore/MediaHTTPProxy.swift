@@ -23,10 +23,10 @@ public actor MediaHTTPProxy {
     private var reverseRoutes: [URL: String] = [:]
     private var connections: [UUID: NWConnection] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
-    public init(origin: URL, headers: [String: String], session: URLSession? = nil, exposure: MediaProxyExposure = .loopback, cacheSegments: Bool = false, initialPlaylists: [URL: Data] = [:], trace: PlaybackTrace? = nil, cacheScope: String = "", cookies: [HTTPCookie] = []) {
+    public init(origin: URL, headers: [String: String], session: URLSession? = nil, exposure: MediaProxyExposure = .loopback, cacheSegments: Bool = false, initialPlaylists: [URL: Data] = [:], trace: PlaybackTrace? = nil, cacheScope: String = "", cookies: [HTTPCookie] = [], externalOnly: Bool = false) {
         self.trace = trace
         self.traceAddress = trace?.currentAddressID
-        self.externalOnly = !initialPlaylists.isEmpty
+        self.externalOnly = externalOnly || !initialPlaylists.isEmpty
         self.initialPlaylists = initialPlaylists
         self.origin = origin
         self.exposure = exposure
@@ -35,7 +35,9 @@ public actor MediaHTTPProxy {
         configuration.timeoutIntervalForRequest = 30
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
-        for cookie in cookies where MediaPolicy.matches(cookie, url: origin) {
+        // Playlist redirects may set cookies scoped to a child CDN or
+        // a segment path. The private jar enforces scope on every request.
+        for cookie in cookies where !initialPlaylists.isEmpty || MediaPolicy.matches(cookie, url: origin) {
             configuration.httpCookieStorage?.setCookie(cookie)
         }
         self.session = session ?? URLSession(configuration: configuration)
@@ -50,6 +52,7 @@ public actor MediaHTTPProxy {
     }
     public func start() async throws -> URL {
         guard !closed, listener == nil else { throw CancellationError() }
+        guard !externalOnly || CatPawDirectory.external(origin) else { throw SourceError.invalidURL }
         if exposure == .loopback { advertisedHost = "127.0.0.1" }
         else { advertisedHost = try LocalNetworkAddress.ipv4() }
         let parameters = NWParameters.tcp
@@ -116,6 +119,13 @@ public actor MediaHTTPProxy {
     private func accept(_ connection: NWConnection) {
         guard !closed, connections.count < 32 else { connection.cancel(); return }
         let id = UUID()
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled:
+                Task { await self?.cancelRequest(id) }
+            default: break
+            }
+        }
         connection.start(queue: queue)
         connections[id] = connection
         tasks[id] = Task { [weak self] in
@@ -123,6 +133,11 @@ public actor MediaHTTPProxy {
             await self.serve(connection, id: id)
         }
     }
+    private func cancelRequest(_ id: UUID) {
+        tasks[id]?.cancel()
+        connections[id]?.cancel()
+    }
+
     private func upstream(_ url: URL, method: String = "GET") -> URLRequest {
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -190,7 +205,12 @@ public actor MediaHTTPProxy {
             }
             if let data = initialPlaylists[url] {
                 let response = try playlist(data, base: playlistBases[url] ?? url, headOnly: first[0] == "HEAD")
-                if first[0] == "GET" { initialPlaylists.removeValue(forKey: url) }
+                // Keep validated VOD and variant selections stable across a seek.
+                // A live media playlist must instead advance on the next request.
+                if first[0] == "GET", data.range(of: Data("#EXT-X-ENDLIST".utf8)) == nil,
+                   data.range(of: Data("#EXT-X-STREAM-INF:".utf8)) == nil {
+                    initialPlaylists.removeValue(forKey: url)
+                }
                 responseStarted = true
                 try await send(response, connection)
                 return
@@ -249,16 +269,41 @@ public actor MediaHTTPProxy {
                 trace?.mark("播放列表返回网页")
                 throw SourceError.invalidURL
             }
-            var fields = "HTTP/1.1 \(response.statusCode) Status\r\nConnection: close\r\n"
+            // Some CDNs ignore Range and send the whole object. Only slice
+            // small, identity-encoded responses. Never scan a large file to seek.
+            let length = response.expectedContentLength
+            var slice: Range<Int>?
+            if response.statusCode == 200, (0...4_194_304).contains(length),
+               request.value(forHTTPHeaderField: "If-Range") == nil,
+               ["", "identity"].contains(response.value(forHTTPHeaderField: "Content-Encoding")?.lowercased() ?? ""),
+               let value = request.value(forHTTPHeaderField: "Range"),
+               let range = Self.requestedRange(value, length: Int(length)) {
+                if range.isEmpty {
+                    responseStarted = true
+                    try await send(Data("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */\(length)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), connection)
+                    return
+                }
+                slice = range
+            }
+            var fields = "HTTP/1.1 \(slice == nil ? response.statusCode : 206) Status\r\nConnection: close\r\n"
             for name in ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"] {
+                if slice != nil && ["Content-Length", "Content-Range", "Accept-Ranges"].contains(name) { continue }
                 if let value = response.value(forHTTPHeaderField: name), HeaderPolicy.isSendable(name: name, value: value) { fields += "\(name): \(value)\r\n" }
             }
-            let chunked = response.value(forHTTPHeaderField: "Content-Length") == nil && request.httpMethod != "HEAD"
+            if let slice {
+                fields += "Accept-Ranges: bytes\r\nContent-Range: bytes \(slice.lowerBound)-\(slice.upperBound - 1)/\(length)\r\nContent-Length: \(slice.count)\r\n"
+            }
+            let chunked = slice == nil && response.value(forHTTPHeaderField: "Content-Length") == nil && request.httpMethod != "HEAD"
             if chunked { fields += "Transfer-Encoding: chunked\r\n" }
             responseStarted = true
             try await send(Data((fields + "\r\n").utf8), connection)
             if request.httpMethod == "HEAD" { return }
-            try await pump(iterator, prefix: buffer, chunked: chunked, connection: connection)
+            let transfer = bytes.task
+            try await withTaskCancellationHandler {
+                try await pump(iterator, prefix: buffer, slice: slice, chunked: chunked, connection: connection)
+            } onCancel: {
+                transfer.cancel()
+            }
         } catch {
             if !Task.isCancelled { trace?.mark(responseStarted ? "媒体传输中断" : "代理未取得有效响应") }
             if !Task.isCancelled && !responseStarted {
@@ -268,16 +313,43 @@ public actor MediaHTTPProxy {
             }
         }
     }
-    // Keep per-byte AsyncBytes iteration off the proxy actor. A slow segment must
-    // not serialize reads from the new seek target or the audio playlist.
-    private nonisolated func pump<I: AsyncIteratorProtocol>(_ input: I, prefix: Data,
-        chunked: Bool, connection: NWConnection) async throws where I.Element == UInt8 {
+    static func requestedRange(_ raw: String, length: Int) -> Range<Int>? {
+        let value = raw.lowercased().trimmingCharacters(in: .whitespaces)
+        guard length >= 0, value.hasPrefix("bytes=") else { return nil }
+        let pair = value.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+        guard pair.count == 2, pair.allSatisfy({ $0.allSatisfy({ $0.isNumber }) }) else { return nil }
+        if pair[0].isEmpty {
+            guard let suffix = Int(pair[1]) else { return nil }
+            return max(0, length - suffix)..<length
+        }
+        guard let start = Int(pair[0]) else { return nil }
+        let end = pair[1].isEmpty ? Int.max : Int(pair[1])
+        guard let end, end >= start else { return nil }
+        guard start < length else { return length..<length }
+        return start..<(min(length - 1, end) + 1)
+    }
+
+    // Keep AsyncBytes iteration off the actor and specialize the hot path.
+    private nonisolated func pump(_ input: URLSession.AsyncBytes.AsyncIterator, prefix: Data,
+        slice: Range<Int>?, chunked: Bool, connection: NWConnection) async throws {
         var iterator = input
         var bytes = Array(prefix)
+        var remaining = Int.max
+        if let slice {
+            bytes = Array(prefix.dropFirst(slice.lowerBound).prefix(slice.count))
+            var skip = max(0, slice.lowerBound - prefix.count)
+            while skip > 0 {
+                if skip % 8192 == 0 { try Task.checkCancellation() }
+                guard try await iterator.next() != nil else { throw URLError(.badServerResponse) }
+                skip -= 1
+            }
+            remaining = slice.count - bytes.count
+        }
         bytes.reserveCapacity(65_536)
         var threshold = 8_192
-        while let byte = try await iterator.next() {
+        while remaining > 0, let byte = try await iterator.next() {
             bytes.append(byte)
+            remaining -= 1
             if bytes.count >= threshold {
                 try Task.checkCancellation()
                 try await sendBody(Data(bytes), chunked: chunked, connection)
@@ -286,6 +358,7 @@ public actor MediaHTTPProxy {
             }
         }
         try Task.checkCancellation()
+        if slice != nil && remaining > 0 { throw URLError(.badServerResponse) }
         if !bytes.isEmpty { try await sendBody(Data(bytes), chunked: chunked, connection) }
         if chunked { try await send(Data("0\r\n\r\n".utf8), connection) }
     }

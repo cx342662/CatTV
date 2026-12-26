@@ -198,6 +198,7 @@ final class PlaybackModel: ObservableObject {
     private var polling: Task<Void, Never>?
     private var mediaURL: URL?
     private var wantedPosition: Double?
+    private var seekID = UUID()
     private var pausedByUser = false
     private var hasItem: Bool { engine != nil || player.currentItem != nil }
     var currentSeconds: Double { engine?.position ?? player.currentTime().seconds }
@@ -471,7 +472,8 @@ final class PlaybackModel: ObservableObject {
         let http = trace.failedHTTP ?? status.flatMap { (400...599).contains($0) ? $0 : nil }
         if let http {
             trace.mark("请求失败 HTTP \(http)")
-            if [401,403,404,410].contains(http), !refreshed, source?.type == 4, recovery.remaining > 0,
+            if [401,403,404,410].contains(http), !refreshed,
+               source?.type == 4 || source?.isCatPawDirectory == true, recovery.remaining > 0,
                enabled("autoAddress") {
                 refreshed = true
                 recovery.remaining -= 1
@@ -526,10 +528,6 @@ final class PlaybackModel: ObservableObject {
         detachItem()
         clearPreload()
         cancelWebParsing()
-        let previous = proxy
-        proxy = nil
-        usingLANProxy = false
-        Task { await previous?.stop() }
         endAudio()
         currentEpisode = episode
         elapsedSeconds = position.isFinite ? max(0, position) : 0
@@ -627,7 +625,15 @@ final class PlaybackModel: ObservableObject {
         observation = nil
         releaseEngine()
         player.pause()
+        player.currentItem?.cancelPendingSeeks()
         player.replaceCurrentItem(with: nil)
+        // Switching episodes and routes can spend time in a new resolver.
+        // Stop stale segment requests now instead of after the new player opens.
+        if let previous = proxy {
+            proxy = nil
+            usingLANProxy = false
+            Task { await previous.stop() }
+        }
         currentEpisode = nil
         isPlaying = false
     }
@@ -684,6 +690,8 @@ final class PlaybackModel: ObservableObject {
         trackRestore = nil
         engine?.disposePlayback()
         engine = nil
+        seekID = UUID()
+        resumeSeekPending = false
         mediaURL = nil
         wantedPosition = nil
         pausedByUser = false
@@ -720,7 +728,7 @@ final class PlaybackModel: ObservableObject {
         }
     }
     private func track(seconds: Double, duration: Double, episode: Episode, running: Bool) {
-        guard seconds.isFinite else { return }
+        guard seconds.isFinite, !resumeSeekPending else { return }
         elapsedSeconds = seconds
         if !isLive, !resolving, !resumeSeekPending, running {
             if !skipIntroApplied, duration.isFinite, duration > 0 {
@@ -929,11 +937,11 @@ final class PlaybackModel: ObservableObject {
                 var playlists: [URL: Data] = [:]
                 if let choice {
                     guard !Task.isCancelled, token == expected, resources.indices.contains(choice) else { return }
-                    resource = resources[choice]
+                    (resource, playlists) = try await resolver.prepareChoice(resources[choice], site: source, line: line.name, trace: trace)
                 } else if source.hasBiliPlayer {
                     resource = try await BiliPlayback.resolve(video: video, episode: episode, series: source.platform == .series)
                 } else {
-                    (resource, playlists) = try await resolver.prepare(site: source, episode: episode, line: line.name, parser: selectedParser, trace: trace)
+                    (resource, playlists) = try await resolver.prepare(site: source, episode: episode, line: line.name, parser: selectedParser, trace: trace, allowBackup: enabled("autoAddress"))
                 }
                 guard !Task.isCancelled, token == expected else { return }
                 CatalogTimings.shared.attach(trace, site: source, videoID: video.id)
@@ -964,7 +972,7 @@ final class PlaybackModel: ObservableObject {
                 else {
                     let created = MediaHTTPProxy(origin: resource.url, headers: resource.headers, exposure: useLANProxy ? .localNetwork : .loopback, cacheSegments: cache, initialPlaylists: playlists, trace: trace,
                                                  cacheScope: [source.key, source.api, resource.line, resource.url.absoluteString].joined(separator: "\n"),
-                                                 cookies: resource.cookies)
+                                                 cookies: resource.cookies, externalOnly: source.isCatPawDirectory || source.isDirectoryFeed)
                     do { url = try await created.start() }
                     catch { await created.stop(); throw error }
                     nextProxy = created
@@ -1069,15 +1077,7 @@ final class PlaybackModel: ObservableObject {
         }
         guard player.openMedia(url, prepared: item) else { throw SourceError.invalidURL }
         monitorOpening(episode)
-        resumeSeekPending = position.isFinite && position > 0
-        if resumeSeekPending {
-            player.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self, self.player.currentItem === item else { return }
-                    self.resumeSeekPending = false
-                }
-            }
-        }
+        if position.isFinite && position > 0 && !isLive { seekSystem(item, to: position) }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
                 guard let self, self.player.currentItem === item else { return }
@@ -1097,12 +1097,37 @@ final class PlaybackModel: ObservableObject {
               duration.isFinite, duration > 0 else { return 0 }
         return duration
     }
+    private func seekSystem(_ item: AVPlayerItem, to target: Double) {
+        let id = UUID()
+        seekID = id
+        resumeSeekPending = true
+        wantedPosition = target
+        item.cancelPendingSeeks()
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600)) { [weak self] finished in
+            Task { @MainActor [weak self] in
+                guard let self, self.player.currentItem === item, self.seekID == id else { return }
+                self.resumeSeekPending = false
+                self.wantedPosition = nil
+                if finished {
+                    self.requestedPosition = target
+                    let actual = item.currentTime().seconds
+                    self.elapsedSeconds = actual.isFinite ? max(0, actual) : target
+                }
+                self.trace.mark(finished ? "定位完成" : "定位中断")
+            }
+        }
+    }
+
     func seek(seconds: Double) {
         guard !isLive, !resolving, seconds.isFinite, durationSeconds > 0 else { return }
         let target = min(durationSeconds, max(0, seconds))
         wantedPosition = nil
         trace.mark("拖动至 " + String(Int(min(target, 1e9))) + " 秒")
-        driver.jump(to: target)
+        if engine == nil, let item = player.currentItem {
+            seekSystem(item, to: target)
+        } else {
+            driver.jump(to: target)
+        }
     }
     func sameEpisode(on target: PlaybackLine) -> Episode? {
         guard !isLive, selectedFiles == nil, let currentEpisode, let line, let video else { return nil }
@@ -1202,7 +1227,7 @@ final class PlaybackModel: ObservableObject {
         onProgress = { _, seconds in ProgressClock.save(seconds, for: key) }
         try play(url: file, episode: batch.line.episodes[index], position: ProgressClock.read(key))
     }
-    func playLibraryMedia(_ resource: ResolvedPlayback, title: String, progressKey: String? = nil) async throws {
+    func playLibraryMedia(_ resource: ResolvedPlayback, title: String, progressKey: String? = nil, publicLink: Bool = false) async throws {
         guard resource.needsProxy else {
             try playPersonalMedia(resource.url, title: title, progressKey: progressKey)
             return
@@ -1211,7 +1236,7 @@ final class PlaybackModel: ObservableObject {
         let session = PlaybackTrace()
         session.describe(headers: resource.headers)
         session.mark("启动媒体库代理")
-        let local = MediaHTTPProxy(origin: resource.url, headers: resource.headers, session: FileLibrary.session(), trace: session, cookies: resource.cookies)
+        let local = MediaHTTPProxy(origin: resource.url, headers: resource.headers, session: publicLink ? nil : FileLibrary.session(), trace: session, cookies: resource.cookies, externalOnly: publicLink)
         do {
             let url = try await local.start()
             try Task.checkCancellation()

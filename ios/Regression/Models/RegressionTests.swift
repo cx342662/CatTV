@@ -489,8 +489,11 @@ final class RegressionTests: XCTestCase {
         try await waitUntil { model.outputConfirmed && model.hasVideoOutput && model.elapsedSeconds > 0 }
         XCTAssertEqual(model.kernel, .system)
         XCTAssertTrue(canvas.videoLayer.isReadyForDisplay)
+        model.seek(seconds: 7)
+        model.seek(seconds: 1)
         model.seek(seconds: 9)
-        try await waitUntil { model.currentSeconds > 10 && model.hasVideoOutput }
+        try await waitUntil { model.currentSeconds > 10 && model.hasVideoOutput && model.elapsedSeconds >= 9 }
+        XCTAssertTrue(model.trace.report.contains("定位完成"))
         let report = model.trace.report
         XCTAssertTrue(report.contains("视频首帧输出"))
         XCTAssertTrue(report.contains("206"))
@@ -1079,6 +1082,14 @@ final class RegressionTests: XCTestCase {
         _ = try await browser.web.evaluateJavaScript("document.body.insertAdjacentHTML('beforeend','<span title=Episode03.mp4>Episode…</span>')")
         let updatedFiles = try await ShareDirectory.read(browser.web, at: url)
         XCTAssertTrue(updatedFiles.contains { $0.name == "Episode03.mp4" })
+        _ = try await browser.web.evaluateJavaScript("""
+        document.body.insertAdjacentHTML('beforeend',
+            '<button data-name="Series.S01E04.mkv"><span>Series…04.mkv</span></button>' +
+            '<button aria-label="Series.S01E05.mkv"><span>Series…06.mkv</span></button>' +
+            '<button data-name="Series.S01E07.mkv" title="Series.S02E07.mkv">Series…07.mkv</button>')
+        """)
+        let expanded = try await ShareDirectory.read(browser.web, at: url)
+        XCTAssertEqual(expanded.filter { $0.name.hasPrefix("Series") }.map { $0.name }, ["Series.S01E04.mkv"])
         let clean = await ShareDirectory.changed(browser.web, at: url)
         XCTAssertFalse(clean)
         let count = "document.querySelectorAll('video').length"

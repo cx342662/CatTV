@@ -247,8 +247,13 @@ final class SpotlightTests: XCTestCase {
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "spotlight-")).firstMatch.exists)
         XCTAssertTrue(app.buttons["enable-immersive"].exists)
         capture(app, "dark-grid-relaunch")
-        app.buttons["nav-following"].tap()
-        XCTAssertTrue(app.navigationBars["追剧"].waitForExistence(timeout: 15))
+        let records = app.buttons["nav-records"]
+        XCTAssertTrue(records.waitForExistence(timeout: 15))
+        records.tap()
+        let following = app.buttons["nav-following"]
+        XCTAssertTrue(following.waitForExistence(timeout: 15))
+        following.tap()
+        XCTAssertTrue(app.navigationBars["记录"].waitForExistence(timeout: 15))
         let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "CI Fixture Video")).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 20))
         capture(app, "following-relaunch")

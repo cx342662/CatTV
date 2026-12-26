@@ -46,9 +46,9 @@ public extension SourceSite {
                 // This class serves multiple different catalogs. A class name alone
                 // cannot identify which AppV7 config a server exposes.
                 guard value != "wexappv7" else { return nil }
-                return Self.cspModule(value)
+                return Self.directoryModule(Self.cspModule(value))
             }
-            return Self.appV7Modules[module] ?? module
+            return Self.appV7Modules[module] ?? Self.directoryModule(module)
         }
         if api.hasPrefix("catpaw:"), isCatPawDirectory { return String(api.dropFirst(7)).lowercased() }
         guard isCSP else { return nil }
@@ -64,7 +64,16 @@ public extension SourceSite {
             guard let suffix = names.first(where: { label.hasPrefix($0.key) })?.value else { return nil }
             return "appv7" + suffix
         }
-        return Self.cspModule(value)
+        return Self.directoryModule(Self.cspModule(value))
+    }
+
+    static func directoryModule(_ value: String) -> String {
+        switch value {
+        case "qiwei", "aiqwmkv": return "qwmkv"
+        case "panku": return "pianku"
+        case "123pan", "aipan1me": return "pan123ziyuan"
+        default: return value
+        }
     }
 
     internal static func cspModule(_ value: String) -> String {

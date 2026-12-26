@@ -87,4 +87,21 @@ final class CatPawFeedTests: XCTestCase {
             XCTFail("Invalid playlist")
         } catch is SourceError {}
     }
+
+    func testSecondLineAllowsFeedWithOpaqueFirstManifest() async throws {
+        let source = "https://feeds.invalid/api.php/provide/vod/"
+        let feeds = try await CatPawDirectory.discoverFeeds([source]) { _, _ in
+            Data(#"{"list":[{"vod_id":"42","vod_name":"Series","vod_play_from":"A$$$B","vod_play_url":"01$https://media.invalid/stream?id=1$$$01$https://media.invalid/backup.mp4"}]}"#.utf8)
+        }
+        XCTAssertEqual(feeds.map(\.absoluteString), [source])
+        let raw = #"{"sites":[{"key":"catpaw.feed.feeds.invalid","type":1,"api":"https://feeds.invalid/api.php/provide/vod/"}]}"#
+        let site = try XCTUnwrap(SourceConfiguration.decode(Data(raw.utf8)).sites.first)
+        let repo = CatalogRepository(directoryReader: { request in
+            XCTAssertEqual(request.url?.query, "id=1")
+            return Data("#EXTM3U\n#EXTINF:4,\npart.ts\n#EXT-X-ENDLIST\n".utf8)
+        })
+        let part = Episode(id: 0, name: "01", address: "https://media.invalid/stream?id=1")
+        let (media, lists) = try await PlaybackResolver(repository: repo).prepare(site: site, episode: part, line: "A")
+        XCTAssertNotNil(lists[media.url])
+    }
 }

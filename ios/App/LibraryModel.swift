@@ -81,7 +81,8 @@ final class LibraryModel: ObservableObject {
     }
     func matchTargets(episodesOnly: Bool) -> [SourceSite] {
         automaticFeatureSources.filter { site in
-            !episodesOnly || site.catPawHasEpisodes || (!site.isCatPawDirectory && !site.isHuBan)
+            // Directory pages can carry both SID/NID episodes and drive links.
+            !episodesOnly || site.isCatPawDirectory || !site.isHuBan
         }
     }
     func matchingSources(_ video: Video, episodesOnly: Bool = false,

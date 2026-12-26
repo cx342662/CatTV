@@ -22,7 +22,7 @@ enum ShareDirectory {
         const state = {dirty:false};
         const observer = new MutationObserver(() => { state.dirty = true; });
         observer.observe(document.documentElement, {childList:true, subtree:true, characterData:true,
-            attributes:true, attributeFilter:['hidden','aria-hidden','title','data-name']});
+            attributes:true, attributeFilter:['hidden','aria-hidden','aria-label','title','data-name']});
         globalThis.catTVListing = state;
     }
     globalThis.catTVListing.dirty = false;
@@ -32,9 +32,23 @@ enum ShareDirectory {
         const node = items[pos];
         if (!(node instanceof HTMLElement) || node.childElementCount || !node.getClientRects().length) continue;
         const label = node.innerText.trim();
-        const title = (node.getAttribute('title') || '').trim();
-        const name = title && label && /(?:…|\.\.\.)/.test(label) &&
-            title.startsWith(label.split(/…|\.\.\./)[0]) ? title : label;
+        let name = label;
+        const parts = label.split(/…|\.\.\./);
+        if (parts.length === 2 && parts[0]) {
+            // Prefer a complete name only when it agrees with the visible
+            // prefix and suffix. Never search the whole row or click a sibling.
+            const candidates = new Set();
+            for (const owner of [node, node.parentElement]) {
+                if (!owner || (owner !== node && owner.childElementCount !== 1)) continue;
+                for (const attr of ['title', 'data-name', 'aria-label']) {
+                    const value = (owner.getAttribute(attr) || '').trim();
+                    if (value && value.startsWith(parts[0]) && value.endsWith(parts[1]) &&
+                        !/(?:…|\.\.\.)/.test(value)) candidates.add(value);
+                }
+            }
+            if (candidates.size !== 1) continue;
+            name = candidates.values().next().value;
+        }
         if (!name || name.length>220 || !/\.(mp4|mov|m4v|mkv|avi|ts|webm|flv|wmv|m2ts|mpeg|mpg)$/i.test(name)) continue;
         if (/[\r\n/:\\]/.test(name) || node.closest('form,[contenteditable],[hidden],[inert],[aria-hidden="true"],[disabled],a[download],label')) continue;
         const style = getComputedStyle(node);

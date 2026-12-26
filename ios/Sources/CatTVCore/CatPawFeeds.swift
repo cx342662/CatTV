@@ -37,9 +37,14 @@ extension CatPawDirectory {
                 try Task.checkCancellation()
                 guard data.count <= 2_000_000, let response = try? JSONDecoder().decode(CatalogResponse.self, from: VODResponse.normalize(data)) else { continue }
                 let found = response.videos.prefix(20).contains { video in
-                    guard !video.name.isEmpty, let first = video.firstFeature,
-                          let url = URL(string: first.episode.address), external(url) else { return false }
-                    return ["m3u8", "mp4", "m4v", "mov", "mkv"].contains(url.pathExtension.lowercased())
+                    guard !video.name.isEmpty else { return false }
+                    // A broken first rendition should not hide other direct lines.
+                    return video.lines.prefix(24).contains { line in
+                        line.featureEpisodes.prefix(8).contains { episode in
+                            guard let url = URL(string: episode.address), external(url) else { return false }
+                            return ["m3u8", "mp4", "m4v", "mov", "mkv"].contains(url.pathExtension.lowercased())
+                        }
+                    }
                 }
                 if found { verified.append(base) }
             } catch { try Task.checkCancellation() }

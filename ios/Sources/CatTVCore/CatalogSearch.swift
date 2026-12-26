@@ -21,12 +21,17 @@ public struct SearchSourceResult: Identifiable, Sendable {
     public let failure: String?
     public var id: String { site.key }
 
+    static func searchTitle(_ text: String) -> String {
+        let suffix = #"(?:[（(【\[]\s*(?:臻彩|杜比视界|原画|超高清|蓝光|高清|4k|2160p|1080p|hdr10\+?|hdr|uhd|sdr)(?:[\s+·./_-]+(?:4k|hdr10\+?|hdr|sdr|uhd|原画|臻彩|杜比视界|2160p|1080p))*\s*[）)】\]]\s*)+$"#
+        let clean = HTMLSummary.plainText(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.replacingOccurrences(of: suffix, with: "", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     public func editions(for item: Video) -> [Video] {
         guard !site.isDouban, !site.isWidgetFeed else { return [] }
         func base(_ text: String) -> String {
-            let suffix = #"(?:[（(【\[]\s*(?:臻彩|杜比视界|原画|超高清|蓝光|高清|4k|2160p|1080p|hdr10\+?|hdr|uhd|sdr)(?:[\s+·./_-]+(?:4k|hdr10\+?|hdr|sdr|uhd|原画|臻彩|杜比视界|2160p|1080p))*\s*[）)】\]]\s*)+$"#
-            let clean = HTMLSummary.plainText(text).trimmingCharacters(in: .whitespacesAndNewlines)
-            return clean.replacingOccurrences(of: suffix, with: "", options: [.regularExpression, .caseInsensitive])
+            Self.searchTitle(text)
                 .folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))
                 .filter { !$0.isWhitespace && !"·・:：,，!！?？-—".contains($0) }
         }
@@ -52,6 +57,27 @@ public struct SearchSourceResult: Identifiable, Sendable {
         }
         let filtered = SearchSourceResult(site: site, videos: remaining, failure: failure)
         return filtered.featureMatch(for: item) ?? (remaining.count == 1 ? remaining.first : nil)
+    }
+
+    // Check episode availability before resolving title ambiguity. Two editions
+    // can have the same title but only one may actually carry the requested episode.
+    public func recoveryMatch(for item: Video, episode: Episode, season: Int?, excluding attempted: Set<String>)
+        -> (video: Video, line: PlaybackLine, episode: Episode)? {
+        let sameSite = attempted.contains(LibraryIdentity.video(source: site, videoID: item.id))
+        var matches = [(video: Video, line: PlaybackLine, episode: Episode)]()
+        for candidate in editions(for: item) {
+            guard !attempted.contains(LibraryIdentity.video(source: site, videoID: candidate.id)) else { continue }
+            for line in candidate.playbackLines(season: season).compactMap(\.mediaOnly) {
+                guard !PlaybackLine.isPreview(line.name),
+                      let same = candidate.equivalentEpisode(to: episode, season: season, on: line),
+                      !PlaybackLine.isPreview(same.name), !(sameSite && same.address == episode.address) else { continue }
+                matches.append((candidate, line, same))
+                break
+            }
+        }
+        let filtered = SearchSourceResult(site: site, videos: matches.map { $0.video }, failure: failure)
+        guard let choice = filtered.recoveryEdition(for: item, excluding: attempted) else { return nil }
+        return matches.first { $0.video.id == choice.id }
     }
 
     public func featureMatch(for item: Video) -> Video? {
@@ -83,7 +109,8 @@ public actor CatalogSearch {
     public func search(sites: [SourceSite], keyword: String, concurrency: Int = 3,
                        verifying item: Video? = nil,
                        onResult: (@MainActor @Sendable (SearchSourceResult) -> Void)? = nil) async throws -> [SearchSourceResult] {
-        let keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let keyword = item == nil ? keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+            : SearchSourceResult.searchTitle(keyword)
         guard !keyword.isEmpty else { return [] }
         let sources = sites.filter(\.permitsSearch)
         let repository = repository

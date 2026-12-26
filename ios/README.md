@@ -55,19 +55,16 @@ JAR、QuickJS、Python 爬虫运行时及宿主桥未移植。root parses 已实
 
 ## 构建与测试
 
-macOS 安装 Xcode、命令行工具和 XcodeGen 后，从仓库根执行：
+在已有 Xcode、Python 3 和 XcodeGen 的 Mac 上，从仓库根目录运行。第一条命令只检查设备 SDK 与构建号，第二条命令执行核心测试、准备依赖、编译并检查未签名包。
 
 ```sh
-swift ios/scripts/prepare-app-icon.swift
-swift ios/scripts/generate-test-video.swift
-bash ios/scripts/prepare-engines.sh
-cd ios
-swift test
-xcodegen generate
-xcodebuild -project CatTV.xcodeproj -scheme CatTV -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO build
+python3 ios/scripts/xcode-ci.py device
+python3 ios/scripts/xcode-ci.py device --build
 ```
 
-独立工作流 `.github/workflows/ios-build.yml` 执行核心测试、模拟器编译、应用导航 UI 测试、无签名设备 Release 编译及 IPA 打包。每个提交以自己的 Actions 结果为准，不能沿用旧提交的成功状态。
+构建需要 SwiftSoup 和项目锁定校验值的播放器依赖，缺少缓存时会联网获取。脚本不安装工具，不修改全局 Xcode 选择，不推送源码。验证后的 IPA 和同名 JSON 报告位于 `ios/build/unsigned/`。同一构建号再次成功时会替换该目录中同名产物。
+
+在 Windows 上可使用 GitHub Actions 的 `iOS build and unsigned package` 工作流。它构建远程提交，无法直接读取 Windows 未提交的改动。设备包、iPhone 导航、回归和 iPad 布局分开运行。下载 `CatTV-iOS-unsigned` 后核对报告中的提交、构建号和 SHA-256。打包成功不代表模拟器或真机测试通过。
 
 ## IPA 签名和安装
 

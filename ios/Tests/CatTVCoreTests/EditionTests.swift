@@ -86,11 +86,14 @@ final class EditionTests: XCTestCase {
     }
 
     func testDriveFolderDoesNotHidePlayableAlternatives() throws {
-        let body = #"{"url":"https://pan.quark.cn/s/sample","playUrls":[{"name":"原画","url":"https://cdn.invalid/v.m3u8"},{"name":"预告片","url":"https://cdn.invalid/trailer.mp4"}]}"#
+        let body = #"{"url":"https://pan.quark.cn/s/sample","header":{"Cookie":"folder=private","User-Agent":"Media"},"playUrls":[{"name":"原画","url":"https://cdn.invalid/v.m3u8"},{"name":"预告片","url":"https://cdn.invalid/trailer.mp4"}]}"#
         let result = try JSONDecoder().decode(PlaybackDescriptor.self, from: Data(body.utf8))
         XCTAssertEqual(result.shares.map(\.provider), [.quark])
         XCTAssertEqual(result.choices.map(\.address), ["https://cdn.invalid/v.m3u8"])
         XCTAssertEqual(result.url, "https://cdn.invalid/v.m3u8")
+        XCTAssertNil(result.header)
+        XCTAssertNil(result.headers?["Cookie"])
+        XCTAssertEqual(result.headers?["User-Agent"]?.text, "Media")
         for empty in ["null", "\"\""] {
             let nested = #"{"url":\#(empty),"data":{"url":"https://cdn.invalid/v.mp4","parse":0}}"#
             let media = try JSONDecoder().decode(PlaybackDescriptor.self, from: Data(nested.utf8))
@@ -104,5 +107,45 @@ final class EditionTests: XCTestCase {
         XCTAssertTrue(result.choices.isEmpty)
         XCTAssertEqual(result.shares.map(\.provider), [.quark, .ali, .drive115])
         XCTAssertThrowsError(try PlaybackResolver.direct(result.choices, base: nil, headers: [:], declared: [:]))
+    }
+
+    func testMatchEpisodeBeforeChoosingBetweenEditions() throws {
+        let config = #"{"sites":[{"key":"a","type":1,"api":"https://example.invalid/api"}]}"#
+        let site = try XCTUnwrap(SourceConfiguration.decode(Data(config.utf8)).sites.first)
+        let videos = try page(#"""
+        {"vodList":[{"vodId":"1","vodName":"雪中悍刀行（4K）","vodYear":2021,"vodPlayFrom":"线路1","vodPlayUrl":"第1集$first"},
+        {"vodId":"2","vodName":"雪中悍刀行","vodYear":2021,"vodPlayFrom":"线路1","vodPlayUrl":"第02集$second"},
+        {"vodId":"3","vodName":"雪中悍刀行","vodYear":2021,"vodPlayFrom":"线路1","vodPlayUrl":"第01集$playable"},
+        {"vodId":"4","vodName":"雪中悍刀行","vodYear":1990,"vodPlayFrom":"线路1","vodPlayUrl":"第1集$wrong"}]}
+        """#)
+        let result = SearchSourceResult(site: site, videos: videos, failure: nil)
+        let original = try XCTUnwrap(videos.first)
+        let episode = try XCTUnwrap(original.firstFeature?.episode)
+        let tried = Set([LibraryIdentity.video(source: site, videoID: original.id)])
+        XCTAssertEqual(SearchSourceResult.searchTitle(original.name), "雪中悍刀行")
+        XCTAssertEqual(result.recoveryMatch(for: original, episode: episode, season: nil, excluding: tried)?.episode.address, "playable")
+        XCTAssertNil(result.recoveryMatch(for: original, episode: episode, season: 3, excluding: tried))
+    }
+
+    func testNestedPlayableFileTakesPriorityOverDriveWithoutLeakingFolderHeaders() throws {
+        let body = #"{"url":"https://pan.quark.cn/s/demo123","header":{"Cookie":"folder=private"},"data":{"parse":0,"playUrls":[{"name":"原画","url":"https://cdn.invalid/main.m3u8","headers":"{\"Referer\":\"https://page.invalid/\"}"},{"name":"预告片","url":"https://cdn.invalid/preview.mp4"}]}}"#
+        let parsed = try JSONDecoder().decode(PlaybackDescriptor.self, from: Data(body.utf8))
+        XCTAssertEqual(parsed.shares.map(\.provider), [.quark])
+        XCTAssertEqual(parsed.choices.map(\.address), ["https://cdn.invalid/main.m3u8"])
+        XCTAssertNil(parsed.header)
+        XCTAssertNil(parsed.headers?["Cookie"])
+        let result = try PlaybackResolver.direct(parsed.choices, base: URL(string:"https://site.invalid/api"), headers: [:], declared: [:])
+        XCTAssertEqual(result.referer, "https://page.invalid/")
+        XCTAssertNil(result.cookie)
+    }
+
+    func testDriveMetadataDoesNotResolveAsVideo() throws {
+        for suffix in [#""data":{"poster":"https://media.invalid/demo.jpg"}"#,
+                       #""parse":1,"data":{"url":"https://other.invalid/parse"}"#] {
+            let body = #"{"url":"https://pan.quark.cn/s/demo123",\#(suffix)}"#
+            let parsed = try JSONDecoder().decode(PlaybackDescriptor.self, from: Data(body.utf8))
+            XCTAssertTrue(parsed.choices.isEmpty)
+            XCTAssertEqual(parsed.shares.map(\.provider), [.quark])
+        }
     }
 }

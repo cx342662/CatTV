@@ -63,7 +63,7 @@ public extension SourceSite {
         switch extra {
         case .string(let value): candidates.append(value)
         case .object(let values):
-            for key in ["api", "url", "baseUrl", "host"] {
+            for key in ["api", "url", "baseUrl", "baseURL", "host"] {
                 if let value = values[key]?.text { candidates.append(value) }
             }
         default: break
@@ -117,8 +117,14 @@ public extension SourceSite {
             } else if case .string(let text) = options, known { raw = text }
             let explicit = raw.flatMap { try? ConfigurationImport.address($0, relativeTo: baseURL) } == candidate
             let inferred = Self.inferredType(candidate)
-            if CatPawAPI.base(candidate), (directURL == candidate || explicit || known),
+            if CatPawAPI.base(candidate),
                let native = try? CSPRouting.direct(candidate, type: 4, name: name) {
+                // Some CSP subscriptions put the complete HTTP module in
+                // ext.url/baseUrl or the ext string. Require the same service
+                // and a matching module for these otherwise ambiguous fields.
+                let matchingModule = isCSP && moduleKey != nil && moduleKey == native.moduleKey
+                    && baseURL.map { SourceConfiguration.sameServer(candidate, as: $0) } == true
+                guard directURL == candidate || explicit || known || matchingModule else { continue }
                 var resolved = native
                 resolved.key = self.key
                 resolved.searchable = self.searchable

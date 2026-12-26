@@ -13,6 +13,7 @@ final class CSPWebSession: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var canGoBack = false
     @Published private(set) var notice: String?
     @Published var selected: CloudShare?
+    @Published var media: ResolvedPlayback?
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -61,6 +62,14 @@ final class CSPWebSession: NSObject, ObservableObject, WKNavigationDelegate {
             decisionHandler(.cancel)
             return
         }
+        if action.navigationType == .linkActivated, action.request.httpMethod == "GET",
+           let page = webView.url, let resource = StaticMedia.publicLink(url, page: page, home: origin) {
+            decisionHandler(.cancel)
+            web.pauseAllMediaPlayback(completionHandler: nil)
+            notice = nil
+            media = resource
+            return
+        }
         if action.targetFrame == nil {
             decisionHandler(.cancel)
             if action.navigationType == .linkActivated { web.load(action.request) }
@@ -71,6 +80,7 @@ final class CSPWebSession: NSObject, ObservableObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         generation = UUID()
+        media = nil
         links = []
         notice = nil
     }
@@ -123,6 +133,8 @@ struct CSPWebsite: View {
     let home: URL
     let title: String
     @StateObject private var session = CSPWebSession()
+    @EnvironmentObject private var playback: PlaybackModel
+    @State private var playing = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -150,7 +162,18 @@ struct CSPWebsite: View {
         }
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .onAppear { session.open(home) }
-        .onDisappear { if session.selected == nil { session.stop() } }
+        .onDisappear { if session.selected == nil && !playing { session.stop() } }
+        .task(id: session.media?.url) {
+            guard let resource = session.media else { return }
+            do {
+                try await playback.playLibraryMedia(resource, title: title, publicLink: true)
+                playing = true
+            } catch {
+                if !Task.isCancelled { session.notice = "无法打开此视频，请检查站点是否允许直接播放。" }
+            }
+            if session.media?.url == resource.url { session.media = nil }
+        }
+        .fullScreenCover(isPresented: $playing, onDismiss: { playback.stop() }) { ExpandedPlayer() }
         .fullScreenCover(item: $session.selected) { share in
             DriveSheet(share: share, choices: session.links)
         }

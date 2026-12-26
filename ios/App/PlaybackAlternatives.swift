@@ -7,7 +7,6 @@ final class PlaybackAlternatives {
     weak var history: UserLibrary?
     private weak var library: LibraryModel?
     private weak var routes: FeatureRoutes?
-    private let chart: Bool
     private var results: [SearchSourceResult]?
 
     init(owner: UUID, history: UserLibrary, library: LibraryModel, routes: FeatureRoutes?) {
@@ -15,24 +14,34 @@ final class PlaybackAlternatives {
         self.history = history
         self.library = library
         self.routes = routes
-        chart = routes != nil
     }
 
     func choices(for item: Video) async -> [SearchSourceResult] {
-        if chart {
-            if routes?.searching == true {
+        if let routes {
+            if routes.searching == true {
                 for _ in 0..<40 {
-                    guard routes?.searching == true, !Task.isCancelled else { break }
+                    guard routes.searching == true, !Task.isCancelled else { break }
                     try? await Task.sleep(nanoseconds: 100_000_000)
                 }
             }
-            return routes?.choices ?? []
+            // The chart may still contain only the failed edition. Keep its
+            // verified results, but let a cancelled/empty chart recover too.
+            let count = routes.choices.reduce(0) { $0 + $1.videos.count }
+            if count > 1 || (count == 1 && !routes.searching && routes.failures == 0) {
+                return routes.choices
+            }
         }
         if let results { return results }
-        guard let library else { return [] }
+        let existing = routes?.choices ?? []
+        guard !Task.isCancelled, let library else { return existing }
+        await library.waitForCatPaw()
+        guard !Task.isCancelled else { return [] }
         let matches = (try? await library.matchingSources(item)) ?? []
-        if !Task.isCancelled { results = matches }
-        return matches
+        guard !Task.isCancelled else { return [] }
+        let current = routes?.choices ?? existing
+        let combined = matches + current.filter { prior in !matches.contains(where: { $0.id == prior.id }) }
+        if !combined.isEmpty { results = combined }
+        return combined
     }
 }
 
@@ -73,16 +82,8 @@ struct MatchingEpisode: Identifiable {
                            season: Int?, excluding: Set<String>) -> [MatchingEpisode] {
         results.compactMap { result in
             guard !result.site.hasBiliPlayer, result.site.platform == nil,
-                  let replacement = result.recoveryEdition(for: video, excluding: excluding) else { return nil }
-            for line in replacement.playbackLines(season: season).compactMap(\.mediaOnly) {
-                if !PlaybackLine.isPreview(line.name),
-                   let same = replacement.equivalentEpisode(to: episode, season: season, on: line),
-                   !PlaybackLine.isPreview(same.name),
-                   !(same.address == episode.address && excluding.contains(LibraryIdentity.video(source: result.site, videoID: video.id))) {
-                    return MatchingEpisode(session: session, site: result.site, video: replacement, line: line, episode: same)
-                }
-            }
-            return nil
+                  let match = result.recoveryMatch(for: video, episode: episode, season: season, excluding: excluding) else { return nil }
+            return MatchingEpisode(session: session, site: result.site, video: match.video, line: match.line, episode: match.episode)
         }
     }
 }

@@ -97,6 +97,13 @@ public struct SourceConfiguration: Codable, Equatable, Sendable {
                ["json", "txt"].contains(address.pathExtension.lowercased()) {
                 configuration.sites[index].ext = .string(address.absoluteString)
             }
+            // Flat CatPaw manifests sometimes declare type 4 explicitly. A
+            // /spider/<module>/3 base uses lifecycle POSTs, not generic T4 GETs.
+            if configuration.sites[index].type == 4, configuration.sites[index].ext == nil,
+               let baseURL, let endpoint = URL(string: configuration.sites[index].api),
+               CatPawAPI.base(endpoint), sameServer(endpoint, as: baseURL) {
+                configuration.sites[index].ext = .object(["format": .string("catpaw-http")])
+            }
             if let direct = configuration.sites[index].directCatalog(baseURL: baseURL) {
                 configuration.sites[index] = direct
             }

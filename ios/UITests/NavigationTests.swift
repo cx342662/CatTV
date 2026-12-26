@@ -191,15 +191,28 @@ final class NavigationTests: XCTestCase {
         exitPlayer.tap()
         let resumed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label MATCHES %@", "播放进度：[1-9][0-9]*秒"), object: progress)
         XCTAssertEqual(XCTWaiter.wait(for: [resumed], timeout: 30), .completed)
-        let playbackSettings = app.buttons["播放设置"]
-        if !playbackSettings.isHittable { app.swipeUp() }
-        playbackSettings.tap()
+        let portrait = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.height > app.frame.width
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 15), .completed)
         let intro = app.steppers["skip-intro"]
-        XCTAssertTrue(intro.waitForExistence(timeout: 5))
+        func openPlaybackSettings() {
+            let settings = app.buttons["播放设置"]
+            if !settings.isHittable { app.swipeUp() }
+            XCTAssertTrue(settings.waitForExistence(timeout: 5))
+            settings.tap()
+            XCTAssertTrue(app.navigationBars["播放设置"].waitForExistence(timeout: 10))
+            for _ in 0..<3 {
+                if intro.exists && intro.isHittable { break }
+                app.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(intro.waitForExistence(timeout: 5))
+        }
+        openPlaybackSettings()
         intro.buttons.element(boundBy: 1).tap()
-        XCTAssertTrue(app.staticTexts["片头 5 秒"].exists)
+        XCTAssertTrue(app.staticTexts["片头 5 秒"].waitForExistence(timeout: 5))
         app.buttons["关闭"].tap()
-        app.buttons["播放设置"].tap()
+        openPlaybackSettings()
         XCTAssertTrue(app.staticTexts["片头 5 秒"].waitForExistence(timeout: 5))
         app.buttons["skip-reset"].tap()
         XCTAssertTrue(app.staticTexts["片头 0 秒"].exists)

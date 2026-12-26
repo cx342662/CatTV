@@ -229,10 +229,14 @@ public actor CatalogRepository {
         return (session.configuration.httpCookieStorage?.cookies(for: url) ?? []).filter { MediaPolicy.matches($0, url: url) }
     }
     private var preferredHomes = [String: URL]()
+    // A custom directory transport must also handle media validation. Never
+    // fall through to the public network for an injected/offline catalog.
+    nonisolated let playlistReader: (@Sendable (URLRequest) async throws -> Data)?
     private let directoryReader: @Sendable (URLRequest) async throws -> Data
 
     public init(session: URLSession = .shared, directoryReader: (@Sendable (URLRequest) async throws -> Data)? = nil) {
         self.session = session
+        self.playlistReader = directoryReader
         self.directoryReader = directoryReader ?? { try await FileLibrary.fetch($0, limit: 4_000_000) }
     }
 
@@ -260,7 +264,7 @@ public actor CatalogRepository {
                 let data = try await directoryPage(catalog.request(parameters))
                 try Task.checkCancellation()
                 let response = try catalog.decode(data, parameters: parameters)
-                if kind.episodePages, parameters["wd"] != nil, response.videos.isEmpty {
+                if parameters["wd"] != nil, response.videos.isEmpty {
                     empty = response
                     continue
                 }

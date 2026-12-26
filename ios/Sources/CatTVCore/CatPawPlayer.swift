@@ -19,6 +19,16 @@ enum CatPawPlayer {
 
     static func isEpisode(_ url: URL) -> Bool { identity(url) != nil }
 
+    // This is a candidate only. Dynamic addresses must pass HLS content
+    // validation before they can be used as playback resources.
+    static func accepts(_ url: URL) -> Bool {
+        guard CatPawDirectory.external(url), CloudShare(url.absoluteString) == nil else { return false }
+        let suffix = url.pathExtension.lowercased()
+        if ["m3u8","mp4","m4v","mov","mkv"].contains(suffix) { return true }
+        return ["", "php", "do", "asp", "aspx", "jsp"].contains(suffix)
+            && url.path != "/" && !url.path.isEmpty
+    }
+
     static func request(_ site: SourceSite, _ address: String) throws -> URLRequest {
         guard site.isCatPawDirectory, let url = URL(string: address), isEpisode(url),
               let base = site.catPawHomes.first(where: { SourceConfiguration.sameServer(url, as: $0) }) else {
@@ -57,21 +67,34 @@ enum CatPawPlayer {
             guard ["encrypt","points","trysee"].allSatisfy({ String(describing: fields[$0] ?? "") == "0" }) else {
                 throw SourceError.invalidConfiguration("该集未明确提供免费、非试看且未加密的播放地址，请换线或使用官方服务。")
             }
-            guard let raw = fields["url"] as? String else { reason = "本集地址为空"; continue }
-            var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            // Decode only an encoded outer URL. Signed query bytes in a normal URL are opaque.
-            if value.lowercased().hasPrefix("https%3a%2f%2f") || value.lowercased().hasPrefix("http%3a%2f%2f") {
-                value = value.removingPercentEncoding ?? ""
+            // Only addresses of the validated episode. Never follow url_next,
+            // parser scripts, metadata URLs or arbitrary nested fields.
+            var candidates = [ResolvedPlayback]()
+            var shares = [CloudShare]()
+            var seen = Set<URL>()
+            for key in ["url", "urls", "backup_url", "backupUrl", "backupUrls", "backup_urls"] {
+                let values = (fields[key] as? [String]) ?? (fields[key] as? String).map { [$0] } ?? []
+                for raw in values.prefix(16) where candidates.count < 8 {
+                    var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if value.lowercased().hasPrefix("https%3a%2f%2f") || value.lowercased().hasPrefix("http%3a%2f%2f") {
+                        value = value.removingPercentEncoding ?? ""
+                    }
+                    guard !value.isEmpty, !value.contains("\\"), !value.contains("|"),
+                          let url = URL(string: value, relativeTo: page)?.absoluteURL,
+                          CatPawDirectory.external(url), seen.insert(url).inserted else { continue }
+                    if let share = CloudShare(url.absoluteString) { shares.append(share); continue }
+                    guard accepts(url) else { continue }
+                    if url.pathExtension.isEmpty, !value.hasPrefix("/"),
+                       !value.lowercased().hasPrefix("https://"), !value.lowercased().hasPrefix("http://") { continue }
+                    candidates.append(ResolvedPlayback(url: url, headers: ["Referer":page.absoluteString, "User-Agent":"CatTV/0.1.0 (iOS)"]))
+                }
             }
-            if let share = CloudShare(value) { throw DrivePlaybackRequest(share: share) }
-            guard !value.isEmpty, !value.contains("\\"),
-                  let url = URL(string: value, relativeTo: page)?.absoluteURL,
-                  CatPawDirectory.external(url), CloudShare(url.absoluteString) == nil,
-                  ["m3u8","mp4","m4v","mov","mkv"].contains(url.pathExtension.lowercased()) else {
-                reason = "本集地址不是受支持的公开媒体直链"
-                continue
+            if var first = candidates.first {
+                first.backups = Array(candidates.dropFirst())
+                return first
             }
-            return ResolvedPlayback(url: url, headers: ["Referer":page.absoluteString, "User-Agent":"CatTV/0.1.0 (iOS)"])
+            if let share = shares.first { throw DrivePlaybackRequest(share: share, alternatives: shares) }
+            reason = "本集未提供可验证的公开媒体地址"
         }
         throw SourceError.invalidConfiguration("选集解析失败，" + reason + "。请切换线路或站点。")
     }

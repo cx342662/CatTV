@@ -10,19 +10,19 @@ permissions:
   contents: read
 jobs:
   checks:
-    needs: build
-    if: always() && !cancelled() && needs.build.result != 'cancelled'
-    runs-on: ${{ github.run_attempt == 1 && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ github.run_attempt == 1 && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Check Xcode and SDK for iPhone
+        run: python3 ios/scripts/xcode-ci.py iPhone
       - name: Prepare player frameworks
         run: bash ios/scripts/prepare-engines.sh
       - name: Prepare regression project
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          brew install xcodegen || { sleep 15 && brew install xcodegen; }
+          command -v xcodegen >/dev/null || brew install xcodegen || { sleep 15 && brew install xcodegen; }
           swift ios/scripts/prepare-app-icon.swift
           swift ios/scripts/generate-test-video.swift
           cd ios
@@ -30,7 +30,7 @@ jobs:
       - name: Test storage, player and dark appearance
         run: |
           set -euo pipefail
-          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for runtime,devices in d["devices"].items() if "iOS" in runtime for x in devices if x["name"].startswith("iPhone")))')
+          DEVICE_ID="$CATTV_SIMULATOR_ID"
           xcrun simctl bootstatus "$DEVICE_ID" -b
           xcrun simctl ui "$DEVICE_ID" appearance dark
           echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
@@ -72,19 +72,19 @@ jobs:
           path: ios/build/online
           if-no-files-found: ignore
   ipad:
-    needs: checks
-    if: always() && !cancelled() && needs.checks.result != 'cancelled' && needs.checks.result != 'skipped'
-    runs-on: ${{ github.run_attempt == 1 && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ github.run_attempt == 1 && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Check Xcode and SDK for iPad
+        run: python3 ios/scripts/xcode-ci.py iPad
       - name: Prepare player frameworks
         run: bash ios/scripts/prepare-engines.sh
       - name: Install XcodeGen for iPad
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          brew install xcodegen || { sleep 15 && brew install xcodegen; }
+          command -v xcodegen >/dev/null || brew install xcodegen || { sleep 15 && brew install xcodegen; }
       - name: Prepare iPad test project
         run: |
           swift ios/scripts/prepare-app-icon.swift
@@ -94,7 +94,7 @@ jobs:
       - name: Test tablet layouts in iPad simulator
         run: |
           set -euo pipefail
-          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for runtime,devices in d["devices"].items() if "iOS" in runtime for x in devices if x["name"].startswith("iPad") and "mini" not in x["name"].lower()))')
+          DEVICE_ID="$CATTV_SIMULATOR_ID"
           xcrun simctl bootstatus "$DEVICE_ID" -b
           xcrun simctl ui "$DEVICE_ID" appearance light
           xcodebuild -project ios/CatTV.xcodeproj -scheme CatTV -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE_ID" IPHONEOS_DEPLOYMENT_TARGET=18.4 -derivedDataPath ios/build/simulator -resultBundlePath ios/build/Tablet.xcresult -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES test
@@ -114,10 +114,12 @@ jobs:
           path: ios/build/tablet
           if-no-files-found: error
   build:
-    runs-on: ${{ github.run_attempt == 1 && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ github.run_attempt == 1 && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Check Xcode and SDK for device
+        run: python3 ios/scripts/xcode-ci.py device
       - name: Test core
         working-directory: ios
         run: swift test
@@ -127,7 +129,7 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          brew install xcodegen || { sleep 15 && brew install xcodegen; }
+          command -v xcodegen >/dev/null || brew install xcodegen || { sleep 15 && brew install xcodegen; }
       - name: Prepare app icon from Android artwork
         run: swift ios/scripts/prepare-app-icon.swift
       - name: Generate CI-only media fixture
@@ -148,7 +150,7 @@ jobs:
           cd ..
           shasum -a 256 CatTV-unsigned.ipa > CatTV-unsigned.ipa.sha256
       - name: Verify device IPA structure
-        run: python3 ios/scripts/verify-ipa.py ios/build/CatTV-unsigned.ipa --output ios/build/CatTV-package-report.json
+        run: python3 ios/scripts/verify-ipa.py ios/build/CatTV-unsigned.ipa --expected-build "$CATTV_BUILD" --output ios/build/CatTV-package-report.json
       - uses: actions/upload-artifact@v4
         with:
           name: CatTV-iOS-unsigned
@@ -157,17 +159,33 @@ jobs:
             ios/build/CatTV-unsigned.ipa.sha256
             ios/build/CatTV-package-report.json
           if-no-files-found: error
+  navigation:
+    runs-on: ${{ github.run_attempt == 1 && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Xcode and SDK for iPhone
+        run: python3 ios/scripts/xcode-ci.py iPhone
+      - name: Prepare player frameworks
+        run: bash ios/scripts/prepare-engines.sh
+      - name: Prepare navigation project
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen || { sleep 15 && brew install xcodegen; }
+          swift ios/scripts/prepare-app-icon.swift
+          swift ios/scripts/generate-test-video.swift
+          cd ios
+          xcodegen generate
       - name: Boot iPhone simulator
         timeout-minutes: 16
         shell: bash
         run: |
           set -euo pipefail
-          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for runtime,devices in d["devices"].items() if "iOS" in runtime for x in devices if x["name"].startswith("iPhone")))')
+          DEVICE_ID="$CATTV_SIMULATOR_ID"
           xcrun simctl bootstatus "$DEVICE_ID" -b
           xcrun simctl ui "$DEVICE_ID" appearance light
           echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
-      - name: Compile simulator
-        run: xcodebuild -project ios/CatTV.xcodeproj -scheme CatTV -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' IPHONEOS_DEPLOYMENT_TARGET=18.4 -derivedDataPath ios/build/simulator CODE_SIGNING_ALLOWED=NO build
       - name: Test app navigation in simulator
         shell: bash
         run: |

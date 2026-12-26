@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 
-def verify(path):
+def verify(path, expected_build=None):
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         plists = [name for name in names if name.startswith('Payload/') and name.count('/') == 2 and name.endswith('.app/Info.plist')]
@@ -26,15 +26,27 @@ def verify(path):
         commands = struct.unpack_from('<I', binary, 16)[0]
         offset = 32
         platform = None
+        deployment = None
+        signed = False
         for _ in range(commands):
             command, size = struct.unpack_from('<II', binary, offset)
             if size < 8 or offset + size > len(binary):
                 raise ValueError('Invalid Mach-O command')
             if command == 0x32:
-                platform = struct.unpack_from('<I', binary, offset + 8)[0]
+                platform, deployment = struct.unpack_from('<II', binary, offset + 8)
+            if command == 0x1D:  # LC_CODE_SIGNATURE on the app executable
+                signed = True
             offset += size
         if platform != 2:
             raise ValueError('Mach-O is not built for the iOS device platform')
+        if expected_build is not None and plist.get('CFBundleVersion') != str(expected_build):
+            raise ValueError(f"Expected build {expected_build}, found {plist.get('CFBundleVersion')}")
+        if deployment != (16 << 16) or plist.get('MinimumOSVersion') != '16.0':
+            raise ValueError('The device executable and Info.plist must both target iOS 16.0')
+        if set(plist.get('UIDeviceFamily', [])) != {1, 2}:
+            raise ValueError('Expected support for iPhone and iPad')
+        if signed or root + 'embedded.mobileprovision' in names or root + '_CodeSignature/CodeResources' in names:
+            raise ValueError('The main application must be unsigned')
         unwanted = [name for name in names if name.startswith(root) and ('.xctest/' in name or '/fixtures/' in name or name.endswith('/test.mp4') or name.endswith('/config.json'))]
         if unwanted:
             raise ValueError('Test fixtures were packaged: ' + ', '.join(unwanted))
@@ -55,15 +67,23 @@ def verify(path):
             for block in iter(lambda: stream.read(1024 * 1024), b''):
                 digest.update(block)
             digest = digest.hexdigest()
-        return {'sha256': digest, 'sourceCommit': os.environ.get('GITHUB_SHA'), 'bundleIdentifier': plist['CFBundleIdentifier'], 'version': plist['CFBundleShortVersionString'], 'build': plist['CFBundleVersion'], 'minimumOSVersion': plist.get('MinimumOSVersion'), 'architecture': 'arm64', 'platform': 'iOS device', 'testFixturesBundled': False, 'installationVerified': False}
+        return {
+            'sha256': digest, 'sourceCommit': os.environ.get('GITHUB_SHA'),
+            'bundleIdentifier': plist['CFBundleIdentifier'], 'version': plist['CFBundleShortVersionString'],
+            'build': plist['CFBundleVersion'], 'minimumOSVersion': plist['MinimumOSVersion'],
+            'deviceFamily': plist['UIDeviceFamily'], 'xcodeBuild': plist.get('DTXcodeBuild'),
+            'sdk': plist.get('DTSDKName'), 'architecture': 'arm64', 'platform': 'iOS device',
+            'signed': False, 'testFixturesBundled': False, 'installationVerified': False
+        }
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('ipa', type=Path)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--expected-build')
     arguments = parser.parse_args()
-    result = verify(arguments.ipa)
+    result = verify(arguments.ipa, arguments.expected_build)
     report = json.dumps(result, indent=2) + '\n'
     if arguments.output:
         arguments.output.write_text(report, encoding='utf-8')
