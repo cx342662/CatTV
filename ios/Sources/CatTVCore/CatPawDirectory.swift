@@ -79,6 +79,9 @@ enum CatPawSite: String, CaseIterable, Sendable {
             if ["aiqwmkv", "qiwei"].contains(value) { return .qwmkv }
             if let module = SourceSite.appV7Modules[value] { return Self(rawValue: module) }
             if let site = Self(rawValue: value) { return site }
+            if value.hasPrefix("wexai"), let site = Self(rawValue: SourceSite.cspModule(value)), site.episodePages {
+                return site
+            }
         }
         return nil
     }
@@ -116,7 +119,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
     let homes: [String: [URL]]
     let hasCharts: Bool
     let hasDrives: Bool
-    public static let currentSchema = 4
+    public static let currentSchema = 5
     public var schema: Int? = nil
     var feeds: [URL]? = nil
 
@@ -293,7 +296,9 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         }
         var groups = [String: [URL]]()
         func append(_ key: String, _ raw: String) {
-            guard let kind = CatPawSite.matching("catpaw:" + key), let home = HuBanCatalog.home(raw), external(home) else { return }
+            let name = key.lowercased()
+            let identifier = name.hasPrefix("csp_") || name.hasPrefix("catpaw:") ? name : "catpaw:" + name
+            guard let kind = CatPawSite.matching(identifier), let home = HuBanCatalog.home(raw), external(home) else { return }
             let id = kind.rawValue
             guard groups[id, default: []].count < 5, groups[id]?.contains(home) != true else { return }
             groups[id, default: []].append(home)
@@ -308,13 +313,21 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
                       let address = info["siteurl"] as? String, let url = URL(string: address) else { continue }
                 let hosts = try await get(url, 256_000)
                 guard let data = try JSONSerialization.jsonObject(with: hosts) as? [String: Any] else { continue }
-                for key in data.keys.sorted() {
-                    for home in (data[key] as? [String] ?? [data[key] as? String ?? ""]).prefix(5) { append(key, home) }
+                for key in data.keys.sorted().prefix(2048) {
+                    // Only read declared public home fields, never plugin URLs, login data or arbitrary keys.
+                    let value = data[key]
+                    if let row = value as? [String: Any] {
+                        for field in ["home", "baseUrl", "defaultSite"] {
+                            if let address = row[field] as? String { append(key, address) }
+                        }
+                    } else if let values = value as? [Any] {
+                        for case let address as String in values.prefix(5) { append(key, address) }
+                    } else if let address = value as? String { append(key, address) }
                 }
                 if !groups.isEmpty { break }
             } catch { try Task.checkCancellation() }
         }
-        let defaults = #"\bkey\s*:\s*['"]([a-z0-9]{1,28})['"]\s*,\s*name\s*:\s*['"][^'"]{1,150}['"]\s*,\s*defaultSite\s*:\s*['"](https?://[^"'\s]{1,200})['"]"#
+        let defaults = #"\bkey\s*:\s*['"]([a-z0-9_]{1,64})['"]\s*,\s*name\s*:\s*['"][^'"]{1,150}['"]\s*,\s*defaultSite\s*:\s*['"](https?://[^"'\s]{1,200})['"]"#
         for row in matches(defaults, in: script, limit: 48) where row.count == 2 { append(row[0], row[1]) }
         let feedPattern = #"['"](https://[a-z0-9.-]{3,180}/api\.php/provide/vod/?)['"]"#
         let candidates = matches(feedPattern, in: script, limit: 20).compactMap(\.first)

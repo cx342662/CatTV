@@ -650,7 +650,7 @@ final class RegressionTests: XCTestCase {
         try collection.selectSource("three")
         try JSONEncoder().encode(collection).write(to: path)
         let model = LibraryModel(storage: path, readDirectory: { _ in
-            let updated = #"{"homes":{"pianku":["https://catalog.invalid/"],"guazi":["https://video.invalid/"]},"hasCharts":false,"hasDrives":false,"schema":4}"#
+            let updated = #"{"homes":{"pianku":["https://catalog.invalid/"],"guazi":["https://video.invalid/"]},"hasCharts":false,"hasDrives":false,"schema":\#(CatPawDirectory.currentSchema)}"#
             return try JSONDecoder().decode(CatPawDirectory.self, from: Data(updated.utf8))
         })
         await model.waitForCatPaw()
@@ -698,6 +698,7 @@ final class RegressionTests: XCTestCase {
         library.select(old)
         XCTAssertNil(library.pluginToInspect)
         XCTAssertEqual(library.site?.key, "three")
+        XCTAssertEqual(library.collection.active?.catPawDirectory?.schema, CatPawDirectory.currentSchema)
         let restored = LibraryModel(storage: path, catalog: repo, readDirectory: { _ in
             XCTFail("Loading a saved directory should work offline")
             throw SourceError.invalidURL
@@ -770,8 +771,21 @@ final class RegressionTests: XCTestCase {
         XCTAssertTrue(match.site.isCatPawServer)
         let line = try XCTUnwrap(item.lines.first)
         let episode = try XCTUnwrap(line.episodes.last)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let canvas = FullScreenCanvas(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
+        root.view.addSubview(canvas)
+        player.fullCanvas = canvas
+        canvas.videoLayer.player = player.player
         player.start(video: item, source: match.site, line: line, episode: episode, resume: { _ in 0 }, progress: { _,_ in })
-        try await waitUntil(seconds: 45) { player.isPlaying && player.elapsedSeconds > 0 }
+        try await waitUntil(seconds: 45) {
+            player.isPlaying && player.elapsedSeconds > 0 && player.outputConfirmed && player.hasVideoOutput
+        }
+        XCTAssertTrue(canvas.videoLayer.isReadyForDisplay)
         XCTAssertEqual(player.episodeName, "EP2")
         player.stop()
         XCTAssertNil(player.player.currentItem)

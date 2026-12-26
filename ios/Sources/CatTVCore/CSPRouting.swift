@@ -40,6 +40,14 @@ public extension SourceSite {
     internal var moduleKey: String? {
         if isCatPawServer, let url = URL(string: api), CatPawAPI.base(url) {
             let module = url.deletingLastPathComponent().lastPathComponent.lowercased()
+            if module.hasPrefix("csp_") {
+                var value = String(module.dropFirst(4))
+                if value.hasSuffix("guard") { value.removeLast(5) }
+                // This class serves multiple different catalogs. A class name alone
+                // cannot identify which AppV7 config a server exposes.
+                guard value != "wexappv7" else { return nil }
+                return Self.cspModule(value)
+            }
             return Self.appV7Modules[module] ?? module
         }
         if api.hasPrefix("catpaw:"), isCatPawDirectory { return String(api.dropFirst(7)).lowercased() }
@@ -56,6 +64,10 @@ public extension SourceSite {
             guard let suffix = names.first(where: { label.hasPrefix($0.key) })?.value else { return nil }
             return "appv7" + suffix
         }
+        return Self.cspModule(value)
+    }
+
+    internal static func cspModule(_ value: String) -> String {
         let names = [
             "newdouban":"douban","panconfig":"baseset","aipan1me":"pan123ziyuan",
             "wexaiduboku":"wexduboku","wexaiyueyue":"wexyueyue","wexaiyiys":"yiyingshi",

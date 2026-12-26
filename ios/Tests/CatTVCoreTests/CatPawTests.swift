@@ -84,6 +84,30 @@ final class CatPawTests: XCTestCase {
         XCTAssertEqual(try edited.configuration().sites[1].huBanHome?.host, "custom.invalid")
     }
 
+    func testQualifiedCSPDirectoryUsesOnlyDeclaredPublicHosts() async throws {
+        let files = loader()
+        let hosts = #"""
+        {"csp_WexAiGuaZiGuard":{"home":"https://film.invalid/","login":"https://ignored.invalid"},
+         "csp_AiQwMkvGuard":["https://web.invalid",null],
+         "csp_AiNewHuBanGuard":{"baseUrl":"http://127.0.0.1/"},
+         "csp_WexAppV7Guard":"https://ambiguous.invalid",
+         "AppV7Dsx":{"defaultSite":"https://dsx.invalid/"},
+         "csp_WexAiDuBoKuGuard":{"api":"https://not-home.invalid/"}}
+        """#
+        let directory = try await CatPawDirectory.resolve(entry) { url, _ in
+            if url.path == "/hosts" { return Data(hosts.utf8) }
+            return files[url.path] ?? Data()
+        }
+        XCTAssertEqual(Set(directory.homes.keys), ["guazi","qwmkv","appv7dashixiong"])
+        let data = try directory.configurationData()
+        let config = try SourceConfiguration.decode(data)
+        XCTAssertEqual(config.sites.first { $0.catPawKind == .qwmkv }?.publicCSPHome?.host, "web.invalid")
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("ignored.invalid"))
+        let source = try SourceConfiguration.decode(Data(#"{"sites":[{"key":"g","type":3,"api":"csp_WexAiGuaZiGuard"}]}"#.utf8))
+        let endpoint = try CSPRouting.direct(XCTUnwrap(URL(string:"https://cat.invalid/spider/csp_WexAiGuaZiGuard/3")), type:4, name:"Site")
+        XCTAssertEqual(CSPRouting.matches(sources: source.sites, targets: [endpoint]).count, 1)
+    }
+
     func testBothChecksumsAndInvalidHosts() async throws {
         let files = loader()
         for broken in ["/cat/index.js","/entry"] {

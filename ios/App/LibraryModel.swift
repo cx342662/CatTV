@@ -413,8 +413,11 @@ final class LibraryModel: ObservableObject {
         let read = readDirectory
         catPawTask = Task { [weak self] in
             do {
-                let directory = try await read(url)
+                var directory = try await read(url)
                 try Task.checkCancellation()
+                // A successfully refreshed, unversioned index must reopen offline.
+                // Never stamp the previous cached copy on a failed refresh.
+                if directory.schema == nil { directory.schema = CatPawDirectory.currentSchema }
                 guard let self, self.collection.active == document, self.paired == nil else { return }
                 var updated = document
                 if document.origin == url {
