@@ -16,25 +16,108 @@ enum VODResponse {
         return value
     }
 
-    static func normalize(_ data: Data) throws -> Data {
-        guard data.count <= 16_000_000 else { throw SourceError.invalidConfiguration("目录数据超过大小限制。") }
-        let decoded = try JSONSerialization.jsonObject(with: data)
-        var root: Row
-        if let object = decoded as? Row { root = canonical(object) }
-        else if let items = decoded as? [Any] { root = ["list": items] }
-        else { throw SourceError.invalidConfiguration("片单必须是 JSON 数组或对象。") }
-        if root["list"] == nil, root["vod_list"] == nil {
-            if let nested = (root["data"] as? Row).map(canonical), nested["list"] != nil || nested["vod_list"] != nil || nested["vod_id"] != nil || nested["class"] != nil {
-                root.removeValue(forKey: "data")
-                root.merge(nested) { _, new in new }
-            } else if let rows = (root["data"] ?? root["items"]) as? [Any], rows.isEmpty || rows.contains(where: { ($0 as? Row)?["vod_id"] != nil || ($0 as? Row)?["vodId"] != nil }) {
-                root["list"] = rows
-                root.removeValue(forKey: "data")
+    // Only unwrap containers in declared response/playlist fields. Opaque
+    // episode IDs, signed URLs and arbitrary text must survive unchanged.
+    private static func container(_ raw: Any?) -> Any? {
+        guard let raw, !(raw is NSNull) else { return nil }
+        guard let text = raw as? String, text.utf8.count <= 4_000_000 else { return raw }
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.hasPrefix("{") || value.hasPrefix("["),
+              let decoded = try? JSONSerialization.jsonObject(with: Data(value.utf8)) else { return raw }
+        return decoded
+    }
+
+    private static func envelope(_ data: Data) throws -> Row {
+        let original = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
+        var node = container(original)
+        var metadata = Row()
+        for _ in 0..<6 {
+            if let rows = node as? [Any] {
+                metadata["list"] = rows
+                return metadata
+            }
+            guard let raw = node as? Row else { break }
+            var row = canonical(raw)
+            if let code = Int(string(row["code"] ?? row["status"])), (400...599).contains(code) {
+                throw SourceError.httpStatus(code)
+            }
+            if row["success"] as? Bool == false {
+                throw SourceError.invalidConfiguration("站点未允许此次目录请求。")
+            }
+            for key in ["page", "pagecount", "class", "filters", "limit", "total"] {
+                if let field = row[key] { metadata[key] = field }
+            }
+            if let list = container(row["list"]) ?? container(row["vod_list"]) {
+                if let single = list as? Row { row["list"] = [single] }
+                else { row["list"] = list }
+                return metadata.merging(row) { _, value in value }
+            }
+            if row["vod_id"] != nil {
+                metadata["list"] = [row]
+                return metadata
+            }
+            if let child = container(row["data"]) ?? container(row["items"]),
+               child is Row || child is [Any] {
+                node = child
+                continue
+            }
+            if metadata["class"] != nil { return metadata }
+            break
+        }
+        throw SourceError.invalidConfiguration("接口没有返回可识别的片单或分类。")
+    }
+
+    private static func playGroups(_ raw: Any?, names: String) -> [Row] {
+        guard let nested = container(raw) else { return [] }
+        if let map = nested as? Row {
+            if map["urls"] != nil || map["episodes"] != nil || map["urlList"] != nil || map["list"] != nil {
+                return [map]
+            }
+            if ["url", "play_url", "playUrl", "videoUrl", "shareUrl"].contains(where: { map[$0] is String }) {
+                // A single episode can be a dictionary instead of a one-item list.
+                // Keep the original line key for playerContent(flag, id).
+                let field = string(map["from"])
+                if let legacy = map["url"] as? String, legacy.contains("$") { return [map] }
+                return [["from":field, "urls":[map]]]
+            }
+            // A dictionary has no stable route order. Honour a parallel
+            // vod_play_from list and keep unlisted groups deterministic.
+            var remaining = Set(map.keys)
+            let ordered = names.components(separatedBy: "$$$").filter { remaining.remove($0) != nil }
+            return (ordered + remaining.sorted()).compactMap { name -> Row? in
+                let nestedValue = container(map[name])
+                if let items = nestedValue as? [Any] { return ["from": name, "urls": items] }
+                guard var group = nestedValue as? Row,
+                      ["urls","episodes","urlList","list"].contains(where: { group[$0] != nil }) else { return nil }
+                if group["from"] == nil { group["from"] = name }
+                return group
             }
         }
-        if let single = root["list"] as? Row { root["list"] = [single] }
-        if root["list"] == nil, root["vod_id"] != nil { root = ["list": [root]] }
-        if root["list"] == nil, let alias = root.removeValue(forKey: "vod_list") { root["list"] = alias }
+        guard let rows = nested as? [Any], !rows.isEmpty else { return [] }
+        let labels = names.components(separatedBy: "$$$")
+        if let lines = rows as? [[Any]] {
+            return lines.enumerated().map { i, episodes in
+                ["from": labels.indices.contains(i) ? labels[i] : "", "urls": episodes]
+            }
+        }
+        if let entries = rows as? [String] {
+            if labels.count > 1 && labels.count == entries.count {
+                return zip(labels, entries).map { ["from": $0.0, "url": $0.1] }
+            }
+            return [["name": names, "urls": entries]]
+        }
+        let entries = rows.compactMap { $0 as? Row }
+        if let first = entries.first,
+           ["url","play_url","playUrl","shareUrl","videoUrl"].contains(where: { first[$0] != nil }),
+           ["from","player_info","playerInfo","urls","episodes","urlList","list"].allSatisfy({ first[$0] == nil }) {
+            return [["name": names, "urls": entries]]
+        }
+        return entries
+    }
+
+    static func normalize(_ data: Data) throws -> Data {
+        guard data.count <= 16_000_000 else { throw SourceError.invalidConfiguration("目录数据超过大小限制。") }
+        var root = try envelope(data)
         guard let raw = root["list"] as? [Any] else {
             if root["list"] == nil, root["class"] == nil { throw SourceError.invalidConfiguration("接口没有返回片单或分类。") }
             return try JSONSerialization.data(withJSONObject: root)
@@ -44,32 +127,37 @@ enum VODResponse {
             var item = canonical(original)
             guard item["vod_id"] is String || item["vod_id"] is NSNumber, let name = item["vod_name"] as? String, !name.isEmpty else { continue }
             if string(item["vod_pic"]).isEmpty { item["vod_pic"] = string(item["vod_pic_thumb"]) }
-            for key in ["vod_remarks", "vod_content", "vod_pic", "vod_play_from"] where item[key] != nil {
+            for key in ["vod_remarks", "vod_content", "vod_pic"] where item[key] != nil {
                 item[key] = string(item[key])
             }
-            if string(item["vod_play_url"]).isEmpty {
-                let nested = item["vod_play_list"] ?? item["vod_all_play_list"] ?? item["vod_play_url"]
-                let groups: [Row]
-                if let lines = nested as? [String: [Any]] {
-                    groups = lines.keys.sorted().map { ["from": $0, "urls": lines[$0] ?? []] }
-                } else if let entries = nested as? [Row], entries.first?["url"] != nil,
-                          entries.first?["from"] == nil && entries.first?["player_info"] == nil {
-                    groups = [["name": string(item["vod_play_from"]), "urls": entries]]
-                } else { groups = nested as? [Row] ?? [] }
+            let labels = (container(item["vod_play_from"]) as? [String])?.map { cleanLabel($0) }.joined(separator: "$$$")
+                ?? string(item["vod_play_from"])
+            item["vod_play_from"] = labels
+            let direct = container(item["vod_play_url"])
+            if let text = direct as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                item["vod_play_url"] = text
+            } else {
+                var groups = playGroups(item["vod_play_list"], names: labels)
+                if groups.isEmpty { groups = playGroups(item["vod_all_play_list"], names: labels) }
+                if groups.isEmpty { groups = playGroups(direct, names: labels) }
                 var names: [String] = []
                 var playlists: [String] = []
-                for group in groups {
+                let flags = labels.components(separatedBy: "$$$")
+                for (index, group) in groups.enumerated() {
+                    guard usable(group) else { continue }
                     let player = (group["player_info"] ?? group["playerInfo"]) as? Row
-                    let label = [group["from"], player?["from"], group["name"], player?["show"]].map { string($0) }.first { !$0.isEmpty }
+                    let fallback = flags.indices.contains(index) ? flags[index] : ""
+                    let label = [group["from"], player?["from"], fallback, group["name"], player?["show"]].map { string($0) }.first { !$0.isEmpty }
                     var episodes = [String]()
-                    if let entries = (group["urls"] ?? group["list"] ?? group["episodes"] ?? group["urlList"]) as? [Any] {
+                    let values = group["urls"] ?? group["list"] ?? group["episodes"] ?? group["urlList"]
+                    if let entries = container(values) as? [Any] {
                         for raw in entries {
                             if let text = raw as? String, !text.isEmpty, !text.contains("$$$") {
                                 episodes.append(text)
                                 continue
                             }
-                            guard let entry = raw as? Row else { continue }
-                            let value = string(entry["url"] ?? entry["play_url"] ?? entry["playUrl"] ?? entry["shareUrl"])
+                            guard let entry = raw as? Row, usable(entry) else { continue }
+                            let value = ["url","play_url","playUrl","shareUrl","videoUrl"].map { string(entry[$0]) }.first { !$0.isEmpty } ?? ""
                             guard !value.isEmpty else { continue }
                             let title = episodeTitle(entry, group: group, position: episodes.count + 1)
                             episodes.append(title + "$" + value.replacingOccurrences(of: "#", with: "%23").replacingOccurrences(of: "$$$", with: "%24%24%24"))
@@ -83,7 +171,16 @@ enum VODResponse {
                     playlists.append(episodes.joined(separator: "#"))
                 }
                 if !playlists.isEmpty { item["vod_play_from"] = names.joined(separator: "$$$") }
-                item["vod_play_url"] = playlists.joined(separator: "$$$")
+                // Some modules use a JSON object as the opaque /play ID.
+                // Keep it byte-for-byte when it is not an episode container.
+                if groups.isEmpty, let raw = item["vod_play_url"] as? String,
+                   let token = direct as? Row, !token.isEmpty,
+                   !token.keys.contains(where: { ["success", "status", "error", "code", "parse", "jx", "url"].contains($0) }),
+                   !raw.contains("#"), !raw.contains("$$$") {
+                    item["vod_play_url"] = "第1集$" + raw
+                } else {
+                    item["vod_play_url"] = playlists.joined(separator: "$$$")
+                }
             }
             let extra = CloudShare.explicitFields(in: item)
             if !extra.isEmpty {
@@ -113,6 +210,12 @@ enum VODResponse {
         guard raw.isEmpty || !rows.isEmpty else { throw SourceError.invalidConfiguration("片单中没有可识别的视频条目。") }
         root["list"] = rows
         return try JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes])
+    }
+
+    private static func usable(_ row: Row) -> Bool {
+        if let code = Int(string(row["code"] ?? row["status"])), code < 0 || (400...599).contains(code) { return false }
+        if ["false","0"].contains(string(row["success"]).lowercased()) { return false }
+        return !["preview", "trial"].contains { ["true","1"].contains(string(row[$0]).lowercased()) }
     }
 
     private static func episodeTitle(_ entry: Row, group: Row, position: Int) -> String {

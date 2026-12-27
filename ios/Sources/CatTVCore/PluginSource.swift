@@ -128,6 +128,12 @@ public extension SourceSite {
                 var resolved = native
                 resolved.key = self.key
                 resolved.searchable = self.searchable
+                if directURL == candidate {
+                    resolved.header = header
+                } else if baseURL.map({ SourceConfiguration.sameServer(candidate, as: $0) }) == true {
+                    // A plugin's private fields are not credentials for its HTTP replacement.
+                    resolved.header = header?.filter { MediaPolicy.transferable.contains($0.key.lowercased()) }
+                }
                 return resolved
             }
             let type: Int

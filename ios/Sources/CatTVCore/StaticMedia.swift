@@ -64,3 +64,16 @@ public enum StaticMedia {
         return ResolvedPlayback(url: url, headers: ["Referer": resource.url.absoluteString])
     }
 }
+
+public extension MediaPolicy {
+    static func webMedia(_ url: URL, page: URL, confirmed: Bool) -> Bool {
+        guard ["https","http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
+              url.user == nil, url.password == nil, url.absoluteString.utf8.count <= 16_384,
+              !(page.scheme == "https" && url.scheme == "http"),
+              SourceConfiguration.sameServer(url, as: page) || CatPawDirectory.external(url),
+              CloudShare(url.absoluteString) == nil else { return false }
+        let ext = url.pathExtension.lowercased()
+        guard !["html","htm","js","css","jpg","jpeg","png","gif","webp","jar","py","ts","m4s","vtt","srt","key"].contains(ext) else { return false }
+        return confirmed || MediaAddress.extensions.contains(ext)
+    }
+}

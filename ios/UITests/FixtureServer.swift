@@ -85,6 +85,25 @@ final class FixtureServer: @unchecked Sendable {
                 <a href="https://www.alipan.com/s/fixtureZ">folder</a>
                 """
                 send(connection, data: Data(body.utf8), mime: "text/html", headOnly: false)
+            case "/spider/session/3/init" where method == "POST":
+                send(connection, data: Data("{}".utf8), mime: "application/json",
+                     extra: ["Set-Cookie":"stage=init; Path=/; HttpOnly"], headOnly: false)
+            case "/spider/session/3/detail" where method == "POST":
+                guard headers["cookie"]?.contains("stage=init") == true else {
+                    send(connection, data: Data(), mime: "text/plain", status: 403, headOnly: false)
+                    return
+                }
+                let json = #"{"data":{"vodName":"Series","vodPlayUrl":"EP1$ep1","vodPlayFrom":"HD"}}"#
+                send(connection, data: Data(json.utf8), mime: "application/json",
+                     extra: ["Set-Cookie":"stage=detail; Path=/; HttpOnly"], headOnly: false)
+            case "/spider/session/3/play" where method == "POST":
+                guard headers["cookie"]?.contains("stage=detail") == true else {
+                    send(connection, data: Data(), mime: "text/plain", status: 403, headOnly: false)
+                    return
+                }
+                let json = #"{"parse":0,"url":"/session/test.mp4"}"#
+                send(connection, data: Data(json.utf8), mime: "application/json",
+                     extra: ["Set-Cookie":"stage=play; Path=/; HttpOnly"], headOnly: false)
             case "/cat/config":
                 let json = #"{"video":{"sites":[{"key":"movies","name":"Test","type":3,"api":"/spider/movies/3"}]}}"#
                 send(connection, data: Data(json.utf8), mime: "application/json", headOnly: false)
@@ -247,8 +266,11 @@ final class FixtureServer: @unchecked Sendable {
                 send(connection, data: Data(), mime: "text/plain", status: 302,
                      extra: ["Location": baseURL + "/secure/test.mp4", "Set-Cookie":"grant=two; Path=/secure; HttpOnly"],
                      headOnly: method == "HEAD")
-            case "/secure/test.mp4":
-                guard headers["cookie"]?.contains("grant=two") == true, headers["referer"] == baseURL + "/entry" else {
+            case "/secure/test.mp4", "/session/test.mp4":
+                let allowed = path == "/session/test.mp4"
+                    ? headers["cookie"]?.contains("stage=play") == true
+                    : headers["cookie"]?.contains("grant=two") == true && headers["referer"] == baseURL + "/entry"
+                guard allowed else {
                     send(connection, data: Data(), mime: "text/plain", status: 403, headOnly: method == "HEAD")
                     return
                 }

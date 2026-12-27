@@ -18,7 +18,25 @@ public struct ParserEndpoint: Codable, Equatable, Identifiable, Sendable {
 }
 public actor ParserRepository {
     private let session: URLSession
-    public init(session: URLSession = .shared) { self.session = session }
+    private let ownsSession: Bool
+    public init(session: URLSession = .shared) {
+        ownsSession = session === URLSession.shared
+        self.session = session === URLSession.shared ? FileLibrary.scopedSession(cookies: true) : session
+    }
+    deinit { if ownsSession { session.invalidateAndCancel() } }
+    // Encode one query value, not the signed URL it contains. In particular
+    // a literal %2F must be %252F on the wire so one form decode restores it.
+    static func appending(input: String, to prefix: String) throws -> String {
+        guard let parts = URLComponents(string: prefix),
+              ["http","https"].contains(parts.scheme?.lowercased() ?? ""),
+              parts.host != nil, parts.user == nil, parts.password == nil else { throw SourceError.invalidURL }
+        guard parts.percentEncodedQuery != nil, parts.fragment == nil else { return prefix + input }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+%#;")
+        guard let escaped = input.addingPercentEncoding(withAllowedCharacters: allowed) else { throw SourceError.invalidURL }
+        return prefix + escaped
+    }
+
     public static func makeRequest(endpoint: ParserEndpoint, input: String) throws -> URLRequest {
         guard var components = URLComponents(string: endpoint.url) else { throw SourceError.invalidURL }
         var metadata = endpoint.ext
@@ -27,9 +45,11 @@ public actor ParserRepository {
             normalized += String(repeating: "=", count: (4 - normalized.count % 4) % 4)
             guard let data = Data(base64Encoded: normalized) else { throw SourceError.invalidConfiguration("解析器 cat_ext 无效") }
             metadata = try JSONDecoder().decode(JSONValue.self, from: data)
-            components.queryItems = components.queryItems?.filter { $0.name != "cat_ext" }
+            let kept = (components.percentEncodedQuery ?? "").split(separator: "&", omittingEmptySubsequences: false)
+                .filter { String($0.prefix { $0 != "=" }).removingPercentEncoding != "cat_ext" }
+            components.percentEncodedQuery = kept.isEmpty ? nil : kept.joined(separator: "&")
         }
-        guard let prefix = components.string, let url = URL(string: prefix + input), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { throw SourceError.invalidURL }
+        guard let prefix = components.string, let url = URL(string: try appending(input: input, to: prefix)), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { throw SourceError.invalidURL }
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
         if let current = metadata, case .string(let text) = current { metadata = try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
@@ -57,7 +77,7 @@ public actor ParserRepository {
         }
         return try PlaybackResolver.direct(descriptor.choices, base: responseURL ?? url, headers: [:], declared: merged, web: descriptor.requiresParser)
     }
-    public func resolve(endpoint: ParserEndpoint, input: String, headers: [String: String]) async throws -> ResolvedPlayback {
+    public func resolve(endpoint: ParserEndpoint, input: String, headers: [String: String], trace: PlaybackTrace? = nil) async throws -> ResolvedPlayback {
         let request = try Self.makeRequest(endpoint: endpoint, input: input)
         if endpoint.type == 0 {
             guard let url = request.url else { throw SourceError.invalidURL }
@@ -66,31 +86,55 @@ public actor ParserRepository {
             return ResolvedPlayback(url: url, headers: merged, requiresWebParsing: true)
         }
         guard endpoint.type == 1 else { throw SourceError.invalidConfiguration("尚未移植解析器类型：\(endpoint.type)") }
-        let (data, response) = try await session.data(for: request, delegate: MediaRedirectPolicy())
+        let (data, response) = try await session.data(for: request, delegate: MediaRedirectPolicy(trace: trace))
+        try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse else { throw SourceError.invalidURL }
+        trace?.mark("JSON 解析器 HTTP " + String(response.statusCode) + " " + PlaybackTrace.mime(response.mimeType))
         guard (200..<300).contains(response.statusCode) else { throw SourceError.httpStatus(response.statusCode) }
-        return try Self.decode(data, input: input, headers: headers, responseURL: response.url)
-    }
-    public func resolve(endpoints: [ParserEndpoint], input: String, headers: [String: String]) async throws -> ResolvedPlayback {
-        let json = endpoints.filter { $0.type == 1 }
-        let selected = try await withThrowingTaskGroup(of: ResolvedPlayback?.self, returning: ResolvedPlayback?.self) { group in
-            var next = 0
-            for endpoint in json.prefix(5) {
-                next += 1
-                group.addTask { do { return try await self.resolve(endpoint: endpoint, input: input, headers: headers) } catch let request as DrivePlaybackRequest { throw request } catch { return nil } }
+        var result = try Self.decode(data, input: input, headers: headers, responseURL: response.url)
+        if let origin = response.url, let jar = session.configuration.httpCookieStorage {
+            func scoped(_ url: URL) -> [HTTPCookie] {
+                guard SourceConfiguration.sameServer(url, as: origin) else { return [] }
+                return (jar.cookies(for: url) ?? []).filter { MediaPolicy.matches($0, url: url) }
             }
-            for try await result in group {
+            result.cookies = scoped(result.url)
+            for index in result.backups.indices {
+                let url = result.backups[index].url
+                result.backups[index].cookies = scoped(url)
+            }
+        }
+        return result
+    }
+    public func resolve(endpoints: [ParserEndpoint], input: String, headers: [String: String], trace: PlaybackTrace? = nil) async throws -> ResolvedPlayback {
+        let json = endpoints.filter { $0.type == 1 }
+        return try await withThrowingTaskGroup(of: Result<ResolvedPlayback, Error>.self) { group in
+            var pending = json.makeIterator()
+            @Sendable func run(_ endpoint: ParserEndpoint) async -> Result<ResolvedPlayback, Error> {
+                do { return .success(try await self.resolve(endpoint: endpoint, input: input, headers: headers, trace: trace)) }
+                catch { return .failure(error) }
+            }
+            for _ in 0..<min(json.count, 5) {
+                if let endpoint = pending.next() { group.addTask { await run(endpoint) } }
+            }
+            var failure: Error?
+            while let outcome = try await group.next() {
                 try Task.checkCancellation()
-                if let result { group.cancelAll(); return result }
-                if next < json.count {
-                    let endpoint = json[next]; next += 1
-                    group.addTask { do { return try await self.resolve(endpoint: endpoint, input: input, headers: headers) } catch let request as DrivePlaybackRequest { throw request } catch { return nil } }
+                switch outcome {
+                case .success(let value):
+                    group.cancelAll()
+                    return value
+                case .failure(let error):
+                    if error is DrivePlaybackRequest { group.cancelAll(); throw error }
+                    trace?.failure("JSON 解析器", error: error)
+                    failure = error
+                    if let endpoint = pending.next() { group.addTask { await run(endpoint) } }
                 }
             }
-            return nil
+            try Task.checkCancellation()
+            if let web = endpoints.first(where: { $0.type == 0 }) {
+                return try await resolve(endpoint: web, input: input, headers: headers, trace: trace)
+            }
+            throw failure ?? SourceError.invalidConfiguration("未配置兼容的解析器")
         }
-        if let selected { return selected }
-        if let web = endpoints.first(where: { $0.type == 0 }) { return try await resolve(endpoint: web, input: input, headers: headers) }
-        throw SourceError.invalidConfiguration("所有兼容 JSON 解析器均未返回有效媒体地址")
     }
 }

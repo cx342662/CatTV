@@ -128,6 +128,48 @@ def verify(root, server, run):
     run("-xerror -ss 8 -i " + base + "/demo.mp4 -t 2 -map 0:v -map 0:a -f null -")
     print("Network MP4 seek decoded", flush=True)
 
+    # Revisit earlier offsets after a forward seek. Check the upstream fixture
+    # independently of the actual iOS proxy, covered by MediaProxyTests.
+    comparisons = 0
+    for name in ["demo.mp4", "child0.ts", "fragmented0.m4s", "uhd.mp4"]:
+        file = root / name
+        size = file.stat().st_size
+        with file.open("rb") as original:
+            for start, stop in [(0, 2), (size - 16381, size), (32761, 98309),
+                                (size // 2, min(size, size // 2 + 131079)), (511, 65571)]:
+                assert 0 <= start < stop <= size
+                span = "%d-%d" % (start, stop - 1)
+                header, body = get("/" + name + "?variant=1", 206, {"Range": "bytes=" + span})
+                assert header["Content-Range"] == "bytes %s/%d" % (span, size)
+                assert int(header["Content-Length"]) == stop - start
+                original.seek(start)
+                assert body == original.read(stop - start)
+                comparisons += 1
+        get("/" + name, 416, {"Range": "bytes=%d-" % size})
+    print("Loopback Range byte comparisons:", comparisons, "and four out-of-bounds checks passed", flush=True)
+
+    def fingerprints(path, at, label):
+        dest = root / (label + ".framemd5")
+        run("-xerror -ss %d -i %s -t 1 -map 0:v:0 -map 0:a:0 -f framemd5 -y %s" % (at, path, dest.name))
+        samples = {0: [], 1: []}
+        for line in dest.read_text(encoding="ascii").splitlines():
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(",")
+            samples[int(parts[0])].append(parts[-1].strip())
+        assert len(samples[0]) >= 20 and len(samples[1]) >= 30
+        return samples
+
+    for name in ["demo.mp4", "master.m3u8", "fragmented.m3u8"]:
+        for at in (1, 12, 4):
+            # The master uses a query string, valid over HTTP but not part of
+            # the local filename. The sole rendition is child.m3u8.
+            reference = "child.m3u8" if name == "master.m3u8" else name
+            local = fingerprints(reference, at, "local")
+            remote = fingerprints(base + "/" + name, at, "remote")
+            assert local == remote, (name, at, "decoded frame mismatch")
+        print("Local and loopback audio/video frame hashes match after seeks to 1s, 12s, 4s:", name, flush=True)
+
 
 def main():
     parser = argparse.ArgumentParser()

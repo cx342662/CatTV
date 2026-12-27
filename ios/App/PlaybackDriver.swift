@@ -70,9 +70,10 @@ extension CTVEngine: PlaybackDriver {
         return chooseTrack(ids[index].intValue, subtitle: subtitle)
     }
     func attachRenderView(_ container: UIView) {
+        guard !surface.isHidden else { return }
         surface.frame = container.bounds
         surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        container.addSubview(surface)
+        if surface.superview !== container { container.addSubview(surface) }
     }
     func detachRenderView(_ container: UIView) {
         if surface.superview === container { surface.removeFromSuperview() }

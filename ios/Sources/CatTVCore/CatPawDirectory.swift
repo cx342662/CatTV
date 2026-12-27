@@ -13,10 +13,12 @@ enum CatPawSite: String, CaseIterable, Sendable {
     var episodePages: Bool {
         switch self {
         case .appv7dashixiong, .appv7fenzhu, .appv7zhuijudaren, .appv7xiaoyouzi, .appv7mengtaiqi, .appv7xiaohuangren: return true
-        case .pianku, .hanxiaoquan, .guazi, .gulu, .wexduboku, .wexyueyue, .wencai, .wexfengye4k, .jianpian, .pingguo, .juzhi, .juxiafan, .yiyingshi, .rebo, .bobo: return true
+        case .qwmkv, .libvio, .pianku, .hanxiaoquan, .guazi, .gulu, .wexduboku, .wexyueyue, .wencai, .wexfengye4k, .jianpian, .pingguo, .juzhi, .juxiafan, .yiyingshi, .rebo, .bobo: return true
         default: return false
         }
     }
+
+    var hasPublicCatalog: Bool { self == .qwmkv || self == .libvio }
 
     var webOnly: Bool {
         switch self {
@@ -89,8 +91,13 @@ enum CatPawSite: String, CaseIterable, Sendable {
 
 public extension SourceSite {
     var isCatPawCandidate: Bool { catPawKind != nil && !canLoadCatalog && publicCSPHome == nil }
-    var isCatPawDirectory: Bool { catPawKind?.webOnly == false && !catPawHomes.isEmpty }
-    var publicCSPHome: URL? { catPawKind?.webOnly == true ? catPawHomes.first : nil }
+    var isCatPawDirectory: Bool {
+        guard let kind = catPawKind, !catPawHomes.isEmpty else { return false }
+        if !kind.webOnly { return true }
+        guard kind.hasPublicCatalog, case .object(let fields) = ext else { return false }
+        return fields["catpawCatalog"] == .bool(true)
+    }
+    var publicCSPHome: URL? { catPawKind?.webOnly == true && !isCatPawDirectory ? catPawHomes.first : nil }
     var cspBrowseHome: URL? { catPawHomes.first }
     var catPawHasEpisodes: Bool { isCatPawDirectory && catPawKind?.episodePages == true }
 
@@ -119,7 +126,8 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
     let homes: [String: [URL]]
     let hasCharts: Bool
     let hasDrives: Bool
-    public static let currentSchema = 5
+    public static let currentSchema = 6
+    var verifiedCatalogs: [String]? = nil
     public var schema: Int? = nil
     var feeds: [URL]? = nil
 
@@ -147,9 +155,12 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         for site in CatPawSite.allCases {
             guard let group = homes[site.rawValue], !group.isEmpty else { continue }
             let name = site.webOnly || (site.episodePages && site != .pianku) || site == .pan123ziyuan || site == .leijing ? site.label : site.label + "｜4K"
+            var fields: [String: Any] = ["catpawHomes":group.map(\.absoluteString)]
+            let verified = verifiedCatalogs?.contains(site.rawValue) == true
+            if verified { fields["catpawCatalog"] = true }
             sites.append(["key":"catpaw." + site.rawValue,"name":name,"type":3,
-                          "api":"catpaw:" + site.rawValue,"searchable":site.webOnly || site == .leijing ? 0 : 1,
-                          "ext":["catpawHomes":group.map(\.absoluteString)]])
+                          "api":"catpaw:" + site.rawValue,"searchable":(site.webOnly && !verified) || site == .leijing ? 0 : 1,
+                          "ext":fields])
         }
         if hasDrives {
             sites.append(["key":"catpaw.mypan","name":"我的网盘","type":3,"api":"csp_MyPanGuard","searchable":0])
@@ -170,6 +181,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
                 fields["config"] = code
             }
             fields["catpawHomes"] = .array(list.map { .string($0.absoluteString) })
+            if verifiedCatalogs?.contains(key.rawValue) == true { fields["catpawCatalog"] = .bool(true) }
             config.sites[i].ext = .object(fields)
             config.sites[i].header = nil
             config.sites[i].playUrl = nil
@@ -317,8 +329,11 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
                     // Only read declared public home fields, never plugin URLs, login data or arbitrary keys.
                     let value = data[key]
                     if let row = value as? [String: Any] {
-                        for field in ["home", "baseUrl", "defaultSite"] {
+                        for field in ["home", "baseUrl", "defaultSite", "siteUrl", "url", "urls", "homes"] {
                             if let address = row[field] as? String { append(key, address) }
+                            if let values = row[field] as? [Any] {
+                                for case let address as String in values.prefix(5) { append(key, address) }
+                            }
                         }
                     } else if let values = value as? [Any] {
                         for case let address as String in values.prefix(5) { append(key, address) }
@@ -329,6 +344,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         }
         let defaults = #"\bkey\s*:\s*['"]([a-z0-9_]{1,64})['"]\s*,\s*name\s*:\s*['"][^'"]{1,150}['"]\s*,\s*defaultSite\s*:\s*['"](https?://[^"'\s]{1,200})['"]"#
         for row in matches(defaults, in: script, limit: 48) where row.count == 2 { append(row[0], row[1]) }
+        for (key, address) in declaredHomeDefaults(in: script) { append(key, address) }
         let feedPattern = #"['"](https://[a-z0-9.-]{3,180}/api\.php/provide/vod/?)['"]"#
         let candidates = matches(feedPattern, in: script, limit: 20).compactMap(\.first)
         let feeds = try await discoverFeeds(candidates, read: read)
@@ -337,6 +353,22 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         }
         let charts = script.contains("key:\"douban\"") || script.contains("key:'douban'")
         let drives = script.contains("key:\"mypan\"") || script.contains("key:'mypan'")
-        return Self(homes: groups, hasCharts: charts, hasDrives: drives, schema: Self.currentSchema, feeds: feeds)
+        // Keep the browser entry unless the declared host actually supplied a native catalogue.
+        var verified = [String]()
+        for site in CatPawSite.allCases where site.hasPublicCatalog {
+            guard let homes = groups[site.rawValue] else { continue }
+            for home in homes.prefix(2) {
+                do {
+                    let html = try await get(home, 2_000_000)
+                    let catalog = HuBanCatalog(home: home, kind: site)
+                    guard try !catalog.decode(html, parameters: [:]).videos.isEmpty else { continue }
+                    verified.append(site.rawValue)
+                    groups[site.rawValue] = [home] + homes.filter { $0 != home }
+                    break
+                } catch { try Task.checkCancellation() }
+            }
+        }
+        return Self(homes: groups, hasCharts: charts, hasDrives: drives, verifiedCatalogs: verified,
+                    schema: Self.currentSchema, feeds: feeds)
     }
 }

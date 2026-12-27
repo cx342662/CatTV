@@ -21,7 +21,6 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
                 }
             }
         }
-        catPawDirectory?.apply(to: &config)
         let declared = config.sites.filter(\.isCatPawServer)
         if let routes = cspRoutes {
             for i in config.sites.indices {
@@ -44,6 +43,12 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
                       let resolved = route.resolved(match.source) else { continue }
                 config.sites[index] = resolved
             }
+        }
+        // A declared module can supply /play and its own session. Only use a
+        // public HTML directory for entries still unresolved after routing.
+        catPawDirectory?.apply(to: &config)
+        for index in config.sites.indices {
+            config.sites[index].catPawScope = id
         }
         return config
     }

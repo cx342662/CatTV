@@ -12,7 +12,24 @@ public enum SourceOperation: String, Sendable {
     }
 }
 
+struct RuntimeReply: Sendable {
+    let data: Data
+    let responseURL: URL?
+}
+
+// A plugin stream is a capability issued by the paired service, never a raw
+// proxy:// command. Keep binary/range transport out of the JSON decoder.
+enum PluginMediaRuntime {
+    static func stream(_ url: URL, trace: PlaybackTrace? = nil) throws -> (URLSession, URLRequest) {
+        guard url.scheme == "cattv-media" else { throw SourceError.invalidURL }
+        let relay = try CompanionLink.shared.media(url)
+        trace?.set("插件代理", "配对服务媒体句柄")
+        return relay
+    }
+}
+
 protocol SourceRuntime: Sendable {
+    func response(_ operation: SourceOperation, site: SourceSite, parameters: [String:String], trace: PlaybackTrace?) async throws -> RuntimeReply
     func invoke(_ operation: SourceOperation, site: SourceSite, parameters: [String:String], trace: PlaybackTrace?) async throws -> Data
     func dispose() async
 }
@@ -23,6 +40,10 @@ extension SourceSite {
     public func canResolveShare(_ share: CloudShare) -> Bool {
         guard type == 4, !isHuBan, !isDirectoryFeed, !isCatPawDirectory, share.url.query == nil else { return false }
         return isCompanion || (URL(string: api)?.scheme?.lowercased() == "https")
+    }
+
+    public var usesPlayerEndpoint: Bool {
+        type == 4 && !isDirectoryFeed && !isCatPawDirectory && !isHuBan && !isDouban && !hasBiliPlayer
     }
 
     public var executionMode: String {
@@ -46,6 +67,10 @@ extension SourceSite {
 
 extension CatalogRepository: SourceRuntime {
     func invoke(_ operation: SourceOperation, site: SourceSite, parameters: [String:String], trace: PlaybackTrace?) async throws -> Data {
+        try await response(operation, site: site, parameters: parameters, trace: trace).data
+    }
+
+    func response(_ operation: SourceOperation, site: SourceSite, parameters: [String:String], trace: PlaybackTrace?) async throws -> RuntimeReply {
         try Task.checkCancellation()
         if operation == .proxyLocal {
             throw SourceError.invalidConfiguration("此站点要求插件的 proxyLocal，通用 HTTP 代理不能代替插件运行时。")
@@ -55,7 +80,7 @@ extension CatalogRepository: SourceRuntime {
         }
         if operation == .initialize {
             guard site.isCatPawServer else { throw SourceError.unsupportedSource(site.type) }
-            return try await initializeCatPaw(site)
+            return RuntimeReply(data: try await initializeCatPaw(site, trace: trace), responseURL: nil)
         }
         guard SourceOperation(parameters: parameters) == operation else { throw SourceError.invalidConfiguration("接口操作与参数不匹配。") }
         if site.type == 3 && !site.isCompanion && !site.isDirectoryFeed {
@@ -66,8 +91,20 @@ extension CatalogRepository: SourceRuntime {
         defer {
             if let trace { trace.set(operation.rawValue + " 耗时", "\(trace.elapsed - started) ms") }
         }
-        let data = try await transport(site: site, parameters: parameters, trace: trace)
-        try Task.checkCancellation()
-        return data
+        let epoch = trace?.currentAddressID
+        do {
+            let reply = try await transport(site: site, parameters: parameters, trace: trace)
+            try Task.checkCancellation()
+            if let trace, epoch == trace.currentAddressID, operation == .playerContent {
+                trace.set("playerContent", "收到响应，待解析")
+                trace.describeReply(reply.data)
+            }
+            return reply
+        } catch {
+            if let trace, epoch == trace.currentAddressID, !Task.isCancelled {
+                trace.set(operation.rawValue, "请求失败 · " + PlaybackTrace.failureCode(error))
+            }
+            throw error
+        }
     }
 }

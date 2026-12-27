@@ -1,8 +1,9 @@
 import Foundation
+import SwiftSoup
 
 enum CatPawPlayer {
     private static let patterns = [
-        #"^/(?:index\.php/)?(?:vodplay|play)/([0-9]{1,16})-([0-9]{1,6})-([0-9]{1,6})\.html$"#,
+        #"^/(?:index\.php/)?(?:vodplay|play|py)/([0-9]{1,16})-([0-9]{1,6})-([0-9]{1,6})\.html$"#,
         #"^/(?:index\.php/)?vod/play/id/([0-9]{1,16})/sid/([0-9]{1,6})/nid/([0-9]{1,6})\.html$"#
     ].compactMap { try? NSRegularExpression(pattern: $0) }
 
@@ -41,6 +42,132 @@ enum CatPawPlayer {
         return request
     }
 
+    private static func media(_ raw: String, page: URL) -> ResolvedPlayback? {
+        guard let parsed = try? MediaAddress.marked(raw) else { return nil }
+        let parts = parsed.address.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let address = parts.first, !address.isEmpty, address.utf8.count <= 2048, !address.contains("\\"),
+              let url = URL(string: String(address), relativeTo: page)?.absoluteURL, accepts(url),
+              !PlaybackLine.isPreview(url.lastPathComponent) else { return nil }
+        if url.pathExtension.isEmpty, !address.hasPrefix("/"),
+           !address.lowercased().hasPrefix("https://"), !address.lowercased().hasPrefix("http://") { return nil }
+        var headers = ["Referer": page.absoluteString, "User-Agent": "CatTV/0.1.0 (iOS)"]
+        // A public page cannot provide credentials or change its own origin.
+        func include(_ name: String, _ value: String) {
+            let key = name.lowercased()
+            if key == "user-agent" {
+                MediaPolicy.put("User-Agent", value, into: &headers)
+            } else if ["referer", "origin"].contains(key), let ref = URL(string: value),
+                      SourceConfiguration.sameServer(ref, as: page), ref.query == nil, ref.fragment == nil {
+                MediaPolicy.put(key == "referer" ? "Referer" : "Origin", value, into: &headers)
+            }
+        }
+        for (name, value) in parsed.fields { include(name, value) }
+        if parts.count == 2 {
+            for item in parts[1].split(separator: "&").prefix(12) {
+                let pair = item.split(separator: "=", maxSplits: 1)
+                guard pair.count == 2, let value = String(pair[1]).removingPercentEncoding else { continue }
+                include(String(pair[0]), value)
+            }
+        }
+        return ResolvedPlayback(url: url, headers: headers)
+    }
+
+    private static func allowsDirect(_ row: [String: Any]) -> Bool {
+        if let code = Int(String(describing: row["code"] ?? row["status"] ?? "")),
+           code < 0 || (400...599).contains(code) { return false }
+        if ["0","false"].contains(String(describing: row["success"] ?? "").lowercased()) { return false }
+        for key in ["encrypt","points","trysee","parse","jx","vip","paid","trial","preview"] {
+            guard let value = row[key] else { continue }
+            guard ["0", "false"].contains(String(describing: value).lowercased()) else { return false }
+        }
+        let labels = ["name", "title", "quality"].compactMap { row[$0] as? String }
+        return !labels.contains(where: PlaybackLine.isPreview)
+    }
+
+    private static func values(_ input: Any?, identity: [Int], depth: Int = 0) -> [String] {
+        guard depth < 5 else { return [] }
+        if let items = input as? [Any] {
+            var result = [String]()
+            var skipNext = false
+            for entry in items.prefix(32) {
+                if let name = entry as? String, name.utf8.count <= 64, !name.contains("/"),
+                   !name.contains("."), !name.contains("%"), !name.contains("{"), !name.contains("["),
+                   PlaybackLine.isPreview(name) || PlaybackDescriptor.qualityLabel(name) {
+                    skipNext = PlaybackLine.isPreview(name)
+                    continue
+                }
+                if !skipNext { result += values(entry, identity: identity, depth: depth + 1) }
+                skipNext = false
+                if result.count >= 16 { break }
+            }
+            return Array(result.prefix(16))
+        }
+        if let row = input as? [String: Any] {
+            for (index, key) in ["id", "sid", "nid"].enumerated() {
+                if let value = row[key], Int(String(describing: value)) != identity[index] { return [] }
+            }
+            guard allowsDirect(row), row["flag"] == nil || row["flag"] as? String == "play" else { return [] }
+            if let target = row["url"] ?? row["play_url"] ?? row["videoUrl"] {
+                return values(target, identity: identity, depth: depth + 1)
+            }
+            guard row.count <= 32 else { return [] }
+            return row.keys.sorted().filter(PlaybackDescriptor.qualityLabel).prefix(8).flatMap {
+                values(row[$0], identity: identity, depth: depth + 1)
+            }
+        }
+        guard let raw = input as? String, raw.utf8.count <= 65536 else { return [] }
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix("[") || value.hasPrefix("{") {
+            return values(try? JSONSerialization.jsonObject(with: Data(value.utf8)), identity: identity, depth: depth + 1)
+        }
+        if value.lowercased().hasPrefix("https%3a%2f%2f") || value.lowercased().hasPrefix("http%3a%2f%2f") {
+            return [value.removingPercentEncoding ?? ""]
+        }
+        return [value]
+    }
+
+    // Only a single, explicit HTML5 player on an identified episode page.
+    // A restricted, malformed or mismatched script must never fall through here.
+    private static func htmlVideo(_ text: String, page: URL) throws -> ResolvedPlayback? {
+        guard text.range(of: "<video", options: .caseInsensitive) != nil,
+              text.range(of: #"\bplayer_[a-z0-9_]+\s*=|试看|试看结束|付费|会员专享|预告片|广告播放|trailer|preview|paywall|data-(?:vip|trial|ad)\b"#,
+                         options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+        let document = try SwiftSoup.parse(text)
+        let videos = try document.select("video").array()
+        guard videos.count == 1, let video = try document.select("video[controls]").first(),
+              try document.select("template video, [hidden] video, .ad video, .advert video, video.ad, video[hidden], video[loop]").array().isEmpty else { return nil }
+        var choices = [ResolvedPlayback]()
+        let nodes = [video] + Array(try video.select("source[src]").array().prefix(8))
+        for node in nodes {
+            let value = try node.attr("src").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.contains("|"), let item = media(value, page: page),
+                  ["mp4", "m4v", "mov", "m3u8", "mkv"].contains(item.format),
+                  !choices.contains(where: { $0.url == item.url }) else { continue }
+            choices.append(item)
+        }
+        guard var first = choices.first else { return nil }
+        first.backups = Array(choices.dropFirst())
+        return first
+    }
+
+    // Native data decoder only. The optional JSON.parse wrapper must contain
+    // one quoted literal. Decode that string, then require strict JSON inside.
+    // Never evaluate the expression, load a script, or call a page function.
+    private static func playerFields(_ literal: Substring) -> [String: Any]? {
+        let data: Data
+        if literal.first == "{" {
+            data = Data(literal.utf8)
+        } else {
+            guard literal.utf8.count <= 262_144 else { return nil }
+            let decoder = JSONDecoder()
+            decoder.allowsJSON5 = true // outer JS string may use single quotes
+            guard let values = try? decoder.decode([String].self, from: Data("[\(literal)]".utf8)),
+                  values.count == 1 else { return nil }
+            data = Data(values[0].utf8)
+        }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
     static func decode(_ data: Data, page: URL) throws -> ResolvedPlayback {
         guard data.count <= 1_500_000, let parts = identity(page) else { throw SourceError.invalidURL }
         let text = try LiveCatalog.decodeText(data)
@@ -49,22 +176,30 @@ enum CatPawPlayer {
         // string (including escaped quotes) cannot terminate the JSON block.
         let pattern = #"(?i)\bplayer_[a-z0-9_]{1,40}\s*=\s*(\{(?:[^"<>}]++|"(?:[^"\\]++|\\.)*"|\}(?!\s*(?:;|</script\s*>)))*\})(?=\s*(?:;|</script\s*>))"#
         let regex = try NSRegularExpression(pattern: pattern)
+        let wrapped = try NSRegularExpression(pattern: #"\bplayer_[a-zA-Z0-9_]{1,40}\s*=\s*JSON\.parse\s*\(\s*("(?:[^"\\\r\n]++|\\.)*"|'(?:[^'\\\r\n]++|\\.)*')\s*\)(?=\s*(?:;|</script\s*>))"#)
         let scripts = try NSRegularExpression(pattern: #"(?is)<script\b[^>]*>(.*?)</script\s*>"#)
         var reason = "页面缺少可识别的播放数据"
+        let hasWrappedData = text.contains("JSON.parse")
         var blocks = [NSTextCheckingResult]()
         for script in scripts.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            blocks.append(contentsOf: regex.matches(in: text, range: script.range).prefix(32 - blocks.count))
+            var found = regex.matches(in: text, range: script.range)
+            if hasWrappedData {
+                found += wrapped.matches(in: text, range: script.range)
+                found.sort { $0.range.location < $1.range.location }
+            }
+            blocks.append(contentsOf: found.prefix(32 - blocks.count))
             if blocks.count == 32 { break }
         }
         for hit in blocks {
             guard let range = Range(hit.range(at: 1), in: text),
-                  let fields = try? JSONSerialization.jsonObject(with: Data(text[range].utf8)) as? [String: Any],
+                  let fields = playerFields(text[range]),
                   fields["flag"] as? String == "play" else { continue }
             guard ["id","sid","nid"].compactMap({ Int(String(describing: fields[$0] ?? "")) }) == parts else {
                 reason = "返回的影片、线路或集数不匹配"
                 continue
             }
-            guard ["encrypt","points","trysee"].allSatisfy({ String(describing: fields[$0] ?? "") == "0" }) else {
+            guard ["encrypt","points","trysee"].allSatisfy({ String(describing: fields[$0] ?? "") == "0" }),
+                  allowsDirect(fields) else {
                 throw SourceError.invalidConfiguration("该集未明确提供免费、非试看且未加密的播放地址，请换线或使用官方服务。")
             }
             // Only addresses of the validated episode. Never follow url_next,
@@ -72,21 +207,14 @@ enum CatPawPlayer {
             var candidates = [ResolvedPlayback]()
             var shares = [CloudShare]()
             var seen = Set<URL>()
-            for key in ["url", "urls", "backup_url", "backupUrl", "backupUrls", "backup_urls"] {
-                let values = (fields[key] as? [String]) ?? (fields[key] as? String).map { [$0] } ?? []
-                for raw in values.prefix(16) where candidates.count < 8 {
-                    var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if value.lowercased().hasPrefix("https%3a%2f%2f") || value.lowercased().hasPrefix("http%3a%2f%2f") {
-                        value = value.removingPercentEncoding ?? ""
+            for key in ["url", "urls", "play_url", "videoUrl", "backup_url", "backupUrl", "backupUrls", "backup_urls"] {
+                for value in values(fields[key], identity: parts).prefix(16) where candidates.count < 8 {
+                    if let share = CloudShare(value) {
+                        CloudShare.include(share, in: &shares)
+                        continue
                     }
-                    guard !value.isEmpty, !value.contains("\\"), !value.contains("|"),
-                          let url = URL(string: value, relativeTo: page)?.absoluteURL,
-                          CatPawDirectory.external(url), seen.insert(url).inserted else { continue }
-                    if let share = CloudShare(url.absoluteString) { shares.append(share); continue }
-                    guard accepts(url) else { continue }
-                    if url.pathExtension.isEmpty, !value.hasPrefix("/"),
-                       !value.lowercased().hasPrefix("https://"), !value.lowercased().hasPrefix("http://") { continue }
-                    candidates.append(ResolvedPlayback(url: url, headers: ["Referer":page.absoluteString, "User-Agent":"CatTV/0.1.0 (iOS)"]))
+                    guard let item = media(value, page: page), seen.insert(item.url).inserted else { continue }
+                    candidates.append(item)
                 }
             }
             if var first = candidates.first {
@@ -96,6 +224,7 @@ enum CatPawPlayer {
             if let share = shares.first { throw DrivePlaybackRequest(share: share, alternatives: shares) }
             reason = "本集未提供可验证的公开媒体地址"
         }
+        if blocks.isEmpty, let video = try htmlVideo(text, page: page) { return video }
         throw SourceError.invalidConfiguration("选集解析失败，" + reason + "。请切换线路或站点。")
     }
 }

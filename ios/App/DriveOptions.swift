@@ -16,6 +16,7 @@ struct DriveOptions: View {
     @State private var showFiles = false
     @Binding var playing: Bool
     var source: SourceSite? = nil
+    var video: Video? = nil
     var resolve: ((CloudShare) -> Void)? = nil
     @State private var error: String?
 
@@ -66,7 +67,9 @@ struct DriveOptions: View {
                 .font(.footnote).foregroundStyle(.secondary)
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         }
-        .fullScreenCover(item: $selected) { share in DriveSheet(share: share, choices: links) }
+        .fullScreenCover(item: $selected) { share in
+            DriveSheet(share: share, choices: links, target: video?.target(for: share))
+        }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: UTType.catTVMedia, allowsMultipleSelection: true) { result in
             do {
                 try playback.playFiles(try result.get())
@@ -288,11 +291,13 @@ struct DrivePresentation: Identifiable {
     let id = UUID()
     let share: CloudShare
     let shares: [CloudShare]
+    let target: CloudEpisodeTarget?
 }
 
 struct DriveSheet: View {
     let share: CloudShare
     var choices: [CloudShare] = []
+    var target: CloudEpisodeTarget? = nil
     @State private var selection: CloudShare?
     @ObservedObject private var accounts = DriveAccounts.shared
     @State private var desktopOverride: Bool?
@@ -302,7 +307,8 @@ struct DriveSheet: View {
         let active = selection ?? share
         let retained = accounts.enabled(active.provider)
         let desktop = desktopOverride ?? retained
-        DriveSession(share: active, choices: choices, desktop: desktop, retained: retained, temporaryStore: temporaryStore,
+        DriveSession(share: active, choices: choices, target: active == share ? target : nil,
+                     desktop: desktop, retained: retained, temporaryStore: temporaryStore,
                      changeMode: { desktopOverride = !desktop },
                      select: { temporaryStore = .nonPersistent(); desktopOverride = nil; selection = $0 })
             .id(active.id.absoluteString + (desktop ? "-desktop" : "-mobile") + (retained ? "-saved" : "-temporary"))
@@ -312,18 +318,21 @@ struct DriveSheet: View {
 private struct DriveSession: View {
     let share: CloudShare
     let choices: [CloudShare]
+    let target: CloudEpisodeTarget?
     let desktop: Bool
     let retained: Bool
     let changeMode: () -> Void
     let select: (CloudShare) -> Void
     @State private var confirmSession = false
+    @State private var suggested: ShareFileRow?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @StateObject private var browser: ShareBrowser
 
-    @MainActor init(share: CloudShare, choices: [CloudShare], desktop: Bool, retained: Bool, temporaryStore: WKWebsiteDataStore, changeMode: @escaping () -> Void, select: @escaping (CloudShare) -> Void) {
+    @MainActor init(share: CloudShare, choices: [CloudShare], target: CloudEpisodeTarget?, desktop: Bool, retained: Bool, temporaryStore: WKWebsiteDataStore, changeMode: @escaping () -> Void, select: @escaping (CloudShare) -> Void) {
         self.share = share
         self.choices = choices
+        self.target = target
         self.select = select
         self.desktop = desktop
         self.retained = retained
@@ -351,6 +360,13 @@ private struct DriveSession: View {
                         Button("读取当前文件夹") { browser.readFiles() }.font(.subheadline)
                     }.padding(.horizontal).padding(.vertical, 9)
                     if let hint = browser.listingHint { Text(hint).font(.footnote).foregroundStyle(.secondary).padding(.horizontal) }
+                    if let suggested, browser.status == nil, browser.files.contains(suggested) {
+                        Button { browser.readFiles(choosing: suggested) } label: {
+                            Label("打开本集 · " + suggested.name, systemImage: "play.fill")
+                                .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity)
+                        }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                            .padding(.horizontal).accessibilityIdentifier("open-matching-share-episode")
+                    }
                     if !browser.files.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack {
@@ -408,6 +424,13 @@ private struct DriveSession: View {
                 browser.stop()
                 DriveAccounts.shared.set(true, for: share.provider)
             }
+        }
+        .onChange(of: browser.files) { files in
+            // A visible, unique file is only a suggestion. Selecting it uses
+            // the same user-driven, page- and row-checked action as the list.
+            if let target, let index = target.uniqueFileIndex(in: files.map(\.name)) {
+                suggested = files[index]
+            } else { suggested = nil }
         }
         .onAppear { browser.open(share) }
         .onDisappear { browser.stop() }

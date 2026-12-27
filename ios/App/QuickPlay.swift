@@ -11,17 +11,35 @@ struct QuickPlay {
 
     static func preferred(_ results: [SearchSourceResult], siteKey: String? = nil, history: UserLibrary) -> QuickPlay? {
         var first: QuickPlay?
+        var share: QuickPlay?
         var recent: (pick: QuickPlay, date: Date)?
         for result in results where siteKey == nil || result.id == siteKey {
             let site = result.site
             guard result.failure == nil, !site.isDouban, !site.isWidgetFeed else { continue }
             for video in result.videos {
-                guard let initial = video.firstFeature else { continue }
+                let key = LibraryIdentity.video(source: site, videoID: video.id)
+                let saved = history.history.first { $0.id == key }
+                // History.lastViewed intentionally filters folders. Only reuse
+                // a share the same source actually played, still present once.
+                if let entry = saved, let address = entry.episodeAddress,
+                   recent.map({ entry.updatedAt > $0.date }) ?? true,
+                   let match = video.resumedSiteShare(for: site, address: address) {
+                    let seconds = history.resumePosition(source: site, video: video, episode: match.episode)
+                    if seconds.isFinite, seconds > 0 {
+                        let pick = QuickPlay(site: site, video: video, line: match.line, episode: match.episode, seconds: seconds)
+                        recent = (pick, entry.updatedAt)
+                    }
+                }
+                guard let initial = video.firstFeature else {
+                    if share == nil, result.videos.count == 1, let match = video.singleSiteShare(for: site) {
+                        share = QuickPlay(site: site, video: video, line: match.line, episode: match.episode, seconds: 0)
+                    }
+                    continue
+                }
                 if first == nil {
                     first = QuickPlay(site: site, video: video, line: initial.line, episode: initial.episode, seconds: 0)
                 }
-                let key = LibraryIdentity.video(source: site, videoID: video.id)
-                guard let entry = history.history.first(where: { $0.id == key }),
+                guard let entry = saved,
                       recent.map({ entry.updatedAt > $0.date }) ?? true,
                       let last = history.lastViewed(source: site, video: video, lines: video.lines),
                       last.seconds.isFinite, last.seconds > 0 else { continue }
@@ -30,7 +48,7 @@ struct QuickPlay {
                 recent = (pick, entry.updatedAt)
             }
         }
-        return recent?.pick ?? first
+        return recent?.pick ?? first ?? share
     }
 
     func start(owner: UUID, routes: FeatureRoutes, library: LibraryModel, history: UserLibrary, playback: PlaybackModel) {
@@ -68,13 +86,14 @@ struct QuickPlayButton: View {
         VStack(spacing: 0) {
             if let pick = QuickPlay.preferred(routes.choices, siteKey: siteKey, history: history) {
                 let percent = history.percent(source: pick.site, video: pick.video, episode: pick.episode)
+                let title = CloudShare(pick.episode.address) == nil ? "播放正片" : "尝试站内播放"
                 Button {
                     pick.start(owner: owner, routes: routes, library: library, history: history, playback: playback)
                     expanded = true
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "play.fill")
-                        Text(pick.seconds > 0 ? "继续播放" + (percent.map { " · \($0)%" } ?? "") : "播放正片").font(.headline).fixedSize()
+                        Text(pick.seconds > 0 ? "继续播放" + (percent.map { " · \($0)%" } ?? "") : title).font(.headline).fixedSize()
                         Spacer(minLength: 0)
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(pick.site.name).lineLimit(1)

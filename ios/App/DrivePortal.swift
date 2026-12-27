@@ -17,6 +17,7 @@ struct DriveVisit: Identifiable {
         case .drive115: site = "https://115.com/?ct=file"
         case .pan123: site = "https://www.123pan.com/"
         case .tianyi: site = "https://cloud.189.cn/"
+        case .xunlei: site = "https://pan.xunlei.com/"
         }
         return URL(string: site)!
     }

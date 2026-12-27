@@ -99,7 +99,9 @@ public struct SourceConfiguration: Codable, Equatable, Sendable {
             }
             // Flat CatPaw manifests sometimes declare type 4 explicitly. A
             // /spider/<module>/3 base uses lifecycle POSTs, not generic T4 GETs.
-            if configuration.sites[index].type == 4, configuration.sites[index].ext == nil,
+            let extensionValue = configuration.sites[index].ext
+            if configuration.sites[index].type == 4,
+               extensionValue == nil || extensionValue == .object([:]) || extensionValue == .string(""),
                let baseURL, let endpoint = URL(string: configuration.sites[index].api),
                CatPawAPI.base(endpoint), sameServer(endpoint, as: baseURL) {
                 configuration.sites[index].ext = .object(["format": .string("catpaw-http")])
@@ -122,6 +124,8 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
     public var name: String
     public var type: Int
     public var api: String
+    // Ephemeral transport namespace. Never serialize account/session state.
+    var catPawScope: UUID? = nil
     public var header: [String: JSONValue]?
     public var ext: JSONValue?
     public var playUrl: String?
@@ -130,6 +134,7 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
     public var parsers: [ParserEndpoint]?
     public var id: String { key }
     enum CodingKeys: String, CodingKey { case key, name, type, api, header, ext, playUrl, timeout, searchable, parsers }
+    private enum HeaderAliases: String, CodingKey { case headers }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         key = try c.decode(String.self, forKey: .key).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -141,8 +146,25 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
         let rawType = try c.decode(JSONValue.self, forKey: .type)
         guard let raw = rawType.text, let value = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw SourceError.invalidConfiguration("影视源 type 必须为整数") }
         type = value
-        let rawHeader = try c.decodeIfPresent(JSONValue.self, forKey: .header)
-        if case .object(let fields)? = rawHeader { header = fields } else { header = nil }
+        let aliases = try decoder.container(keyedBy: HeaderAliases.self)
+        let plural = try aliases.decodeIfPresent(JSONValue.self, forKey: .headers)
+        let primary = try c.decodeIfPresent(JSONValue.self, forKey: .header)
+        var received = [String: JSONValue]()
+        for item in [plural, primary] {
+            let fields: [String: JSONValue]
+            if case .object(let value)? = item { fields = value }
+            else if case .string(let text)? = item, text.utf8.count <= 16_384,
+                    let value = try? JSONDecoder().decode([String: JSONValue].self, from: Data(text.utf8)) {
+                fields = value
+            } else { continue }
+            for key in fields.keys.sorted() {
+                guard let value = fields[key]?.text, HeaderPolicy.isSendable(name: key, value: value),
+                      !MediaPolicy.transit.contains(key.lowercased()) else { continue }
+                received = received.filter { $0.key.lowercased() != key.lowercased() }
+                received[key] = fields[key]
+            }
+        }
+        header = received.isEmpty ? nil : received
         ext = try c.decodeIfPresent(JSONValue.self, forKey: .ext)
         playUrl = try? c.decode(String.self, forKey: .playUrl)
         timeout = try c.decodeIfPresent(JSONValue.self, forKey: .timeout)?.text.flatMap(Int.init)

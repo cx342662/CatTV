@@ -40,6 +40,39 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
     return image;
 }
 
+// libmpv must be able to service a render request while the control thread
+// is inside mpv_get_property. Never wait for UIKit on the render queue, or
+// enqueue an unbounded series of decoded images when UIKit is busy.
+@interface CTVFrameSlot : NSObject
+@property(atomic) CGSize dimensions;
+@property(atomic) BOOL closed;
+- (void)publish:(CGImageRef)image advanced:(BOOL)advanced;
+- (id)take:(BOOL *)advanced;
+@end
+
+@implementation CTVFrameSlot {
+    id _image;
+    BOOL _advanced;
+}
+
+- (void)publish:(CGImageRef)image advanced:(BOOL)advanced {
+    @synchronized (self) {
+        _image = (__bridge id)image;
+        _advanced |= advanced;
+    }
+}
+
+- (id)take:(BOOL *)advanced {
+    @synchronized (self) {
+        id frame = _image;
+        _image = nil;
+        *advanced = _advanced;
+        _advanced = NO;
+        return frame;
+    }
+}
+@end
+
 @interface CTVEngine ()
 @property(nonatomic, readwrite) UIView *surface;
 @property(nonatomic, readwrite) BOOL playing;
@@ -60,8 +93,8 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
     mpv_render_context *_renderer;
     dispatch_queue_t _renderQueue;
     dispatch_source_t _frames;
-    BOOL _rendering;
-    BOOL _pending;
+    dispatch_source_t _display;
+    CTVFrameSlot *_slot;
     BOOL _loaded;
     BOOL _closed;
     BOOL _paused;
@@ -168,9 +201,50 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
     };
     if (mpv_render_context_create(&_renderer, _mpv, options) < 0) return NO;
     _renderQueue = dispatch_queue_create("com.cattv.ios.mpv.render", DISPATCH_QUEUE_SERIAL);
-    _frames = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, dispatch_get_main_queue());
+    _slot = [CTVFrameSlot new];
+    CTVFrameSlot *slot = _slot;
+    mpv_render_context *renderer = _renderer;
+    _frames = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, _renderQueue);
+    _display = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, dispatch_get_main_queue());
+    dispatch_source_t display = _display;
     __weak typeof(self) weakSelf = self;
-    dispatch_source_set_event_handler(_frames, ^{ [weakSelf drawFrame]; });
+    dispatch_source_set_event_handler(display, ^{
+        CTVEngine *owner = weakSelf;
+        if (!owner || owner->_closed || owner->_slot != slot) return;
+        BOOL advanced = NO;
+        id image = [slot take:&advanced];
+        if (!image) return;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        owner.surface.layer.contents = image;
+        [CATransaction commit];
+        if (advanced) owner.frameSerial++;
+    });
+    dispatch_source_set_event_handler(_frames, ^{
+        @autoreleasepool {
+            if (slot.closed) return;
+            if (!(mpv_render_context_update(renderer) & MPV_RENDER_UPDATE_FRAME)) return;
+            mpv_render_frame_info info = {0};
+            mpv_render_param param = {MPV_RENDER_PARAM_NEXT_FRAME_INFO, &info};
+            BOOL known = mpv_render_context_get_info(renderer, param) >= 0;
+            CGSize size = slot.dimensions;
+            BOOL advanced = known ? ((info.flags & MPV_RENDER_FRAME_INFO_PRESENT) &&
+                !(info.flags & (MPV_RENDER_FRAME_INFO_REDRAW | MPV_RENDER_FRAME_INFO_REPEAT))) :
+                (size.width > 0 && size.height > 0);
+            // The first poll can lag behind the update callback. Consume the
+            // request even while the video dimensions have not arrived.
+            int width = size.width > 0 ? (int)size.width : 640;
+            int height = size.height > 0 ? (int)size.height : 360;
+            CGImageRef frame = CTVRender(renderer, width, height);
+            if (!frame) return;
+            if (!slot.closed && (!known || (info.flags & MPV_RENDER_FRAME_INFO_PRESENT))) {
+                [slot publish:frame advanced:advanced];
+                dispatch_source_merge_data(display, 1);
+            }
+            CGImageRelease(frame);
+        }
+    });
+    dispatch_resume(display);
     dispatch_resume(_frames);
     mpv_render_context_set_update_callback(_renderer, CTVFrameChanged, (__bridge void *)_frames);
     NSString *path = url.isFileURL ? url.path : url.absoluteString;
@@ -178,38 +252,15 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
     return mpv_command_async(_mpv, 1, command) >= 0;
 }
 
-- (void)drawFrame {
-    if (!_renderer || _closed) return;
-    if (_rendering) { _pending = YES; return; }
-    _rendering = YES;
-    _pending = NO;
-    mpv_render_context *renderer = _renderer;
+- (void)updateRenderSize {
     int64_t w = 0, h = 0;
-    mpv_get_property(_mpv, "dwidth", MPV_FORMAT_INT64, &w);
-    mpv_get_property(_mpv, "dheight", MPV_FORMAT_INT64, &h);
-    BOOL validVideo = w > 0 && h > 0 && w <= 32768 && h <= 32768;
-    if (!validVideo) { w = 640; h = 360; }
+    if (mpv_get_property(_mpv, "dwidth", MPV_FORMAT_INT64, &w) < 0 ||
+        mpv_get_property(_mpv, "dheight", MPV_FORMAT_INT64, &h) < 0 ||
+        w <= 0 || h <= 0 || w > 32768 || h > 32768) return;
     double ratio = MIN(1.0, MIN(1920.0 / MAX(w,h), 1080.0 / MIN(w,h)));
     int width = MAX(2, (int)(w * ratio) & ~1);
     int height = MAX(2, (int)(h * ratio) & ~1);
-    dispatch_async(_renderQueue, ^{
-        uint64_t flags = mpv_render_context_update(renderer);
-        CGImageRef frame = (flags & MPV_RENDER_UPDATE_FRAME) ? CTVRender(renderer, width, height) : NULL;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (frame) {
-                if (!self->_closed) {
-                    [CATransaction begin];
-                    [CATransaction setDisableActions:YES];
-                    self.surface.layer.contents = (__bridge id)frame;
-                    [CATransaction commit];
-                    if (validVideo) self.frameSerial++;
-                }
-                CGImageRelease(frame);
-            }
-            self->_rendering = NO;
-            if (self->_pending) [self drawFrame];
-        });
-    });
+    _slot.dimensions = CGSizeMake(width, height);
 }
 
 - (NSArray<NSNumber *> *)trackIDs:(BOOL)subtitle {
@@ -289,6 +340,11 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
         values[@"已播放音频缓冲"] = @(_vlc.media.statistics.playedAudioBuffers).stringValue;
     } else if (_ijk) {
         values[@"已显示帧"] = @(_ijkSurface.displayedCount).stringValue;
+        if (_ijkSurface.displayedVideo) {
+            values[@"实际硬解"] = [_ijk isVideoToolboxOpen] ? @"videotoolbox" : @"no";
+            CGFloat fps = _ijkSurface.fps;
+            if (isfinite(fps) && fps > 0) values[@"帧率"] = [NSString stringWithFormat:@"%.2f", (double)fps];
+        }
     }
     return values;
 }
@@ -296,7 +352,7 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
 - (void)poll {
     if (_closed) return;
     if (_ijk) {
-        _playing = _ijk.isPlaying;
+        _playing = _ijk.isPlaying && !(_ijk.loadState & IJKMPMovieLoadStateStalled);
         _position = _ijk.currentPlaybackTime;
         _duration = _ijk.duration;
         _videoOutput = _ijkSurface.displayedVideo;
@@ -309,8 +365,9 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
         _failed = _failed || _vlc.state == VLCMediaPlayerStateError;
         _ended = _ended || _vlc.state == VLCMediaPlayerStateEnded;
         _frameSerial = _vlc.media.statistics.displayedPictures;
-        _videoOutput = _frameSerial > 0 && _vlc.drawable == _surface && _surface.window && !CGRectIsEmpty(_surface.bounds);
-        _loaded = _loaded || _playing;
+        _videoOutput = _frameSerial > 0 && _vlc.drawable == _surface && _surface.window &&
+            !_surface.hidden && !CGRectIsEmpty(_surface.bounds);
+        _loaded = _loaded || _playing || _vlc.state == VLCMediaPlayerStatePaused || _videoOutput;
         if (!CGSizeEqualToSize(_lastSize, _surface.bounds.size) || !CGSizeEqualToSize(_lastVideo, _vlc.videoSize)) {
             self.sizing = _sizing;
         }
@@ -319,7 +376,9 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
             mpv_event *event = mpv_wait_event(_mpv, 0);
             if (!event || event->event_id == MPV_EVENT_NONE) break;
             if (event->event_id == MPV_EVENT_COMMAND_REPLY && event->reply_userdata == 1 && event->error < 0) _failed = YES;
+            if (event->event_id == MPV_EVENT_SHUTDOWN && !_ended) _failed = YES;
             if (event->event_id == MPV_EVENT_FILE_LOADED) _loaded = YES;
+            if (event->event_id == MPV_EVENT_VIDEO_RECONFIG) [self updateRenderSize];
             if (event->event_id == MPV_EVENT_END_FILE && event->data) {
                 mpv_event_end_file *end = event->data;
                 if (end->reason == MPV_END_FILE_REASON_ERROR) _failed = YES;
@@ -332,9 +391,12 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
         int paused = 0, buffering = 0;
         mpv_get_property(_mpv, "pause", MPV_FORMAT_FLAG, &paused);
         mpv_get_property(_mpv, "paused-for-cache", MPV_FORMAT_FLAG, &buffering);
-        _videoOutput = _frameSerial > 0 && _surface.layer.contents && _surface.window && !CGRectIsEmpty(_surface.bounds);
+        if (_loaded && _slot.dimensions.width == 0) [self updateRenderSize];
+        _videoOutput = _frameSerial > 0 && _slot.dimensions.width > 0 && _surface.layer.contents &&
+            _surface.window && !_surface.hidden && !CGRectIsEmpty(_surface.bounds);
         _playing = _loaded && !paused && !buffering && !_ended;
     }
+    if (_paused || _failed || _ended) _playing = NO;
     if (!isfinite(_position) || _position < 0) _position = 0;
     if (!isfinite(_duration) || _duration < 0) _duration = 0;
     if (_loaded && !_appliedRate) {
@@ -346,6 +408,9 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
 }
 
 - (UIImage *)displayedFrame {
+    if (_mpv && _videoOutput && _surface.layer.contents) {
+        return [UIImage imageWithCGImage:(__bridge CGImageRef)_surface.layer.contents];
+    }
     return [_ijkSurface snapshot];
 }
 
@@ -359,7 +424,7 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
 - (void)pause {
     _paused = YES;
     [_ijk pause];
-    if (_vlc.isPlaying) [_vlc pause];
+    [_vlc pause];
     if (_mpv) mpv_set_property_string(_mpv, "pause", "yes");
 }
 
@@ -413,6 +478,10 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
 - (void)close {
     if (_closed) return;
     _closed = YES;
+    _playing = NO;
+    _videoOutput = NO;
+    _loaded = NO;
+    _surface.hidden = YES;
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [_surface removeFromSuperview];
     [_ijkSurface invalidate];
@@ -426,18 +495,24 @@ static CGImageRef CTVRender(mpv_render_context *context, int width, int height) 
         mpv_handle *mpv = _mpv;
         mpv_render_context *renderer = _renderer;
         dispatch_source_t frames = _frames;
+        dispatch_source_t display = _display;
+        _slot.closed = YES;
+        _slot = nil;
+        _display = nil;
         _mpv = NULL;
         _renderer = NULL;
         _frames = nil;
         _surface.layer.contents = nil;
-        if (frames) dispatch_source_cancel(frames);
+        if (display) dispatch_source_cancel(display);
         dispatch_async(_renderQueue ?: dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             if (renderer) {
                 mpv_render_context_set_update_callback(renderer, NULL, NULL);
                 mpv_render_context_free(renderer);
             }
+            // The C callback owns a non-retained pointer. Keep its source
+            // alive until the renderer has been detached and destroyed.
+            if (frames) dispatch_source_cancel(frames);
             mpv_terminate_destroy(mpv);
-            (void)frames;
         });
     }
 }

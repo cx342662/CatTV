@@ -63,39 +63,75 @@ final class MediaRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Se
     let restricted: Bool
     let localPort: Int?
     let host: String
-    init(restricted: Bool = false, localPort: Int? = nil, host: String = "127.0.0.1") {
+    private let trace: PlaybackTrace?
+    private let address: UUID?
+
+    init(restricted: Bool = false, localPort: Int? = nil, host: String = "127.0.0.1", trace: PlaybackTrace? = nil) {
         self.restricted = restricted
         self.localPort = localPort
         self.host = host
+        self.trace = trace
+        self.address = trace?.currentAddressID
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        let previous = task.currentRequest ?? task.originalRequest
+        completionHandler(redirect(from: previous, response: response, to: request, storage: session.configuration.httpCookieStorage))
+    }
+
+    func redirect(from previous: URLRequest?, response: HTTPURLResponse, to request: URLRequest,
+                  storage: HTTPCookieStorage?) -> URLRequest? {
         guard let dest = request.url, let source = response.url, dest.host != nil,
               ["http","https"].contains(dest.scheme?.lowercased() ?? ""), dest.user == nil, dest.password == nil,
-              !(source.scheme == "https" && dest.scheme == "http"),
+              !(source.scheme?.lowercased() == "https" && dest.scheme?.lowercased() == "http"),
               !MediaPolicy.isLoop(dest, port: localPort, host: host),
-              !restricted || CatPawDirectory.external(dest) else { completionHandler(nil); return }
-        var next = request
-        let previous = task.currentRequest ?? task.originalRequest
+              !restricted || CatPawDirectory.external(dest) else { return nil }
         let same = SourceConfiguration.sameServer(dest, as: source)
-        if !same && request.httpBody != nil { completionHandler(nil); return }
-        var fields = MediaPolicy.fields(previous?.allHTTPHeaderFields ?? [:], from: source, to: dest)
-        if !same { fields = fields.filter { MediaPolicy.transferable.contains($0.key.lowercased()) } }
-        next.allHTTPHeaderFields = fields
-        if next.httpMethod == "GET" || next.httpMethod == "HEAD" {
+        // Never replay a POST or an upload stream at a different origin, even
+        // if Foundation has already detached the body from the proposed request.
+        let readOnly = request.httpMethod == "GET" || request.httpMethod == "HEAD"
+        if !same {
+            guard readOnly, request.httpBody == nil, request.httpBodyStream == nil else { return nil }
+            if [307,308].contains(response.statusCode) {
+                guard let previous, ["GET","HEAD"].contains(previous.httpMethod ?? ""),
+                      previous.httpBody == nil, previous.httpBodyStream == nil else { return nil }
+                // Some endpoints encode a plugin's configuration in the query
+                // instead of a body. Never replay that configuration elsewhere.
+                for url in [source, dest] {
+                    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                    if items.contains(where: { ["ext","extend","extension","config"].contains($0.name.lowercased()) }) { return nil }
+                }
+            }
+        }
+        let trusted = same && (previous?.url).map({ SourceConfiguration.sameServer($0, as: source) }) == true
+        var next = request
+        next.allHTTPHeaderFields = MediaPolicy.fields(previous?.allHTTPHeaderFields ?? [:], from: trusted ? source : nil, to: dest)
+        if readOnly {
             for name in ["Range","If-Range","Accept-Encoding"] {
                 next.setValue(previous?.value(forHTTPHeaderField: name), forHTTPHeaderField: name)
             }
         }
-        if let jar = session.configuration.httpCookieStorage {
+        next.httpShouldHandleCookies = previous?.httpShouldHandleCookies ?? false
+        if next.httpShouldHandleCookies, let jar = storage {
+            // Cookie fields flatten host/path scope. Remove the old jar values
+            // before rebuilding from this destination, including cookie expiry.
+            var managed = Set((jar.cookies(for: source) ?? []).map(\.name))
             if let field = response.value(forHTTPHeaderField: "Set-Cookie") {
                 let received = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": field], for: source)
+                managed.formUnion(received.map(\.name))
                 jar.setCookies(received, for: source, mainDocumentURL: source)
             }
+            let manual = next.value(forHTTPHeaderField: "Cookie")?.split(separator: ";")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !managed.contains(String($0.prefix { $0 != "=" })) }
+                .joined(separator: "; ")
             let updates = (jar.cookies(for: dest) ?? []).filter { MediaPolicy.matches($0, url: dest) }
-            next.setValue(MediaPolicy.cookieHeader(next.value(forHTTPHeaderField: "Cookie"), updates: updates), forHTTPHeaderField: "Cookie")
+            next.setValue(MediaPolicy.cookieHeader(manual, updates: updates), forHTTPHeaderField: "Cookie")
         }
-        completionHandler(next)
+        if let trace, address == trace.currentAddressID {
+            trace.redirected(status: response.statusCode, sameOrigin: same)
+        }
+        return next
     }
 }

@@ -362,7 +362,11 @@ final class LibraryModel: ObservableObject {
     }
     var catPawURL: URL? {
         guard paired == nil, let document = collection.active, let origin = document.origin else { return nil }
-        if CatPawDirectory.recognizes(origin), configuration?.sites.contains(where: { $0.isCatPawDirectory || $0.isDirectoryFeed }) == true {
+        // A previous index may contain only browser entries (e.g. QiWei).
+        // It still needs to refresh before a verified catalog can be attached.
+        if CatPawDirectory.recognizes(origin), configuration?.sites.contains(where: {
+            $0.isCatPawDirectory || $0.isDirectoryFeed || ($0.api.hasPrefix("catpaw:") && $0.cspBrowseHome != nil)
+        }) == true {
             return origin
         }
         guard let raw = try? SourceConfiguration.decode(document.data, baseURL: origin) else { return nil }
@@ -388,8 +392,7 @@ final class LibraryModel: ObservableObject {
         if standalone, let object = try? JSONSerialization.jsonObject(with: document.data) as? [String: Any] {
             standaloneVersion = object["catpawSchema"] as? Int ?? 0
         } else { standaloneVersion = 0 }
-        let oldIndex = standalone && configuration?.sites.contains(where: { $0.api.hasPrefix("catpaw:") }) == true &&
-            standaloneVersion < CatPawDirectory.currentSchema
+        let oldIndex = standalone && standaloneVersion < CatPawDirectory.currentSchema
         let stale = document.catPawDirectory.map { ($0.schema ?? 0) < CatPawDirectory.currentSchema } ?? false
         if oldIndex || (!standalone && (document.catPawDirectory == nil || stale)) {
             refreshCatPaw(preserveSelection: oldIndex || stale)

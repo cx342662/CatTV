@@ -145,7 +145,28 @@ public struct FileLibrary: Sendable {
     public static func fetch(_ request: URLRequest, limit: Int = 8_000_000) async throws -> Data {
         let session = Self.session()
         defer { session.invalidateAndCancel() }
+        return try await fetch(request, limit: limit, session: session)
+    }
+
+    static func fetch(_ request: URLRequest, limit: Int, session: URLSession) async throws -> Data {
         let (stream, response) = try await session.bytes(for: request)
+        return try await collect(stream, response: response, limit: limit)
+    }
+
+    // Only site requests use this delegate. Private library access still
+    // rejects redirects. Keep the final response URL alongside each body.
+    static func catalogReply(_ request: URLRequest, limit: Int, session: URLSession, trace: PlaybackTrace?) async throws -> RuntimeReply {
+        let policy = MediaRedirectPolicy(restricted: true, trace: trace)
+        let (stream, response) = try await session.bytes(for: request, delegate: policy)
+        if let http = response as? HTTPURLResponse {
+            trace?.http(.parser, code: http.statusCode, type: http.mimeType)
+        }
+        let body = try await collect(stream, response: response, limit: limit)
+        return RuntimeReply(data: body, responseURL: response.url ?? request.url)
+    }
+
+    private static func collect(_ stream: URLSession.AsyncBytes, response: URLResponse, limit: Int) async throws -> Data {
+        defer { stream.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw SourceError.invalidURL }
         guard (200..<300).contains(http.statusCode) else { throw SourceError.httpStatus(http.statusCode) }
         guard response.expectedContentLength <= Int64(limit) else { throw SourceError.invalidConfiguration("响应内容过大。") }
@@ -158,9 +179,12 @@ public struct FileLibrary: Sendable {
         return data
     }
 
-    public static func session() -> URLSession {
+    public static func session() -> URLSession { scopedSession(cookies: false) }
+
+    static func scopedSession(cookies: Bool) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
+        if !cookies { config.httpCookieStorage = nil }
+        config.urlCache = nil
         config.urlCredentialStorage = nil
         config.timeoutIntervalForResource = 120
         return URLSession(configuration: config, delegate: LibraryRedirectPolicy(), delegateQueue: nil)

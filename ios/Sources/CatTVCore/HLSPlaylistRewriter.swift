@@ -29,6 +29,8 @@ public enum HLSPlaylistRewriter {
                 switch line.split(separator: ":", maxSplits: 1).first {
                 case "#EXT-X-KEY", "#EXT-X-SESSION-KEY": kind = .key
                 case "#EXT-X-MAP": kind = .initialization
+                case "#EXT-X-PRELOAD-HINT" where line.contains("TYPE=MAP"): kind = .initialization
+                case "#EXT-X-SESSION-DATA": kind = .media
                 case "#EXT-X-MEDIA", "#EXT-X-I-FRAME-STREAM-INF", "#EXT-X-RENDITION-REPORT": kind = .child
                 default: kind = .segment
                 }

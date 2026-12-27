@@ -14,7 +14,12 @@ final class FullScreenPicture: NSObject, ObservableObject, @preconcurrency AVPic
     private var returning = false
 
     func attach(_ layer: AVPlayerLayer, playback: PlaybackModel) {
-        guard self.layer !== layer else { return }
+        if self.layer === layer, self.playback === playback, controller != nil { return }
+        if let old = self.layer {
+            detach(old)
+        } else {
+            releaseController()
+        }
         self.layer = layer
         self.playback = playback
         guard AVPictureInPictureController.isPictureInPictureSupported(),
@@ -26,20 +31,26 @@ final class FullScreenPicture: NSObject, ObservableObject, @preconcurrency AVPic
             Task { @MainActor [weak self] in
                 guard let self, self.controller === value else { return }
                 self.possible = value.isPictureInPicturePossible
+                self.active = value.isPictureInPictureActive
             }
         }
     }
 
-    func detach(_ old: AVPlayerLayer) {
-        guard layer === old else { return }
+    private func releaseController() {
         observation = nil
         controller?.delegate = nil
         controller?.stopPictureInPicture()
         controller = nil
+        returning = false
+    }
+
+    func detach(_ old: AVPlayerLayer) {
+        guard layer === old else { return }
+        releaseController()
         playback = nil
         layer = nil
         Task { @MainActor [weak self] in
-            guard let self, self.layer == nil else { return }
+            guard let self, self.controller == nil else { return }
             self.active = false
             self.possible = false
         }
@@ -57,18 +68,21 @@ final class FullScreenPicture: NSObject, ObservableObject, @preconcurrency AVPic
     }
 
     func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        guard controller === pictureInPictureController else { return }
         returning = false
         active = true
     }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                     failedToStartPictureInPictureWithError error: Error) {
+        guard controller === pictureInPictureController else { return }
         active = false
         problem = "无法进入画中画，请检查系统设置或稍后再试。"
     }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        guard controller === pictureInPictureController else { completionHandler(false); return }
         returning = true
         completionHandler(layer != nil && playback?.activeLineID != nil)
     }
@@ -102,6 +116,11 @@ struct FullScreenVideo: UIViewRepresentable {
     }
 
     func updateUIView(_ view: FullScreenCanvas, context: Context) {
+        if view.videoLayer.player !== playback.player {
+            playback.fullCanvas = view
+            playback.player.attachRenderView(view)
+            picture.attach(view.videoLayer, playback: playback)
+        }
         if view.videoLayer.videoGravity != playback.screenScale.gravity {
             view.videoLayer.videoGravity = playback.screenScale.gravity
         }

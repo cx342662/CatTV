@@ -216,7 +216,7 @@ struct EditionDetail: View {
                     QuickPlayButton(routes: routes)
                 }
                 if !item.cloudShares.isEmpty {
-                    DriveOptions(links: item.cloudShares, playing: $expanded, source: site, resolve: { share in
+                    DriveOptions(links: item.cloudShares, playing: $expanded, source: site, video: item, resolve: { share in
                         guard let match = item.shareEpisode(share) else { return }
                         play(match.line, match.episode)
                     })
@@ -277,7 +277,7 @@ struct FeaturePlaybackCover: ViewModifier {
                     }
                 }
         }
-        .fullScreenCover(item: $presentation) { route in DriveSheet(share: route.share, choices: route.shares) }
+        .fullScreenCover(item: $presentation) { route in DriveSheet(share: route.share, choices: route.shares, target: route.target) }
     }
 }
 

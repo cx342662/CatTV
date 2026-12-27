@@ -11,6 +11,10 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
     private var activeNavigation: WKNavigation?
     private var pageURL: URL?
     private var headers: [String: String] = [:]
+    private weak var trace: PlaybackTrace?
+    private var inspected = Set<URL>()
+    private var sawBlob = false
+    private var sawProtected = false
     override init() {
         let controller = WKUserContentController()
         let configuration = WKWebViewConfiguration()
@@ -20,7 +24,7 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         configuration.mediaTypesRequiringUserActionForPlayback = []
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
-        controller.add(WeakScriptHandler(self), name: "catMedia")
+        controller.add(WeakScriptHandler(self), contentWorld: .defaultClient, name: "catMedia")
         webView.navigationDelegate = self
     }
     private func installDetector() {
@@ -29,28 +33,56 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         let script = #"""
         (() => {
           const sent = new Set();
-          const emit = u => {
-            if (typeof u !== 'string' || !/^https?:/i.test(u) || sent.has(u)) return;
-            if (!/\.(m3u8|mp4|m4v|mov|mp3|m4a|aac)(?:[?#]|$)/i.test(u)) return;
-            window.webkit.messageHandlers.catMedia.postMessage(["\#(generation.uuidString)", u]);
-            sent.add(u);
+          const emit = (u, kind) => {
+            if (typeof u !== 'string' || !u || u.length > 16384 || sent.size >= 64) return;
+            if (/^blob:/i.test(u)) { kind = 'blob'; u = '-'; }
+            if (kind !== 'blob' && kind !== 'protected' && !/^https?:/i.test(u)) return;
+            if (kind === 'resource' && !/\.(m3u8|mp4|m4v|mov|webm|mp3|m4a|aac)(?:[?#]|$)/i.test(u)) return;
+            const id = kind + ':' + u;
+            if (sent.has(id)) return;
+            sent.add(id);
+            window.webkit.messageHandlers.catMedia.postMessage(["\#(generation.uuidString)", u, kind]);
           };
+          let blocked = false;
           const scan = () => {
-            document.querySelectorAll('video,source,audio').forEach(v => emit(v.currentSrc || v.src));
-            performance.getEntriesByType('resource').forEach(v => emit(v.name));
+            if (blocked) return;
+            for (const v of document.querySelectorAll('video,audio')) {
+              if (v.mediaKeys) { blocked = true; emit('-', 'protected'); return; }
+              if (v.currentSrc && v.readyState >= 1) emit(v.currentSrc, 'metadata');
+              else {
+                emit(v.currentSrc || v.src, 'resource');
+                for (const source of v.querySelectorAll('source')) emit(source.src, 'resource');
+              }
+            }
           };
-          document.addEventListener('DOMContentLoaded', scan, true);
+          document.addEventListener('encrypted', () => { blocked = true; emit('-', 'protected'); }, true);
           document.addEventListener('loadedmetadata', scan, true);
-          new MutationObserver(scan).observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['src']});
-          setInterval(scan, 500);
+          document.addEventListener('DOMContentLoaded', scan, true);
+          let pending = false;
+          const observer = new MutationObserver(() => {
+            if (pending) return;
+            pending = true;
+            setTimeout(() => { pending = false; scan(); }, 75);
+          });
+          observer.observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['src']});
+          const timer = setInterval(scan, 750);
+          window.addEventListener('pagehide', () => { clearInterval(timer); observer.disconnect(); }, {once:true});
           scan();
-          if (window.PerformanceObserver) new PerformanceObserver(items => items.getEntries().forEach(v => emit(v.name))).observe({entryTypes:['resource']});
+          if (window.PerformanceObserver) new PerformanceObserver(items => {
+            if (!blocked) items.getEntries().forEach(v => {
+              if (['video','audio','fetch','xmlhttprequest'].includes(v.initiatorType)) emit(v.name, 'resource');
+            });
+          }).observe({entryTypes:['resource']});
         })();
         """#
-        controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
     }
-    func sniff(_ resource: ResolvedPlayback, timeout: Int = 30) async throws -> ResolvedPlayback {
+    func sniff(_ resource: ResolvedPlayback, timeout: Int = 30, trace: PlaybackTrace? = nil) async throws -> ResolvedPlayback {
         cancel()
+        self.trace = trace
+        inspected.removeAll()
+        sawBlob = false
+        sawProtected = false
         generation = UUID()
         installDetector()
         let expected = generation
@@ -69,10 +101,11 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
                 for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
                 activeNavigation = webView.load(request)
                 deadline = Task { [weak self] in
-                    do { try await Task.sleep(nanoseconds: UInt64(max(1, timeout)) * 1_000_000_000) }
+                    do { try await Task.sleep(nanoseconds: UInt64(min(180, max(1, timeout))) * 1_000_000_000) }
                     catch { return }
                     guard let self, self.generation == expected else { return }
-                    self.finish(.failure(SourceError.invalidConfiguration("网页解析超时：未发现兼容的媒体请求")))
+                    self.trace?.mark(self.sawBlob ? "网页仅提供 Blob" : "网页未返回可用媒体")
+                    self.finish(.failure(SourceError.invalidConfiguration(self.sawBlob ? "网页只提供临时 Blob，无法作为独立媒体地址播放。" : "网页解析超时，未发现兼容的媒体请求。")))
                 }
             }
         } onCancel: {
@@ -85,38 +118,42 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         self.continuation = nil
         deadline?.cancel(); deadline = nil
         activeNavigation = nil
+        webView.configuration.userContentController.removeAllUserScripts()
         webView.pauseAllMediaPlayback(completionHandler: nil)
         webView.stopLoading()
         continuation.resume(with: result)
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let payload = message.body as? [String], payload.count == 2, payload[0] == generation.uuidString else { return }
-        inspect(payload[1])
-    }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard navigation === activeNavigation, continuation != nil else { return }
-        let expected = generation
-        webView.evaluateJavaScript("Array.from(document.querySelectorAll('video,source,audio'), v => v.currentSrc || v.src)") { [weak self] value, _ in
-            guard let self, self.generation == expected, let sources = value as? [String] else { return }
-            for source in sources { self.inspect(source) }
+        guard let payload = message.body as? [String], payload.count == 3, payload[0] == generation.uuidString,
+              continuation != nil else { return }
+        switch payload[2] {
+        case "blob": sawBlob = true
+        case "protected":
+            sawProtected = true
+            trace?.mark("网页要求受保护媒体播放环境")
+            finish(.failure(SourceError.invalidConfiguration("网页要求使用受保护的播放器。")))
+        case "metadata", "resource":
+            guard let url = URL(string: payload[1]) else { return }
+            accept(url, frame: message.frameInfo.request.url, confirmed: payload[2] == "metadata")
+        default: break
         }
     }
-    private func inspect(_ text: String) {
-        guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              ["m3u8", "mp4", "m4v", "mov", "mp3", "m4a", "aac"].contains(url.pathExtension.lowercased()) else { return }
-        accept(url)
-    }
-    private func accept(_ url: URL) {
-        guard continuation != nil else { return }
+
+    private func accept(_ url: URL, frame: URL? = nil, confirmed: Bool = true) {
+        guard continuation != nil, !sawProtected, inspected.count < 64,
+              let pageURL, MediaPolicy.webMedia(url, page: pageURL, confirmed: confirmed),
+              inspected.insert(url).inserted else { return }
+        trace?.mark(confirmed ? "网页媒体类型已确认" : "网页发现候选媒体")
         let expected = generation
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == expected, self.continuation != nil else { return }
-                var input = self.headers
-                if let referer = self.webView.url ?? self.pageURL {
-                    MediaPolicy.put("Referer", referer.absoluteString, into: &input)
-                }
-                let result = MediaPolicy.fields(input, from: self.pageURL, to: url)
+                let input = self.headers
+                let referer = frame ?? self.webView.url ?? pageURL
+                var result = MediaPolicy.fields(input, from: pageURL, to: url)
+                let safeRef = MediaPolicy.fields(["Referer": referer.absoluteString], from: referer, to: url)
+                if let value = safeRef["Referer"] { MediaPolicy.put("Referer", value, into: &result) }
+                self.trace?.mark("网页会话按媒体域名和路径筛选")
                 let selected = cookies.filter { MediaPolicy.matches($0, url: url) }
                 self.finish(.success(ResolvedPlayback(url: url, headers: result, cookies: selected)))
             }
@@ -134,6 +171,14 @@ final class WebMediaSniffer: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         finish(.failure(error))
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if let http = navigationResponse.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if navigationResponse.isForMainFrame {
+                trace?.http(.parser, code: http.statusCode, type: http.mimeType)
+                finish(.failure(SourceError.httpStatus(http.statusCode)))
+            }
+            decisionHandler(.cancel)
+            return
+        }
         if let mime = navigationResponse.response.mimeType?.lowercased(), mime.hasPrefix("video/") || mime.hasPrefix("audio/") || mime.contains("mpegurl"), let url = navigationResponse.response.url {
             accept(url)
             decisionHandler(.cancel)

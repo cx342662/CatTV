@@ -165,8 +165,9 @@ public actor CatalogSearch {
                 guard !single.editions(for: item).isEmpty else { continue }
                 if let choice = detail.firstFeature {
                     if site.type != 4 && !site.isCatPawDirectory && !site.hasBiliPlayer && (site.playUrl ?? "").isEmpty && (site.parsers ?? []).isEmpty {
-                        guard let base = URL(string: site.api), let address = URL(string: choice.episode.address, relativeTo: base),
-                              ["http", "https"].contains(address.scheme?.lowercased() ?? "") else { continue }
+                        guard let base = URL(string: site.api),
+                              let parsed = try? MediaAddress.marked(choice.episode.address),
+                              MediaAddress.original(parsed.address, relativeTo: base) != nil else { continue }
                     }
                 } else if detail.cloudShares.isEmpty { continue }
                 if !versions.contains(where: { $0.id == detail.id }) { versions.append(detail) }

@@ -641,6 +641,34 @@ final class RegressionTests: XCTestCase {
     func testMPVPlayback() async throws { try await verifyPlayer(.mpv) }
 
     @MainActor
+    func testBrowserOnlyQiWeiIndexCanUpgradeToVerifiedCatalog() async throws {
+        let path = try directory().appendingPathComponent("browser-index.json")
+        let origin = try XCTUnwrap(URL(string:"https://catalog.invalid/cat/index.js.md5"))
+        let old = #"{"catpawSchema":5,"sites":[{"key":"catpaw.qwmkv","type":3,"api":"catpaw:qwmkv","ext":{"catpawHomes":["https://library.invalid/"]},"searchable":0}]}"#
+        let doc = try ConfigurationDocument(name:"Saved", origin:origin, data:Data(old.utf8))
+        var collection = ConfigurationCollection()
+        try collection.upsert(doc)
+        try JSONEncoder().encode(collection).write(to:path)
+        let repo = CatalogRepository(directoryReader: { _ in Data("<html></html>".utf8) })
+        let model = LibraryModel(storage:path, catalog:repo, readDirectory: { url in
+            XCTAssertEqual(url, origin)
+            let updated = #"{"homes":{"qwmkv":["https://library.invalid/"]},"hasCharts":false,"hasDrives":false,"verifiedCatalogs":["qwmkv"]}"#
+            return try JSONDecoder().decode(CatPawDirectory.self, from:Data(updated.utf8))
+        })
+        await model.waitForCatPaw()
+        XCTAssertEqual(model.catPawURL, origin)
+        XCTAssertEqual(model.collection.active?.id, doc.id)
+        XCTAssertTrue(model.configuration?.sites.first?.catPawHasEpisodes == true)
+        XCTAssertTrue(model.configuration?.sites.first?.permitsSearch == true)
+        let restored = LibraryModel(storage:path, catalog:repo, readDirectory: { _ in
+            XCTFail("The new index must also work offline")
+            throw SourceError.invalidURL
+        })
+        XCTAssertFalse(restored.updatingCatPaw)
+        XCTAssertTrue(restored.site?.catPawHasEpisodes == true)
+    }
+
+    @MainActor
     func testOldCatPawIndexRefreshesOnceAndKeepsOriginalSubscription() async throws {
         let path = try directory().appendingPathComponent("old-index.json")
         let origin = try XCTUnwrap(URL(string: "https://movies.invalid/old.json"))
@@ -709,6 +737,29 @@ final class RegressionTests: XCTestCase {
         XCTAssertFalse(restored.updatingCatPaw)
         XCTAssertTrue(restored.site?.catPawHasEpisodes == true)
         XCTAssertEqual(restored.configuration?.sites.count, 4)
+    }
+
+    func testCatPawSessionContinuityToProtectedMediaRange() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let endpoint = try XCTUnwrap(URL(string: server.baseURL + "/spider/session/3"))
+        let source = try CSPRouting.direct(endpoint, type:4, name:"Session")
+        let repository = CatalogRepository()
+        let page = try await repository.request(site: source, parameters: ["ids":"one"])
+        let choice = try XCTUnwrap(page.videos.first?.firstFeature)
+        let resolver = PlaybackResolver(repository: repository)
+        let (media, _) = try await resolver.prepare(site:source, episode:choice.episode, line:choice.line.name)
+        XCTAssertEqual(media.url.path, "/session/test.mp4")
+        XCTAssertTrue(media.cookies.contains { $0.name == "stage" && $0.value == "play" })
+        let proxy = MediaHTTPProxy(origin: media.url, headers: media.headers, cookies: media.cookies)
+        let local = try await proxy.start()
+        defer { Task { await proxy.stop() } }
+        var range = URLRequest(url: local)
+        range.setValue("bytes=0-15", forHTTPHeaderField:"Range")
+        let (bytes, response) = try await URLSession.shared.data(for:range)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 206)
+        XCTAssertEqual(bytes.count, 16)
+        XCTAssertEqual(String(decoding: bytes.dropFirst(4).prefix(4), as: UTF8.self), "ftyp")
     }
 
     @MainActor

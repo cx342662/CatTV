@@ -14,43 +14,87 @@ struct KernelPicker: View {
     }
 }
 
+// A single decoder owns one render view. The detail page may be rebuilt
+// underneath the full-screen cover, so "last didMoveToWindow wins" can leave
+// the visible cover black. Keep weak candidates for each engine independently.
 private final class EngineContainer: UIView {
-    weak var engine: CTVEngine?
-    var surface: UIView? { engine?.surface }
-    weak var previous: EngineContainer?
+    private final class Host {
+        weak var view: EngineContainer?
+        init(_ view: EngineContainer) { self.view = view }
+    }
+    private final class Hosts: NSObject {
+        var ordered: [Host] = []
+    }
+    private static let groups = NSMapTable<CTVEngine, Hosts>(keyOptions: .weakMemory, valueOptions: .strongMemory)
+    private weak var engine: CTVEngine?
+    private var fullscreen = false
+    private var usable = false
+
+    func bind(_ engine: CTVEngine, fullscreen: Bool) {
+        if self.engine !== engine || self.fullscreen != fullscreen {
+            unbind()
+            self.engine = engine
+            self.fullscreen = fullscreen
+        }
+        reconcile()
+    }
+
+    func unbind() {
+        guard let engine else { return }
+        self.engine = nil
+        handOff(engine)
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard let surface else { return }
-        if window != nil {
-            if surface.superview !== self {
-                previous = surface.superview as? EngineContainer
-                attach(surface)
-            }
-        } else if surface.superview === self {
-            engine?.detachRenderView(self)
-            if let previous, previous.window != nil, previous.surface === surface {
-                previous.attach(surface)
-            }
-        }
+        reconcile()
     }
 
-    func attach(_ surface: UIView) {
-        engine?.attachRenderView(self)
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if usable != (!bounds.isEmpty) { reconcile() }
+    }
+
+    private func reconcile() {
+        guard let engine else { return }
+        usable = !bounds.isEmpty
+        handOff(engine)
+    }
+
+    private func handOff(_ owner: CTVEngine) {
+        let group = Self.groups.object(forKey: owner) ?? Hosts()
+        group.ordered.removeAll { host in
+            guard let view = host.view else { return true }
+            return view.window == nil || view.engine !== owner || !view.usable
+        }
+        if engine === owner, window != nil, usable, !group.ordered.contains(where: { $0.view === self }) {
+            group.ordered.append(Host(self))
+        }
+        let visible = group.ordered.compactMap(\.view)
+        guard let next = visible.last(where: { $0.fullscreen }) ?? visible.last else {
+            Self.groups.removeObject(forKey: owner)
+            owner.detachRenderView(self)
+            return
+        }
+        Self.groups.setObject(group, forKey: owner)
+        if owner.surface.superview !== next { owner.attachRenderView(next) }
     }
 }
 
 private struct EngineSurface: UIViewRepresentable {
     let engine: CTVEngine
-    var surface: UIView { engine.surface }
+    let fullscreen: Bool
     func makeUIView(context: Context) -> EngineContainer {
         let container = EngineContainer()
         container.backgroundColor = .black
-        container.engine = engine
+        container.bind(engine, fullscreen: fullscreen)
         return container
     }
     func updateUIView(_ view: EngineContainer, context: Context) {
-        if view.window != nil && surface.superview == nil { view.attach(surface) }
+        view.bind(engine, fullscreen: fullscreen)
+    }
+    static func dismantleUIView(_ view: EngineContainer, coordinator: ()) {
+        view.unbind()
     }
 }
 
@@ -61,7 +105,7 @@ struct PlaybackSurface: View {
     var body: some View {
         if let engine = playback.engine {
             ZStack {
-                EngineSurface(engine: engine)
+                EngineSurface(engine: engine, fullscreen: !inlineControls)
                     .id(ObjectIdentifier(engine)).allowsHitTesting(false)
                 let subtitle = SubtitleDocument.text(at: playback.elapsedSeconds, offset: playback.subtitleOffset, cues: playback.subtitleCues)
                 if !subtitle.isEmpty {

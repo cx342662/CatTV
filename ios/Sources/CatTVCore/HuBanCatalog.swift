@@ -63,6 +63,11 @@ struct HuBanCatalog {
             }
             return url
         }
+        if kind == .qwmkv {
+            guard let url = localURL(address),
+                  url.path.range(of: #"^/mv/[0-9]{1,16}\.html$"#, options: .regularExpression) != nil else { return nil }
+            return url
+        }
         guard let url = localURL(address),
               (url.path.range(of: #"\A/(?:index\.php/)?(?:vod/detail/id/|voddetail/|detail/)[a-zA-Z0-9_-]{1,100}(?:\.html)?/?\z"#, options: .regularExpression) != nil ||
                (kind == .jutou && url.path.range(of: #"^/ju/[0-9]{1,12}\.html$"#, options: .regularExpression) != nil))
@@ -87,6 +92,14 @@ struct HuBanCatalog {
                 target = URL(string: "/?search-\(encoded)-1\(tail).htm", relativeTo: home)?.absoluteURL
             case .leijing:
                 target = URL(string: "/search?keyword=\(encoded)&page=\(page)", relativeTo: home)?.absoluteURL
+            case .qwmkv, .wexfengye4k:
+                let limit = kind == .qwmkv ? "&limit=20" : ""
+                target = URL(string: "/index.php/ajax/suggest?mid=1\(limit)&wd=\(encoded)", relativeTo: home)?.absoluteURL
+            case .libvio:
+                target = URL(string: "/search/-------------.html?wd=\(encoded)", relativeTo: home)?.absoluteURL
+            case .woniu4k:
+                let path = page == 1 ? "/vodsearch/-------------.html?wd=\(encoded)" : "/vodsearch/\(encoded)----------\(page)---/"
+                target = URL(string: path, relativeTo: home)?.absoluteURL
             case .wogg:
                 target = localURL("/vodsearch/\(encoded)----------\(page)---.html")
             case .huajuan where page == 1:
@@ -101,7 +114,13 @@ struct HuBanCatalog {
             }
         } else if let category = parameters["t"] {
             guard category.range(of: #"\A[0-9]{1,6}\z"#, options: .regularExpression) != nil else { throw SourceError.invalidURL }
-            if kind == .wogg || kind?.episodePages == true {
+            if kind == .qwmkv {
+                target = localURL(page == 1 ? "/vt/\(category).html" : "/vt/\(category)-\(page).html")
+            } else if kind == .woniu4k {
+                target = localURL(page == 1 ? "/vodtype/\(category)/" : "/vodtype/\(category)-\(page)/")
+            } else if kind == .wexfengye4k {
+                target = localURL(page == 1 ? "/type/\(category).html" : "/type/\(category)/page/\(page).html")
+            } else if kind == .wogg || kind?.episodePages == true {
                 target = localURL(page == 1 ? "/vodtype/\(category).html" : "/vodshow/\(category)--------\(page)---.html")
             } else {
                 target = localURL("/index.php/vod/show/id/\(category)/page/\(page).html")
@@ -110,7 +129,12 @@ struct HuBanCatalog {
         guard let target else { throw SourceError.invalidURL }
         var request = URLRequest(url: target, timeoutInterval: kind == nil ? 12 : 6)
         request.httpShouldHandleCookies = false
-        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        if target.path == "/index.php/ajax/suggest" {
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue(home.absoluteString, forHTTPHeaderField: "Referer")
+        } else {
+            request.setValue("text/html", forHTTPHeaderField: "Accept")
+        }
         request.setValue("CatTV/0.1.0 (iOS)", forHTTPHeaderField: "User-Agent")
         return request
     }
@@ -118,9 +142,16 @@ struct HuBanCatalog {
     private func categories(_ document: Document) throws -> [[String: String]] {
         var seen = Set<String>()
         var result = [[String: String]]()
+        let pattern: String
+        switch kind {
+        case .qwmkv: pattern = #"^/vt/[0-9]{1,6}\.html$"#
+        case .wexfengye4k: pattern = #"^/type/[0-9]{1,6}\.html$"#
+        case .libvio: return []
+        default: pattern = #"\A/(?:index\.php/)?(?:vod/(?:show|type)/id/|vodtype/)[0-9]{1,6}(?:\.html)?/?\z"#
+        }
         for anchor in try document.select("a[href]").array().prefix(500) {
             guard let path = localURL(try anchor.attr("href"))?.path,
-                  path.range(of: #"\A/(?:index\.php/)?(?:vod/(?:show|type)/id/|vodtype/)[0-9]{1,6}(?:\.html)?/?\z"#, options: .regularExpression) != nil,
+                  path.range(of: pattern, options: .regularExpression) != nil,
                   let id = path.split(separator: "/").last?.split(separator: ".").first else { continue }
             let name = try anchor.text()
             guard !name.isEmpty, name.count < 24, seen.insert(String(id)).inserted else { continue }
@@ -142,6 +173,7 @@ struct HuBanCatalog {
 
     private func cards(_ doc: Document) throws -> [[String: String]] {
         let useAnchors = kind == .jutou || kind == .pan123ziyuan || kind == .leijing
+            || kind?.hasPublicCatalog == true || kind == .woniu4k || kind == .wexfengye4k
         let selector = useAnchors ? "a[href]" : ".module-item, .module-search-item, .module-card-item, .module-item-pic, .vod-item, .stui-vodlist__box, .myui-vodlist__box"
         let list = try doc.select(selector)
         var seen = Set<URL>()
@@ -181,7 +213,7 @@ struct HuBanCatalog {
         // across multiple panels. Use the validated SID/NID, not the CSS order.
         var order = [Int]()
         var groups = [Int: [Int: String]]()
-        let selector = "a[href*=/vodplay/], a[href*=/play/]"
+        let selector = kind == .qwmkv ? "a[href*=/py/]" : "a[href*=/vodplay/], a[href*=/play/]"
         for anchor in try doc.select(selector).array().prefix(6000) {
             guard let page = localURL(try anchor.attr("href")),
                   let parts = CatPawPlayer.identity(page), parts[0] == id else { continue }
@@ -207,11 +239,10 @@ struct HuBanCatalog {
         guard let url = detailURL(address) else { throw SourceError.invalidURL }
         let heading = try doc.select(".module-info-heading h1, .video-info-header h1, h1").first()
         let title = cleanTitle(try kind?.episodePages == true ? (heading?.ownText() ?? "") : (heading?.text() ?? ""))
-        let intro = try doc.select(".module-info-introduction-content, .video-info-content").first()?.text() ?? ""
+        let intro = try doc.select(".module-info-introduction-content, .video-info-content, .movie-introduce").first()?.text() ?? ""
         // A drive directory can also advertise public episode pages. Keep both.
         let groups: [(String, String)] = kind == nil ? [] : try episodeGroups(doc, detail: url)
         var shares: [CloudShare] = []
-        var seen = Set<String>()
         let selector: String
         switch kind {
         case .pan123ziyuan: selector = ".message[isfirst=1], .message[isfirst=1] a[href]"
@@ -221,8 +252,7 @@ struct HuBanCatalog {
         for node in try doc.select(selector).array().prefix(300) {
             let values = try [node.attr("data-clipboard-text"), node.attr("data-clipboard"), node.attr("href"), node.text()]
             for link in CloudShare.extract(values.joined(separator: "\n")) {
-                let key = link.provider.rawValue + link.url.path
-                if seen.insert(key).inserted { shares.append(link) }
+                CloudShare.include(link, in: &shares)
             }
             if shares.count >= 64 { break }
         }
@@ -244,8 +274,39 @@ struct HuBanCatalog {
                 "vod_play_url": (groups.map { $0.1 } + lines).joined(separator: "$$$")]
     }
 
+    private func suggestions(_ data: Data) throws -> CatalogResponse {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = root["list"] as? [[String: Any]] else {
+            throw SourceError.invalidConfiguration("搜索接口未返回片单，请检查站点响应或登录要求。")
+        }
+        let base = kind == .qwmkv ? "/mv/" : "/detail/"
+        var seen = Set<URL>()
+        var rows = [[String: String]]()
+        for item in list.prefix(200) {
+            let id = String(describing: item["id"] ?? item["vod_id"] ?? "")
+            guard id.range(of: #"^[0-9]{1,16}$"#, options: .regularExpression) != nil,
+                  let url = detailURL(base + id + ".html"), !seen.contains(url),
+                  let text = (item["name"] ?? item["vod_name"]) as? String else { continue }
+            let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty, title.count <= 250 else { continue }
+            var row = ["vod_id": url.absoluteString, "vod_name": title]
+            if let raw = (item["pic"] ?? item["vod_pic"]) as? String, !raw.isEmpty, raw.utf8.count < 4096,
+               let pic = URL(string: raw, relativeTo: home)?.absoluteURL, CatPawDirectory.external(pic) {
+                row["vod_pic"] = pic.absoluteString
+            }
+            seen.insert(url)
+            rows.append(row)
+        }
+        if !list.isEmpty && rows.isEmpty { throw SourceError.invalidConfiguration("站点未返回可识别的影片编号。") }
+        let result: [String: Any] = ["list": rows, "page": 1, "pagecount": 1]
+        return try JSONDecoder().decode(CatalogResponse.self, from: JSONSerialization.data(withJSONObject: result))
+    }
+
     func decode(_ data: Data, parameters: [String: String]) throws -> CatalogResponse {
         guard data.count <= 4_000_000 else { throw SourceError.invalidConfiguration("网页内容过大。") }
+        if parameters["ids"] == nil, parameters["wd"] != nil, kind == .qwmkv || kind == .wexfengye4k {
+            return try suggestions(data)
+        }
         let html = try LiveCatalog.decodeText(data)
         let doc = try SwiftSoup.parse(html)
         let number = min(1000, max(1, Int(parameters["pg"] ?? "") ?? 1))
@@ -268,6 +329,12 @@ struct HuBanCatalog {
             } else if !rows.isEmpty {
                 more = try doc.select("a[href]").array().contains { node in
                     guard let raw = try? node.attr("href"), let path = localURL(raw)?.path else { return false }
+                    if kind == .qwmkv, let id = parameters["t"] { return path == "/vt/\(id)-\(number + 1).html" }
+                    if kind == .woniu4k {
+                        if let id = parameters["t"] { return path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "vodtype/\(id)-\(number + 1)" }
+                        return path.hasPrefix("/vodsearch/") && path.contains("----------\(number + 1)---")
+                    }
+                    if kind == .libvio { return false }
                     return path.contains("/page/\(number + 1)/") || path.hasSuffix("/page/\(number + 1).html")
                 }
             }

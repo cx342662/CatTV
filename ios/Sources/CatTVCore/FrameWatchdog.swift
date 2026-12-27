@@ -46,3 +46,35 @@ public struct FrameWatchdog: Sendable {
         return .playing
     }
 }
+
+// A short advance of the media clock clears the continuous-stall watchdog.
+// Count separate, sustained buffering spells after first output as well.
+public struct RebufferWindow: Sendable {
+    private var elapsed: TimeInterval = 0
+    private var current: TimeInterval = 0
+    private var intervals: [(end: TimeInterval, seconds: TimeInterval)] = []
+
+    public init() {}
+
+    public mutating func observe(interval: TimeInterval, buffering: Bool, reset: Bool = false) -> Bool {
+        guard !reset, interval.isFinite, interval > 0, interval <= 1 else {
+            self = RebufferWindow()
+            return false
+        }
+        elapsed += interval
+        let cutoff = elapsed - 45
+        intervals.removeAll { $0.end <= cutoff }
+        if buffering {
+            current += interval
+        } else {
+            if current >= 2 { intervals.append((elapsed - interval, current)) }
+            current = 0
+            return false
+        }
+        guard current >= 2 else { return false }
+        let previous = intervals.map { min($0.seconds, $0.end - cutoff) }.filter { $0 >= 2 }
+        guard previous.count >= 2, previous.reduce(current, +) >= 12 else { return false }
+        self = RebufferWindow()
+        return true
+    }
+}

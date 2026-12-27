@@ -29,6 +29,11 @@ static CVPixelBufferRef CTVCopyFrame(const IJKOverlay *frame) CF_RETURNS_RETAINE
     uint8_t *uvBase = CVPixelBufferGetBaseAddressOfPlane(buffer, 1);
     const size_t yStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
     const size_t uvStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1);
+    if (!yBase || !uvBase || yStride < width || uvStride < width) {
+        CVPixelBufferUnlockBaseAddress(buffer, 0);
+        CVPixelBufferRelease(buffer);
+        return NULL;
+    }
     for (size_t y = 0; y < height; y++) {
         memcpy(yBase + y * yStride, frame->pixels[0] + y * frame->pitches[0], width);
     }
@@ -48,7 +53,7 @@ static CVPixelBufferRef CTVCopyFrame(const IJKOverlay *frame) CF_RETURNS_RETAINE
 
 @implementation CTVIJKSurface {
     atomic_bool _busy;
-    BOOL _invalid;
+    atomic_bool _invalid;
     NSUInteger _frameCount;
     CFTimeInterval _lastUpdate;
     CGFloat _fps;
@@ -64,6 +69,7 @@ static CVPixelBufferRef CTVCopyFrame(const IJKOverlay *frame) CF_RETURNS_RETAINE
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         atomic_init(&_busy, false);
+        atomic_init(&_invalid, false);
         _scaleFactor = 1;
         self.backgroundColor = UIColor.blackColor;
         _imageView = [[UIImageView alloc] initWithFrame:self.bounds];
@@ -85,7 +91,7 @@ static CVPixelBufferRef CTVCopyFrame(const IJKOverlay *frame) CF_RETURNS_RETAINE
 - (UIImage *)snapshot { return _imageView.image; }
 
 - (void)display_pixels:(IJKOverlay *)overlay {
-    if (!overlay || atomic_exchange(&_busy, true)) return;
+    if (!overlay || atomic_load(&_invalid) || atomic_exchange(&_busy, true)) return;
     @autoreleasepool {
         CVPixelBufferRef pixels = CTVCopyFrame(overlay);
 #if DEBUG
@@ -98,12 +104,17 @@ static CVPixelBufferRef CTVCopyFrame(const IJKOverlay *frame) CF_RETURNS_RETAINE
         if (!pixels) { atomic_store(&_busy, false); return; }
         dispatch_async(_queue, ^{
             @autoreleasepool {
+                if (atomic_load(&self->_invalid)) {
+                    CVPixelBufferRelease(pixels);
+                    atomic_store(&self->_busy, false);
+                    return;
+                }
                 CIImage *image = [CIImage imageWithCVPixelBuffer:pixels];
                 CGImageRef rendered = [self->_context createCGImage:image fromRect:image.extent];
                 CVPixelBufferRelease(pixels);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (rendered) {
-                        if (!self->_invalid) [self displayImage:rendered];
+                        if (!atomic_load(&self->_invalid)) [self displayImage:rendered];
                         CGImageRelease(rendered);
                     }
                     atomic_store(&self->_busy, false);
@@ -128,12 +139,12 @@ static CVPixelBufferRef CTVCopyFrame(const IJKOverlay *frame) CF_RETURNS_RETAINE
 
 - (BOOL)displayedVideo {
     CGImageRef image = _imageView.image.CGImage;
-    return !_invalid && image && CGImageGetWidth(image) > 0 && CGImageGetHeight(image) > 0 &&
+    return !atomic_load(&_invalid) && image && CGImageGetWidth(image) > 0 && CGImageGetHeight(image) > 0 &&
         _imageView.window != nil && !CGRectIsEmpty(_imageView.bounds);
 }
 
 - (void)invalidate {
-    _invalid = YES;
+    atomic_store(&_invalid, true);
     _imageView.image = nil;
 }
 @end

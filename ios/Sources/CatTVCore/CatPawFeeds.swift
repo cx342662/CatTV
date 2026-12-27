@@ -41,8 +41,8 @@ extension CatPawDirectory {
                     // A broken first rendition should not hide other direct lines.
                     return video.lines.prefix(24).contains { line in
                         line.featureEpisodes.prefix(8).contains { episode in
-                            guard let url = URL(string: episode.address), external(url) else { return false }
-                            return ["m3u8", "mp4", "m4v", "mov", "mkv"].contains(url.pathExtension.lowercased())
+                            guard let media = MediaAddress.feed(episode.address, base: base) else { return false }
+                            return ["m3u8", "mp4", "m4v", "mov", "mkv"].contains(media.format)
                         }
                     }
                 }

@@ -2,11 +2,19 @@ import SwiftUI
 import CatTVCore
 import UniformTypeIdentifiers
 @main
+@MainActor
 struct CatTVApp: App {
     @UIApplicationDelegateAdaptor(PlayerAppDelegate.self) private var appDelegate
-    @StateObject private var library = LibraryModel()
+    @StateObject private var library: LibraryModel
     @StateObject private var userLibrary = UserLibrary()
-    @StateObject private var playback = PlaybackModel()
+    @StateObject private var playback: PlaybackModel
+
+    init() {
+        let catalog = CatalogRepository()
+        _library = StateObject(wrappedValue: LibraryModel(catalog: catalog))
+        _playback = StateObject(wrappedValue: PlaybackModel(resolver: PlaybackResolver(repository: catalog)))
+    }
+
     @StateObject private var badges = BadgeStore()
     @StateObject private var chrome = NavigationChrome()
     var body: some Scene {
@@ -682,7 +690,7 @@ struct VideoDetails: View {
             if video.firstFeature == nil && chooser == nil {
                 CloudFeaturePlay(item: video)
             }
-            DriveOptions(links: video.cloudShares, playing: $expanded, source: source, resolve: { share in
+            DriveOptions(links: video.cloudShares, playing: $expanded, source: source, video: video, resolve: { share in
                 guard let source, let match = video.shareEpisode(share) else { return }
                 play(video, source: source, line: match.line, episode: match.episode)
             })
@@ -795,7 +803,7 @@ struct VideoDetails: View {
                 }
             }
         }.fullScreenCover(isPresented: $expanded, onDismiss: presentResolvedShare) { ExpandedPlayer() }
-        .fullScreenCover(item: $resolvedShare) { route in DriveSheet(share: route.share, choices: route.shares) }
+        .fullScreenCover(item: $resolvedShare) { route in DriveSheet(share: route.share, choices: route.shares, target: route.target) }
         .onChange(of: playback.pendingDrive?.share) { _ in presentResolvedShare() }
         .onChange(of: info.selected) { _ in lineIndex = 0 }
         .task(id: [detailSource.map(LibraryIdentity.source), video?.id]) {
