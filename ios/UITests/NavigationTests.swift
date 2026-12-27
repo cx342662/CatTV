@@ -202,20 +202,33 @@ final class NavigationTests: XCTestCase {
             XCTAssertTrue(settings.waitForExistence(timeout: 5))
             settings.tap()
             XCTAssertTrue(app.navigationBars["播放设置"].waitForExistence(timeout: 10))
-            for _ in 0..<3 {
-                if intro.exists && intro.isHittable { break }
-                app.swipeUp(velocity: .slow)
-            }
             XCTAssertTrue(intro.waitForExistence(timeout: 5))
         }
+        func verifyIntro(_ seconds: Int) {
+            let value = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label == %@", "片头 \(seconds) 秒"), object: intro)
+            XCTAssertEqual(XCTWaiter.wait(for: [value], timeout: 5), .completed)
+        }
         openPlaybackSettings()
-        intro.buttons.element(boundBy: 1).tap()
-        XCTAssertTrue(app.staticTexts["片头 5 秒"].waitForExistence(timeout: 5))
-        app.buttons["关闭"].tap()
+        verifyIntro(0)
+        // SwiftUI can expose the whole row as one Stepper with no button
+        // descendants. Its centre is the label, not a tappable part.
+        let increment = intro.buttons.element(boundBy: 1)
+        if increment.exists && increment.isHittable {
+            increment.tap()
+        } else {
+            let row = intro.frame
+            let plus = CGPoint(x: row.maxX - 38, y: row.midY)
+            XCTAssertTrue(app.frame.contains(plus))
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: plus.x - app.frame.minX, dy: plus.y - app.frame.minY)).tap()
+        }
+        verifyIntro(5)
+        app.navigationBars["播放设置"].buttons["关闭"].tap()
         openPlaybackSettings()
-        XCTAssertTrue(app.staticTexts["片头 5 秒"].waitForExistence(timeout: 5))
+        verifyIntro(5)
         app.buttons["skip-reset"].tap()
-        XCTAssertTrue(app.staticTexts["片头 0 秒"].exists)
+        verifyIntro(0)
         let commentSettings = app.buttons["comment-settings"]
         if !commentSettings.isHittable { app.swipeUp() }
         XCTAssertTrue(commentSettings.waitForExistence(timeout: 10))
