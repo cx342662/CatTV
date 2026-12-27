@@ -996,6 +996,81 @@ final class RegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testMixedPluginIndexVerifiesBothSitesWithoutReplacingTheSelectedSite() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let path = try directory().appendingPathComponent("sources.json")
+        let library = LibraryModel(storage: path)
+        let input = #"{"sites":[{"key":"working","type":1,"api":"./api"},{"key":"first","name":"One","type":3,"api":"csp_One","ext":"./embedded-index.json"},{"key":"second","name":"Two","type":3,"api":"csp_Two","ext":"./embedded-index.json"}]}"#
+        try await library.saveEditor(id: nil, name: "Mixed", origin: server.baseURL + "/source.json", text: input)
+        let original = try XCTUnwrap(library.collection.active)
+        let pending = try XCTUnwrap(try original.configuration().sites.last)
+        let chart = try JSONDecoder().decode(Video.self, from: Data(#"{"vod_id":"chart","vod_name":"Test"}"#.utf8))
+        let matches = try await library.matchingSources(chart)
+        XCTAssertEqual(matches.map(\.site.key), ["second"])
+        await library.waitForCatalogIndexes()
+        try await waitUntil { !library.busy }
+        XCTAssertEqual(library.site?.key, "working")
+        XCTAssertEqual(library.configuration?.sites.map(\.type), [1,1,4])
+        let second = try XCTUnwrap(library.configuration?.sites.last)
+        library.select(pending)
+        XCTAssertNil(library.pluginToInspect)
+        try await waitUntil { !library.busy }
+        XCTAssertEqual(library.site?.key, "second")
+        let card = try XCTUnwrap(library.videos.first)
+        let item = try await library.detail(card, source: second)
+        let option = try XCTUnwrap(item.firstFeature)
+        let (media, _) = try await PlaybackResolver().prepare(site: second, episode: option.episode, line: option.line.name)
+        XCTAssertEqual(media.url.absoluteString, server.baseURL + "/test.mp4")
+        XCTAssertEqual(library.collection.active, original)
+        let stored = try JSONDecoder().decode(ConfigurationCollection.self, from: Data(contentsOf: path))
+        XCTAssertEqual(try stored.active?.configuration().sites.map(\.type), [1,3,3])
+        XCTAssertEqual(stored.active?.data, original.data)
+        let reopened = LibraryModel(storage: path)
+        reopened.load()
+        await reopened.waitForCatalogIndexes()
+        try await waitUntil { !reopened.busy }
+        XCTAssertEqual(reopened.site?.key, "second")
+        XCTAssertEqual(reopened.videos.first?.name, "Test")
+    }
+
+    @MainActor
+    func testGlobalSearchIncludesVerifiedSourcesOnceWithoutWritingHistory() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let library = LibraryModel(storage: try directory().appendingPathComponent("search.json"))
+        let input = #"{"sites":[{"key":"working","type":1,"api":"./api"},{"key":"second","type":3,"api":"csp_Two","ext":"./embedded-index.json"}]}"#
+        try await library.saveEditor(id: nil, name: "Mixed", origin: server.baseURL + "/source.json", text: input)
+        let search = GlobalSearchModel()
+        defer { search.cancel() }
+        let previous = search.history
+        search.start(query: "Test", library: library, remember: false)
+        try await waitUntil { !search.busy }
+        XCTAssertEqual(search.total, 2)
+        XCTAssertEqual(search.results.map(\.site.key).sorted(), ["second", "working"])
+        XCTAssertEqual(search.results.first(where: { $0.site.key == "second" })?.videos.first?.name, "Test")
+        XCTAssertEqual(search.history, previous)
+    }
+
+    @MainActor
+    func testOldIndexCannotTakeOverANewSubscription() async throws {
+        let server = try FixtureServer()
+        defer { server.stop() }
+        let path = try directory().appendingPathComponent("sources.json")
+        let library = LibraryModel(storage: path)
+        let document = try ConfigurationDocument(name: "First", origin: URL(string: server.baseURL + "/first.json"),
+            data: Data(#"{"sites":[{"key":"first","type":3,"api":"csp_One","ext":"./config.json"}]}"#.utf8))
+        try library.save(document)
+        let current = try ConfigurationDocument(name: "Second", origin: URL(string: server.baseURL + "/next.json"),
+            data: Data(#"{"sites":[{"key":"first","type":4,"api":"./t4"}]}"#.utf8))
+        try library.save(current)
+        try await waitUntil { !library.busy }
+        XCTAssertEqual(library.collection.active?.id, current.id)
+        XCTAssertEqual(library.site?.api, server.baseURL + "/t4")
+        XCTAssertEqual(library.videos.first?.name, "Test")
+    }
+
+    @MainActor
     func testRulesAndT4ThroughImportSearchDetailAndPlayback() async throws {
         let server = try FixtureServer()
         defer { server.stop() }

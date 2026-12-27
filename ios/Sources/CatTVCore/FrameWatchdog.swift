@@ -12,7 +12,16 @@ public struct FrameWatchdog: Sendable {
     public init() {}
 
     public mutating func observe(interval: TimeInterval, running: Bool, time: Double, picture: Bool,
-                                 serial: Int?, audioOnly: Bool, suspended: Bool) -> Signal {
+                                 serial: Int?, audioOnly: Bool, suspended: Bool, didSeek: Bool = false) -> Signal {
+        if didSeek {
+            // The seek target and the previous sample belong to different
+            // timelines. A jump is neither playback progress nor a new frame.
+            waiting = 0
+            frozen = 0
+            position = nil
+            self.serial = nil
+            return .waiting
+        }
         let step = min(1, max(0, interval))
         let moved = time.isFinite && position.map { time > $0 + 0.001 } == true
         defer {

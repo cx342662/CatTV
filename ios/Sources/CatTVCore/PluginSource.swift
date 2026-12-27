@@ -8,20 +8,37 @@ public extension SourceConfiguration {
     }
 
     func automaticChecks(origin: URL) -> [(site: SourceSite, url: URL)] {
-        guard !sites.contains(where: \.canLoadCatalog) else { return [] }
-        var seen = Set<URL>()
-        var checks: [(SourceSite, URL)] = []
-        for site in sites where site.type == 3 {
-            for url in site.endpointCandidates(baseURL: origin) {
-                guard Self.sameServer(url, as: origin), seen.insert(url).inserted,
+        automaticGroups(origin: origin).compactMap { group in
+            guard let site = group.sites.first else { return nil }
+            return (site, group.url)
+        }
+    }
+
+    // One subscription may have several plugins pointing at the same index.
+    // Keep all claimants even when only one GET is needed for that index.
+    func automaticGroups(origin: URL, original: SourceConfiguration? = nil) -> [CatalogIndex] {
+        guard origin.host != nil else { return [] }
+        var groups: [CatalogIndex] = []
+        for site in sites where site.type == 3 && !site.canLoadCatalog && !site.nativePlugin && site.localAction == nil {
+            // The directory overlay replaces ext with web homes. An
+            // unverified home must not erase the declared index URL.
+            let declared = site.publicCSPHome == nil ? nil : original?.sites.first {
+                $0.key == site.key && $0.type == site.type && $0.api == site.api
+            }
+            for url in (declared ?? site).endpointCandidates(baseURL: origin) {
+                guard Self.sameServer(url, as: origin), url.fragment == nil,
                       ["json", "xml", "txt"].contains(url.pathExtension.lowercased()) ||
                       url.path.lowercased().split(separator: "/").contains("api") else { continue }
-                checks.append((site, url))
-                if checks.count == 4 { return checks }
+                if let index = groups.firstIndex(where: { $0.url == url }) {
+                    groups[index].sites.append(site)
+                } else if groups.count < 4 {
+                    groups.append(CatalogIndex(url: url, sites: [site]))
+                }
             }
         }
-        return checks
+        return groups
     }
+
 }
 
 public extension SourceSite {

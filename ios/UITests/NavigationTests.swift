@@ -309,7 +309,16 @@ final class NavigationTests: XCTestCase {
         address.typeText(server.baseURL + "/plugin-only.json")
         capture(app, name: "manual-address-only")
         app.navigationBars.buttons["保存"].tap()
-        XCTAssertTrue(app.images["active-configuration"].waitForExistence(timeout: 20))
+        let active = app.images["active-configuration"]
+        let terminal = XCTNSPredicateExpectation(predicate: NSPredicate { _,_ in
+            active.exists || app.alerts["配置错误"].exists
+        }, object: app)
+        let completion = XCTWaiter.wait(for: [terminal], timeout: 20)
+        guard completion == .completed, active.exists else {
+            let phase = app.alerts["配置错误"].exists ? "error alert" :
+                (app.activityIndicators["正在识别配置"].exists ? "still loading" : "activation not visible")
+            return XCTFail("Plugin subscription import: \(phase)")
+        }
         app.buttons["nav-home"].tap()
         // The plugin's same-origin config must resolve without a user tap.
         let tile = app.buttons["video-fixture-1"]

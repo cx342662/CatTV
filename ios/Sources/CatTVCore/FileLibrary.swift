@@ -181,6 +181,16 @@ public struct FileLibrary: Sendable {
 
     public static func session() -> URLSession { scopedSession(cookies: false) }
 
+    // A single Range request can span an entire movie. Keep the normal
+    // resource lifetime for media, with a separate inactivity timeout.
+    public static func mediaSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
+        return URLSession(configuration: config, delegate: MediaBlockDelegate(privateLibrary: true), delegateQueue: nil)
+    }
+
     static func scopedSession(cookies: Bool) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         if !cookies { config.httpCookieStorage = nil }

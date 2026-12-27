@@ -49,10 +49,13 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
         clean.scheme = "https"
         clean.host = host
         clean.percentEncodedPath = path
-        let codes = (link.queryItems ?? []).filter { ["pwd", "password"].contains($0.name) }
-        if let code = codes.first, let value = code.value,
-           value.range(of: #"\A[A-Za-z0-9]{1,16}\z"#, options: .regularExpression) != nil {
-            clean.queryItems = [code]
+        let codes = (link.queryItems ?? []).filter { ["pwd", "password"].contains($0.name.lowercased()) }
+        if let code = codes.first {
+            // Even an unusable extraction code must keep a protected share
+            // out of the site's play request. Let the official page ask for it.
+            let value = code.value ?? ""
+            let valid = codes.count == 1 && value.range(of: #"\A[A-Za-z0-9]{1,16}\z"#, options: .regularExpression) != nil
+            clean.queryItems = [URLQueryItem(name: code.name.lowercased(), value: valid ? value : nil)]
         }
         guard let url = clean.url else { return nil }
         self.provider = provider
@@ -80,32 +83,68 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
         return roots.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
+    // nil means no declared code. An empty marker means a protected share
+    // whose code cannot be safely attributed to a specific folder.
+    static func extractionCode(in row: [String: Any]) -> String? {
+        var found: String?
+        for (key, value) in row where ["pwd", "password", "extractioncode", "passcode"].contains(key.lowercased()) {
+            if value is NSNull { continue }
+            guard let text = value as? String ?? (value as? NSNumber)?.stringValue else { return "" }
+            if text.isEmpty { continue }
+            if let found, found != text { return "" }
+            found = text
+        }
+        return found
+    }
+
+    func withExtractionCode(_ code: String?) -> Self {
+        guard url.query == nil, let code else { return self }
+        let key = provider == .drive115 ? "password" : "pwd"
+        let valid = code.range(of: #"\A[A-Za-z0-9]{1,16}\z"#, options: .regularExpression) != nil
+        return Self(url.absoluteString + "?" + key + (valid ? "=" + code : "")) ?? self
+    }
+
     static func explicitFields(in object: [String: Any]) -> [Self] {
         var found = [Self]()
-        var seen = Set<URL>()
         var budget = 512
         func visit(_ value: Any?, code: String? = nil, depth: Int = 0) {
             guard let value, depth <= 5, found.count < 64, budget > 0 else { return }
             budget -= 1
             if let list = value as? [Any] {
-                for entry in list.prefix(128) { visit(entry, code: code, depth: depth + 1) }
+                let inherited = list.count == 1 ? code : code.map { _ in "" }
+                for entry in list.prefix(128) { visit(entry, code: inherited, depth: depth + 1) }
             } else if let row = value as? [String: Any] {
-                let password = row["pwd"] as? String ?? row["password"] as? String ?? code
-                let keys = ["url", "urls", "link", "shareUrl", "panUrl", "share_url", "pan_url", "shareUrls", "panUrls", "quark", "ali", "alipan", "115", "夸克", "阿里", "百度", "uc", "baidu", "xunlei", "迅雷"]
-                for key in keys { visit(row[key], code: password, depth: depth + 1) }
+                let password = extractionCode(in: row) ?? code
+                let keys = ["url", "urls", "link", "shareUrl", "panUrl", "share_url", "pan_url", "shareUrls", "panUrls", "share_urls", "pan_urls", "quark", "ali", "alipan", "115", "夸克", "阿里", "百度", "uc", "baidu", "xunlei", "迅雷"]
+                let children = keys.compactMap { row[$0] }
+                // A code on a container belongs to no particular child when
+                // multiple providers or folders are listed. Never broadcast it.
+                let inherited = children.count == 1 ? password : password.map { _ in "" }
+                for child in children { visit(child, code: inherited, depth: depth + 1) }
             } else if let text = value as? String {
-                for share in extract(text) where found.count < 64 {
-                    var info = share
-                    if let code, share.url.query == nil, code.range(of: #"\A[A-Za-z0-9]{1,16}\z"#, options: .regularExpression) != nil {
-                        let key = share.provider == .drive115 ? "password" : "pwd"
-                        info = Self(share.url.absoluteString + "?" + key + "=" + code) ?? share
+                // JSON encoded as a string still has individual rows. A flat
+                // URL scan would discard passwords and accept unrelated fields.
+                let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if raw.hasPrefix("{") || raw.hasPrefix("[") {
+                    if raw.utf8.count <= 160_000,
+                       let nested = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) {
+                        visit(nested, code: code, depth: depth + 1)
+                        return
                     }
-                    if seen.insert(info.url).inserted { found.append(info) }
+                    if raw.hasPrefix("{") || raw.hasPrefix("[{") || raw.hasPrefix("[\"") { return }
+                }
+                let links = extract(text)
+                let inherited = links.count == 1 ? code : code.map { _ in "" }
+                for share in links where found.count < 64 {
+                    include(share.withExtractionCode(inherited), in: &found)
                 }
             }
         }
+        // A top-level password may belong to the account. Never copy it
+        // into a URL or send the sibling share to playerContent.
+        let protection = extractionCode(in: object).map { _ in "" }
         for key in ["panUrls", "pan_urls", "panUrl", "pan_url", "shareUrls", "share_urls", "shareUrl", "share_url"] {
-            visit(object[key])
+            visit(object[key], code: protection)
         }
         return found
     }
@@ -117,7 +156,10 @@ public struct CloudShare: Equatable, Identifiable, Sendable {
         if let index = links.firstIndex(where: {
             $0.provider == link.provider && $0.url.host == link.url.host && $0.url.path == link.url.path
         }) {
-            if links[index].url.query == nil, link.url.query != nil { links[index] = link }
+            let previous = links[index].url.query
+            if let query = link.url.query, previous == nil || (previous?.contains("=") == false && query.contains("=")) {
+                links[index] = link
+            }
         } else if links.count < 64 { links.append(link) }
     }
 
@@ -188,14 +230,42 @@ public struct CloudEpisodeTarget: Equatable, Sendable {
     }
 }
 
+// A drive page is identified by URL, but playerContent identifies an
+// episode by both its address and the original line flag. Never reconstruct
+// the chosen flag by searching for the first matching folder.
+public struct CloudPlaybackRoute: Identifiable, Sendable {
+    public let share: CloudShare
+    public let line: PlaybackLine
+    public let episode: Episode
+    public var id: String { "\(line.id)-\(episode.id)" }
+}
+
 public extension Video {
-    func shareEpisode(_ share: CloudShare) -> (line: PlaybackLine, episode: Episode)? {
-        for line in lines {
-            if let episode = line.episodes.first(where: { CloudShare($0.address) == share }) {
-                return (PlaybackLine(id: line.id, name: line.name, episodes: [episode]), episode)
+    func siteShareRoutes(for site: SourceSite, links: [CloudShare]) -> [CloudPlaybackRoute] {
+        guard site.usesPlayerEndpoint, !links.isEmpty else { return [] }
+        // Use the merged links from this detail, not a bare alias supplied
+        // by the caller when another entry contains an extraction code.
+        let visible = Set(links.map(\.url))
+        let eligible = Set(cloudShares.filter { visible.contains($0.url) && site.canResolveShare($0) }.map(\.url))
+        guard !eligible.isEmpty else { return [] }
+        var routes = [CloudPlaybackRoute]()
+        var captions = [String: [URL: Set<String>]]()
+        for line in lines where !PlaybackLine.isPreview(line.name) {
+            for episode in line.episodes {
+                guard let share = CloudShare(episode.address), eligible.contains(share.url),
+                      !PlaybackLine.isPreview(episode.name) else { continue }
+                captions[line.name, default: [:]][share.url, default: []].insert(episode.name)
+                let selected = PlaybackLine(id: line.id, name: line.name, episodes: [episode])
+                routes.append(CloudPlaybackRoute(share: share, line: selected, episode: episode))
             }
         }
-        return nil
+        // The site receives only (flag, play). If that exact pair names
+        // different episodes, leave folder selection to the provider.
+        return routes.filter { captions[$0.line.name]?[$0.share.url]?.count == 1 }
+    }
+
+    func shareEpisode(_ share: CloudShare) -> (line: PlaybackLine, episode: Episode)? {
+        uniqueShareEpisode(share)
     }
 
     var cloudShares: [CloudShare] {

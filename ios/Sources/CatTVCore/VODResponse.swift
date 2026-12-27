@@ -67,9 +67,25 @@ enum VODResponse {
         throw SourceError.invalidConfiguration("接口没有返回可识别的片单或分类。")
     }
 
+    private static let episodeKeys = ["url", "play_url", "playUrl", "shareUrl", "videoUrl", "share_url", "panUrl", "pan_url"]
+
+    private static func singleShareGroup(_ row: Row, allowMixed: Bool = false) -> Row? {
+        guard ["urls", "episodes", "urlList", "list"].allSatisfy({ row[$0] == nil }) else { return nil }
+        guard let address = episodeKeys.lazy.map({ string(row[$0]) }).first(where: { !$0.isEmpty }),
+              CloudShare(address) != nil || (allowMixed && !address.contains("$") && !address.contains("#")) else { return nil }
+        var entry = row
+        entry["url"] = address
+        var group = row
+        if string(group["from"]).isEmpty { group["from"] = row["flag"] }
+        group["name"] = nil // This is the episode caption, not a player flag.
+        group["urls"] = [entry]
+        return group
+    }
+
     private static func playGroups(_ raw: Any?, names: String) -> [Row] {
         guard let nested = container(raw) else { return [] }
         if let map = nested as? Row {
+            if let group = singleShareGroup(map) { return [group] }
             if map["urls"] != nil || map["episodes"] != nil || map["urlList"] != nil || map["list"] != nil {
                 return [map]
             }
@@ -107,12 +123,41 @@ enum VODResponse {
             return [["name": names, "urls": entries]]
         }
         let entries = rows.compactMap { $0 as? Row }
+        // A flat list can be episodes of one line or separate site routes.
+        // Keep distinct flags (including positional ones) and the original
+        // episode metadata together when wrapping a one-folder route.
+        let perLine = rows.count == 1 || labels.count == rows.count
+        let hasRoutes = entries.contains { entry in
+            !string(entry["from"]).isEmpty || !string(entry["flag"]).isEmpty ||
+                entry["player_info"] != nil || entry["playerInfo"] != nil
+        }
+        if (perLine || hasRoutes), entries.contains(where: { singleShareGroup($0) != nil }) {
+            // Keep positional holes so a malformed neighboring row cannot
+            // move a later source onto the wrong flag.
+            return rows.map { raw -> Row in
+                guard let entry = raw as? Row else { return [:] }
+                return singleShareGroup(entry, allowMixed: true) ?? entry
+            }
+        }
         if let first = entries.first,
-           ["url","play_url","playUrl","shareUrl","videoUrl"].contains(where: { first[$0] != nil }),
+           episodeKeys.contains(where: { first[$0] != nil }),
            ["from","player_info","playerInfo","urls","episodes","urlList","list"].allSatisfy({ first[$0] == nil }) {
             return [["name": names, "urls": entries]]
         }
         return entries
+    }
+
+    private static func protectedShare(_ value: String, code: String?) -> String {
+        guard let code else { return value }
+        // Legacy entries can carry a caption in front of the address.
+        let parts = value.components(separatedBy: "#")
+        return parts.map { part -> String in
+            let split = part.split(separator: "$", maxSplits: 1, omittingEmptySubsequences: false)
+            guard split.count < 2 || !split[0].contains("://"),
+                  let raw = split.last, let share = CloudShare(String(raw)) else { return part }
+            let prefix = split.count == 2 ? String(split[0]) + "$" : ""
+            return prefix + share.withExtractionCode(parts.count == 1 ? code : "").url.absoluteString
+        }.joined(separator: "#")
     }
 
     static func normalize(_ data: Data) throws -> Data {
@@ -150,21 +195,24 @@ enum VODResponse {
                     let label = [group["from"], player?["from"], fallback, group["name"], player?["show"]].map { string($0) }.first { !$0.isEmpty }
                     var episodes = [String]()
                     let values = group["urls"] ?? group["list"] ?? group["episodes"] ?? group["urlList"]
+                    let groupCode = CloudShare.extractionCode(in: group)
                     if let entries = container(values) as? [Any] {
+                        let inherited = entries.count == 1 ? groupCode : groupCode.map { _ in "" }
                         for raw in entries {
                             if let text = raw as? String, !text.isEmpty, !text.contains("$$$") {
-                                episodes.append(text)
+                                episodes.append(protectedShare(text, code: inherited))
                                 continue
                             }
                             guard let entry = raw as? Row, usable(entry) else { continue }
-                            let value = ["url","play_url","playUrl","shareUrl","videoUrl"].map { string(entry[$0]) }.first { !$0.isEmpty } ?? ""
-                            guard !value.isEmpty else { continue }
+                            guard let address = episodeKeys.lazy.map({ string(entry[$0]) }).first(where: { !$0.isEmpty }) else { continue }
+                            let code = CloudShare.extractionCode(in: entry) ?? inherited
+                            let value = protectedShare(address, code: code)
                             let title = episodeTitle(entry, group: group, position: episodes.count + 1)
                             episodes.append(title + "$" + value.replacingOccurrences(of: "#", with: "%23").replacingOccurrences(of: "$$$", with: "%24%24%24"))
                         }
                     } else {
                         let value = string(group["url"] ?? group["urls"])
-                        if !value.isEmpty, !value.contains("$$$") { episodes = [value] }
+                        if !value.isEmpty, !value.contains("$$$") { episodes = [protectedShare(value, code: groupCode)] }
                     }
                     guard !episodes.isEmpty else { continue }
                     names.append(cleanLabel(label ?? "线路\(names.count + 1)"))
@@ -193,12 +241,18 @@ enum VODResponse {
                     groups[share.provider, default: []].append(share)
                 }
                 var lists = current.isEmpty ? [] : current.components(separatedBy: "$$$")
-                var labels = Array(string(item["vod_play_from"]).components(separatedBy: "$$$").prefix(lists.count))
+                let flags = string(item["vod_play_from"]).components(separatedBy: "$$$")
+                // A site can supply a single play flag and a folder array
+                // without a legacy vod_play_url. Do not substitute a display
+                // name for its API flag or guess how multiple groups align.
+                let shareFlag = lists.isEmpty && order.count == 1 && flags.count == 1 &&
+                    !flags[0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? flags[0] : nil
+                var labels = Array(flags.prefix(lists.count))
                 while labels.count < lists.count { labels.append("线路\(labels.count + 1)") }
                 for provider in order {
                     let episodes = (groups[provider] ?? []).enumerated().map { "分享 \($0.offset + 1)$" + $0.element.url.absoluteString }
                     lists.append(episodes.joined(separator: "#"))
-                    labels.append(provider.rawValue)
+                    labels.append(shareFlag ?? provider.rawValue)
                 }
                 if !lists.isEmpty {
                     item["vod_play_from"] = labels.joined(separator: "$$$")

@@ -1,15 +1,6 @@
 import SwiftUI
 import CatTVCore
 
-private final class ProbeDelegate: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 @MainActor
 final class LibraryModel: ObservableObject {
     @Published private(set) var configuration: SourceConfiguration?
@@ -23,7 +14,13 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var canLoadMore = false
     @Published private(set) var busy = false
     @Published private(set) var importing = false
-    @Published private(set) var collection = ConfigurationCollection()
+    @Published private(set) var collection = ConfigurationCollection() {
+        didSet {
+            if oldValue.active != collection.active { catalogGeneration = UUID() }
+        }
+    }
+    private(set) var catalogGeneration = UUID()
+    private var browsingRevision = UUID()
     @Published var error: String?
     @Published var configurationURL = ""
     @Published private(set) var companionProfile: String?
@@ -32,7 +29,18 @@ final class LibraryModel: ObservableObject {
     private let readDirectory: @Sendable (URL) async throws -> CatPawDirectory
     private var catPawDocument: ConfigurationDocument?
     private var catPawTask: Task<Void, Never>?
-    private var paired: PairedCatalog?
+    // Verified subscription endpoints are transient. Never write credentials,
+    // derived sites or an automatically selected endpoint to a saved document.
+    private var indexDocument: ConfigurationDocument?
+    private var indexTask: Task<Void, Never>?
+    private var verifiedSites: [String: (source: SourceSite, target: SourceSite)] = [:]
+    private var paired: PairedCatalog? {
+        didSet { catalogGeneration = UUID() }
+    }
+    private var activeIsPaired: Bool {
+        guard let paired else { return false }
+        return paired.document == collection.active
+    }
     var pairedCount: Int {
         guard let paired, paired.document == collection.active else { return 0 }
         return paired.linkedKeys.count
@@ -85,11 +93,47 @@ final class LibraryModel: ObservableObject {
             !episodesOnly || site.isCatPawDirectory || !site.isHuBan
         }
     }
+    func sameSubscription(as document: ConfigurationDocument?, companion: String?) -> Bool {
+        let current = collection.active
+        guard companion == companionProfile, current?.id == document?.id,
+              current?.origin == document?.origin else { return false }
+        // A standalone CatPaw refresh rewrites the cached manifest itself.
+        if current?.data == document?.data { return true }
+        guard let origin = current?.origin else { return false }
+        return CatPawDirectory.recognizes(origin)
+    }
+
+    func makeSearch() -> CatalogSearch { CatalogSearch(repository: catalog) }
+
     func matchingSources(_ video: Video, episodesOnly: Bool = false,
                          onResult: (@MainActor @Sendable (SearchSourceResult) -> Void)? = nil) async throws -> [SearchSourceResult] {
+        let generation = catalogGeneration
+        let pending = indexTask
         let sources = matchTargets(episodesOnly: episodesOnly)
-        let results = try await CatalogSearch(repository: catalog).search(sites: sources, keyword: video.name,
-            concurrency: 5, verifying: video, onResult: onResult)
+        let search = makeSearch()
+        let publish: @MainActor @Sendable (SearchSourceResult) -> Void = { [weak self] result in
+            guard self?.catalogGeneration == generation, !Task.isCancelled else { return }
+            onResult?(result)
+        }
+        var results = try await search.search(sites: sources, keyword: video.name,
+            concurrency: 5, verifying: video, onResult: publish)
+        if let pending {
+            // Stream existing results first, then include endpoints verified
+            // during this search without sending the original query twice.
+            await pending.value
+            try Task.checkCancellation()
+            guard catalogGeneration == generation else { throw CancellationError() }
+            let queried = Set(sources.map(\.key))
+            let added = matchTargets(episodesOnly: episodesOnly).filter {
+                verifiedSites[$0.key]?.target == $0 && !queried.contains($0.key)
+            }
+            if !added.isEmpty {
+                let more = try await search.search(sites: added, keyword: video.name,
+                    concurrency: 5, verifying: video, onResult: publish)
+                results.append(contentsOf: more)
+            }
+        }
+        guard catalogGeneration == generation else { throw CancellationError() }
         return results.filter { !$0.videos.isEmpty }
     }
     var searchSites: [SourceSite] {
@@ -361,7 +405,7 @@ final class LibraryModel: ObservableObject {
         restoreSource()
     }
     var catPawURL: URL? {
-        guard paired == nil, let document = collection.active, let origin = document.origin else { return nil }
+        guard !activeIsPaired, let document = collection.active, let origin = document.origin else { return nil }
         // A previous index may contain only browser entries (e.g. QiWei).
         // It still needs to refresh before a verified catalog can be attached.
         if CatPawDirectory.recognizes(origin), configuration?.sites.contains(where: {
@@ -422,7 +466,7 @@ final class LibraryModel: ObservableObject {
                 // A successfully refreshed, unversioned index must reopen offline.
                 // Never stamp the previous cached copy on a failed refresh.
                 if directory.schema == nil { directory.schema = CatPawDirectory.currentSchema }
-                guard let self, self.collection.active == document, self.paired == nil else { return }
+                guard let self, self.collection.active == document, !self.activeIsPaired else { return }
                 var updated = document
                 if document.origin == url {
                     updated.data = try directory.configurationData()
@@ -439,7 +483,13 @@ final class LibraryModel: ObservableObject {
                 try next.upsert(updated)
                 self.catPawDocument = updated
                 try self.persist(next)
-                if previous != self.site || previous == nil { self.resetAndLoad() }
+                if previous != self.site || previous == nil {
+                    self.resetAndLoad()
+                } else {
+                    // Persisting fresh directory metadata also invalidates old
+                    // index work, even if the selected chart did not change.
+                    self.checkCatalogIndexes()
+                }
                 self.showCatPawCount()
                 self.updatingCatPaw = false
             } catch {
@@ -450,12 +500,33 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    var discoveringSources: Bool { updatingCatPaw || indexTask != nil }
+
     func waitForCatPaw() async {
         if updatingCatPaw { await catPawTask?.value }
+        if automaticFeatureSources.isEmpty { await indexTask?.value }
+    }
+
+    func waitForCatalogIndexes() async {
+        await indexTask?.value
     }
 
     private func restoreSource() {
         pluginToInspect = nil
+        if indexDocument != collection.active || activeIsPaired {
+            indexTask?.cancel()
+            indexTask = nil
+            indexDocument = nil
+            verifiedSites.removeAll()
+        } else if !verifiedSites.isEmpty, var current = configuration {
+            for i in current.sites.indices {
+                let source = current.sites[i]
+                if let verified = verifiedSites[source.key], verified.source == source {
+                    current.sites[i] = verified.target
+                }
+            }
+            configuration = current
+        }
         let key = collection.active.flatMap { collection.sourceKeys[$0.id.uuidString] }?.trimmingCharacters(in: .whitespacesAndNewlines)
         let available = configuration?.sites ?? []
         prepareCatPaw()
@@ -467,7 +538,7 @@ final class LibraryModel: ObservableObject {
     }
     private func resetAndLoad() { categories = []; filters = [:]; query = CatalogQuery(); load() }
     func setHuBanHome(_ raw: String?, for site: SourceSite) async throws {
-        guard var document = collection.active, site.isHuBan, !importing, paired == nil,
+        guard var document = collection.active, site.isHuBan, !importing, !activeIsPaired,
               configuration?.sites.contains(site) == true else {
             throw SourceError.invalidConfiguration("请先切回当前订阅的未配对站点。")
         }
@@ -482,7 +553,7 @@ final class LibraryModel: ObservableObject {
             }
         }
         try Task.checkCancellation()
-        guard collection.active == snapshot, !importing, paired == nil else {
+        guard collection.active == snapshot, !importing, !activeIsPaired else {
             throw SourceError.invalidConfiguration("订阅已切换，未修改站点。")
         }
         var next = collection
@@ -494,7 +565,7 @@ final class LibraryModel: ObservableObject {
 
     func openSavedEndpoint(for source: SourceSite, documentID: UUID) async throws {
         let snapshot = collection
-        guard !importing, !updatingCatPaw, paired == nil, var document = snapshot.active,
+        guard !importing, !updatingCatPaw, !activeIsPaired, var document = snapshot.active,
               configuration?.sites.contains(source) == true,
               let option = snapshot.savedEndpoints(for: source).first(where: { $0.document.id == documentID }) else {
             throw SourceError.invalidConfiguration("配置已变化，请重新选择站点。")
@@ -507,7 +578,7 @@ final class LibraryModel: ObservableObject {
             throw SourceError.invalidConfiguration("接口未返回影片或分类，已保留原配置。")
         }
         try Task.checkCancellation()
-        guard collection == snapshot, !importing, !updatingCatPaw, paired == nil else {
+        guard collection == snapshot, !importing, !updatingCatPaw, !activeIsPaired else {
             throw SourceError.invalidConfiguration("配置已切换，未修改站点。")
         }
         var next = snapshot
@@ -519,6 +590,12 @@ final class LibraryModel: ObservableObject {
 
     func select(_ selected: SourceSite?) {
         guard let selected else { return }
+        browsingRevision = UUID()
+        if !selected.canLoadCatalog, selected.type == 3, indexDocument == collection.active,
+           let verified = verifiedSites[selected.key], verified.source == selected, verified.target.canLoadCatalog {
+            select(verified.target)
+            return
+        }
         if selected.isCatPawCandidate,
            let fresh = configuration?.sites.first(where: { $0.key == selected.key && $0.api == selected.api && $0.canLoadCatalog }) {
             select(fresh)
@@ -549,11 +626,13 @@ final class LibraryModel: ObservableObject {
     }
     func load(category: String? = nil, search: String? = nil) {
         showingHome = category == nil && search == nil
+        if !showingHome { browsingRevision = UUID() }
         query = CatalogQuery(category: category, search: search)
         fetch(append: false)
     }
     func selectFilter(key: String, value: String) {
         showingHome = false
+        browsingRevision = UUID()
         query.filters[key] = value
         query.page = 1
         fetch(append: false)
@@ -564,6 +643,7 @@ final class LibraryModel: ObservableObject {
     }
     func loadMore() {
         guard canLoadMore, !busy else { return }
+        browsingRevision = UUID()
         query.page += 1
         fetch(append: true)
     }
@@ -574,66 +654,66 @@ final class LibraryModel: ObservableObject {
         importMessage = chart.platform.map { "已启用" + $0.rawValue + "，播放由平台提供。" } ?? (chart.isDouban ? "已启用豆瓣榜单，打开影片可查找播放站点。" : "已启用哔哩哔哩分类。")
         load()
     }
-    private func discover(token: UUID) {
-        busy = false
-        guard let origin = collection.active?.origin, let config = configuration else { showChartIfAvailable(); return }
-        let checks = config.automaticChecks(origin: origin)
-        guard !checks.isEmpty else { showChartIfAvailable(); return }
-        busy = true
-        importMessage = "配置已保存，正在自动检测同源接口…"
-        requestTask = Task {
-            let settings = URLSessionConfiguration.ephemeral
-            settings.timeoutIntervalForRequest = 5
-            settings.timeoutIntervalForResource = 8
-            settings.httpShouldSetCookies = false
-            let session = URLSession(configuration: settings, delegate: ProbeDelegate(), delegateQueue: nil)
-            defer { session.invalidateAndCancel() }
-            let repository = ConfigurationRepository(session: session)
-            let probe = CatalogRepository(session: session)
+    private func checkCatalogIndexes() {
+        guard !activeIsPaired, indexTask == nil, let document = collection.active,
+              let origin = document.origin, let config = configuration else { return }
+        let original = document.catPawDirectory == nil ? nil : (try? SourceConfiguration.decode(document.data, baseURL: origin))
+        let groups = config.automaticGroups(origin: origin, original: original)
+        guard !groups.isEmpty else { return }
+        indexDocument = document
+        let initialRevision = browsingRevision
+        let preferred = collection.sourceKeys[document.id.uuidString]
+        indexTask = Task { [weak self] in
             let deadline = ContinuousClock.now + .seconds(15)
-            for check in checks {
-                guard !Task.isCancelled, requestID == token else { return }
-                if ContinuousClock.now >= deadline { break }
-                do {
-                    let data = try await repository.loadData(from: check.url)
-                    let result = try ConfigurationImport.prepare(data, origin: check.url)
-                    guard result.choices.isEmpty else { continue }
-                    let nested = try SourceConfiguration.decode(result.data, baseURL: check.url)
-                    for var candidate in nested.sites.prefix(8) {
-                        guard !Task.isCancelled, requestID == token else { return }
-                        guard ContinuousClock.now < deadline, [0, 1].contains(candidate.type),
-                              let url = URL(string: candidate.api),
-                              SourceConfiguration.sameServer(url, as: origin) else { continue }
-                        let originalTimeout = candidate.timeout
-                        candidate.timeout = 5
-                        guard let page = try? await probe.request(site: candidate, query: CatalogQuery()),
-                              !page.categories.isEmpty || !page.videos.isEmpty else { continue }
-                        guard !Task.isCancelled, requestID == token,
-                              let index = config.sites.firstIndex(where: { $0.key == check.site.key }) else { return }
-                        candidate.key = check.site.key
-                        candidate.name = check.site.name
-                        candidate.timeout = originalTimeout
-                        var resolved = config
-                        resolved.sites[index] = candidate
-                        resolved.lives = config.lives ?? nested.lives
-                        resolved.parses = config.parses ?? nested.parses
-                        configuration = resolved
-                        site = candidate
-                        categories = page.categories
-                        filters = page.filters
-                        var seen = Set<String>()
-                        videos = page.videos.filter { seen.insert($0.id).inserted }
-                        canLoadMore = (page.pageCount ?? 1) > 1
-                        importMessage = "已自动连接「\(candidate.name)」，原配置已保留。"
-                        busy = false
-                        return
+            var found = Set<String>()
+            for group in groups {
+                guard !Task.isCancelled, ContinuousClock.now < deadline else { break }
+                let matches: [CatalogIndex.Match]
+                do { matches = try await group.verified(excluding: found, deadline: deadline) }
+                catch {
+                    if Task.isCancelled { return }
+                    continue
+                }
+                guard let self, !Task.isCancelled, self.collection.active == document,
+                      !self.activeIsPaired, var current = self.configuration else { return }
+                var first: CatalogIndex.Match?
+                var restored: SourceSite?
+                for match in matches {
+                    guard let i = current.sites.firstIndex(of: match.source) else { continue }
+                    current.sites[i] = match.target
+                    self.verifiedSites[match.source.key] = (match.source, match.target)
+                    found.insert(match.source.key)
+                    if first == nil { first = match }
+                    if match.source.key == preferred,
+                       self.browsingRevision == initialRevision, self.showingHome,
+                       self.collection.sourceKeys[document.id.uuidString] == preferred {
+                        restored = match.target
                     }
-                } catch { continue }
+                }
+                guard let first else { continue }
+                if self.site == nil {
+                    current.lives = current.lives ?? first.index.lives
+                    current.parses = current.parses ?? first.index.parses
+                }
+                self.configuration = current
+                // Restore the saved selection only if the user has not
+                // navigated away from the initial home in the meantime.
+                if self.site == nil || restored != nil {
+                    let selected = restored ?? first.target
+                    self.site = selected
+                    self.importMessage = "已自动连接「\(selected.name)」，原配置已保留。"
+                    // Start the normal catalog session so that /detail and /play
+                    // have the cookies established by /init or the homepage.
+                    self.resetAndLoad()
+                }
             }
-            guard !Task.isCancelled, requestID == token else { return }
-            importMessage = "已保存，自动检测未找到可用接口。可在首页查看站点依赖。"
-            busy = false
-            showChartIfAvailable()
+            guard let self, !Task.isCancelled, self.collection.active == document, !self.activeIsPaired else { return }
+            self.indexTask = nil
+            if self.site == nil {
+                self.busy = false
+                self.importMessage = "已保存，自动检测未找到可用接口。可在首页查看站点依赖。"
+                self.showChartIfAvailable()
+            }
         }
     }
     private func fetch(append: Bool) {
@@ -642,7 +722,13 @@ final class LibraryModel: ObservableObject {
         let token = UUID()
         requestID = token
         if !append { videos = []; categoryPosters = [:]; canLoadMore = false }
-        guard let site else { discover(token: token); return }
+        if indexDocument == nil || site == nil { checkCatalogIndexes() }
+        guard let site else {
+            busy = indexTask != nil
+            if busy { importMessage = "配置已保存，正在自动检测同源接口…" }
+            else { showChartIfAvailable() }
+            return
+        }
         let requested = query
         busy = true
         requestTask = Task {

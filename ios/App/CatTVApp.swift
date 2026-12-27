@@ -690,8 +690,8 @@ struct VideoDetails: View {
             if video.firstFeature == nil && chooser == nil {
                 CloudFeaturePlay(item: video)
             }
-            DriveOptions(links: video.cloudShares, playing: $expanded, source: source, video: video, resolve: { share in
-                guard let source, let match = video.shareEpisode(share) else { return }
+            DriveOptions(links: video.cloudShares, playing: $expanded, source: source, video: video, resolve: { match in
+                guard let source else { return }
                 play(video, source: source, line: match.line, episode: match.episode)
             })
         }

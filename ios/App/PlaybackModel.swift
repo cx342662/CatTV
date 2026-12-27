@@ -455,15 +455,16 @@ final class PlaybackModel: ObservableObject {
                 // A hidden view may be intentional (PiP or background audio).
                 // Avoid spurious decoder changes; continue watching on reattach.
                 let suspended = inactive || missingView
+                let didSeek = lastSeek != self.seekID
                 let state = watchdog.observe(interval: now - previous, running: self.isPlaying, time: self.currentSeconds,
                                               picture: self.hasVideoOutput, serial: engine?.frameSerial,
-                                              audioOnly: audio, suspended: suspended)
+                                              audioOnly: audio, suspended: suspended, didSeek: didSeek)
                 let waiting = item != nil ? self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate : loaded && !self.isPlaying
                 let reset = suspended || !self.outputConfirmed || self.isLive || self.resumeSeekPending ||
-                    self.wantedPosition != nil || lastSeek != self.seekID
+                    self.wantedPosition != nil || didSeek
                 lastSeek = self.seekID
                 let repeated = rebuffers.observe(interval: now - previous, buffering: waiting, reset: reset)
-                if suspended { continue }
+                if suspended || didSeek { continue }
                 if repeated {
                     self.trace.mark("45 秒内至少三次持续缓冲，合计达到 12 秒")
                     let seconds = self.currentSeconds
@@ -791,6 +792,7 @@ final class PlaybackModel: ObservableObject {
                 }
                 self.isPlaying = current.playing && !self.pausedByUser
                 if let target = self.wantedPosition, current.duration > 0 {
+                    self.seekID = UUID()
                     current.seek(min(target, max(0, current.duration - 0.25)))
                     self.wantedPosition = nil
                     continue
@@ -1342,7 +1344,7 @@ final class PlaybackModel: ObservableObject {
         let session = PlaybackTrace()
         session.describe(headers: resource.headers)
         session.mark("启动媒体库代理")
-        let local = MediaHTTPProxy(origin: resource.url, headers: resource.headers, session: publicLink ? nil : FileLibrary.session(), trace: session, cookies: resource.cookies, externalOnly: publicLink, originFormat: resource.format)
+        let local = MediaHTTPProxy(origin: resource.url, headers: resource.headers, session: publicLink ? nil : FileLibrary.mediaSession(), trace: session, cookies: resource.cookies, externalOnly: publicLink, originFormat: resource.format)
         do {
             let url = try await local.start()
             try Task.checkCancellation()

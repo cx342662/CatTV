@@ -76,9 +76,14 @@ enum CatPawPlayer {
         if let code = Int(String(describing: row["code"] ?? row["status"] ?? "")),
            code < 0 || (400...599).contains(code) { return false }
         if ["0","false"].contains(String(describing: row["success"] ?? "").lowercased()) { return false }
-        for key in ["encrypt","points","trysee","parse","jx","vip","paid","trial","preview"] {
+        for key in ["encrypt","points","trysee","parse","jx","vip","paid","trial","preview",
+                    "needLogin","need_login","needPay","needVip","drm","encrypted"] {
             guard let value = row[key] else { continue }
             guard ["0", "false"].contains(String(describing: value).lowercased()) else { return false }
+        }
+        for key in ["playable", "canPlay", "can_play"] {
+            guard let value = row[key] else { continue }
+            if !["true", "1"].contains(String(describing: value).lowercased()) { return false }
         }
         let labels = ["name", "title", "quality"].compactMap { row[$0] as? String }
         return !labels.contains(where: PlaybackLine.isPreview)
@@ -168,7 +173,42 @@ enum CatPawPlayer {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
-    static func decode(_ data: Data, page: URL) throws -> ResolvedPlayback {
+    // Some 片库 pages keep the requested link in player_data while the
+    // *selected* source is an explicit backup. Never infer that from SID
+    // alone. Both episode controls, the selected tab and the original link
+    // must independently agree. Do not follow a link or read another block.
+    private static func matchesSelectedBackup(_ text: String, page: URL, link: String?,
+                                              requested: [Int], actual: [Int]) throws -> Bool {
+        guard actual.count == 3, requested.count == 3,
+              actual[0] == requested[0], actual[2] == requested[2], actual[1] != requested[1],
+              actual[0] > 0, actual[2] > 0, (1...999999).contains(actual[1]), requested[1] > 0,
+              link == page.path, page.path.hasPrefix("/vodplay/"), text.contains("备用线路") else { return false }
+
+        let doc = try SwiftSoup.parse(text)
+        let selected = "playlist-\(actual[1])"
+        let tabs = try doc.select(".source-tab-item.active").array()
+        let panes = try doc.select(".source-pane.active").array()
+        guard tabs.count == 1, panes.count == 1, try tabs[0].text() == "备用线路",
+              try tabs[0].attr("data-target") == selected, try panes[0].attr("id") == selected,
+              try doc.select("a.play-btn-item.active").array().count == 1 else { return false }
+
+        func labelsMatch(_ anchor: Element) throws -> Bool {
+            let label = try anchor.text()
+            guard label.range(of: #"^第[0-9]{1,6}集$"#, options: .regularExpression) != nil,
+                  Int(label.dropFirst().dropLast()) == requested[2] else { return false }
+            let title = try anchor.attr("title")
+            return title.isEmpty || label == title
+        }
+        let activePath = "/vodplay/\(actual[0])-\(actual[1])-\(actual[2]).html"
+        guard let active = try panes[0].select("a.play-btn-item.active[href]").first(),
+              try active.attr("href") == activePath, try labelsMatch(active) else { return false }
+        let original = try doc.select(".source-pane#playlist-\(requested[1]) a.play-btn-item[href]").array()
+            .filter { try $0.attr("href") == page.path }
+        guard original.count == 1 else { return false }
+        return try labelsMatch(original[0])
+    }
+
+    static func decode(_ data: Data, page: URL, trace: PlaybackTrace? = nil) throws -> ResolvedPlayback {
         guard data.count <= 1_500_000, let parts = identity(page) else { throw SourceError.invalidURL }
         let text = try LiveCatalog.decodeText(data)
         // Accept formatted JSON and multiple player blocks, never execute page scripts.
@@ -190,16 +230,23 @@ enum CatPawPlayer {
             blocks.append(contentsOf: found.prefix(32 - blocks.count))
             if blocks.count == 32 { break }
         }
+        trace?.set("选集解析", "匹配到 \(blocks.count) 个播放数据块")
         for hit in blocks {
             guard let range = Range(hit.range(at: 1), in: text),
                   let fields = playerFields(text[range]),
                   fields["flag"] as? String == "play" else { continue }
-            guard ["id","sid","nid"].compactMap({ Int(String(describing: fields[$0] ?? "")) }) == parts else {
-                reason = "返回的影片、线路或集数不匹配"
-                continue
+            let actual = ["id","sid","nid"].compactMap { Int(String(describing: fields[$0] ?? "")) }
+            if actual != parts {
+                guard blocks.count == 1,
+                      (try? matchesSelectedBackup(text, page: page, link: fields["link"] as? String,
+                                                  requested: parts, actual: actual)) == true else {
+                    reason = "返回的影片、线路或集数不匹配"
+                    continue
+                }
             }
             guard ["encrypt","points","trysee"].allSatisfy({ String(describing: fields[$0] ?? "") == "0" }),
                   allowsDirect(fields) else {
+                trace?.mark("播放数据未通过公开访问或非试看校验")
                 throw SourceError.invalidConfiguration("该集未明确提供免费、非试看且未加密的播放地址，请换线或使用官方服务。")
             }
             // Only addresses of the validated episode. Never follow url_next,
@@ -208,7 +255,7 @@ enum CatPawPlayer {
             var shares = [CloudShare]()
             var seen = Set<URL>()
             for key in ["url", "urls", "play_url", "videoUrl", "backup_url", "backupUrl", "backupUrls", "backup_urls"] {
-                for value in values(fields[key], identity: parts).prefix(16) where candidates.count < 8 {
+                for value in values(fields[key], identity: actual).prefix(16) where candidates.count < 8 {
                     if let share = CloudShare(value) {
                         CloudShare.include(share, in: &shares)
                         continue
@@ -219,12 +266,14 @@ enum CatPawPlayer {
             }
             if var first = candidates.first {
                 first.backups = Array(candidates.dropFirst())
+                if actual != parts { trace?.mark("页面已选备用线路，原集链接与选集标记一致") }
                 return first
             }
             if let share = shares.first { throw DrivePlaybackRequest(share: share, alternatives: shares) }
             reason = "本集未提供可验证的公开媒体地址"
         }
         if blocks.isEmpty, let video = try htmlVideo(text, page: page) { return video }
+        trace?.mark("选集解析失败，" + reason)
         throw SourceError.invalidConfiguration("选集解析失败，" + reason + "。请切换线路或站点。")
     }
 }

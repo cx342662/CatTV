@@ -212,25 +212,38 @@ struct HuBanCatalog {
         // Some templates flatten all lines into one panel, others split a line
         // across multiple panels. Use the validated SID/NID, not the CSS order.
         var order = [Int]()
-        var groups = [Int: [Int: String]]()
+        var groups = [Int: [Int: (label: String, page: URL, generic: Bool)]]()
+        let actions: Set<String> = ["", "播放", "立即播放", "在线播放", "开始播放", "点击播放"]
         let selector = kind == .qwmkv ? "a[href*=/py/]" : "a[href*=/vodplay/], a[href*=/play/]"
         for anchor in try doc.select(selector).array().prefix(6000) {
             guard let page = localURL(try anchor.attr("href")),
                   let parts = CatPawPlayer.identity(page), parts[0] == id else { continue }
             let sid = parts[1], nid = parts[2]
-            guard sid > 0, nid > 0, groups[sid]?[nid] == nil else { continue }
-            if groups[sid] == nil {
-                guard order.count < 24 else { continue }
-                order.append(sid)
+            guard sid > 0, nid > 0 else { continue }
+            // A call-to-action above the list can point to its first episode.
+            // Preserve route order, but let the actual episode label replace
+            // “播放” for the exact same page so cross-line matching can work.
+            let existing = groups[sid]?[nid]
+            if let existing {
+                guard existing.generic, existing.page == page else { continue }
+            } else {
+                if groups[sid] == nil {
+                    guard order.count < 24 else { continue }
+                    order.append(sid)
+                }
+                guard (groups[sid]?.count ?? 0) < 1500 else { continue }
             }
-            guard (groups[sid]?.count ?? 0) < 1500 else { continue }
             let label = try anchor.text().replacingOccurrences(of: "#", with: "＃")
                 .replacingOccurrences(of: "$", with: "＄")
+            let generic = actions.contains(label)
+            if existing != nil && generic { continue }
             let name = label.isEmpty ? "第\(nid)集" : String(label.prefix(100))
-            groups[sid, default: [:]][nid] = name + "$" + page.absoluteString
+            groups[sid, default: [:]][nid] = (name, page, generic)
         }
         return order.enumerated().map { offset, sid in
-            let entries = (groups[sid] ?? [:]).sorted { $0.key < $1.key }.map(\.value)
+            let entries = (groups[sid] ?? [:]).sorted { $0.key < $1.key }.map {
+                $0.value.label + "$" + $0.value.page.absoluteString
+            }
             return ("线路 \(offset + 1)", entries.joined(separator: "#"))
         }
     }

@@ -18,6 +18,12 @@ final class MediaBlockDelegate: NSObject, URLSessionDataDelegate, @unchecked Sen
             self.policy = policy
         }
     }
+    let privateLibrary: Bool
+    init(privateLibrary: Bool = false) {
+        self.privateLibrary = privateLibrary
+        super.init()
+    }
+
     private let lock = NSLock()
     private var channels: [Int: Channel] = [:]
 
@@ -43,7 +49,8 @@ final class MediaBlockDelegate: NSObject, URLSessionDataDelegate, @unchecked Sen
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let policy = channel(task)?.policy else { completionHandler(nil); return }
+        // Private library requests reject redirects, including same-host ones.
+        guard !privateLibrary, let policy = channel(task)?.policy else { completionHandler(nil); return }
         policy.urlSession(session, task: task, willPerformHTTPRedirection: response,
                           newRequest: request, completionHandler: completionHandler)
     }

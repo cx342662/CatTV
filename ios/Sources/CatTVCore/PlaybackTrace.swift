@@ -90,7 +90,7 @@ public final class PlaybackTrace: @unchecked Sendable {
         else if data.count <= 2_000_000,
                 let root = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) {
             if let row = root as? [String:Any] {
-                let keys = ["data","url","urls","play_url","playUrl","videoUrl","header","headers","code","parse","jx","flag","proxy","subtitle","format","contentType"]
+                let keys = ["data","url","urls","play_url","playUrl","videoUrl","header","headers","code","parse","jx","flag","proxy","subtitle","format","contentType","files","fileList","file_list"]
                 shape = "对象 [" + keys.filter { row[$0] != nil }.joined(separator: ",") + "]"
             } else if let list = root as? [Any] { shape = "数组 \(list.count) 项" }
             else { shape = root is String ? "字符串" : "标量" }

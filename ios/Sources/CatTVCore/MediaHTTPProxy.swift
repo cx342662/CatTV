@@ -17,6 +17,7 @@ public actor MediaHTTPProxy {
     private var closed = false
     private var redirects: MediaRedirectPolicy?
     private let externalOnly: Bool
+    private let privateLibrary: Bool
     private let originFormat: String?
     private var initialPlaylists: [URL: Data]
     public nonisolated let exposure: MediaProxyExposure
@@ -48,8 +49,11 @@ public actor MediaHTTPProxy {
         configuration.urlCache = nil
         // Playlist redirects may set cookies scoped to a child CDN or
         // a segment path. The private jar enforces scope on every request.
-        for cookie in cookies where !initialPlaylists.isEmpty || MediaPolicy.matches(cookie, url: origin) {
-            configuration.httpCookieStorage?.setCookie(cookie)
+        let library = (session?.delegate as? MediaBlockDelegate)?.privateLibrary == true
+        self.privateLibrary = library
+        let jar = library ? session?.configuration.httpCookieStorage : configuration.httpCookieStorage
+        for cookie in cookies where (!library && !initialPlaylists.isEmpty) || MediaPolicy.matches(cookie, url: origin) {
+            jar?.setCookie(cookie)
         }
         self.session = session ?? URLSession(configuration: configuration, delegate: MediaBlockDelegate(), delegateQueue: nil)
         if cacheSegments && session == nil && !cacheScope.isEmpty && cookies.isEmpty && headers.keys.allSatisfy({ $0.lowercased() == "user-agent" }) {
@@ -84,7 +88,7 @@ public actor MediaHTTPProxy {
         guard !closed, !Task.isCancelled else { stop(); throw CancellationError() }
         port = assigned
         redirects = MediaRedirectPolicy(restricted: externalOnly, localPort: Int(assigned), host: advertisedHost, trace: trace)
-        if initialPlaylists[origin] == nil, originFormat == nil, Self.canInspect(origin, headers: headers),
+        if !privateLibrary, initialPlaylists[origin] == nil, originFormat == nil, Self.canInspect(origin, headers: headers),
            session.configuration.httpCookieStorage?.cookies(for: origin)?.isEmpty != false {
             await inspectOrigin()
         }
@@ -172,7 +176,12 @@ public actor MediaHTTPProxy {
         request.httpMethod = method
         let fields = MediaPolicy.fields(headers, from: origin, to: url)
         for (name, value) in fields { request.setValue(value, forHTTPHeaderField: name) }
-        let jar = session.configuration.httpCookieStorage
+        // Cookie scope alone does not distinguish ports. Never expose a
+        // private library session to an alternate origin in a playlist.
+        if privateLibrary && !SourceConfiguration.sameServer(url, as: origin) {
+            request.httpShouldHandleCookies = false
+        }
+        let jar = request.httpShouldHandleCookies ? session.configuration.httpCookieStorage : nil
         let updates = (jar?.cookies(for: url) ?? []).filter { MediaPolicy.matches($0, url: url) }
         let value = MediaPolicy.cookieHeader(request.value(forHTTPHeaderField: "Cookie"), updates: updates)
         request.setValue(value, forHTTPHeaderField: "Cookie")
@@ -210,16 +219,20 @@ public actor MediaHTTPProxy {
             var body = try await MediaUpstream.open(request, session: session, policy: redirects)
             defer { body.task.cancel() }
             let http = body.response
-            guard http.statusCode == 200, http.expectedContentLength <= 2_000_000 else { return }
+            let entire = Self.completePartialLength(http)
+            guard (http.statusCode == 200 || entire != nil), http.expectedContentLength <= 2_000_000 else { return }
             var probe = try await Self.prefix(&body)
             guard HLSPlaylistRewriter.isPlaylist(probe) else { return }
             try await Self.finishPlaylist(&probe, body: &body)
+            if let entire, probe.count != entire { return }
             guard !closed else { return }
             playlistBases[origin] = http.url ?? origin
             initialPlaylists[origin] = probe
             trace?.http(.media, code: http.statusCode, type: http.mimeType, route: nil, address: traceAddress)
             note("内容探测识别 HLS")
-        } catch {}
+        } catch {
+            if !Task.isCancelled { note("媒体探测未完成，等待正式请求 · " + PlaybackTrace.failureCode(error)) }
+        }
     }
 
     private static func reusablePlaylist(_ data: Data) -> Bool {
@@ -312,6 +325,10 @@ public actor MediaHTTPProxy {
             let mime = response.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
             let finalURL = response.url ?? url
             trace?.http(stage, code: response.statusCode, type: mime, route: path, address: traceAddress, headOnly: headOnly)
+            if privateLibrary && (300..<400).contains(response.statusCode) {
+                note("已阻止私有媒体库重定向")
+                throw URLError(.badServerResponse)
+            }
             if !headOnly, response.statusCode == 206,
                let requested = request.value(forHTTPHeaderField: "Range"), !requested.contains(","),
                !Self.acceptsPartial(response, requested: requested) {
@@ -320,8 +337,12 @@ public actor MediaHTTPProxy {
             }
             let hint = mime.lowercased().contains("mpegurl") || finalURL.pathExtension.lowercased() == "m3u8"
                 || url.pathExtension.lowercased() == "m3u8" || stage == .child
+            // A signed, extensionless playlist can first arrive on the player's
+            // bytes=0- request. Only inspect a 206 that covers the entire file.
+            let entire = Self.completePartialLength(response)
+            let whole = response.statusCode == 200 || entire != nil
             var buffer = Data()
-            if request.httpMethod != "HEAD" && response.statusCode == 200 && (stage == .media || stage == .child || hint) {
+            if request.httpMethod != "HEAD" && whole && (stage == .media || stage == .child || hint) {
                 buffer = try await Self.prefix(&body)
             }
             let segment = isSegment && [200,206].contains(response.statusCode)
@@ -333,7 +354,7 @@ public actor MediaHTTPProxy {
                 }
                 buffer = chunk
             }
-            if segment && response.statusCode == 200 {
+            if segment && whole {
                 // A sign-in page can start with a single "<" callback. Do
                 // not hold normal binary data waiting for another block.
                 while buffer.count < 16, let firstByte = buffer.first,
@@ -344,8 +365,17 @@ public actor MediaHTTPProxy {
                     throw URLError(.badServerResponse)
                 }
             }
-            if response.statusCode == 200, HLSPlaylistRewriter.isPlaylist(buffer) {
+            if whole, HLSPlaylistRewriter.isPlaylist(buffer) {
                 try await Self.finishPlaylist(&buffer, body: &body)
+                if let entire {
+                    guard buffer.count == entire else {
+                        note("206 播放列表长度与响应范围不符")
+                        throw URLError(.badServerResponse)
+                    }
+                    note("上游 206 覆盖完整播放列表，已校验长度")
+                }
+                // Send a new 200 representation. Its offsets and byte count
+                // differ from the original range, even for a full-file 206.
                 let manifestBody = try playlist(buffer, base: finalURL, headOnly: headOnly)
                 if target.count == 1 { playlistBases[url] = finalURL }
                 // Retain the first verified root VOD or master just like the
@@ -358,7 +388,7 @@ public actor MediaHTTPProxy {
                 try await send(manifestBody, connection)
                 return
             }
-            if hint && request.httpMethod != "HEAD" && response.statusCode == 200 && (mime.contains("html") || buffer.first == 60) {
+            if hint && request.httpMethod != "HEAD" && whole && (mime.contains("html") || buffer.first == 60) {
                 note("播放列表返回网页")
                 throw SourceError.invalidURL
             }
@@ -472,28 +502,41 @@ public actor MediaHTTPProxy {
         return ["\"error\"", "\"code\"", "\"message\"", "\"success\""].contains(where: { key.hasPrefix($0) })
     }
 
+    private static func contentRange(_ response: HTTPURLResponse) -> (first: Int, last: Int, size: Int?)? {
+        guard let raw = response.value(forHTTPHeaderField: "Content-Range") else { return nil }
+        let header = raw.lowercased().trimmingCharacters(in: .whitespaces)
+        guard header.hasPrefix("bytes ") else { return nil }
+        let parts = header.dropFirst(6).split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let span = parts[0].split(separator: "-", omittingEmptySubsequences: false)
+        guard span.count == 2, let first = Int(span[0]), let last = Int(span[1]),
+              first >= 0, last >= first, last < Int.max else { return nil }
+        if let length = response.value(forHTTPHeaderField: "Content-Length"),
+           Int(length) != last - first + 1 { return nil }
+        if parts[1] == "*" { return (first, last, nil) }
+        guard let size = Int(parts[1]), last < size else { return nil }
+        return (first, last, size)
+    }
+
+    private static func completePartialLength(_ response: HTTPURLResponse) -> Int? {
+        guard response.statusCode == 206, let span = contentRange(response),
+              let size = span.size, span.first == 0, span.last + 1 == size, size <= 2_000_000,
+              ["", "identity"].contains(response.value(forHTTPHeaderField: "Content-Encoding")?.lowercased() ?? "")
+        else { return nil }
+        return size
+    }
+
     // A CDN returning bytes from offset zero for a later seek corrupts the
     // stream. Accept a capped reply if it starts exactly where requested.
     static func acceptsPartial(_ response: HTTPURLResponse, requested: String) -> Bool {
-        guard let raw = response.value(forHTTPHeaderField: "Content-Range") else { return false }
-        let header = raw.lowercased().trimmingCharacters(in: .whitespaces)
-        guard header.hasPrefix("bytes ") else { return false }
-        let parts = header.dropFirst(6).split(separator: "/", omittingEmptySubsequences: false)
-        guard parts.count == 2 else { return false }
-        let span = parts[0].split(separator: "-", omittingEmptySubsequences: false)
-        guard span.count == 2, let first = Int(span[0]), let last = Int(span[1]),
-              first >= 0, last >= first, last < Int.max else { return false }
-        let count = last - first + 1
-        if let length = response.value(forHTTPHeaderField: "Content-Length"),
-           Int(length) != count { return false }
+        guard let span = contentRange(response) else { return false }
         let range = requested.lowercased().trimmingCharacters(in: .whitespaces)
-        if parts[1] == "*", range.hasPrefix("bytes=-") {
+        if span.size == nil, range.hasPrefix("bytes=-") {
             guard let suffix = Int(range.dropFirst(7)) else { return false }
-            return count <= suffix
+            return span.last - span.first + 1 <= suffix
         }
-        let length = parts[1] == "*" ? Int.max : Int(parts[1])
-        guard let length, last < length, let expected = requestedRange(range, length: length) else { return false }
-        return expected.lowerBound == first && expected.contains(last)
+        guard let expected = requestedRange(range, length: span.size ?? Int.max) else { return false }
+        return expected.lowerBound == span.first && expected.contains(span.last)
     }
 
     static func boundedSlice(_ raw: String, length: Int) -> Range<Int>? {

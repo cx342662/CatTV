@@ -29,10 +29,13 @@ final class GlobalSearchModel: ObservableObject {
     @Published private(set) var history: [String] = UserDefaults.standard.stringArray(forKey: "CatTV.searchHistory") ?? []
     @Published private(set) var failure: String?
     @Published private(set) var lastQuery: String?
-    private let search = CatalogSearch()
     private var task: Task<Void, Never>?
     private var generation = UUID()
-    func start(sites: [SourceSite], query: String) {
+    private var document: ConfigurationDocument?
+    private var companion: String?
+    private var catalogID: UUID?
+
+    func start(query: String, library: LibraryModel, acrossSubscriptions: Bool = false, remember: Bool = true) {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
         task?.cancel()
@@ -41,27 +44,66 @@ final class GlobalSearchModel: ObservableObject {
         lastQuery = query
         results = []
         failure = nil
-        history.removeAll { $0 == query }
-        history.insert(query, at: 0)
-        history = Array(history.prefix(30))
-        UserDefaults.standard.set(history, forKey: "CatTV.searchHistory")
-        total = sites.filter(\.permitsSearch).count
-        if total == 0 {
-            busy = false
-            failure = "没有可用的搜索来源，请检查勾选或影视源配置。"
-            return
+        if remember {
+            history.removeAll { $0 == query }
+            history.insert(query, at: 0)
+            history = Array(history.prefix(30))
+            UserDefaults.standard.set(history, forKey: "CatTV.searchHistory")
         }
+        total = 0
         busy = true
+        document = library.collection.active
+        companion = library.companionProfile
+        catalogID = nil
         task = Task {
+            defer {
+                if generation == expected {
+                    busy = false
+                    catalogChanged(library, acrossSubscriptions: acrossSubscriptions)
+                }
+            }
+            await library.waitForCatPaw()
+            guard !Task.isCancelled, generation == expected, library.sameSubscription(as: document, companion: companion) else { return }
+            let catalog = library.catalogGeneration
+            catalogID = catalog
+            // Search, detail and playback must share the same per-site session.
+            let search = library.makeSearch()
+            var queried = Set<String>()
             do {
-                _ = try await search.search(sites: sites, keyword: query) { [weak self] result in
-                    guard let self, !Task.isCancelled, self.generation == expected else { return }
-                    self.results.append(result)
+                for pass in 0..<2 {
+                    if pass == 1 { await library.waitForCatalogIndexes() }
+                    guard !Task.isCancelled, generation == expected, catalog == library.catalogGeneration else { return }
+                    let sites = acrossSubscriptions ? library.featureSources() : library.searchSites
+                    let added = SearchScope.filtered(sites).filter { queried.insert($0.key).inserted }
+                    guard !added.isEmpty else { continue }
+                    total += added.count
+                    _ = try await search.search(sites: added, keyword: query) { [weak self] result in
+                        guard let self, !Task.isCancelled, self.generation == expected,
+                              catalog == library.catalogGeneration else { return }
+                        self.results.append(result)
+                    }
+                }
+                if generation == expected, catalog == library.catalogGeneration, total == 0 {
+                    failure = "没有可用的搜索来源，请检查勾选或影视源配置。"
                 }
             } catch is CancellationError {} catch {
-                if generation == expected { failure = error.localizedDescription }
+                if generation == expected, catalog == library.catalogGeneration { failure = error.localizedDescription }
             }
-            if generation == expected { busy = false }
+        }
+    }
+
+    func catalogChanged(_ library: LibraryModel, acrossSubscriptions: Bool) {
+        guard let catalogID, catalogID != library.catalogGeneration else { return }
+        // Re-read an updated directory in this subscription only. Never submit
+        // the previous search to an unrelated newly selected subscription.
+        let refresh = task != nil && library.sameSubscription(as: document, companion: companion)
+        self.catalogID = nil
+        cancel()
+        results = []
+        failure = nil
+        total = 0
+        if refresh, let lastQuery {
+            start(query: lastQuery, library: library, acrossSubscriptions: acrossSubscriptions, remember: false)
         }
     }
     func removeTerm(_ term: String) {
@@ -69,11 +111,13 @@ final class GlobalSearchModel: ObservableObject {
         UserDefaults.standard.set(history, forKey: "CatTV.searchHistory")
     }
     func clearHistory() { history = []; UserDefaults.standard.removeObject(forKey: "CatTV.searchHistory") }
-    func cancel() { task?.cancel(); generation = UUID(); busy = false }
+    func cancel() { task?.cancel(); task = nil; generation = UUID(); busy = false }
 }
 struct GlobalSearchView: View {
     let initialQuery: String
     let sites: [SourceSite]
+    var acrossSubscriptions = false
+    @EnvironmentObject private var library: LibraryModel
     @StateObject private var model = GlobalSearchModel()
     @State private var editingScope = false
     @State private var sourceID: String?
@@ -85,7 +129,7 @@ struct GlobalSearchView: View {
 
     private func submit(_ text: String) {
         sourceID = nil
-        model.start(sites: SearchScope.filtered(sites), query: text)
+        model.start(query: text, library: library, acrossSubscriptions: acrossSubscriptions)
     }
 
     private var filters: some View {
@@ -117,7 +161,7 @@ struct GlobalSearchView: View {
                     }
                 }
                 if let failure = model.failure { Text(failure).foregroundStyle(.secondary) }
-                if sites.isEmpty { Text("请先导入影视源配置") }
+                if sites.isEmpty && !model.busy && model.total == 0 && model.failure == nil { Text("请先导入影视源配置") }
                 if query.isEmpty && !model.history.isEmpty {
                     Section("搜索历史") {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
@@ -167,7 +211,11 @@ struct GlobalSearchView: View {
                     }
                 }
                 .sheet(isPresented: $editingScope) {
-                    SearchSources(sites: sites) { submit(query) }
+                    SearchSources(sites: acrossSubscriptions ? library.featureSources() : library.searchSites) { submit(query) }
+                }
+                .onChange(of: library.catalogGeneration) { _ in
+                    sourceID = nil
+                    model.catalogChanged(library, acrossSubscriptions: acrossSubscriptions)
                 }
                 .task { if model.lastQuery == nil { query = initialQuery; submit(query) } }
                 .onDisappear { model.cancel() }

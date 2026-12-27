@@ -217,9 +217,13 @@ final class FixtureServer: @unchecked Sendable {
                 print("Serving local subscription index")
                 let warehouse = #"{"urls":[{"name":"CI Subscription","url":"./mixed.json"}]}"#
                 send(connection, data: Data(warehouse.utf8), mime: "application/json", headOnly: method == "HEAD")
+            case "/embedded-index.json":
+                let config = #"{"sites":[{"key":"second","type":4,"api":"./t4"},{"key":"first","type":1,"api":"./api"}]}"#
+                send(connection, data: Data(config.utf8), mime: "application/json", headOnly: false)
             case "/plugin-only.json":
                 let config = #"{"sites":[{"key":"plugin","name":"CI Plugin","api":"csp_Test","type":3,"ext":"./config.json"}]}"#
-                send(connection, data: Data(config.utf8), mime: "application/json", headOnly: method == "HEAD")
+                print("Local plugin index request received")
+                send(connection, data: Data(config.utf8), mime: "application/json", headOnly: method == "HEAD", measureImport: true)
             case "/config.json", "/mixed.json":
                 let config: [String: Any] = ["sites": [["key": "fixture", "name": "CI Fixture Source", "type": 1, "timeout": 90, "api": baseURL + "/api", "playUrl": baseURL + "/parser?url="]], "lives": [["name": "CI Live", "epg": baseURL + "/epg?name={name}&date={date}", "channels": [["name": "CI Live Channel", "urls": [baseURL + "/test.mp4"]]]]]]
                 var output = config
@@ -301,11 +305,18 @@ final class FixtureServer: @unchecked Sendable {
             }
         } catch { send(connection, data: Data(), mime: "text/plain", status: 500, headOnly: false) }
     }
-    private func send(_ connection: NWConnection, data: Data, mime: String, status: Int = 200, extra: [String: String] = [:], headOnly: Bool) {
+    private func send(_ connection: NWConnection, data: Data, mime: String, status: Int = 200, extra: [String: String] = [:], headOnly: Bool, measureImport: Bool = false) {
         var header = "HTTP/1.1 \(status) Status\r\nContent-Type: \(mime)\r\nContent-Length: \(data.count)\r\nConnection: close\r\n"
         for (name, value) in extra { header += "\(name): \(value)\r\n" }
         let payload = Data((header + "\r\n").utf8) + (headOnly ? Data() : data)
-        connection.send(content: payload, completion: .contentProcessed { _ in connection.cancel() })
+        let sentAt = ProcessInfo.processInfo.systemUptime
+        connection.send(content: payload, completion: .contentProcessed { error in
+            if measureImport {
+                let elapsed = Int((ProcessInfo.processInfo.systemUptime - sentAt) * 1000)
+                print("Local plugin index response completed=\(error == nil) elapsedMs=\(elapsed)")
+            }
+            connection.cancel()
+        })
     }
     private enum FixtureFailure: Error { case missingMedia, startupTimeout }
 }

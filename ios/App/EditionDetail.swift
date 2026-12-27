@@ -216,8 +216,7 @@ struct EditionDetail: View {
                     QuickPlayButton(routes: routes)
                 }
                 if !item.cloudShares.isEmpty {
-                    DriveOptions(links: item.cloudShares, playing: $expanded, source: site, video: item, resolve: { share in
-                        guard let match = item.shareEpisode(share) else { return }
+                    DriveOptions(links: item.cloudShares, playing: $expanded, source: site, video: item, resolve: { match in
                         play(match.line, match.episode)
                     })
                 }

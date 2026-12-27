@@ -152,7 +152,68 @@ public struct PlaybackDescriptor: Decodable, Sendable {
                            options: .regularExpression) != nil
     }
 
-    private static func options(_ source: JSONValue?, record: [String: JSONValue]) -> ([Choice], [CloudShare]) {
+    private static func hasExtractionCode(_ values: [String:JSONValue]) -> Bool {
+        values.contains { key, value in
+            ["password","pwd","passcode","extractioncode"].contains(key.lowercased())
+                && value != .null && value.text != ""
+        }
+    }
+
+    // Some authorized /play endpoints return a single file alongside the
+    // original folder. A directory listing is not a list of fallback qualities.
+    // Require one explicit video, with neither an access gate nor a web parser.
+    private static func singleFile(_ record: [String:JSONValue], episode: String?, line: String?) -> JSONValue? {
+        let arrays = ["files","fileList","file_list"].compactMap { record[$0] }
+        guard arrays.count == 1, case .array(let files) = unpack(arrays[0]), files.count == 1,
+              case .object(var file) = unpack(files[0]) else { return nil }
+        for entry in [record, file] {
+            for key in ["trial","preview","is_dir","isDir","isFolder","folder","vip","needVip","need_vip",
+                        "pay","paid","needPay","needLogin","need_login","drm","encrypted","parse","jx"] {
+                if let value = entry[key], !["false","0",""].contains(value.text?.lowercased() ?? "-") { return nil }
+            }
+            if hasExtractionCode(entry) { return nil }
+            for key in ["playable","canPlay","can_play"] where entry[key] != nil && !affirmative(entry[key]) { return nil }
+        }
+        let media = ["url","play_url","videoUrl","playUrl"].compactMap { file[$0]?.text }
+            .map { ConfigurationImport.clean($0) }.filter { !$0.isEmpty }
+        guard let raw = media.first, Set(media).count == 1,
+              let url = URL(string: String(raw.prefix { $0 != "|" })),
+              url.user == nil, url.password == nil, CloudShare(raw) == nil,
+              url.scheme.map({ ["https","http"].contains($0.lowercased()) }) ?? true,
+              !PlaybackLine.isPreview(url.lastPathComponent),
+              ["name","title","file_name","fileName"].allSatisfy({ !PlaybackLine.isPreview(file[$0]?.text ?? "") })
+        else { return nil }
+        let formats = ["mp4","mov","m4v","mkv","m3u8","webm","ts","flv"]
+        guard formats.contains(url.pathExtension.lowercased()) ||
+                (url.pathExtension.isEmpty && formats.contains(hint(file) ?? "")) else { return nil }
+        if let episode {
+            guard !PlaybackLine.isPreview(episode), !PlaybackLine.isPreview(line ?? "") else { return nil }
+            let season = MediaSeason.number(episode) ?? MediaSeason.number(line ?? "")
+            let target = CloudEpisodeTarget(episode: episode, season: season)
+            var labels = ["name","title","file_name","fileName"].compactMap { file[$0]?.text }
+            // A numeric CDN path can be an asset id. Only use an explicit
+            // episode marker in the path, or a numbered user-facing label.
+            let stem = url.deletingPathExtension().lastPathComponent
+            if !stem.allSatisfy({ $0.isNumber }) { labels.append(stem) }
+            var matched = false
+            for label in labels {
+                let name = (label as NSString).deletingPathExtension
+                let text = MediaSeason.part(label) == nil ? name : label
+                if let season, let other = MediaSeason.number(label), season != other { return nil }
+                if let target, MediaSeason.part(text) != nil {
+                    guard let other = CloudEpisodeTarget(episode: text, season: season),
+                          other.part == target.part else { return nil }
+                    matched = true
+                }
+            }
+            if target != nil && !matched { return nil }
+        }
+        file["url"] = .string(raw)
+        return .object(file)
+    }
+
+    private static func options(_ source: JSONValue?, record: [String: JSONValue],
+                                episode: String?, line: String?) -> ([Choice], [CloudShare]) {
         var choices = [Choice]()
         var shares = [CloudShare]()
         var seen = Set<String>()
@@ -211,7 +272,8 @@ public struct PlaybackDescriptor: Decodable, Sendable {
                 if let see = URL(string: String(address.prefix { $0 != "|" })),
                    ["png", "webp", "jpeg", "jpg", "gif", "svg", "vtt", "srt", "ass"].contains(see.pathExtension.lowercased()) { return }
                 if let share = CloudShare(String(address.prefix { $0 != "|" })) {
-                    CloudShare.include(share, in: &shares)
+                    let protected = hasExtractionCode(record) || hasExtractionCode(fields)
+                    CloudShare.include(protected ? share.withExtractionCode("") : share, in: &shares)
                     return
                 }
                 guard !PlaybackLine.isPreview(label), seen.insert(address).inserted else { return }
@@ -239,13 +301,25 @@ public struct PlaybackDescriptor: Decodable, Sendable {
            let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             for share in CloudShare.explicitFields(in: fields) where !shares.contains(share) {
                 if shares.count == 64 { break }
-                CloudShare.include(share, in: &shares)
+                CloudShare.include(hasExtractionCode(record) ? share.withExtractionCode("") : share, in: &shares)
             }
+        }
+        if choices.isEmpty, shares.allSatisfy({ $0.url.query == nil }),
+           let file = singleFile(record, episode: episode, line: line) {
+            visit(file, depth: 1)
         }
         return (choices, shares)
     }
     public init(from decoder: Decoder) throws {
-        var node = Self.unpack(try JSONValue(from: decoder))
+        try self.init(payload: JSONValue(from: decoder), episode: nil, line: nil)
+    }
+
+    init(playerData: Data, episode: String, line: String) throws {
+        try self.init(payload: JSONDecoder().decode(JSONValue.self, from: playerData), episode: episode, line: line)
+    }
+
+    private init(payload: JSONValue, episode: String?, line: String?) throws {
+        var node = Self.unpack(payload)
         var record = [String:JSONValue]()
         var combined = [String:JSONValue]()
         var folders = [CloudShare]()
@@ -285,7 +359,8 @@ public struct PlaybackDescriptor: Decodable, Sendable {
                 if case .string(let text) = url,
                    let folder = CloudShare(ConfigurationImport.clean(text)),
                    let nested = row["data"], case .object(let child) = Self.unpack(nested),
-                   ["url","urls","playUrls","play_url","videoUrl"].contains(where: { child[$0] != nil }),
+                   ["url","urls","playUrls","play_url","videoUrl","files","fileList","file_list"].contains(where: { child[$0] != nil }),
+                   folder.url.query == nil, !Self.hasExtractionCode(record),
                    !["parse", "jx"].contains(where: { ["1","true"].contains(row[$0]?.text ?? "") }) {
                     if !folders.contains(folder) { folders.append(folder) }
                     record.removeValue(forKey: "url")
@@ -333,7 +408,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             }
             wrappedVideo = lower.hasPrefix("video://")
         }
-        let options = Self.options(raw, record: record)
+        let options = Self.options(raw, record: record, episode: episode, line: line)
         let hints = record.filter { ["contentType","content_type","mimeType","format","type","proxy"].contains($0.key) }
         choices = options.0.map { choice in
             let fields = hints.merging(choice.fields) { _, local in local }
@@ -354,8 +429,9 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             }
             return nil
         }
-        if let rawFolder = address?.text,
-           let folder = CloudShare(ConfigurationImport.clean(rawFolder)), !choices.isEmpty {
+        let folder = address?.text.flatMap { CloudShare(ConfigurationImport.clean($0)) }
+            ?? (address == nil ? shares.first : nil)
+        if let folder, !choices.isEmpty {
             // A sibling rendition may use another host. Only that rendition's
             // own explicit headers can supply its credentials.
             let destination = URL(string: String(first.prefix { $0 != "|" }))
@@ -586,7 +662,7 @@ public actor PlaybackResolver {
             trace?.set("返回结构", "网页 " + String(data.count) + " B")
             try Task.checkCancellation()
             do {
-                let result = try CatPawPlayer.decode(data, page: page)
+                let result = try CatPawPlayer.decode(data, page: page, trace: trace)
                 trace?.mark("网页匹配本集公开直链")
                 return result
             } catch let request as DrivePlaybackRequest {
@@ -636,7 +712,7 @@ public actor PlaybackResolver {
                     return try Self.direct([option], base: URL(string: site.api), headers: headers, declared: input.fields)
                 }
             }
-            let descriptor = try JSONDecoder().decode(PlaybackDescriptor.self, from: data)
+            let descriptor = try PlaybackDescriptor(playerData: data, episode: episode.name, line: line)
             trace?.set("playerContent", "地址候选 \(descriptor.choices.count)，网盘分享 \(descriptor.shares.count)")
             if site.isCompanion, let url = URL(string: descriptor.url), url.scheme == "cattv-media",
                url.host == site.companionProfile {

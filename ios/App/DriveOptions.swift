@@ -17,25 +17,34 @@ struct DriveOptions: View {
     @Binding var playing: Bool
     var source: SourceSite? = nil
     var video: Video? = nil
-    var resolve: ((CloudShare) -> Void)? = nil
+    var resolve: ((CloudPlaybackRoute) -> Void)? = nil
     @State private var error: String?
+
+    private func siteLabel(_ route: CloudPlaybackRoute) -> String {
+        let name = route.episode.name
+        let safe = !name.isEmpty && name.count <= 24 && !name.contains("://") && !name.contains("?") && !name.contains("=")
+        let episode = safe ? name : "第\(route.episode.id + 1)项"
+        return "站内播放 · \(route.share.provider.rawValue) · 线路\(route.line.id + 1) · \(episode)"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !links.isEmpty {
                 Text("网盘线路").font(.headline)
             }
-            if let source, let resolve {
-                let eligible = links.filter { source.canResolveShare($0) }
+            if let source, let video, let resolve {
+                let eligible = video.siteShareRoutes(for: source, links: links)
                 if !eligible.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
-                            ForEach(eligible) { link in
+                        LazyHStack {
+                            ForEach(eligible) { route in
                                 Button {
-                                    resolve(link)
+                                    resolve(route)
                                 } label: {
-                                    Label("站内播放 · \(link.provider.rawValue) \((eligible.firstIndex(of: link) ?? 0) + 1)", systemImage: "play.fill")
+                                    Label(siteLabel(route), systemImage: "play.fill")
+                                        .lineLimit(1)
                                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                                    .accessibilityIdentifier("site-share-\(route.id)")
                             }
                         }
                     }

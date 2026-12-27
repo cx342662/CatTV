@@ -23,6 +23,8 @@ final class FeatureRoutes: ObservableObject {
     func find(_ item: Video, source: SourceSite? = nil, library: LibraryModel, playback: PlaybackModel, episodesOnly: Bool = false) async {
         let token = attempt
         guard completed != token else { return }
+        let document = library.collection.active
+        let companion = library.companionProfile
         total = library.matchTargets(episodesOnly: episodesOnly).count
         checked = 0
         failures = 0
@@ -33,17 +35,18 @@ final class FeatureRoutes: ObservableObject {
             if let source, source.isDouban {
                 let details = try? await library.detail(item, source: source)
                 try Task.checkCancellation()
-                guard attempt == token else { return }
+                guard attempt == token, library.sameSubscription(as: document, companion: companion) else { return }
                 target = details ?? item
                 metadata = target
             }
             await library.waitForCatPaw()
             try Task.checkCancellation()
-            guard attempt == token else { return }
+            guard attempt == token, library.sameSubscription(as: document, companion: companion) else { return }
             total = library.matchTargets(episodesOnly: episodesOnly).count
             _ = try await library.matchingSources(target, episodesOnly: episodesOnly) { [weak self] result in
                 guard let self, !Task.isCancelled, self.attempt == token else { return }
                 self.checked += 1
+                self.total = max(self.total, self.checked)
                 if result.failure != nil { self.failures += 1 }
                 guard !result.videos.isEmpty, !self.choices.contains(where: { $0.id == result.id }) else { return }
                 let direct = result.videos.contains { $0.firstFeature != nil }
@@ -162,7 +165,7 @@ struct FilmSources: View {
 
     private func searchSaved() {
         sources = library.featureSources()
-        guard !sources.isEmpty else {
+        guard !sources.isEmpty || library.discoveringSources else {
             problem = "没有可搜索的点播源，请连接插件助手或添加可访问的接口。"
             return
         }
@@ -252,7 +255,7 @@ struct FilmSources: View {
             if let problem { Text(problem).foregroundStyle(.secondary).font(.footnote) }
         }
         .padding(.horizontal, 10)
-        .sheet(isPresented: $showSearch) { GlobalSearchView(initialQuery: title, sites: sources) }
+        .sheet(isPresented: $showSearch) { GlobalSearchView(initialQuery: title, sites: sources, acrossSubscriptions: true) }
         .sheet(isPresented: $scan) {
             QRScannerSheet { code in
                 Task { @MainActor in

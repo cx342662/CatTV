@@ -92,7 +92,7 @@ struct FeatureResults: View {
         }
         .navigationTitle("播放站点").navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .sheet(isPresented: $showSearch) { GlobalSearchView(initialQuery: item.name, sites: library.featureSources()) }
+        .sheet(isPresented: $showSearch) { GlobalSearchView(initialQuery: item.name, sites: library.featureSources(), acrossSubscriptions: true) }
         .onAppear { chrome.enter(navigationID); search() }
         .onChange(of: routes.attempt) { _ in search() }
         .onDisappear {
