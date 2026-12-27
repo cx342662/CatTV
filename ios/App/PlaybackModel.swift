@@ -496,9 +496,7 @@ final class PlaybackModel: ObservableObject {
                         self.trace.mark("纯音频时钟开始推进")
                     }
                 case .playing:
-                    if !clockConfirmed || !waiting {
-                        self.trace.set("播放状态", audio ? "音频时钟推进" : "视频已输出，时钟推进")
-                    }
+                    self.trace.set("播放状态", audio ? "音频时钟推进" : "视频已输出，时钟推进")
                     if !clockConfirmed {
                         clockConfirmed = true
                         self.trace.mark("输出后播放时钟持续推进")
@@ -744,12 +742,16 @@ final class PlaybackModel: ObservableObject {
     }
     private func pauseMedia() {
         pausedByUser = true
+        trace.set("播放状态", "暂停")
+        trace.mark("暂停播放")
         driver.pausePlayback()
         if engine != nil { isPlaying = false; updateNowPlaying() }
     }
     private func resumeMedia() {
         guard hasItem else { return }
         pausedByUser = false
+        trace.set("播放状态", "恢复中")
+        trace.mark("恢复播放")
         driver.startPlayback()
     }
     private func releaseEngine() {
@@ -831,7 +833,7 @@ final class PlaybackModel: ObservableObject {
     private func resolvePage(_ resource: ResolvedPlayback, timeout: Int, expected: UUID) async throws -> ResolvedPlayback {
         let started = ContinuousClock.now
         // Do not consume a signed or dynamic URL just to see if it is HTML.
-        if resource.url.query == nil, ["html","htm"].contains(resource.url.pathExtension.lowercased()),
+        if StaticMedia.canInspectPage(resource.url),
            resource.headers.isEmpty && resource.cookies.isEmpty && timeout > 3, let media = try? await StaticMedia.fallback(resource) {
             try Task.checkCancellation()
             guard token == expected else { throw CancellationError() }
@@ -1060,7 +1062,7 @@ final class PlaybackModel: ObservableObject {
                     let created = MediaHTTPProxy(origin: resource.url, headers: resource.headers, exposure: useLANProxy ? .localNetwork : .loopback, cacheSegments: cache, initialPlaylists: playlists, trace: trace,
                                                  cacheScope: [source.key, source.api, resource.line, resource.url.absoluteString].joined(separator: "\n"),
                                                  cookies: resource.cookies, externalOnly: source.isCatPawDirectory || source.isDirectoryFeed,
-                                                 detectedMP4: resource.detectedMP4)
+                                                 detectedMP4: resource.detectedMP4, originFormat: resource.format)
                     do { url = try await created.start() }
                     catch { await created.stop(); throw error }
                     nextProxy = created
@@ -1340,7 +1342,7 @@ final class PlaybackModel: ObservableObject {
         let session = PlaybackTrace()
         session.describe(headers: resource.headers)
         session.mark("启动媒体库代理")
-        let local = MediaHTTPProxy(origin: resource.url, headers: resource.headers, session: publicLink ? nil : FileLibrary.session(), trace: session, cookies: resource.cookies, externalOnly: publicLink)
+        let local = MediaHTTPProxy(origin: resource.url, headers: resource.headers, session: publicLink ? nil : FileLibrary.session(), trace: session, cookies: resource.cookies, externalOnly: publicLink, originFormat: resource.format)
         do {
             let url = try await local.start()
             try Task.checkCancellation()

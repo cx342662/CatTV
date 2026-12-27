@@ -181,6 +181,20 @@ final class FixtureServer: @unchecked Sendable {
             case "/share-play":
                 let body = #"{"data":{"parse":1,"url":"https://pan.quark.cn/s/testShare?from=test","header":{"Authorization":"fixture"}}}"#
                 send(connection, data: Data(body.utf8), mime: "application/json", headOnly: false)
+            case "/redirect-vod":
+                let query = URLComponents(string: String(parts[1]))?.queryItems ?? []
+                let episode = query.first { $0.name == "play" }?.value
+                let flag = query.first { $0.name == "flag" }?.value
+                guard episode == "opaque+id%2F" && flag == "Main" else {
+                    send(connection, data: Data(), mime: "text/plain", status: 400, headOnly: false)
+                    return
+                }
+                send(connection, data: Data(), mime: "text/plain", status: 302,
+                     extra: ["Location": baseURL + "/session/resolve"], headOnly: false)
+            case "/session/resolve":
+                let data = Data(#"{"data":{"parse":false,"url":"./test.mp4?sig=A%2FB","userAgent":"CatTVFixture"}}"#.utf8)
+                send(connection, data: data, mime: "application/json",
+                     extra: ["Set-Cookie":"stage=play; Path=/session; HttpOnly"], headOnly: false)
             case "/t4":
                 let query = URLComponents(string: String(parts[1]))?.queryItems ?? []
                 let playback = query.contains { $0.name == "play" && $0.value == "video-12" }

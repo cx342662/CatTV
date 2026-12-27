@@ -105,7 +105,18 @@ final class MediaRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Se
             }
         }
         let trusted = same && (previous?.url).map({ SourceConfiguration.sameServer($0, as: source) }) == true
-        var next = request
+        // Foundation may merge allHTTPHeaderFields with the redirect proposal.
+        // Never base a cross-origin request on that credential-bearing object.
+        var next = URLRequest(url: dest, cachePolicy: request.cachePolicy, timeoutInterval: request.timeoutInterval)
+        next.httpMethod = request.httpMethod
+        next.allowsCellularAccess = request.allowsCellularAccess
+        next.networkServiceType = request.networkServiceType
+        if !readOnly {
+            guard trusted else { return nil }
+            if let data = request.httpBody { next.httpBody = data }
+            else if let stream = request.httpBodyStream { next.httpBodyStream = stream }
+            else if [307,308].contains(response.statusCode) { next.httpBody = previous?.httpBody }
+        }
         next.allHTTPHeaderFields = MediaPolicy.fields(previous?.allHTTPHeaderFields ?? [:], from: trusted ? source : nil, to: dest)
         if readOnly {
             for name in ["Range","If-Range","Accept-Encoding"] {

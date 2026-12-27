@@ -40,6 +40,15 @@ final class PlaybackTrace37Tests: XCTestCase {
         XCTAssertTrue(try ParserRepository.decode(Data(indirect.utf8), input: "id", headers: [:]).requiresWebParsing)
     }
 
+    func testStaticPageOptimizationDoesNotPrefetchSignedQueries() throws {
+        let root = "https://site.invalid/"
+        XCTAssertTrue(StaticMedia.canInspectPage(try XCTUnwrap(URL(string: root + "parse?url=movie-1"))))
+        XCTAssertTrue(StaticMedia.canInspectPage(try XCTUnwrap(URL(string: root + "view.html"))))
+        for path in ["play?sig=once", "play?url=id&sign=x", "page.html?token=t", "play?url=https%3A%2F%2Fa.invalid%2Fonce"] {
+            XCTAssertFalse(StaticMedia.canInspectPage(try XCTUnwrap(URL(string: root + path))))
+        }
+    }
+
     func testWebSourceRequiresEvidenceAndRejectsPrivateHop() throws {
         let page = try XCTUnwrap(URL(string: "https://page.invalid/watch"))
         let media = try XCTUnwrap(URL(string: "https://cdn.invalid/play?sig=a%2Fb"))

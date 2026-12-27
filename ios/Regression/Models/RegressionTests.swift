@@ -739,6 +739,42 @@ final class RegressionTests: XCTestCase {
         XCTAssertEqual(restored.configuration?.sites.count, 4)
     }
 
+    @MainActor
+    func testRedirectedPlayerContentRelativeURLAndPathCookieRender() async throws {
+        let server = try FixtureServer()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        let canvas = FullScreenCanvas(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
+        root.view.addSubview(canvas)
+        let player = PlaybackModel()
+        let original = player.kernel
+        player.selectKernel(.system)
+        player.fullCanvas = canvas
+        canvas.videoLayer.player = player.player
+        defer { player.stop(); player.selectKernel(original); window.isHidden = true; server.stop() }
+        let config = #"{"sites":[{"key":"r","type":4,"name":"Redirect","api":"\#(server.baseURL)/redirect-vod"}]}"#
+        let source = try XCTUnwrap(SourceConfiguration.decode(Data(config.utf8)).sites.first)
+        let raw = #"{"vod_id":"one","vod_name":"Session","vod_play_from":"Main","vod_play_url":"01$opaque+id%2F"}"#
+        let video = try JSONDecoder().decode(Video.self, from: Data(raw.utf8))
+        let first = try XCTUnwrap(video.firstFeature)
+        player.start(video: video, source: source, line: first.line, episode: first.episode,
+                     resume: { _ in 0 }, progress: { _,_ in })
+        try await waitUntil(seconds: 30) {
+            player.failure != nil || (player.hasVideoOutput && player.outputConfirmed && player.elapsedSeconds >= 1)
+        }
+        XCTAssertNil(player.failure)
+        XCTAssertTrue(player.hasVideoOutput)
+        let trace = player.trace.report
+        XCTAssertTrue(trace.contains("302 同源"))
+        XCTAssertTrue(trace.contains("视频首帧输出"))
+        XCTAssertFalse(trace.contains("stage=play"))
+        XCTAssertFalse(trace.contains("opaque+id"))
+        XCTAssertFalse(trace.contains(server.baseURL))
+    }
+
     func testCatPawSessionContinuityToProtectedMediaRange() async throws {
         let server = try FixtureServer()
         defer { server.stop() }

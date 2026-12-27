@@ -38,6 +38,20 @@ public enum StaticMedia {
         return source(in: html, page: page)
     }
 
+    // A simple parser page with a bare (non-URL) selection ID can still
+    // use the static HTML path. Never prefetch links with auth/signature
+    // parameters or nested URLs that might expire after one request.
+    public static func canInspectPage(_ url: URL) -> Bool {
+        guard url.user == nil, url.password == nil, url.fragment == nil,
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return false }
+        if parts.percentEncodedQuery == nil {
+            return ["html","htm"].contains(url.pathExtension.lowercased())
+        }
+        guard let items = parts.queryItems, items.count == 1, let param = items.first,
+              ["id","url","vid"].contains(param.name.lowercased()), let value = param.value else { return false }
+        return value.range(of: #"^[a-zA-Z0-9_-]{1,48}$"#, options: .regularExpression) != nil
+    }
+
     public static func fallback(_ resource: ResolvedPlayback, timeout: TimeInterval = 3) async throws -> ResolvedPlayback? {
         guard resource.headers.isEmpty else { return nil }
         try Task.checkCancellation()

@@ -17,7 +17,7 @@ public actor MediaHTTPProxy {
     private var closed = false
     private var redirects: MediaRedirectPolicy?
     private let externalOnly: Bool
-    private let detectedMP4: Bool
+    private let originFormat: String?
     private var initialPlaylists: [URL: Data]
     public nonisolated let exposure: MediaProxyExposure
     private var advertisedHost = "127.0.0.1"
@@ -32,8 +32,9 @@ public actor MediaHTTPProxy {
     private var reverseRoutes: [Route: String] = [:]
     private var connections: [UUID: NWConnection] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
-    public init(origin: URL, headers: [String: String], session: URLSession? = nil, exposure: MediaProxyExposure = .loopback, cacheSegments: Bool = false, initialPlaylists: [URL: Data] = [:], trace: PlaybackTrace? = nil, cacheScope: String = "", cookies: [HTTPCookie] = [], externalOnly: Bool = false, detectedMP4: Bool = false) {
-        self.detectedMP4 = detectedMP4
+    public init(origin: URL, headers: [String: String], session: URLSession? = nil, exposure: MediaProxyExposure = .loopback, cacheSegments: Bool = false, initialPlaylists: [URL: Data] = [:], trace: PlaybackTrace? = nil, cacheScope: String = "", cookies: [HTTPCookie] = [], externalOnly: Bool = false, detectedMP4: Bool = false, originFormat: String? = nil) {
+        let format = originFormat?.lowercased() ?? ""
+        self.originFormat = detectedMP4 ? "mp4" : (MediaAddress.extensions.contains(format) ? format : nil)
         self.trace = trace
         self.traceAddress = trace?.currentAddressID
         self.externalOnly = externalOnly || !initialPlaylists.isEmpty
@@ -83,8 +84,8 @@ public actor MediaHTTPProxy {
         guard !closed, !Task.isCancelled else { stop(); throw CancellationError() }
         port = assigned
         redirects = MediaRedirectPolicy(restricted: externalOnly, localPort: Int(assigned), host: advertisedHost, trace: trace)
-        if !detectedMP4, origin.scheme != "cattv-media", initialPlaylists[origin] == nil,
-           !["mp4","mkv","m3u8","mov","flv","ts","mp3","m4a","aac","m4v","webm","avi","mpd","flac","wav"].contains(origin.pathExtension.lowercased()) {
+        if initialPlaylists[origin] == nil, originFormat == nil, Self.canInspect(origin, headers: headers),
+           session.configuration.httpCookieStorage?.cookies(for: origin)?.isEmpty != false {
             await inspectOrigin()
         }
         guard !closed, !Task.isCancelled else { stop(); throw CancellationError() }
@@ -134,9 +135,9 @@ public actor MediaHTTPProxy {
             guard routes.count < 50_000 else { throw SourceError.invalidConfiguration("播放代理资源数达到上限，请重新播放") }
             let suffix: String
             if initialPlaylists[url] != nil || stage == .child { suffix = "m3u8" }
-            else if url == origin && detectedMP4 { suffix = "mp4" }
+            else if url == origin, let originFormat { suffix = originFormat }
             else { suffix = url.pathExtension.lowercased() }
-            let known = ["m3u8", "mp4", "mov", "m4v", "mkv", "ts", "m4s", "aac", "mp3", "vtt", "webvtt", "m4a"]
+            let known = MediaAddress.extensions.union(["m4s", "vtt", "webvtt"])
             path = UUID().uuidString + (known.contains(suffix) ? "." + suffix : "")
             routes[path] = route
             reverseRoutes[route] = path
@@ -179,13 +180,37 @@ public actor MediaHTTPProxy {
         return request
     }
 
+    // An extra GET can consume a single-use ticket before the decoder's
+    // first request. Only pre-inspect simple unauthenticated public paths.
+    // All other URLs still pass through the real GET's HLS prefix check.
+    static func canInspect(_ url: URL, headers: [String:String]) -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.user == nil, url.password == nil, url.query == nil,
+              !MediaAddress.extensions.contains(url.pathExtension.lowercased()),
+              !["m4s","avi","mpd","wav","vtt","webvtt"].contains(url.pathExtension.lowercased()),
+              headers.keys.allSatisfy({ MediaPolicy.transferable.contains($0.lowercased()) }),
+              let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+              path.utf8.count <= 128 else { return false }
+        let ticketFields: Set<String> = ["token","ticket","sig","sign","signature","auth","signed","access","key","once"]
+        for part in path.split(separator: "/") {
+            guard part.utf8.count <= 24 else { return false }
+            let words = part.lowercased().split(whereSeparator: { "-._".contains($0) })
+            if words.contains(where: { ticketFields.contains(String($0)) }) { return false }
+            for byte in part.utf8 {
+                if (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) { continue }
+                if ![45,46,95].contains(byte) { return false }
+            }
+        }
+        return true
+    }
+
     private func inspectOrigin() async {
         let request = upstream(origin)
         do {
             var body = try await MediaUpstream.open(request, session: session, policy: redirects)
             defer { body.task.cancel() }
             let http = body.response
-            guard http.statusCode == 200 else { return }
+            guard http.statusCode == 200, http.expectedContentLength <= 2_000_000 else { return }
             var probe = try await Self.prefix(&body)
             guard HLSPlaylistRewriter.isPlaylist(probe) else { return }
             try await Self.finishPlaylist(&probe, body: &body)
@@ -195,6 +220,11 @@ public actor MediaHTTPProxy {
             trace?.http(.media, code: http.statusCode, type: http.mimeType, route: nil, address: traceAddress)
             note("内容探测识别 HLS")
         } catch {}
+    }
+
+    private static func reusablePlaylist(_ data: Data) -> Bool {
+        data.range(of: Data("#EXT-X-ENDLIST".utf8)) != nil ||
+            data.range(of: Data("#EXT-X-STREAM-INF:".utf8)) != nil
     }
 
     private func playlist(_ data: Data, base: URL, headOnly: Bool) throws -> Data {
@@ -227,8 +257,9 @@ public actor MediaHTTPProxy {
                 return
             }
             let stage = route.stage
-            let manifest = path.hasSuffix(".m3u8") || playlistBases[route.url] != nil ||
-                route.url.pathExtension.lowercased() == "m3u8" || stage == .child
+            // Local suffix includes any explicit format override. A misleading
+            // .m3u8 upstream path must not strip MP4 byte ranges.
+            let manifest = path.hasSuffix(".m3u8") || playlistBases[route.url] != nil || stage == .child
             var url = route.url
             if target.count == 2 {
                 guard manifest, let reload = Self.reloadURL(url, query: String(target[1])) else {
@@ -241,8 +272,7 @@ public actor MediaHTTPProxy {
                 let response = try playlist(data, base: playlistBases[url] ?? url, headOnly: first[0] == "HEAD")
                 // Keep validated VOD and variant selections stable across a seek.
                 // A live media playlist must instead advance on the next request.
-                if first[0] == "GET", data.range(of: Data("#EXT-X-ENDLIST".utf8)) == nil,
-                   data.range(of: Data("#EXT-X-STREAM-INF:".utf8)) == nil {
+                if first[0] == "GET", !Self.reusablePlaylist(data) {
                     initialPlaylists.removeValue(forKey: url)
                 }
                 responseStarted = true
@@ -318,7 +348,12 @@ public actor MediaHTTPProxy {
                 try await Self.finishPlaylist(&buffer, body: &body)
                 let manifestBody = try playlist(buffer, base: finalURL, headOnly: headOnly)
                 if target.count == 1 { playlistBases[url] = finalURL }
-                if headOnly && url == origin { initialPlaylists[url] = buffer }
+                // Retain the first verified root VOD or master just like the
+                // startup probe. Reopening on seek must not replay a ticket.
+                // Never pin an advancing media playlist after its first GET.
+                if url == origin && (headOnly || Self.reusablePlaylist(buffer)) {
+                    initialPlaylists[url] = buffer
+                }
                 responseStarted = true
                 try await send(manifestBody, connection)
                 return

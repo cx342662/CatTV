@@ -337,6 +337,69 @@ final class MediaProxyTests: XCTestCase {
         } catch { await proxy.stop(); throw error }
     }
 
+    func testSignedAndTypedMediaDoNotConsumeAnExtraGETBeforeSeek() async throws {
+        let requests = expectation(description: "player range requests only")
+        requests.expectedFulfillmentCount = 3
+        requests.assertForOverFulfill = true
+        ProxyFixtureProtocol.install { request in
+            requests.fulfill()
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Range"), "bytes=8-11")
+            if request.url?.path == "/stream" {
+                XCTAssertEqual(request.url?.query, "ticket=a%2Bb%3D")
+            }
+            return (206, ["Content-Range":"bytes 8-11/256", "Content-Length":"4", "Content-Type":"video/mp4"], Data("seek".utf8))
+        }
+        let entries: [(String, String?)] = [("/stream?ticket=a%2Bb%3D", nil), ("/video", "mp4"), ("/wrong.m3u8", "mp4")]
+        for (path, hint) in entries {
+            let origin = try XCTUnwrap(URL(string: "https://proxy-fixture.invalid" + path))
+            let proxy = MediaHTTPProxy(origin: origin, headers: [:], session: upstream(), originFormat: hint)
+            let local = try await proxy.start()
+            defer { Task { await proxy.stop() } }
+            XCTAssertEqual(local.pathExtension, hint ?? "")
+            XCTAssertNil(local.query)
+            var request = URLRequest(url: local)
+            request.setValue("bytes=8-11", forHTTPHeaderField: "Range")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 206)
+            XCTAssertEqual(data, Data("seek".utf8))
+        }
+        await fulfillment(of: [requests], timeout: 2)
+    }
+
+    func testSignedHLSUsesPlayerGETAndStillRewritesTheFirstPlaylist() async throws {
+        let source = try XCTUnwrap(URL(string: "https://proxy-fixture.invalid/live?sign=a%2Bb"))
+        let requests = expectation(description: "one real HLS request")
+        requests.assertForOverFulfill = true
+        ProxyFixtureProtocol.install { request in
+            requests.fulfill()
+            XCTAssertEqual(request.url, source)
+            return (200, ["Content-Type":"text/plain"], Data("\u{FEFF}\n#EXTM3U\n#EXTINF:3,\nclip.ts?token=hidden\n#EXT-X-ENDLIST\n".utf8))
+        }
+        let proxy = MediaHTTPProxy(origin: source, headers: [:], session: upstream())
+        let local = try await proxy.start()
+        defer { Task { await proxy.stop() } }
+        XCTAssertEqual(local.pathExtension, "")
+        let (data, response) = try await URLSession.shared.data(from: local)
+        XCTAssertEqual(response.mimeType, "application/vnd.apple.mpegurl")
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("127.0.0.1"))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("hidden"))
+        let reopen = URLRequest(url: local, cachePolicy: .reloadIgnoringLocalCacheData)
+        let (again, _) = try await URLSession.shared.data(for: reopen)
+        XCTAssertEqual(data, again)
+        await fulfillment(of: [requests], timeout: 2)
+    }
+
+    func testInspectionSkipsCredentialsAndOpaquePathTickets() throws {
+        let root = try XCTUnwrap(URL(string: "https://proxy-fixture.invalid/"))
+        XCTAssertTrue(MediaHTTPProxy.canInspect(root.appendingPathComponent("live"), headers: [:]))
+        for name in ["Authorization", "Cookie", "X-Api-Key", "x-ticket"] {
+            XCTAssertFalse(MediaHTTPProxy.canInspect(root, headers: [name:"private"]))
+        }
+        for path in ["ticket/abc", "auth/41/stream", "sig/short", "signed-abc", "1234567890123456789012345678/play"] {
+            XCTAssertFalse(MediaHTTPProxy.canInspect(root.appendingPathComponent(path), headers: [:]))
+        }
+    }
+
     func testExtensionlessWrongMimeAndOpaqueChild() async throws {
         ProxyFixtureProtocol.install { request in
             if request.url?.path == "/stream" {

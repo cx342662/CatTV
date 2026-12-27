@@ -448,8 +448,10 @@ public actor CatalogRepository {
 
     func transport(site: SourceSite, parameters: [String: String], trace: PlaybackTrace?) async throws -> RuntimeReply {
         if site.isDirectoryFeed {
-            var request = try Self.makeRequest(site: site, address: site.api, parameters: parameters)
-            request.allHTTPHeaderFields = ["User-Agent": "CatTV/0.1.0 (iOS)"]
+            var publicFeed = site
+            publicFeed.header = nil
+            var request = try Self.makeRequest(site: publicFeed, address: site.api, parameters: parameters)
+            request.setValue("CatTV/0.1.0 (iOS)", forHTTPHeaderField: "User-Agent")
             request.httpShouldHandleCookies = false
             return RuntimeReply(data: try await directoryPage(request), responseURL: request.url)
         }
