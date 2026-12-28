@@ -53,6 +53,6 @@ public extension SourceSite {
     var permitsSearch: Bool { !["0", "false"].contains(searchable?.text?.lowercased() ?? "") }
     var isCSP: Bool { type == 3 && api.lowercased().hasPrefix("csp_") }
     var needsPlugin: Bool {
-        isCSP && !nativePlugin && !canLoadCatalog && localAction == nil
+        supportsEndpointBinding && !nativePlugin && !canLoadCatalog && localAction == nil
     }
 }

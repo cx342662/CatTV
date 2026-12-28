@@ -61,6 +61,8 @@ private struct SourcePicker: View {
         if let action = site.localAction { return action.rawValue }
         if updatingCatPaw && site.isCatPawCandidate { return "正在读取猫源…" }
         if site.publicCSPHome != nil { return "网页入口" }
+        if site.isIndexSource && site.canLoadCatalog { return "片单 · 按片名查找" }
+        if site.isCatPawModule && !site.canLoadCatalog { return "猫源 · 需接口" }
         if site.isDirectoryFeed { return "猫源 · 直连选集" }
         if site.isCatPawServer { return "猫爪服务" }
         if site.isCatPawDirectory { return site.catPawHasEpisodes ? "猫源 · 选集" : "猫源 · 网盘" }
@@ -74,18 +76,17 @@ private struct SourcePicker: View {
 
     private var scope: Scope {
         if !library.focusedSources { return chosenScope == .local ? .local : .all }
-        return chosenScope ?? .focused
+        return chosenScope ?? (library.usesCatPaw ? .all : .focused)
     }
 
     private var visibleSites: [SourceSite] {
+        let shown = sites.filter { !$0.isHidden || $0.key == current }
         switch scope {
-        case .all: return sites
-        case .local: return sites.filter {
+        case .all: return shown
+        case .local: return shown.filter {
             !$0.isCompanion && ($0.canLoadCatalog || $0.nativePlugin || $0.localAction != nil || $0.publicCSPHome != nil)
         }
-        case .focused: return sites.filter {
-            $0.isCatPawCatalog || $0.isPythonSource || $0.publicCSPHome != nil || $0.drivePanel != nil || $0.isDouban
-        }
+        case .focused: return shown.filter(\.isFocusedSource)
         }
     }
 
@@ -115,8 +116,8 @@ private struct SourcePicker: View {
                 if visibleSites.contains(where: { $0.canLoadCatalog || $0.nativePlugin }) {
                     SourceCheckBar(sites: visibleSites, check: check, onlyReturned: $onlyReturned)
                 }
-                if scope == .focused && updatingCatPaw { ProgressView("正在读取猫源目录") }
-                if matches.isEmpty && !(scope == .focused && updatingCatPaw) {
+                if updatingCatPaw { ProgressView("正在读取猫源目录") }
+                if matches.isEmpty && !updatingCatPaw {
                     Text("没有匹配的影视源").foregroundStyle(.secondary)
                 }
                 ForEach(matches) { site in

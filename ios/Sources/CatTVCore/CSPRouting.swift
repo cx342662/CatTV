@@ -6,23 +6,28 @@ public struct CSPRoute: Codable, Sendable, Equatable {
     let target: SourceSite
 
     init(source: SourceSite, target: SourceSite) throws {
-        guard source.isCSP, target.isCSPEndpoint else { throw SourceError.invalidURL }
+        guard source.supportsEndpointBinding, target.isCSPEndpoint else { throw SourceError.invalidURL }
         self.api = source.api
         self.name = source.name
         self.target = target
     }
 
     func resolved(_ site: SourceSite) -> SourceSite? {
-        guard site.isCSP, api == site.api, name == site.name, target.isCSPEndpoint else { return nil }
+        guard site.supportsEndpointBinding, api == site.api, name == site.name, target.isCSPEndpoint else { return nil }
         var replacement = target
         replacement.key = site.key
         replacement.name = site.name
+        if site.isCatPawDeclared { replacement.catpawDeclared = true }
+        if let hide = site.hide { replacement.hide = hide }
+        if site.isIndexSource { replacement.indexs = site.indexs }
         replacement.searchable = .number(site.permitsSearch && target.permitsSearch ? 1 : 0)
         return replacement
     }
 }
 
 public extension SourceSite {
+    var supportsEndpointBinding: Bool { isCSP || isCatPawModule }
+
     var isCSPEndpoint: Bool {
         guard [0,1,4].contains(type), canLoadCatalog, !isCompanion, !isWidgetFeed, !hasPythonPlan,
               let url = URL(string: api), url.user == nil, url.password == nil, url.fragment == nil else { return false }
@@ -50,7 +55,7 @@ public extension SourceSite {
             }
             return Self.appV7Modules[module] ?? Self.directoryModule(module)
         }
-        if api.hasPrefix("catpaw:"), isCatPawDirectory { return String(api.dropFirst(7)).lowercased() }
+        if api.hasPrefix("catpaw:"), isCatPawDirectory || isCatPawModule { return String(api.dropFirst(7)).lowercased() }
         guard isCSP else { return nil }
         var value = String(api.dropFirst(4)).lowercased()
         if value.hasSuffix("guard") { value.removeLast(5) }
@@ -106,11 +111,12 @@ public enum CSPRouting {
         let candidates = targets.filter(\.isCSPEndpoint)
         let keys = Dictionary(grouping: candidates, by: \.key)
         let modules = Dictionary(grouping: candidates.filter { $0.moduleKey != nil }, by: { $0.moduleKey ?? "" })
-        let counts = Dictionary(grouping: sources.filter(\.isCSP), by: { $0.moduleKey ?? "" })
+        let counts = Dictionary(grouping: sources.filter(\.supportsEndpointBinding), by: { $0.moduleKey ?? "" })
         var result = [CSPMatch]()
-        for site in sources where site.isCSP {
+        for site in sources where site.supportsEndpointBinding {
             if let options = keys[site.key], options.count == 1, let remote = options.first,
                remote.name == site.name,
+                !site.isCatPawModule || site.moduleKey == remote.moduleKey,
                !remote.isCatPawServer || site.api.lowercased() != "csp_wexappv7guard" ||
                    (site.moduleKey != nil && site.moduleKey == remote.moduleKey) {
                 result.append(CSPMatch(source: site, target: remote))
@@ -141,7 +147,7 @@ public enum CSPRouting {
 
 public extension ConfigurationDocument {
     func originalCSP() throws -> [SourceSite] {
-        try SourceConfiguration.validated(data).sites.filter(\.isCSP)
+        try SourceConfiguration.validated(data).sites.filter(\.supportsEndpointBinding)
     }
 
     func boundEndpoint(for site: SourceSite) -> SourceSite? {

@@ -221,7 +221,7 @@ public actor CatalogRepository {
         }
     }
     private var initializedCatPaw = Set<ModuleKey>()
-    private var startingCatPaw = [ModuleKey: Task<Data, Error>]()
+    private var startingCatPaw = [ModuleKey: Task<Data?, Error>]()
     private var moduleSessions = [ModuleKey: URLSession]()
     private var generation = UUID()
 
@@ -258,15 +258,12 @@ public actor CatalogRepository {
         if let task = startingCatPaw[key] {
             let value = try await task.value
             guard generation == expected else { throw CancellationError() }
-            return value
+            return value ?? Data()
         }
         let started = ProcessInfo.processInfo.systemUptime
-        let request = try CatPawAPI.request(site: site, parameters: nil)
         let reader = moduleReader(for: key, trace: trace)
         let task = Task {
-            let data = try await reader(request)
-            try CatPawAPI.checkStatus(data)
-            return data
+            try await CatPawAPI.initialize(site, read: reader)
         }
         startingCatPaw[key] = task
         var outcome = "已取消"
@@ -274,13 +271,14 @@ public actor CatalogRepository {
             if generation == expected { startingCatPaw[key] = nil }
             CatalogTimings.shared.record(site, since: started, result: outcome)
         }
-        let data: Data
+        let data: Data?
         do { data = try await task.value }
         catch { outcome = PlaybackTrace.failureCode(error); throw error }
         guard expected == generation else { throw CancellationError() }
-        outcome = "成功"
+        outcome = data == nil ? "未提供可选 /init（HTTP 404）" : "成功"
+        if data == nil { trace?.mark(outcome) }
         initializedCatPaw.insert(key)
-        return data
+        return data ?? Data()
     }
 
     func dispose() {
@@ -434,7 +432,17 @@ public actor CatalogRepository {
         }
         let data = try await requestData(site: site, parameters: parameters)
         var page = try decode(data, type: site.type)
-        if page.videos.isEmpty, site.pythonHomeVideos,
+        if page.videos.isEmpty, site.isCatPawServer, site.isCatPawDeclared,
+           SourceOperation(parameters: parameters) == .homeContent {
+            do {
+                let extra = try await invoke(.homeVideoContent, site: site, parameters: [:], trace: nil)
+                page.videos = try decode(extra, type: site.type).videos
+            } catch CatPawFailure.noHomeVideos {
+                guard !page.categories.isEmpty else {
+                    throw SourceError.invalidConfiguration("猫源没有返回首页影片或分类，且未提供首页推荐接口。")
+                }
+            }
+        } else if page.videos.isEmpty, site.pythonHomeVideos,
            SourceOperation(parameters: parameters) == .homeContent {
             let extra = try await invoke(.homeVideoContent, site: site, parameters: [:], trace: nil)
             page.videos = try decode(extra, type: site.type).videos
@@ -476,6 +484,44 @@ public actor CatalogRepository {
         }
     }
 
+    private enum CatPawFailure: Error { case noHomeVideos }
+
+    func catPawReply(site: SourceSite, parameters: [String: String], homeVideos: Bool = false,
+                     trace: PlaybackTrace?) async throws -> RuntimeReply {
+        let key = ModuleKey(site)
+        let expected = generation
+        if !initializedCatPaw.contains(key) {
+            _ = try await invoke(.initialize, site: site, parameters: [:], trace: trace)
+        }
+        func fetch(_ variant: CatPawAPI.Variant) async throws -> RuntimeReply {
+            try Task.checkCancellation()
+            guard expected == generation else { throw CancellationError() }
+            var request = try CatPawAPI.request(site: site, parameters: parameters, variant: variant)
+            if let reader = playlistReader {
+                return RuntimeReply(data: try await reader(request), responseURL: request.url)
+            }
+            request.httpShouldHandleCookies = true
+            return try await FileLibrary.catalogReply(request, limit: 4_000_000,
+                session: moduleSession(for: key), trace: trace)
+        }
+        let reply: RuntimeReply
+        do {
+            reply = try await fetch(homeVideos ? .homeVod : .standard)
+        } catch SourceError.httpStatus(404) where homeVideos {
+            do { reply = try await fetch(.homeVideo) }
+            catch SourceError.httpStatus(404) { throw CatPawFailure.noHomeVideos }
+        } catch SourceError.httpStatus(let status) where parameters["ids"] != nil && [400,422].contains(status) {
+            // A schema rejection on /detail is the only reason to try the
+            // other ID shape. Never replay /play or a denied request.
+            trace?.mark("详情参数格式不匹配，切换 ID 格式")
+            reply = try await fetch(.alternateDetail)
+        }
+        try Task.checkCancellation()
+        guard expected == generation else { throw CancellationError() }
+        try CatPawAPI.checkStatus(reply.data)
+        return RuntimeReply(data: try CatPawAPI.response(reply.data, parameters: parameters), responseURL: reply.responseURL)
+    }
+
     func transport(site: SourceSite, parameters: [String: String], trace: PlaybackTrace?) async throws -> RuntimeReply {
         if site.hasPythonPlan {
             return try await pythonReply(SourceOperation(parameters: parameters), site: site, parameters: parameters, trace: trace)
@@ -489,26 +535,7 @@ public actor CatalogRepository {
             return RuntimeReply(data: try await directoryPage(request), responseURL: request.url)
         }
         if site.isCatPawServer {
-            let key = ModuleKey(site)
-            let expected = generation
-            if !initializedCatPaw.contains(key) {
-                _ = try await invoke(.initialize, site: site, parameters: [:], trace: trace)
-                try Task.checkCancellation()
-            }
-            var request = try CatPawAPI.request(site: site, parameters: parameters)
-            let reply: RuntimeReply
-            if let reader = playlistReader {
-                reply = RuntimeReply(data: try await reader(request), responseURL: request.url)
-            } else {
-                request.httpShouldHandleCookies = true
-                reply = try await FileLibrary.catalogReply(request, limit: 4_000_000,
-                    session: moduleSession(for: key), trace: trace)
-            }
-            let bytes = reply.data
-            try Task.checkCancellation()
-            guard expected == generation else { throw CancellationError() }
-            try CatPawAPI.checkStatus(bytes)
-            return RuntimeReply(data: try CatPawAPI.response(bytes, parameters: parameters), responseURL: reply.responseURL)
+            return try await catPawReply(site: site, parameters: parameters, trace: trace)
         }
         if site.isCompanion { return RuntimeReply(data: try await CompanionLink.shared.query(site, parameters: parameters), responseURL: nil) }
         guard [0, 1, 4].contains(site.type) else { throw SourceError.unsupportedSource(site.type) }

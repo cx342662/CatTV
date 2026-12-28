@@ -44,6 +44,7 @@ public extension SourceConfiguration {
 public extension SourceSite {
     var pluginKind: String {
         guard type == 3 else { return "类型 \(type)" }
+        if isCatPawModule { return "猫源模块" }
         switch URLComponents(string: api)?.path.lowercased().split(separator: ".").last {
         case "js", "mjs": return "JavaScript 脚本"
         case "py": return "Python 脚本"
@@ -139,7 +140,7 @@ public extension SourceSite {
                 // Some CSP subscriptions put the complete HTTP module in
                 // ext.url/baseUrl or the ext string. Require the same service
                 // and a matching module for these otherwise ambiguous fields.
-                let matchingModule = isCSP && moduleKey != nil && moduleKey == native.moduleKey
+                let matchingModule = supportsEndpointBinding && moduleKey != nil && moduleKey == native.moduleKey
                     && baseURL.map { SourceConfiguration.sameServer(candidate, as: $0) } == true
                 guard directURL == candidate || explicit || known || matchingModule else { continue }
                 var resolved = native

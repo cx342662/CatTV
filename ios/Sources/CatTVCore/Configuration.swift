@@ -107,9 +107,12 @@ public struct SourceConfiguration: Codable, Equatable, Sendable {
                 configuration.sites[index].ext = .object(["format": .string("catpaw-http")])
             }
             if let direct = configuration.sites[index].directCatalog(baseURL: baseURL) {
-                let fromPython = configuration.sites[index].isPythonSource
+                let original = configuration.sites[index]
                 configuration.sites[index] = direct
-                if fromPython { configuration.sites[index].pythonOrigin = true }
+                if original.isPythonSource { configuration.sites[index].pythonOrigin = true }
+                configuration.sites[index].indexs = original.indexs
+                configuration.sites[index].hide = original.hide
+                configuration.sites[index].catpawDeclared = original.catpawDeclared
             }
             let resolved = configuration.sites[index]
             if resolved.hasPythonPlan {
@@ -140,9 +143,16 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
     public var playUrl: String?
     public var timeout: Int?
     public var searchable: JSONValue?
+    // indexs redirects card taps to a title search. Only hide suppresses a row.
+    var indexs: JSONValue?
+    var hide: JSONValue?
+    var catpawDeclared: Bool?
+    public var isIndexSource: Bool { CatPawAPI.enabled(indexs?.text) }
+    public var isHidden: Bool { CatPawAPI.enabled(hide?.text) }
+    public var isCatPawDeclared: Bool { catpawDeclared == true }
     public var parsers: [ParserEndpoint]?
     public var id: String { key }
-    enum CodingKeys: String, CodingKey { case key, name, type, api, header, ext, playUrl, timeout, searchable, parsers }
+    enum CodingKeys: String, CodingKey { case key, name, type, api, header, ext, playUrl, timeout, searchable, indexs, hide, catpawDeclared, parsers }
     private enum HeaderAliases: String, CodingKey { case headers }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -178,9 +188,13 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
         playUrl = try? c.decode(String.self, forKey: .playUrl)
         timeout = try c.decodeIfPresent(JSONValue.self, forKey: .timeout)?.text.flatMap(Int.init)
         searchable = try c.decodeIfPresent(JSONValue.self, forKey: .searchable)
+        indexs = try c.decodeIfPresent(JSONValue.self, forKey: .indexs)
+        hide = try c.decodeIfPresent(JSONValue.self, forKey: .hide)
+        catpawDeclared = try? c.decode(Bool.self, forKey: .catpawDeclared)
         parsers = try? c.decode([ParserEndpoint].self, forKey: .parsers)
     }
     public var canLoadCatalog: Bool {
+        if isCatPawServer { return isCatPawCatalog }
         if isCatPawDirectory { return true }
         if isHuBan { return huBanHome != nil }
         if isCompanion { return companionProfile != nil && companionProfile == CompanionLink.shared.profile }
@@ -236,7 +250,9 @@ public actor ConfigurationRepository {
     }
 
     public func load(from url: URL) async throws -> SourceConfiguration {
-        try SourceConfiguration.decode(await loadSubscription(from: url), baseURL: url)
+        let bytes = try await loadSubscription(from: url)
+        let prepared = try ConfigurationImport.prepare(bytes, origin: url)
+        return try SourceConfiguration.decode(prepared.data, baseURL: url)
     }
 
     public func loadSubscription(from url: URL) async throws -> Data {

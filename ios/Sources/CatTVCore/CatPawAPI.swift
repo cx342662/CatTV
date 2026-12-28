@@ -14,16 +14,36 @@ enum CatPawAPI {
         url.path.range(of: #"^/(?:[\p{L}0-9_-]+/)*spider/[\p{L}0-9_-]{1,96}/3/?$"#, options: .regularExpression) != nil
     }
 
-    private static func isIndex(_ row: [String: Any]) -> Bool {
-        ["1", "true"].contains(String(describing: row["indexs"] ?? "").lowercased())
+    static func enabled(_ value: Any?) -> Bool {
+        ["1", "true"].contains(ConfigurationImport.clean(String(describing: value ?? "")).lowercased())
+    }
+
+    // Keep inference and CSP auto-matching restricted to the canonical /3 shape.
+    // The service's own manifest can also declare alternate versions and paths.
+    static func declaredBase(_ url: URL) -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              url.path.utf8.count <= 1024, !url.path.contains(".."),
+              !["js","mjs","cjs","py","jar","dex","so","apk","zip","md5"].contains(url.pathExtension.lowercased()) else { return false }
+        return url.path.range(of: #"^/(?:[\p{L}0-9_-]+/)*spider/[\p{L}0-9_-][\p{L}0-9_.-]{0,95}(?:/[\p{L}0-9_-][\p{L}0-9_.-]{0,95})*/?$"#, options: .regularExpression) != nil
+    }
+
+    private static func endpoint(_ row: [String: Any], origin: URL) -> URL? {
+        guard let address = row["api"] as? String else { return nil }
+        let raw = ConfigurationImport.clean(address)
+        guard raw.hasPrefix("/") || raw.hasPrefix("./") || raw.hasPrefix("spider/") || raw.contains("://"),
+              !raw.contains("\\"), !raw.contains(".."),
+              !raw.lowercased().contains("%2e"), !raw.lowercased().contains("%2f"),
+              let url = URL(string: raw, relativeTo: origin)?.absoluteURL,
+              SourceConfiguration.sameServer(url, as: origin), declaredBase(url) else { return nil }
+        return url
     }
 
     // Local actions are identified by a reserved same-origin module, never
     // by site name. Do not forward the module's header or ext to a drive.
     static func localAction(_ row: [String: Any], origin: URL?) -> [String: Any]? {
-        guard isIndex(row), let origin, let key = row["key"] as? String, !key.isEmpty,
-              let raw = row["api"] as? String, let url = URL(string: raw, relativeTo: origin)?.absoluteURL,
-              base(url), SourceConfiguration.sameServer(url, as: origin) else { return nil }
+        guard enabled(row["indexs"]), let origin, let key = row["key"] as? String, !key.isEmpty,
+              let url = endpoint(row, origin: origin), base(url) else { return nil }
         let action: String
         switch url.deletingLastPathComponent().lastPathComponent.lowercased() {
         case "douban": action = "csp_Douban"
@@ -31,38 +51,82 @@ enum CatPawAPI {
         case "panconfig": action = "csp_PanConfigGuard"
         default: return nil
         }
-        return ["key":key, "name":row["name"] as? String ?? key, "type":3, "api":action, "searchable":0]
+        var item: [String: Any] = ["key":key, "name":row["name"] as? String ?? key, "type":3,
+                                   "api":action, "searchable":0, "catpawDeclared":true]
+        item["hide"] = row["hide"]
+        return item
     }
 
-    static func sites(_ entries: [[String: Any]], origin: URL?) throws -> [[String: Any]] {
-        guard let origin else { throw SourceError.invalidConfiguration("请用猫爪服务的 /config 地址导入，才能连接相对路径。") }
-        var sites = [[String: Any]]()
-        for row in entries {
-            if isIndex(row) {
-                if let action = localAction(row, origin: origin) { sites.append(action) }
-                continue
-            }
-            guard let key = row["key"] as? String, !key.isEmpty,
-                  let address = row["api"] as? String, let url = URL(string: address, relativeTo: origin)?.absoluteURL,
-                  base(url), SourceConfiguration.sameServer(url, as: origin) else { continue }
-            let name = row["name"] as? String ?? key
-            var entry: [String: Any] = ["key":key, "name":name, "type":4, "api":url.absoluteString,
-                                        "searchable":row["searchable"] ?? 1, "ext":["format":"catpaw-http"]]
-            // SourceSite merges the two object/JSON-string spellings using
-            // case-insensitive keys. Never attach the original plugin ext.
-            for key in ["header", "headers"] {
-                if let value = row[key], value is [String: Any] || value is String {
-                    entry[key] = value
-                }
-            }
-            sites.append(entry)
+    static func module(_ row: [String: Any], origin: URL?, flags: [String]?) -> [String: Any]? {
+        guard let origin, let id = row["key"] as? String, let url = endpoint(row, origin: origin) else { return nil }
+        let key = ConfigurationImport.clean(id)
+        guard !key.isEmpty else { return nil }
+        if let action = localAction(row, origin: origin) { return action }
+        let module = url.deletingLastPathComponent().lastPathComponent.lowercased()
+        let utility = base(url) && ["mypan","panconfig","baseset"].contains(module)
+        var runtime: [String: Any] = ["format":"catpaw-http"]
+        let previous = row["ext"] as? [String: Any]
+        if let declared = row["vipFlags"] as? [String] ?? flags ?? previous?["vipFlags"] as? [String] {
+            runtime["vipFlags"] = declared
         }
-        guard !sites.isEmpty else { throw SourceError.invalidConfiguration("未发现同一猫爪服务下的点播接口。") }
+        var item: [String: Any] = [
+            "key":key, "name":row["name"] as? String ?? key, "type":4, "api":url.absoluteString,
+            "searchable":row["searchable"] ?? (utility ? 0 : 1), "ext":runtime, "catpawDeclared":true
+        ]
+        // Never attach arbitrary plugin extensions or copy credentials to local actions.
+        for field in ["indexs", "hide", "header", "headers"] { item[field] = row[field] }
+        return item
+    }
+
+    static func unique(_ rows: [[String: Any]]) -> [[String: Any]] {
+        var sites = [[String: Any]]()
+        var positions = [String: Int]()
+        for row in rows {
+            guard let id = row["key"] as? String else { continue }
+            let key = ConfigurationImport.clean(id)
+            guard !key.isEmpty else { continue }
+            if let index = positions[key] {
+                sites[index] = row
+            } else {
+                positions[key] = sites.count
+                sites.append(row)
+            }
+        }
         return sites
     }
 
-    static func request(site: SourceSite, parameters: [String: String]?) throws -> URLRequest {
-        guard site.isCatPawServer, let baseURL = URL(string: site.api), base(baseURL) else { throw SourceError.invalidURL }
+    static func sites(_ entries: [Any], origin: URL?, flags: [String]? = nil) throws -> [[String: Any]] {
+        guard let origin else { throw SourceError.invalidConfiguration("请用猫爪服务的 /config 地址导入，才能连接相对路径。") }
+        var sites = [[String: Any]]()
+        for case let row as [String: Any] in entries {
+            if let item = module(row, origin: origin, flags: flags) {
+                sites.append(item)
+                continue
+            }
+            // Preserve explicitly typed same-origin collectors. They use the
+            // existing XML/JSON/T4 transports, never the CatPaw POST protocol.
+            guard let type = Int(String(describing: row["type"] ?? "")), [0,1,4].contains(type),
+                  let raw = row["api"] as? String, raw.hasPrefix("/") || raw.hasPrefix("./") || raw.contains("://"),
+                  let url = try? ConfigurationImport.address(raw, relativeTo: origin),
+                  SourceConfiguration.sameServer(url, as: origin), url.fragment == nil,
+                  !url.path.contains("/spider/"), !raw.contains(".."), !raw.contains("\\"),
+                  !["js","mjs","cjs","py","jar","dex","so","apk","zip","md5"].contains(url.pathExtension.lowercased())
+            else { continue }
+            var entry = row.filter { ["key","name","type","searchable","indexs","hide","header","headers"].contains($0.key) }
+            entry["api"] = url.absoluteString
+            entry["catpawDeclared"] = true
+            sites.append(entry)
+        }
+        let result = unique(sites)
+        guard !result.isEmpty else { throw SourceError.invalidConfiguration("未发现同一猫爪服务下的点播接口。") }
+        return result
+    }
+
+    enum Variant { case standard, alternateDetail, homeVod, homeVideo }
+
+    static func request(site: SourceSite, parameters: [String: String]?, variant: Variant = .standard) throws -> URLRequest {
+        guard site.isCatPawServer, let baseURL = URL(string: site.api),
+              base(baseURL) || (site.isCatPawDeclared && declaredBase(baseURL)) else { throw SourceError.invalidURL }
         let route: String
         var body = [String: Any]()
         if let p = parameters {
@@ -70,22 +134,32 @@ enum CatPawAPI {
             if let key = p["play"] {
                 route = "play"
                 body = ["id":key, "flag":p["flag"] ?? ""]
+                if case .object(let runtime) = site.ext, case .array(let flags) = runtime["vipFlags"] {
+                    body["vipFlags"] = flags.compactMap(\.text)
+                }
             } else if let id = p["ids"] {
                 route = "detail"
-                body = ["id":id]
+                // Android's Node bridge takes one array of IDs. Older saved
+                // HTTP modules used a scalar. Never split an opaque ID on ','.
+                let array = site.isCatPawDeclared != (variant == .alternateDetail)
+                if array { body["id"] = [id] } else { body["id"] = id }
             } else if let keyword = p["wd"] {
                 route = "search"
-                body = ["wd":keyword, "page":page]
+                body = ["wd":keyword, "page":page, "quick":enabled(p["quick"])]
             } else if let category = p["t"] {
                 route = "category"
                 let filters = p["ext"].flatMap { Data(base64Encoded: $0) }
                     .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
-                body = ["id":category, "page":page, "filter":true, "filters":filters]
+                body = ["id":category, "page":page, "filter":enabled(p["filter"] ?? "true"), "filters":filters]
+            } else if variant == .homeVod || variant == .homeVideo {
+                route = variant == .homeVod ? "homeVod" : "homeVideo"
             } else {
                 route = "home"
+                body["filter"] = enabled(p["filter"] ?? "true")
             }
         } else {
             route = "init"
+            body["ext"] = ""
         }
         var request = URLRequest(url: baseURL.appendingPathComponent(route), timeoutInterval: TimeInterval(site.timeout ?? 15))
         request.httpShouldHandleCookies = false
@@ -96,6 +170,16 @@ enum CatPawAPI {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
+    }
+
+    // Some servers expose the catalog without an init endpoint. Ignore only
+    // transport HTTP 404, never an error in an HTTP 200 service envelope.
+    static func initialize(_ site: SourceSite, read: (URLRequest) async throws -> Data) async throws -> Data? {
+        let bytes: Data
+        do { bytes = try await read(request(site: site, parameters: nil)) }
+        catch SourceError.httpStatus(404) { return nil }
+        try checkStatus(bytes)
+        return bytes
     }
 
     static func checkStatus(_ data: Data) throws {

@@ -87,6 +87,9 @@ extension CatalogRepository: SourceRuntime {
             throw SourceError.invalidConfiguration("此站点要求插件的 proxyLocal，通用 HTTP 代理不能代替插件运行时。")
         }
         if operation == .homeVideoContent {
+            if site.isCatPawServer {
+                return try await catPawReply(site: site, parameters: [:], homeVideos: true, trace: trace)
+            }
             if site.pythonHomeVideos {
                 return try await pythonReply(operation, site: site, parameters: parameters, trace: trace)
             }

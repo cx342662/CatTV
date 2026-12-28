@@ -87,7 +87,7 @@ struct DetailView: View {
     @StateObject private var routes = FeatureRoutes()
 
     var body: some View {
-        if source?.isDouban == true || (source?.isWidgetFeed == true && summary.lines.isEmpty) {
+        if source?.isDouban == true || source?.isIndexSource == true || (source?.isWidgetFeed == true && summary.lines.isEmpty) {
             FeatureResults(item: summary, chart: source, routes: routes)
         } else if let source, source.isDirectoryFeed || source.catPawHasEpisodes {
             DirectoryFeature(summary: summary, source: source, routes: routes)

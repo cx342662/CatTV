@@ -42,11 +42,14 @@ public struct CatalogIndex: Sendable {
                 candidate = matches.count == 1 ? matches.first : nil
             } else { candidate = nil }
             guard var target = candidate else { return nil }
-            if target.isCatPawServer, source.isCSP {
+            if target.isCatPawServer, source.supportsEndpointBinding {
                 guard let key = source.moduleKey, key == target.moduleKey else { return nil }
             }
             target.key = source.key
             target.name = source.name
+            if let hide = source.hide { target.hide = hide }
+            if source.isIndexSource { target.indexs = source.indexs }
+            if source.isCatPawDeclared { target.catpawDeclared = true }
             target.searchable = .number(source.permitsSearch && target.permitsSearch ? 1 : 0)
             target.catPawScope = source.catPawScope
             if source.isPythonSource { target.pythonOrigin = true }
@@ -84,8 +87,7 @@ public struct CatalogIndex: Sendable {
         var params = try CatalogQuery().parameters(type: site.type)
         let data: Data
         if site.isCatPawServer {
-            let response = try await read(CatPawAPI.request(site: site, parameters: nil))
-            try CatPawAPI.checkStatus(response)
+            _ = try await CatPawAPI.initialize(site, read: read)
             let bytes = try await read(CatPawAPI.request(site: site, parameters: params))
             try CatPawAPI.checkStatus(bytes)
             data = try CatPawAPI.response(bytes, parameters: params)

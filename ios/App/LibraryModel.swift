@@ -64,7 +64,7 @@ final class LibraryModel: ObservableObject {
     // details and /play. Other saved subscriptions stay on disk.
     var usesCatPaw: Bool {
         !activeIsPaired && (updatingCatPaw || configuration?.sites.contains {
-            $0.isCatPawCatalog || $0.publicCSPHome != nil
+            $0.isCatPawDeclared || $0.isCatPawCatalog || $0.publicCSPHome != nil
         } == true)
     }
 
@@ -85,7 +85,7 @@ final class LibraryModel: ObservableObject {
 
     private var focusedSearchSites: [SourceSite] {
         (configuration?.sites ?? []).filter {
-            ($0.isCatPawCatalog || $0.isPythonCatalog) && $0.canLoadCatalog && $0.permitsSearch
+            ($0.isCatPawDeclared || $0.isCatPawCatalog || $0.isPythonCatalog) && $0.canFindEpisodes
         }
     }
 
@@ -97,7 +97,7 @@ final class LibraryModel: ObservableObject {
             guard let config = document.id == collection.activeID ? configuration : (try? document.configuration()) else { continue }
             for var site in config.sites where (site.canLoadCatalog && !site.isWidgetFeed) || site.platform == .series {
                 if site.platform == .series { site.searchable = .number(1) }
-                guard site.permitsSearch,
+                guard site.permitsSearch, !site.isIndexSource,
                       seen.insert(site.api + "\n" + site.key).inserted else { continue }
                 site.key = document.id.uuidString + "/" + site.key
                 site.name = document.name + " · " + site.name
@@ -107,10 +107,7 @@ final class LibraryModel: ObservableObject {
         return result
     }
     var automaticFeatureSources: [SourceSite] {
-        let candidates = focusedSources ? focusedSearchSites : (configuration?.sites ?? []).filter {
-            !$0.isDouban && !$0.isWidgetFeed && $0.permitsSearch &&
-                ($0.canLoadCatalog || $0.platform == .series)
-        }
+        let candidates = focusedSources ? focusedSearchSites : (configuration?.sites ?? []).filter(\.canFindEpisodes)
         return SearchScope.filtered(candidates).sorted { first, second in
             let rank: (SourceSite) -> Int = { site in
                 if site.isCatPawServer { return -3 }
@@ -371,8 +368,8 @@ final class LibraryModel: ObservableObject {
         let usable = configuration?.sites.filter(\.canLoadCatalog).count ?? 0
         let live = configuration?.lives?.count ?? 0
         if focusedSources {
-            let count = configuration?.sites.filter { $0.isCatPawCatalog || $0.isPythonCatalog }.count ?? 0
-            importMessage = updatingCatPaw ? "已保存，正在读取猫源目录" : "已保存 · \(focusName)目录和接口 \(count) 个 · 直播 \(live) 个"
+            let visible = configuration?.sites.filter { !$0.isHidden || $0.key == site?.key }.count ?? 0
+            importMessage = updatingCatPaw ? "已保存，正在读取猫源目录" : "已保存 · 站点 \(visible) 个 · 可搜片 \(focusedSearchSites.count) 个 · 直播 \(live) 个"
         } else if site?.isWidgetFeed == true && total == 1 {
             importMessage = "已保存模块片单。只有明确提供视频直链的条目可直接播放。"
         } else if usable == 0 && site?.nativePlugin == true {
@@ -446,7 +443,7 @@ final class LibraryModel: ObservableObject {
         // A previous index may contain only browser entries (e.g. QiWei).
         // It still needs to refresh before a verified catalog can be attached.
         if CatPawDirectory.recognizes(origin), configuration?.sites.contains(where: {
-            $0.isCatPawDirectory || $0.isDirectoryFeed || ($0.api.hasPrefix("catpaw:") && $0.cspBrowseHome != nil)
+            $0.isCatPawDeclared || $0.isCatPawDirectory || $0.isDirectoryFeed || ($0.api.hasPrefix("catpaw:") && $0.cspBrowseHome != nil)
         }) == true {
             return origin
         }
@@ -483,9 +480,9 @@ final class LibraryModel: ObservableObject {
     }
 
     private func showCatPawCount() {
-        let count = configuration?.sites.filter(\.isCatPawDirectory).count ?? 0
-        let feeds = configuration?.sites.filter(\.isDirectoryFeed).count ?? 0
-        catPawStatus = "已读取 \(count) 个猫源目录、\(feeds) 个直连接口。仅有选集的影片可直接起播。"
+        let sites = (configuration?.sites ?? []).filter { !$0.isHidden || $0.key == site?.key }
+        let pending = sites.filter { $0.isCatPawModule && !$0.canLoadCatalog && $0.publicCSPHome == nil }.count
+        catPawStatus = "站点 \(sites.count) 个 · 可搜片 \(focusedSearchSites.count) 个 · 需接口 \(pending) 个"
     }
 
     func refreshCatPaw() { refreshCatPaw(preserveSelection: false) }
@@ -511,9 +508,16 @@ final class LibraryModel: ObservableObject {
                     updated.catPawDirectory = directory
                 }
                 let previous = self.site
+                // A partial download may still have module names but no
+                // executable routes. Do not replace working offline routes.
+                let nextSites = try updated.configuration().sites
+                if self.configuration?.sites.contains(where: { $0.isCatPawCatalog && $0.canLoadCatalog }) == true,
+                   !nextSites.contains(where: { $0.isCatPawCatalog && $0.canLoadCatalog }) {
+                    throw SourceError.invalidConfiguration("新目录未返回原有的可用接口。")
+                }
                 if preserveSelection, let selected = self.collection.sourceKeys[document.id.uuidString],
-                   previous?.key == selected, previous?.isCatPawDirectory == true,
-                   try !updated.configuration().sites.contains(where: { $0.key == selected && $0.canLoadCatalog }) {
+                   previous?.key == selected, previous?.isCatPawCatalog == true,
+                   !nextSites.contains(where: { $0.key == selected && $0.canLoadCatalog }) {
                     throw SourceError.invalidConfiguration("新目录缺少当前使用的站点，已保留上次可用的目录。")
                 }
                 var next = self.collection
@@ -569,20 +573,21 @@ final class LibraryModel: ObservableObject {
         let key = collection.active.flatMap { collection.sourceKeys[$0.id.uuidString] }?.trimmingCharacters(in: .whitespacesAndNewlines)
         let available = configuration?.sites ?? []
         prepareCatPaw()
-        let preferred = focusedSources ? Self.catPawHome(in: available) : nil
+        let visible = available.filter { !$0.isHidden }
+        let preferred = focusedSources ? Self.catPawHome(in: visible) : nil
         site = available.first { $0.key == key && ($0.canLoadCatalog || $0.nativePlugin) }
             ?? preferred
-            ?? available.first { $0.canLoadCatalog && (!$0.isCompanion || $0.permitsSearch) }
+            ?? visible.first { $0.canLoadCatalog && (!$0.isCompanion || $0.permitsSearch) }
             ?? available.first(where: \.canLoadCatalog)
     }
 
     static func catPawHome(in sites: [SourceSite]) -> SourceSite? {
-        let catalogs = sites.filter { $0.isCatPawCatalog && $0.canLoadCatalog }
+        let catalogs = sites.filter { ($0.isCatPawCatalog || $0.isCatPawDeclared) && $0.canLoadCatalog }
         if let server = catalogs.first(where: \.isCatPawServer) { return server }
         if let feed = catalogs.first(where: \.isDirectoryFeed) { return feed }
         if let episodes = catalogs.first(where: \.catPawHasEpisodes) { return episodes }
         if let python = sites.first(where: \.isPythonCatalog) { return python }
-        return catalogs.first ?? sites.first(where: \.isDouban)
+        return catalogs.first ?? sites.first(where: \.isDouban) ?? sites.first { $0.isCatPawDeclared && $0.nativePlugin }
     }
     private func resetAndLoad() { categories = []; filters = [:]; query = CatalogQuery(); load() }
     func setHuBanHome(_ raw: String?, for site: SourceSite) async throws {

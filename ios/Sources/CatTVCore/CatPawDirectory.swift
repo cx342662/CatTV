@@ -94,7 +94,7 @@ public extension SourceSite {
     var isCatPawCatalog: Bool {
         if isCatPawServer {
             guard let endpoint = URL(string: api) else { return false }
-            return CatPawAPI.base(endpoint)
+            return CatPawAPI.base(endpoint) || (isCatPawDeclared && CatPawAPI.declaredBase(endpoint))
         }
         return isDirectoryFeed || isCatPawDirectory
     }
@@ -135,10 +135,12 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
     let homes: [String: [URL]]
     let hasCharts: Bool
     let hasDrives: Bool
-    public static let currentSchema = 6
+    public static let currentSchema = 7
     var verifiedCatalogs: [String]? = nil
     public var schema: Int? = nil
     var feeds: [URL]? = nil
+    var manifest: [CatPawManifest.Entry]? = nil
+    var feedBindings: [String: URL]? = nil
 
     public static func recognizes(_ url: URL) -> Bool {
         let path = url.path.lowercased()
@@ -179,7 +181,8 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
             sites.append(Self.driveSettings)
             sites.append(["key":"catpaw.mypan","name":"我的网盘","type":3,"api":"csp_MyPanGuard","searchable":0])
         }
-        return try JSONSerialization.data(withJSONObject: ["sites":sites, "catpawSchema":Self.currentSchema], options: [.sortedKeys,.withoutEscapingSlashes])
+        let ordered = orderedSites(including: sites)
+        return try JSONSerialization.data(withJSONObject: ["sites":ordered, "catpawSchema":Self.currentSchema], options: [.sortedKeys,.withoutEscapingSlashes])
     }
 
     func apply(to config: inout SourceConfiguration) {
@@ -330,15 +333,20 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
             groups[id, default: []].append(home)
         }
         let pattern = #"['"](https?://[^'"\s/]{1,180}/[a-z0-9/_\-.]{0,240}ioswex\.txt)['"]"#
-        let metadata = matches(pattern, in: script, limit: 3)
+        let metadata = matches(pattern, in: script, limit: 12)
+        var metadataURLs = Set<URL>()
+        var hostLists = Set<URL>()
         for row in metadata {
-            guard let raw = row.first, let index = URL(string: raw) else { continue }
+            guard let raw = row.first, let index = URL(string: raw),
+                  metadataURLs.count < 3, metadataURLs.insert(index).inserted else { continue }
             do {
                 let bytes = try await get(index, 256_000)
                 guard let info = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                      let address = info["siteurl"] as? String, let url = URL(string: address) else { continue }
+                      let address = info["siteurl"] as? String, let url = URL(string: address, relativeTo: index)?.absoluteURL,
+                      !hostLists.contains(url) else { continue }
                 let hosts = try await get(url, 256_000)
                 guard let data = try JSONSerialization.jsonObject(with: hosts) as? [String: Any] else { continue }
+                hostLists.insert(url)
                 for key in data.keys.sorted().prefix(2048) {
                     // Only read declared public home fields, never plugin URLs, login data or arbitrary keys.
                     let value = data[key]
@@ -353,7 +361,6 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
                         for case let address as String in values.prefix(5) { append(key, address) }
                     } else if let address = value as? String { append(key, address) }
                 }
-                if !groups.isEmpty { break }
             } catch { try Task.checkCancellation() }
         }
         let defaults = #"\bkey\s*:\s*['"]([a-z0-9_]{1,64})['"]\s*,\s*name\s*:\s*['"][^'"]{1,150}['"]\s*,\s*defaultSite\s*:\s*['"](https?://[^"'\s]{1,200})['"]"#
@@ -362,13 +369,16 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         let feedPattern = #"['"](https://[a-z0-9.-]{3,180}/api\.php/provide/vod/?)['"]"#
         let candidates = matches(feedPattern, in: script, limit: 20).compactMap(\.first)
         let feeds = try await discoverFeeds(candidates, read: read)
-        guard !groups.isEmpty || !feeds.isEmpty else {
+        try Task.checkCancellation()
+        let manifest = CatPawManifest.entries(in: script)
+        try Task.checkCancellation()
+        guard !groups.isEmpty || !feeds.isEmpty || !manifest.isEmpty else {
             throw SourceError.invalidConfiguration("已识别猫爪脚本，但未读到可用的公开站点地址。可以导入猫爪服务的 /config。")
         }
         let actions = Set(matches(#"(?:^|[,{])\s*(?:key|["']key["'])\s*:\s*["'](douban|mypan)["']\s*(?=[,}])"#,
                                   in: script, limit: 128).compactMap { $0.first?.lowercased() })
-        let charts = actions.contains("douban")
-        let drives = actions.contains("mypan")
+        let charts = manifest.isEmpty ? actions.contains("douban") : manifest.contains { $0.key.lowercased() == "douban" }
+        let drives = manifest.isEmpty ? actions.contains("mypan") : manifest.contains { $0.key.lowercased() == "mypan" }
         // Keep the browser entry unless the declared host actually supplied a native catalogue.
         var verified = [String]()
         for site in CatPawSite.allCases where site.hasPublicCatalog {
@@ -384,7 +394,9 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
                 } catch { try Task.checkCancellation() }
             }
         }
+        let bindings = CatPawFeedBinding.matches(in: script, verified: feeds)
         return Self(homes: groups, hasCharts: charts, hasDrives: drives, verifiedCatalogs: verified,
-                    schema: Self.currentSchema, feeds: feeds)
+                    schema: Self.currentSchema, feeds: feeds, manifest: manifest.isEmpty ? nil : manifest,
+                    feedBindings: bindings.isEmpty ? nil : bindings)
     }
 }

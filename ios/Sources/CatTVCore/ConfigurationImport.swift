@@ -130,20 +130,28 @@ public enum ConfigurationImport {
         }
         // Some CatPaw /config services wrap the video manifest in a response
         // envelope. Validate it before extracting anything from the child.
-        if root["sites"] == nil, root["video"] == nil, root["lives"] == nil, root["urls"] == nil,
-           let nested = root["data"] as? [String: Any], nested["sites"] == nil,
-           let video = nested["video"] as? [String: Any], video["sites"] is [[String: Any]] {
+        if (root["sites"] as? [Any])?.isEmpty != false, root["video"] == nil,
+           let nested = root["data"] as? [String: Any],
+           let video = nested["video"] as? [String: Any], video["sites"] is [Any] {
             try CatPawAPI.checkEnvelope(root)
+            let lives = root["lives"]
             root = nested
+            if root["lives"] == nil { root["lives"] = lives }
         }
-        if root["sites"] == nil, let video = root["video"] as? [String: Any],
-           let entries = video["sites"] as? [[String: Any]] {
+        // Android reads video.sites ahead of sites. One null/malformed row
+        // must not invalidate the rest of a manifest.
+        let wrappedVideo: Bool
+        if let video = root["video"] as? [String: Any],
+           let entries = video["sites"] as? [Any], !entries.isEmpty || root["sites"] == nil {
             try CatPawAPI.checkEnvelope(root)
             try CatPawAPI.checkEnvelope(video)
-            root["sites"] = try CatPawAPI.sites(entries, origin: origin)
+            let flags = (video["vipFlags"] ?? video["flags"] ?? root["vipFlags"] ?? root["flags"]) as? [String]
+            root["sites"] = try CatPawAPI.sites(entries, origin: origin, flags: flags)
             root.removeValue(forKey: "video")
-        }
+            wrappedVideo = true
+        } else { wrappedVideo = false }
         if root["sites"] == nil, root["lives"] == nil, let nested = root["data"] as? [String: Any], nested["sites"] != nil || nested["urls"] != nil || nested["lives"] != nil {
+            try CatPawAPI.checkEnvelope(root)
             root = nested
         }
         if root["sites"] == nil, root["lives"] == nil {
@@ -174,8 +182,10 @@ public enum ConfigurationImport {
                 return (try direct(1, widget: true), [])
             }
         }
-        if let sites = root["sites"] as? [Any] {
-            root["sites"] = sites.enumerated().map { index, value -> Any in
+        if !wrappedVideo, let sites = root["sites"] as? [Any] {
+            let flags = (root["vipFlags"] ?? root["flags"]) as? [String]
+            var hasModules = false
+            let prepared = sites.enumerated().map { index, value -> Any in
                 guard var site = value as? [String: Any], let raw = site["api"] as? String else { return value }
                 let api = clean(raw)
                 if site["type"] == nil {
@@ -195,9 +205,16 @@ public enum ConfigurationImport {
                 if site["key"] == nil, let name = site["name"] as? String, !name.isEmpty {
                     site["key"] = "site-\(index + 1)-" + name
                 }
-                if let action = CatPawAPI.localAction(site, origin: origin) { return action }
+                if let module = CatPawAPI.module(site, origin: origin, flags: flags) {
+                    hasModules = true
+                    return module
+                }
                 return site
             }
+            if hasModules {
+                try CatPawAPI.checkEnvelope(root)
+                root["sites"] = CatPawAPI.unique(prepared.compactMap { $0 as? [String: Any] })
+            } else { root["sites"] = prepared }
         }
         return (try JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes]), [])
     }
