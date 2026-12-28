@@ -4,6 +4,7 @@ import CatTVCore
 struct SearchPoster: View {
     let address: String
     let site: SourceSite
+    var chartCover: ChartCover? = nil
     @StateObject private var poster = PosterModel()
 
     var body: some View {
@@ -16,7 +17,7 @@ struct SearchPoster: View {
             }
         }
         .task(id: try? PosterRepository.makeRequest(address: address, site: site)) {
-            await poster.load(address: address, source: site)
+            await poster.load(address: address, source: site, chartCover: chartCover)
         }
     }
 }

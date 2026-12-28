@@ -43,7 +43,30 @@ struct PluginSourceView: View {
                 }
                 Section("站点依赖") {
                     Text(site.pluginKind)
-                    if site.type == 3 && !site.isHuBan {
+                    if site.isPythonSource {
+                        if let url = site.pythonScriptURL(origin: library.collection.active?.origin) {
+                            Text("只读取 \(url.host ?? "本站") 的 PY 文本，识别同源 HTTPS 请求规则。请仅使用你信任的站点。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Button("读取规则并验证首页") {
+                                checking = true
+                                problem = nil
+                                job = Task { @MainActor in
+                                    defer { checking = false }
+                                    do {
+                                        try await library.openPython(site)
+                                        dismiss()
+                                    } catch {
+                                        if !Task.isCancelled { problem = ConfigurationImport.errorMessage(error) }
+                                    }
+                                }
+                            }.disabled(checking || library.importing || library.updatingCatPaw)
+                            if checking { ProgressView("正在检查 PY 规则和首页") }
+                            if let problem { Text(problem).foregroundStyle(.red).font(.footnote) }
+                        } else {
+                            Text("此 PY 源需要额外依赖或其他服务。可导入站点提供的兼容接口。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } else if site.type == 3 && !site.isHuBan {
                         Text("网盘扫码只授权访问文件。插件站点还需要兼容的播放接口或已配对的助手。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
@@ -64,7 +87,7 @@ struct PluginSourceView: View {
                             .disabled(library.importing).accessibilityIdentifier("pair-plugin")
                         if library.importing { ProgressView("正在核对站点") }
                         if !site.isHuBan, let problem { Text(problem).foregroundStyle(.red) }
-                    } else if !site.isHuBan {
+                    } else if !site.isHuBan && !site.isPythonSource {
                         Text("本站需要插件解析影片。iOS 当前没有对应的执行环境，登录网盘不能启用插件。请在配置中心导入站点提供的兼容接口。")
                     }
                     Text(site.pluginDiagnostic).font(.footnote).textSelection(.enabled)

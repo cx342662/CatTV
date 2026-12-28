@@ -7,6 +7,34 @@ public struct SubscriptionChoice: Identifiable, Sendable {
 }
 
 public enum ConfigurationImport {
+    public static let pythonFileLimit = PythonSpiderPlan.maxBytes
+
+    public static func pythonText(_ data: Data) throws -> String {
+        guard data.count <= pythonFileLimit else { throw SourceError.invalidConfiguration("PY 文件超过 96 KB。") }
+        guard let decoded = try? LiveCatalog.decodeText(data), !decoded.contains("\0") else {
+            throw SourceError.invalidConfiguration("无法读取 PY 文本，请另存为 UTF-8。")
+        }
+        let source = clean(decoded).replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        guard !source.isEmpty else { throw SourceError.invalidConfiguration("PY 文件为空。") }
+        guard source.utf8.count <= pythonFileLimit else {
+            throw SourceError.invalidConfiguration("PY 文本转成 UTF-8 后超过 96 KB。")
+        }
+        guard !source.hasPrefix("{"), !source.hasPrefix("["), PythonSpiderPlan.recognizes(source) else {
+            throw SourceError.invalidConfiguration("已读取 PY 文件，未找到可识别的 Spider 类。仅支持简单的 HTTPS 接口转发规则。")
+        }
+        return source
+    }
+
+    // Convert to the same validated data used by URL imports. No file path
+    // becomes a network origin and the original script is never persisted.
+    public static func localPythonConfiguration(_ source: String) throws -> Data {
+        try PythonSpiderPlan.configuration(source, origin: nil)
+    }
+
+    public static func recognizesPythonText(_ text: String) -> Bool {
+        PythonSpiderPlan.recognizes(clean(text))
+    }
+
     public static func editorInput(name: String, origin: String, text: String) throws -> (name: String, url: URL?, inline: Data?) {
         var title = clean(name)
         var source = clean(origin)
@@ -51,6 +79,10 @@ public enum ConfigurationImport {
     public static func prepare(_ data: Data, origin: URL?) throws -> (data: Data, choices: [SubscriptionChoice]) {
         guard !data.isEmpty, data.count <= 8 * 1024 * 1024 else { throw SourceError.invalidConfiguration("接口内容为空或超过 8 MB") }
         var text = clean(try LiveCatalog.decodeText(data))
+        if !text.hasPrefix("{") && !text.hasPrefix("[") &&
+            (origin?.pathExtension.lowercased() == "py" || PythonSpiderPlan.recognizes(text)) {
+            return (try PythonSpiderPlan.configuration(text, origin: origin), [])
+        }
         if !text.hasPrefix("{") && !text.hasPrefix("[") {
             let encoded = text.components(separatedBy: "**").last ?? text
             if let bytes = Data(base64Encoded: encoded.components(separatedBy: .whitespacesAndNewlines).joined()),
@@ -96,8 +128,18 @@ public enum ConfigurationImport {
         guard var root = strict ?? fallback else {
             throw SourceError.invalidConfiguration("未识别到 JSON 配置、采集接口或直播列表。请检查地址是否为直链，或配置是否加密")
         }
+        // Some CatPaw /config services wrap the video manifest in a response
+        // envelope. Validate it before extracting anything from the child.
+        if root["sites"] == nil, root["video"] == nil, root["lives"] == nil, root["urls"] == nil,
+           let nested = root["data"] as? [String: Any], nested["sites"] == nil,
+           let video = nested["video"] as? [String: Any], video["sites"] is [[String: Any]] {
+            try CatPawAPI.checkEnvelope(root)
+            root = nested
+        }
         if root["sites"] == nil, let video = root["video"] as? [String: Any],
            let entries = video["sites"] as? [[String: Any]] {
+            try CatPawAPI.checkEnvelope(root)
+            try CatPawAPI.checkEnvelope(video)
             root["sites"] = try CatPawAPI.sites(entries, origin: origin)
             root.removeValue(forKey: "video")
         }
@@ -153,6 +195,7 @@ public enum ConfigurationImport {
                 if site["key"] == nil, let name = site["name"] as? String, !name.isEmpty {
                     site["key"] = "site-\(index + 1)-" + name
                 }
+                if let action = CatPawAPI.localAction(site, origin: origin) { return action }
                 return site
             }
         }

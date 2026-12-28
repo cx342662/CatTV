@@ -14,20 +14,38 @@ enum CatPawAPI {
         url.path.range(of: #"^/(?:[\p{L}0-9_-]+/)*spider/[\p{L}0-9_-]{1,96}/3/?$"#, options: .regularExpression) != nil
     }
 
+    private static func isIndex(_ row: [String: Any]) -> Bool {
+        ["1", "true"].contains(String(describing: row["indexs"] ?? "").lowercased())
+    }
+
+    // Local actions are identified by a reserved same-origin module, never
+    // by site name. Do not forward the module's header or ext to a drive.
+    static func localAction(_ row: [String: Any], origin: URL?) -> [String: Any]? {
+        guard isIndex(row), let origin, let key = row["key"] as? String, !key.isEmpty,
+              let raw = row["api"] as? String, let url = URL(string: raw, relativeTo: origin)?.absoluteURL,
+              base(url), SourceConfiguration.sameServer(url, as: origin) else { return nil }
+        let action: String
+        switch url.deletingLastPathComponent().lastPathComponent.lowercased() {
+        case "douban": action = "csp_Douban"
+        case "mypan": action = "csp_MyPanGuard"
+        case "panconfig": action = "csp_PanConfigGuard"
+        default: return nil
+        }
+        return ["key":key, "name":row["name"] as? String ?? key, "type":3, "api":action, "searchable":0]
+    }
+
     static func sites(_ entries: [[String: Any]], origin: URL?) throws -> [[String: Any]] {
         guard let origin else { throw SourceError.invalidConfiguration("请用猫爪服务的 /config 地址导入，才能连接相对路径。") }
         var sites = [[String: Any]]()
         for row in entries {
+            if isIndex(row) {
+                if let action = localAction(row, origin: origin) { sites.append(action) }
+                continue
+            }
             guard let key = row["key"] as? String, !key.isEmpty,
                   let address = row["api"] as? String, let url = URL(string: address, relativeTo: origin)?.absoluteURL,
                   base(url), SourceConfiguration.sameServer(url, as: origin) else { continue }
             let name = row["name"] as? String ?? key
-            if String(describing: row["indexs"] ?? "") == "1" {
-                if url.deletingLastPathComponent().lastPathComponent.lowercased() == "douban" {
-                    sites.append(["key":key, "name":name, "type":3, "api":"csp_Douban", "searchable":0])
-                }
-                continue
-            }
             var entry: [String: Any] = ["key":key, "name":name, "type":4, "api":url.absoluteString,
                                         "searchable":row["searchable"] ?? 1, "ext":["format":"catpaw-http"]]
             // SourceSite merges the two object/JSON-string spellings using
@@ -97,7 +115,7 @@ enum CatPawAPI {
         }
     }
 
-    private static func checkEnvelope(_ row: [String: Any]) throws {
+    static func checkEnvelope(_ row: [String: Any]) throws {
         let code = Int(String(describing: row["code"] ?? row["status"] ?? ""))
         if let code, (400...599).contains(code) { throw SourceError.httpStatus(code) }
         if row["success"] as? Bool == false || (code ?? 0) < 0 {

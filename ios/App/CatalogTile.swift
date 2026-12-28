@@ -2,12 +2,17 @@ import SwiftUI
 import ImageIO
 import CatTVCore
 
+struct ChartCover {
+    let address: String
+    let source: SourceSite
+}
+
 @MainActor
 final class PosterModel: ObservableObject {
     @Published private(set) var image: UIImage?
     @Published private(set) var failure: String?
     private var generation = UUID()
-    func load(address: String, source: SourceSite?) async {
+    func load(address: String, source: SourceSite?, chartCover: ChartCover? = nil) async {
         generation = UUID()
         let expected = generation
         image = nil; failure = nil
@@ -22,7 +27,12 @@ final class PosterModel: ObservableObject {
             try Task.checkCancellation()
             if generation == expected { image = UIImage(cgImage: decoded) }
         } catch is CancellationError {} catch {
-            if generation == expected { failure = error.localizedDescription }
+            guard generation == expected, !Task.isCancelled else { return }
+            if let chartCover, chartCover.address != address {
+                await load(address: chartCover.address, source: chartCover.source)
+            } else {
+                failure = error.localizedDescription
+            }
         }
     }
 }

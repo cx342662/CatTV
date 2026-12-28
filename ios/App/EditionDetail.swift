@@ -5,6 +5,7 @@ struct EditionDetail: View {
     let item: Video
     let site: SourceSite
     @ObservedObject var routes: FeatureRoutes
+    var chartCover: ChartCover? = nil
     @EnvironmentObject private var playback: PlaybackModel
     @EnvironmentObject private var library: LibraryModel
     @EnvironmentObject private var history: UserLibrary
@@ -212,13 +213,13 @@ struct EditionDetail: View {
                 heading
                 controls(line)
                 InfoControls(info: info, item: item)
-                if item.firstFeature == nil && !item.cloudShares.isEmpty {
-                    QuickPlayButton(routes: routes)
-                }
                 if !item.cloudShares.isEmpty {
                     DriveOptions(links: item.cloudShares, playing: $expanded, source: site, video: item, resolve: { match in
                         play(match.line, match.episode)
                     })
+                    if item.firstFeature == nil {
+                        QuickPlayButton(routes: routes)
+                    }
                 }
                 if let line {
                     sourceBar(lines, selected: line)
@@ -237,7 +238,7 @@ struct EditionDetail: View {
         .onAppear { info.attach(item, site: site, recent: record?.episodeAddress) }
         .onChange(of: info.selected) { _ in lineID = nil }
         .onChange(of: revision) { _ in info.reload() }
-        .task(id: item.poster) { await artwork.load(address: item.poster, source: site) }
+        .task(id: item.poster) { await artwork.load(address: item.poster, source: site, chartCover: chartCover) }
         .onAppear { chrome.enter(owner) }
         .onDisappear { chrome.leave(owner) }
         .modifier(FeaturePlaybackCover(expanded: $expanded, owner: owner))
@@ -276,7 +277,7 @@ struct FeaturePlaybackCover: ViewModifier {
                     }
                 }
         }
-        .fullScreenCover(item: $presentation) { route in DriveSheet(share: route.share, choices: route.shares, target: route.target) }
+        .fullScreenCover(item: $presentation) { route in DriveSheet(route: route) }
     }
 }
 

@@ -180,6 +180,12 @@ final class PlaybackModel: ObservableObject {
         return host.isReadyForDisplay && host.viewIfLoaded?.bounds.isEmpty == false
     }
 
+    func beginSharePlayback(_ provider: CloudShare.Provider) {
+        newTrace("网盘官网播放器")
+        trace.set("网盘", provider.rawValue)
+        trace.set("播放状态", "正在读取分享")
+    }
+
     private func newTrace(_ kind: String, session: PlaybackTrace? = nil) {
         trace = session ?? PlaybackTrace()
         refreshed = false
@@ -293,11 +299,11 @@ final class PlaybackModel: ObservableObject {
         else { stop() }
     }
     private var alternatives: PlaybackAlternatives?
-    @Published private(set) var pendingDrive: (owner: UUID, share: CloudShare, shares: [CloudShare], target: CloudEpisodeTarget?)?
+    @Published private(set) var pendingDrive: (owner: UUID, route: DrivePresentation)?
     func takeDrives(for owner: UUID) -> DrivePresentation? {
         guard let pendingDrive, pendingDrive.owner == owner else { return nil }
         self.pendingDrive = nil
-        return DrivePresentation(share: pendingDrive.share, shares: pendingDrive.shares, target: pendingDrive.target)
+        return pendingDrive.route
     }
     func takeDrive(for owner: UUID) -> CloudShare? { takeDrives(for: owner)?.share }
 
@@ -570,6 +576,19 @@ final class PlaybackModel: ObservableObject {
 
     @Published private(set) var retryMessage: String?
 
+    var retryShares: [CloudShare] {
+        guard retryMessage != nil, !resolving, !isLive, alternatives != nil else { return [] }
+        return recovery.originalDriveVideo?.cloudShares ?? []
+    }
+
+    func selectRetryShare(_ share: CloudShare) {
+        guard retryMessage != nil, !resolving, !isLive, let owner = alternatives?.owner,
+              let route = recovery.retryPresentation(for: share) else { return }
+        trace.mark("用户改选原影片的网盘分享")
+        stop()
+        pendingDrive = (owner, route)
+    }
+
     func retry() {
         guard retryMessage != nil, !resolving, let currentEpisode else { return }
         open(currentEpisode, inheritedPosition: elapsedSeconds)
@@ -634,11 +653,17 @@ final class PlaybackModel: ObservableObject {
         let expected = token
         resolving = true
         recoveryNotice = "正在查找同集的其他版本和站点"
+        let attempted = recovery.sources
+        let season = video.seasonNumber(of: episode, in: line)
+        let chart = alternatives.chartMovie
         task = Task { @MainActor [weak self] in
-            let matches = await alternatives.choices(for: video)
+            let candidates: ([SearchSourceResult]) -> [MatchingEpisode] = { results in
+                MatchingEpisode.candidates(results, session: expected, video: video, episode: episode,
+                                           season: season, excluding: attempted, chartMovie: chart)
+            }
+            let matches = await alternatives.choices(for: video) { !candidates($0).isEmpty }
             guard let self, !Task.isCancelled, self.token == expected else { return }
-            if self.enabled("autoSource"), let candidate = MatchingEpisode.candidates(matches, session: expected, video: video, episode: episode,
-                                                           season: video.seasonNumber(of: episode, in: line), excluding: self.recovery.sources).first {
+            if self.enabled("autoSource"), let candidate = candidates(matches).first {
                 self.recovery.remaining -= 1
                 self.useMatch(candidate, alternatives: alternatives, history: history, position: position)
                 return
@@ -659,7 +684,8 @@ final class PlaybackModel: ObservableObject {
         let results = await alternatives.choices(for: video)
         guard !Task.isCancelled, session == token else { return [] }
         return MatchingEpisode.candidates(results, session: session, video: video, episode: currentEpisode,
-                                           season: video.seasonNumber(of: currentEpisode, in: line), excluding: [LibraryIdentity.video(source: source, videoID: video.id)])
+                                           season: video.seasonNumber(of: currentEpisode, in: line), excluding: [LibraryIdentity.video(source: source, videoID: video.id)],
+                                           chartMovie: alternatives.chartMovie)
     }
 
     func switchSource(_ candidate: MatchingEpisode) -> Bool {
@@ -995,6 +1021,12 @@ final class PlaybackModel: ObservableObject {
         guard let source, let line, let video else { resolving = false; return }
         if !retrying {
             newTrace(source.executionMode)
+            if source.supportsDriveEpisodes && !isLive && alternatives != nil &&
+                !PlaybackLine.isPreview(line.name) && !PlaybackLine.isPreview(episode.name) {
+                recovery.originalDriveVideo = video.cloudShares.isEmpty ? nil : video
+                recovery.originalTarget = CloudEpisodeTarget(
+                    episode: episode.name, season: video.seasonNumber(of: episode, in: line))
+            }
         }
         trace.newAddress()
         trace.set("运行方式", source.executionMode)
@@ -1090,7 +1122,10 @@ final class PlaybackModel: ObservableObject {
                 if let owner {
                     let target = PlaybackLine.isPreview(line.name) ? nil : CloudEpisodeTarget(
                         episode: episode.name, season: video.seasonNumber(of: episode, in: line))
-                    pendingDrive = (owner, request.share, request.shares, target)
+                    let choices = source.supportsDriveEpisodes ? request.choices(in: video) : request.shares
+                    let preferred = DriveAccounts.shared.preferredShare(for: request, episode: episode)
+                    let play = SharePlayAttempt.permits(video: video, line: line, episode: episode, target: target)
+                    pendingDrive = (owner, DrivePresentation(share: preferred, shares: choices, target: target, play: play, video: video))
                 } else { failure = request.localizedDescription }
             } catch {
                 if !Task.isCancelled, token == expected, !useEmbeddedPlayer(episode) {

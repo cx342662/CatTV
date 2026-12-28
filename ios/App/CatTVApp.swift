@@ -44,7 +44,8 @@ private struct SourcePicker: View {
     let select: (SourceSite) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var localOnly = false
+    private enum Scope: Hashable { case focused, local, all }
+    @State private var chosenScope: Scope?
     @State private var onlyReturned = false
     @StateObject private var check = SourceCheck()
     @State private var browsing: SourceSite?
@@ -52,6 +53,11 @@ private struct SourcePicker: View {
     private func status(_ site: SourceSite) -> String {
         if site.isCompanion { return site.canLoadCatalog ? "安卓助手" : "待配对" }
         if let platform = site.platform { return platform.rawValue }
+        if site.drivePanel == .configuration { return "网盘授权" }
+        if site.isPythonSource {
+            if site.isPythonCatalog { return site.executionMode }
+            return site.pythonScriptURL(origin: library.collection.active?.origin) == nil ? "PY · 需兼容接口" : "PY · 待读取"
+        }
         if let action = site.localAction { return action.rawValue }
         if updatingCatPaw && site.isCatPawCandidate { return "正在读取猫源…" }
         if site.publicCSPHome != nil { return "网页入口" }
@@ -66,11 +72,26 @@ private struct SourcePicker: View {
         return site.canLoadCatalog ? "直连" : "待适配"
     }
 
+    private var scope: Scope {
+        if !library.focusedSources { return chosenScope == .local ? .local : .all }
+        return chosenScope ?? .focused
+    }
+
+    private var visibleSites: [SourceSite] {
+        switch scope {
+        case .all: return sites
+        case .local: return sites.filter {
+            !$0.isCompanion && ($0.canLoadCatalog || $0.nativePlugin || $0.localAction != nil || $0.publicCSPHome != nil)
+        }
+        case .focused: return sites.filter {
+            $0.isCatPawCatalog || $0.isPythonSource || $0.publicCSPHome != nil || $0.drivePanel != nil || $0.isDouban
+        }
+        }
+    }
+
     private var matches: [SourceSite] {
         let word = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return sites.filter { site in
-            let local = !site.isCompanion && (site.canLoadCatalog || site.nativePlugin || site.localAction != nil || site.publicCSPHome != nil)
-            guard !localOnly || local else { return false }
+        return visibleSites.filter { site in
             if onlyReturned && check.results[site.key]?.returnedItems != true { return false }
             return word.isEmpty || site.name.localizedCaseInsensitiveContains(word)
                 || site.key.localizedCaseInsensitiveContains(word) || status(site).localizedCaseInsensitiveContains(word)
@@ -81,19 +102,23 @@ private struct SourcePicker: View {
         NavigationStack {
             List {
                 LibraryShortcuts()
-                if !library.cspSources.isEmpty {
+                if scope != .focused && !library.cspSources.isEmpty {
                     NavigationLink("CSP 站点") { CSPCenter() }.accessibilityIdentifier("source-csp-center")
                 }
-                if sites.contains(where: { $0.nativePlugin || $0.localAction != nil }) {
-                    Picker("显示范围", selection: $localOnly) {
-                        Text("全部站点").tag(false)
-                        Text("无需助手").tag(true)
+                if library.focusedSources || sites.contains(where: { $0.nativePlugin || $0.localAction != nil }) {
+                    Picker("显示范围", selection: Binding(get: { scope }, set: { chosenScope = $0 })) {
+                        if library.focusedSources { Text(library.focusName).tag(Scope.focused) }
+                        Text("无需助手").tag(Scope.local)
+                        Text("全部站点").tag(Scope.all)
                     }.pickerStyle(.segmented)
                 }
-                if sites.contains(where: { $0.canLoadCatalog || $0.nativePlugin }) {
-                    SourceCheckBar(sites: sites, check: check, onlyReturned: $onlyReturned)
+                if visibleSites.contains(where: { $0.canLoadCatalog || $0.nativePlugin }) {
+                    SourceCheckBar(sites: visibleSites, check: check, onlyReturned: $onlyReturned)
                 }
-                if matches.isEmpty { Text("没有匹配的影视源").foregroundStyle(.secondary) }
+                if scope == .focused && updatingCatPaw { ProgressView("正在读取猫源目录") }
+                if matches.isEmpty && !(scope == .focused && updatingCatPaw) {
+                    Text("没有匹配的影视源").foregroundStyle(.secondary)
+                }
                 ForEach(matches) { site in
                     Button {
                         if site.publicCSPHome != nil { browsing = site }
@@ -124,8 +149,9 @@ private struct SourcePicker: View {
                         }
                 }
             }
-            .navigationTitle("影视源（\(sites.count)）").navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索全部影视源")
+            .navigationTitle("影视源（\(visibleSites.count)）").navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索影视源")
+            .onChange(of: scope) { _ in check.cancel(); onlyReturned = false }
             .toolbar { Button("关闭") { dismiss() }.accessibilityIdentifier("source-close") }
             .sheet(item: $browsing) { site in
                 if let url = site.cspBrowseHome {
@@ -323,8 +349,11 @@ struct RootView: View {
                          updatingCatPaw: library.updatingCatPaw, inspect: { configureSite = $0 }) { pendingSite = $0 }
         }
         .sheet(item: $library.pluginToInspect) { site in
-            if site.localAction == .shares {
-                NavigationStack { DriveCenter().toolbar { Button("关闭") { library.pluginToInspect = nil } } }
+            if let panel = site.drivePanel {
+                NavigationStack {
+                    DriveCenter(panel: panel)
+                        .toolbar { Button("关闭") { library.pluginToInspect = nil } }
+                }
             } else if let action = site.localAction {
                 LocalSourceView(site: site, action: action)
             } else {
@@ -444,10 +473,19 @@ struct ConfigurationView: View {
                     }.accessibilityLabel(choice.name)
                 }
                 Button("手动新增") { editor = nil; showEditor = true }
-                Button("导入配置文件") { addressFocused = false; showFileImporter = true }
+                Button {
+                    addressFocused = false
+                    showFileImporter = true
+                } label: {
+                    HStack {
+                        Text("导入配置文件")
+                        Spacer()
+                        Text("JSON / PY").font(.caption).foregroundStyle(.secondary)
+                    }
+                }.disabled(library.importing)
                 Button("扫描二维码") { showScanner = true }
                 NavigationLink {
-                    DriveCenter()
+                    DriveCenter(panel: .configuration)
                 } label: {
                     Label("网盘授权与我的文件", systemImage: "icloud")
                 }.accessibilityIdentifier("configuration-drive-center")
@@ -528,10 +566,9 @@ struct ConfigurationView: View {
                     }.accessibilityIdentifier("app-build")
                 }
             }
-            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.json, .plainText, .data]) { result in
-                switch result {
-                case .success(let url): Task { await library.importFile(url) }
-                case .failure(let error): library.error = error.localizedDescription
+            .sheet(isPresented: $showFileImporter) {
+                ConfigurationFilePicker(presented: $showFileImporter) { url in
+                    Task { await library.importFile(url) }
                 }
             }
             .sheet(isPresented: $showEditor) { ConfigurationEditor(document: editor) }
@@ -687,13 +724,13 @@ struct VideoDetails: View {
         if biliDetailFailed { Text("暂时无法加载选集，可以尝试平台播放器。").font(.footnote).foregroundStyle(.secondary) }
         if let chooser { chooser }
         if let video, !video.cloudShares.isEmpty {
-            if video.firstFeature == nil && chooser == nil {
-                CloudFeaturePlay(item: video)
-            }
             DriveOptions(links: video.cloudShares, playing: $expanded, source: source, video: video, resolve: { match in
                 guard let source else { return }
                 play(video, source: source, line: match.line, episode: match.episode)
             })
+            if video.firstFeature == nil && chooser == nil {
+                CloudFeaturePlay(item: video)
+            }
         }
         VStack(alignment: .leading, spacing: 8) {
             Text((video ?? summary).name).font(.title3.bold())
@@ -803,8 +840,8 @@ struct VideoDetails: View {
                 }
             }
         }.fullScreenCover(isPresented: $expanded, onDismiss: presentResolvedShare) { ExpandedPlayer() }
-        .fullScreenCover(item: $resolvedShare) { route in DriveSheet(share: route.share, choices: route.shares, target: route.target) }
-        .onChange(of: playback.pendingDrive?.share) { _ in presentResolvedShare() }
+        .fullScreenCover(item: $resolvedShare) { route in DriveSheet(route: route) }
+        .onChange(of: playback.pendingDrive?.route.id) { _ in presentResolvedShare() }
         .onChange(of: info.selected) { _ in lineIndex = 0 }
         .task(id: [detailSource.map(LibraryIdentity.source), video?.id]) {
             if let video {

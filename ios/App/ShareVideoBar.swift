@@ -6,11 +6,12 @@ struct ShareVideoStatus: Equatable {
     let elapsed: Double
     let duration: Double
     let speed: Double
+    let presented: Bool
 }
 
 @MainActor
 enum ShareVideoControl {
-    enum Action: String { case inspect, toggle, seek, speed, fullscreen }
+    enum Action: String { case inspect, start, toggle, seek, speed, fullscreen }
 
     private static let action = #"""
     if (location.href !== expected || !document.body || document.querySelector('input[type=password]')) return null;
@@ -22,6 +23,31 @@ enum ShareVideoControl {
     });
     if (videos.length !== 1) return null;
     const video = videos[0];
+    // Only a callback from the visible video counts as a presented frame.
+    // The element and its URL never leave the isolated WebKit world.
+    const listing = globalThis.catTVListing;
+    if (listing?.openedVideo === expected && video.requestVideoFrameCallback) {
+      if (listing.output?.element !== video) {
+        const output = {element:video,presented:false};
+        listing.output = output;
+        video.requestVideoFrameCallback((_time,frame)=>{
+          if (frame.presentedFrames>0 && frame.width>0 && frame.height>0) output.presented=true;
+        });
+        video.addEventListener('emptied',()=>{
+          if (listing.output===output) listing.output=null;
+        },{once:true});
+      }
+    }
+    if (op === 'start') {
+      // Never toggle an already playing video, start a muted ad, or
+      // dismiss a provider's login, transfer, or subscription prompt.
+      if (document.visibilityState !== 'visible' || globalThis.catTVListing?.openedVideo !== expected ||
+          globalThis.catTVListing.interacted ||
+          video.ended || video.muted || video.mediaKeys || video.closest('[aria-hidden="true"],[aria-disabled="true"]') ||
+          document.querySelector('dialog[open], [aria-modal="true"], input[type="password"]') ||
+          getComputedStyle(video).opacity === '0') return null;
+      if (video.paused) await video.play();
+    }
     if (op === 'fullscreen') {
       if (video.webkitEnterFullscreen && video.readyState > 0) video.webkitEnterFullscreen();
       else if (video.requestFullscreen) await video.requestFullscreen();
@@ -34,7 +60,9 @@ enum ShareVideoControl {
       video.currentTime = Math.max(0, Math.min(video.duration, value));
     }
     if (op === 'speed' && value >= 0.5 && value <= 3) video.playbackRate = value;
-    return {paused: video.paused, elapsed: video.currentTime || 0,
+    const presented = listing?.openedVideo === expected && listing.output?.element === video &&
+        listing.output.presented && video.readyState>=2 && video.videoWidth>0;
+    return {paused: video.paused, elapsed: video.currentTime || 0, presented:!!presented,
             duration: Number.isFinite(video.duration) ? video.duration : 0, speed: video.playbackRate};
     """#
 
@@ -47,7 +75,7 @@ enum ShareVideoControl {
                     guard let item = try result.get() as? [String: Any], let paused = item["paused"] as? Bool,
                           let elapsed = item["elapsed"] as? Double, let duration = item["duration"] as? Double,
                           let speed = item["speed"] as? Double else { continuation.resume(returning: nil); return }
-                    continuation.resume(returning: ShareVideoStatus(paused: paused, elapsed: elapsed, duration: duration, speed: speed))
+                    continuation.resume(returning: ShareVideoStatus(paused: paused, elapsed: elapsed, duration: duration, speed: speed, presented: item["presented"] as? Bool ?? false))
                 } catch { continuation.resume(throwing: error) }
             }
         }

@@ -32,24 +32,31 @@ public struct LiveSource: Identifiable, Sendable {
 public enum LiveCatalog {
     public static func sources(_ values: [JSONValue], baseURL: URL? = nil) -> [LiveSource] {
         values.enumerated().compactMap { index, value in
-            guard case .object(let object) = value else { return nil }
+            let object: [String: JSONValue]
+            switch value {
+            case .string(let raw): object = ["url": .string(raw)]
+            case .object(let fields): object = fields
+            default: return nil
+            }
             let name = object["name"]?.text ?? object["group"]?.text ?? "线路\(index + 1)"
             let headers = readHeaders(object)
             let channels: [LiveChannel]
             if let rawChannels = object["channels"], case .array(let entries) = rawChannels { channels = inlineChannels(entries, group: name, headers: headers) }
             else { channels = [] }
-            let address = object["url"]?.text.flatMap { URL(string: $0, relativeTo: baseURL)?.absoluteURL.absoluteString }
+            let address = object["url"]?.text.flatMap { try? ConfigurationImport.address($0, relativeTo: baseURL).absoluteString }
+            guard address != nil || !channels.isEmpty else { return nil }
             return LiveSource(name: name, address: address, channels: channels, headers: headers, epg: object["epg"]?.text)
         }
     }
     private static func readHeaders(_ object: [String: JSONValue]) -> [String: String] {
         var result: [String: String] = [:]
-        if let value = object["header"], case .object(let headers) = value {
+        for field in ["header", "headers"] {
+            guard case .object(let headers) = object[field] else { continue }
             for (name, value) in headers {
-                if let text = value.text, HeaderPolicy.isSendable(name: name, value: text) { result[name] = text }
+                if let text = value.text { MediaPolicy.put(name, text, into: &result) }
             }
         }
-        if let ua = object["ua"]?.text, HeaderPolicy.isSendable(name: "User-Agent", value: ua) { result["User-Agent"] = ua }
+        if let ua = object["ua"]?.text { MediaPolicy.put("User-Agent", ua, into: &result) }
         return result
     }
     private static func inlineChannels(_ values: [JSONValue], group: String, headers: [String: String]) -> [LiveChannel] {
@@ -64,21 +71,23 @@ public enum LiveCatalog {
             return LiveChannel(name: name, group: object["group"]?.text ?? group, logo: object["logo"]?.text, epgID: object["epg"]?.text, streams: streams)
         }
     }
-    private static func stream(_ input: String, headers: [String: String]) -> LiveStream? {
-        let parts = input.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "|", maxSplits: 1)
-        guard let address = parts.first.map(String.init), let url = URL(string: address), url.scheme != nil else { return nil }
-        var result = headers
+    private static func stream(_ input: String, headers: [String: String], playlist: URL? = nil) -> LiveStream? {
+        let parts = input.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let address = parts.first.map(String.init), !address.isEmpty,
+              let url = URL(string: address, relativeTo: playlist)?.absoluteURL, url.scheme != nil,
+              url.user == nil, url.password == nil else { return nil }
+        var result = playlist.map { MediaPolicy.fields(headers, from: $0, to: url) } ?? headers
         if parts.count > 1 {
             for entry in parts[1].split(separator: "&") {
                 let pair = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
                 if pair.count == 2 {
                     let key = String(pair[0]).removingPercentEncoding ?? String(pair[0])
                     let value = String(pair[1]).removingPercentEncoding ?? String(pair[1])
-                    if HeaderPolicy.isSendable(name: key, value: value) { result[key] = value }
+                    MediaPolicy.put(key, value, into: &result)
                 }
             }
         }
-        return LiveStream(address: address, headers: result)
+        return LiveStream(address: url.absoluteString, headers: result)
     }
     public static func decodeText(_ data: Data) throws -> String {
         if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]), let decoded = String(data: data, encoding: .utf16) { return decoded }
@@ -87,21 +96,31 @@ public enum LiveCatalog {
         guard let decoded = String(data: data, encoding: legacy) else { throw SourceError.invalidConfiguration("直播列表编码无法识别") }
         return decoded
     }
-    public static func parse(_ text: String, source: LiveSource) throws -> [LiveChannel] {
+    public static func parse(_ text: String, source: LiveSource, responseURL: URL? = nil) throws -> [LiveChannel] {
+        let original = source.address.flatMap { URL(string: $0) }
+        let playlist = responseURL ?? original
+        let inherited = playlist.map { MediaPolicy.fields(source.headers, from: original, to: $0) } ?? source.headers
         let text = text.replacingOccurrences(of: "\u{FEFF}", with: "")
         let m3u = text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U")
+        // A media/master manifest is one channel. Do not promote its
+        // relative segments or variants to independent stations.
+        if m3u, let original,
+           text.contains("\n#EXT-X-TARGETDURATION:") || text.contains("\n#EXT-X-STREAM-INF:") {
+            let live = LiveStream(address: original.absoluteString, headers: source.headers)
+            return [LiveChannel(name: source.name, group: "默认", logo: nil, epgID: nil, streams: [live])]
+        }
         let attributes = try NSRegularExpression(pattern: #"([\w-]+)="([^"]*)""#)
         var group = "默认"
         var name: String?
         var metadata: [String: String] = [:]
-        var headers = source.headers
+        var headers = inherited
         var channels: [LiveChannel] = []
         for raw in text.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty { continue }
             if m3u {
                 if line.hasPrefix("#EXTINF:") {
-                    metadata = [:]; headers = source.headers
+                    metadata = [:]; headers = inherited
                     for match in attributes.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
                         if let key = Range(match.range(at: 1), in: line), let value = Range(match.range(at: 2), in: line) { metadata[String(line[key])] = String(line[value]) }
                     }
@@ -112,9 +131,9 @@ public enum LiveCatalog {
                     let pair = line.dropFirst(11).split(separator: "=", maxSplits: 1)
                     if pair.count == 2 {
                         let key = pair[0] == "http-user-agent" ? "User-Agent" : pair[0] == "http-referrer" ? "Referer" : ""
-                        if HeaderPolicy.isSendable(name: key, value: String(pair[1])) { headers[key] = String(pair[1]) }
+                        MediaPolicy.put(key, String(pair[1]), into: &headers)
                     }
-                } else if !line.hasPrefix("#"), let media = stream(line, headers: headers) {
+                } else if !line.hasPrefix("#"), let media = stream(line, headers: headers, playlist: playlist) {
                     let title = name.flatMap { $0.isEmpty ? nil : $0 } ?? metadata["tvg-name"] ?? media.address
                     channels.append(LiveChannel(name: title, group: group, logo: metadata["tvg-logo"], epgID: metadata["tvg-id"], streams: [media]))
                     name = nil
@@ -124,7 +143,11 @@ public enum LiveCatalog {
                 let rest = String(line[line.index(after: comma)...]).trimmingCharacters(in: .whitespaces)
                 if rest == "#genre#" { group = title }
                 else {
-                    let streams = rest.components(separatedBy: "#").compactMap { stream($0, headers: source.headers) }
+                    let streams = rest.components(separatedBy: "#").compactMap { item -> LiveStream? in
+                        let raw = item.trimmingCharacters(in: .whitespaces)
+                        guard raw.hasPrefix(".") || raw.hasPrefix("/") || raw.contains("://") else { return nil }
+                        return stream(raw, headers: inherited, playlist: playlist)
+                    }
                     if !streams.isEmpty { channels.append(LiveChannel(name: title, group: group, logo: nil, epgID: nil, streams: streams)) }
                 }
             }
@@ -148,10 +171,10 @@ public actor LiveRepository {
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
         for (name, value) in source.headers { request.setValue(value, forHTTPHeaderField: name) }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: MediaRedirectPolicy())
         guard let response = response as? HTTPURLResponse else { throw SourceError.invalidURL }
         guard (200..<300).contains(response.statusCode) else { throw SourceError.httpStatus(response.statusCode) }
         let text = try LiveCatalog.decodeText(data)
-        return try LiveCatalog.parse(text, source: source)
+        return try LiveCatalog.parse(text, source: source, responseURL: response.url)
     }
 }

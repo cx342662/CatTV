@@ -46,8 +46,19 @@ extension SourceSite {
         type == 4 && !isDirectoryFeed && !isCatPawDirectory && !isHuBan && !isDouban && !hasBiliPlayer
     }
 
+    public var supportsDriveEpisodes: Bool {
+        isCatPawDirectory || isCatPawServer || (isPythonCatalog && usesPlayerEndpoint)
+    }
+
     public var executionMode: String {
         if isCompanion { return "已配对助手" }
+        if drivePanel == .configuration { return "本机网盘授权" }
+        if drivePanel == .files { return "本机网盘入口" }
+        if hasPythonPlan { return "PY · 原生 HTTP 规则" }
+        if isPythonCatalog {
+            if isCatPawServer { return "PY · 猫源 HTTP" }
+            return type == 4 ? "PY · 扩展 HTTP" : (type == 0 ? "PY · XML 接口" : "PY · JSON 接口")
+        }
         if isCatPawServer { return "猫爪 HTTP" }
         if isDirectoryFeed { return "原生目录" }
         if isCatPawDirectory { return "猫源原生适配" }
@@ -76,6 +87,9 @@ extension CatalogRepository: SourceRuntime {
             throw SourceError.invalidConfiguration("此站点要求插件的 proxyLocal，通用 HTTP 代理不能代替插件运行时。")
         }
         if operation == .homeVideoContent {
+            if site.pythonHomeVideos {
+                return try await pythonReply(operation, site: site, parameters: parameters, trace: trace)
+            }
             throw SourceError.invalidConfiguration("此接口仅支持首页合并返回，不提供独立的 homeVideoContent。")
         }
         if operation == .initialize {

@@ -11,6 +11,7 @@ struct QuickPlay {
 
     static func preferred(_ results: [SearchSourceResult], siteKey: String? = nil, history: UserLibrary) -> QuickPlay? {
         var first: QuickPlay?
+        var directory: QuickPlay?
         var share: QuickPlay?
         var recent: (pick: QuickPlay, date: Date)?
         for result in results where siteKey == nil || result.id == siteKey {
@@ -31,13 +32,16 @@ struct QuickPlay {
                     }
                 }
                 guard let initial = video.firstFeature else {
-                    if share == nil, result.videos.count == 1, let match = video.singleSiteShare(for: site) {
+                    if share == nil, result.videos.count == 1, let match = DriveAccounts.shared.preferredSiteShare(for: video, site: site) {
                         share = QuickPlay(site: site, video: video, line: match.line, episode: match.episode, seconds: 0)
                     }
                     continue
                 }
-                if first == nil {
-                    first = QuickPlay(site: site, video: video, line: initial.line, episode: initial.episode, seconds: 0)
+                let initialPick = QuickPlay(site: site, video: video, line: initial.line, episode: initial.episode, seconds: 0)
+                if result.isDriveDirectory {
+                    if directory == nil { directory = initialPick }
+                } else if first == nil {
+                    first = initialPick
                 }
                 guard let entry = saved,
                       recent.map({ entry.updatedAt > $0.date }) ?? true,
@@ -48,7 +52,7 @@ struct QuickPlay {
                 recent = (pick, entry.updatedAt)
             }
         }
-        return recent?.pick ?? first ?? share
+        return recent?.pick ?? first ?? share ?? directory
     }
 
     func start(owner: UUID, routes: FeatureRoutes, library: LibraryModel, history: UserLibrary, playback: PlaybackModel) {
@@ -86,7 +90,8 @@ struct QuickPlayButton: View {
         VStack(spacing: 0) {
             if let pick = QuickPlay.preferred(routes.choices, siteKey: siteKey, history: history) {
                 let percent = history.percent(source: pick.site, video: pick.video, episode: pick.episode)
-                let title = CloudShare(pick.episode.address) == nil ? "播放正片" : "尝试站内播放"
+                let unverified = pick.site.isCatPawDirectory || CloudShare(pick.episode.address) != nil
+                let title = unverified ? "尝试站内播放" : "播放正片"
                 Button {
                     pick.start(owner: owner, routes: routes, library: library, history: history, playback: playback)
                     expanded = true

@@ -16,6 +16,72 @@ final class CatPawTests: XCTestCase {
         }
     }
 
+    func testStandaloneDriveActionsRecognizeQuotedAndSpacedKeys() async throws {
+        let script = #"""
+        ["/spider/", "/config", { "key" : "mypan" }, { key : 'douban' },
+          { key: 'huban', name: 'Catalog', defaultSite: 'https://catalog.invalid/' }]
+        """#
+        let url = entry.deletingPathExtension()
+        let directory = try await CatPawDirectory.resolve(url, input: Data(script.utf8)) { _,_ in
+            throw SourceError.invalidURL
+        }
+        let data = try directory.configurationData()
+        let sites = try SourceConfiguration.decode(data).sites
+        XCTAssertTrue(sites.contains(where: \.isDouban))
+        XCTAssertEqual(sites.compactMap(\.drivePanel), [.configuration, .files])
+        XCTAssertEqual(sites.filter(\.isCatPawCatalog).map(\.key), ["catpaw.huban"])
+    }
+
+    func testOfflineIndexAddsLocalSettingsOnceWithoutRewritingSubscription() throws {
+        let raw = #"{"catpawSchema":6,"sites":[{"key":"catpaw.pianku","type":3,"api":"catpaw:pianku","ext":{"catpawHomes":["https://catalog.invalid/"]}},{"key":"catpaw.mypan","type":3,"api":"csp_MyPanGuard","searchable":0}]}"#
+        let saved = try ConfigurationDocument(name: "cached", origin: entry, data: Data(raw.utf8))
+        for _ in 0..<2 {
+            let config = try saved.configuration()
+            XCTAssertEqual(config.sites.compactMap(\.drivePanel), [.configuration, .files])
+            XCTAssertEqual(config.sites.last?.key, "catpaw.mypan")
+            XCTAssertFalse(config.sites[1].permitsSearch)
+        }
+        XCTAssertEqual(saved.data, Data(raw.utf8))
+    }
+
+    func testWrappedServiceKeepsOnlySameOriginActionsAndPlayableSites() throws {
+        let origin = try XCTUnwrap(URL(string: "https://host.invalid/config"))
+        let raw = #"""
+        {"code":200,"data":{"video":{"sites":[
+          {"key":"drive","api":"/spider/mypan/3","indexs":1},
+          {"key":"config","api":"/spider/panconfig/3","indexs":true},
+          {"key":"other","api":"https://foreign.invalid/spider/test/3"},
+          {"key":"movie","api":"/spider/huban/3"}
+        ]}}}
+        """#
+        let prepared = try ConfigurationImport.prepare(Data(raw.utf8), origin: origin)
+        let sites = try SourceConfiguration.decode(prepared.data, baseURL: origin).sites
+        XCTAssertEqual(sites.map(\.key), ["drive", "config", "movie"])
+        XCTAssertEqual(sites.compactMap(\.drivePanel), [.files, .configuration])
+        XCTAssertEqual(sites.filter(\.isCatPawCatalog).map(\.key), ["movie"])
+        let denied = raw.replacingOccurrences(of: "200", with: "403")
+        XCTAssertThrowsError(try ConfigurationImport.prepare(Data(denied.utf8), origin: origin))
+        let innerDenied = raw.replacingOccurrences(of: #""video":{"sites""#, with: #""video":{"success":false,"sites""#)
+        XCTAssertThrowsError(try ConfigurationImport.prepare(Data(innerDenied.utf8), origin: origin))
+    }
+
+    func testFlatServerMyPanOpensLocalActionsAndDoesNotInheritModuleCredentials() throws {
+        let origin = try XCTUnwrap(URL(string: "https://host.invalid/config"))
+        let raw = #"""
+        {"sites":[
+          {"key":"files","api":"/spider/mypan/3","indexs":"1","headers":{"Cookie":"test=fixture"}},
+          {"key":"movie","api":"/spider/films/3","type":4}
+        ]}
+        """#
+        let prepared = try ConfigurationImport.prepare(Data(raw.utf8), origin: origin)
+        let doc = try ConfigurationDocument(name: "server", origin: origin, data: prepared.data)
+        let sites = try doc.configuration().sites
+        XCTAssertEqual(sites.compactMap(\.drivePanel), [.configuration, .files])
+        XCTAssertEqual(sites.filter(\.isCatPawCatalog).map(\.key), ["movie"])
+        XCTAssertTrue(sites.filter { $0.drivePanel != nil }.allSatisfy { $0.headers.isEmpty && $0.ext == nil })
+        XCTAssertNil(CatPawAPI.localAction(["key":"files","api":"https://foreign.invalid/spider/mypan/3","indexs":1], origin: origin))
+    }
+
     private func loader() -> [String: Data] {
         let code = Data("const CONFIG_URL = 'https://feed.invalid/settings'; module.exports = catpaw".utf8)
         let bundle = Data(#"["/spider/","/config","https://info.invalid/ioswex.txt",{key:"douban"},{key:"mypan"}]"#.utf8)
@@ -61,8 +127,10 @@ final class CatPawTests: XCTestCase {
         XCTAssertFalse(raw.contains("127.0.0.1"))
         XCTAssertFalse(raw.contains("module.exports"))
         let config = try SourceConfiguration.decode(ConfigurationImport.prepare(data, origin: entry).data, baseURL: entry)
-        XCTAssertEqual(config.sites.count, 5)
+        XCTAssertEqual(config.sites.count, 6)
         XCTAssertTrue(config.sites[0].isDouban)
+        XCTAssertEqual(config.sites.compactMap(\.drivePanel), [.configuration, .files])
+        XCTAssertEqual(config.sites.filter { $0.drivePanel != nil }.map(\.key), ["catpaw.panconfig","catpaw.mypan"])
         XCTAssertEqual(config.sites.filter(\.canLoadCatalog).count, 3)
         XCTAssertTrue(config.sites.contains(where: \.catPawHasEpisodes))
         let origin = URL(string: "https://feed.invalid/films.json")!

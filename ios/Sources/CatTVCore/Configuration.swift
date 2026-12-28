@@ -107,7 +107,13 @@ public struct SourceConfiguration: Codable, Equatable, Sendable {
                 configuration.sites[index].ext = .object(["format": .string("catpaw-http")])
             }
             if let direct = configuration.sites[index].directCatalog(baseURL: baseURL) {
+                let fromPython = configuration.sites[index].isPythonSource
                 configuration.sites[index] = direct
+                if fromPython { configuration.sites[index].pythonOrigin = true }
+            }
+            let resolved = configuration.sites[index]
+            if resolved.hasPythonPlan {
+                _ = try PythonSpiderPlan(site: resolved, origin: baseURL)
             }
             if configuration.sites[index].isHuBan {
                 if let home = configuration.sites[index].huBanHome {
@@ -126,6 +132,9 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
     public var api: String
     // Ephemeral transport namespace. Never serialize account/session state.
     var catPawScope: UUID? = nil
+    // Derived from the original subscription on every load, never trusted
+    // as a user-supplied capability flag.
+    var pythonOrigin = false
     public var header: [String: JSONValue]?
     public var ext: JSONValue?
     public var playUrl: String?
@@ -231,6 +240,9 @@ public actor ConfigurationRepository {
     }
 
     public func loadSubscription(from url: URL) async throws -> Data {
+        if url.pathExtension.lowercased() == "py" {
+            return try await PythonSpiderPlan.load(url)
+        }
         if url.path.lowercased().hasSuffix(".js.md5") {
             return try await CatPawDirectory.load(url).configurationData()
         }

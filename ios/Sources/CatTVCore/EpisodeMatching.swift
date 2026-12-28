@@ -27,6 +27,8 @@ public extension PlaybackLine {
         }
     }
 
+    static func isMovieFeatureLabel(_ name: String) -> Bool { identifier(name) == "film:main" }
+
     private static func identifier(_ name: String) -> String {
         let text = name.folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "zh_CN"))
             .filter { !$0.isWhitespace }

@@ -14,6 +14,18 @@ struct FeatureResults: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var attempt: UUID?
 
+    // Only these title/year-matched editions share the chart's cover.
+    // Keep the original site for this request. Never forward an edition’s
+    // cookies or custom headers to the chart image server.
+    private var chartCover: ChartCover? {
+        guard let chart, chart.isDouban else { return nil }
+        let address = routes.metadata?.poster.isEmpty == false ? (routes.metadata?.poster ?? "") : item.poster
+        guard let url = URL(string: address), url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil, url.port == nil,
+              url.host?.lowercased().hasSuffix(".doubanio.com") == true else { return nil }
+        return ChartCover(address: address, source: chart)
+    }
+
     private func search() {
         guard attempt != routes.attempt else { return }
         searchTask?.cancel()
@@ -77,9 +89,9 @@ struct FeatureResults: View {
                                 ForEach(routes.choices.filter { selection == nil || $0.id == selection }) { result in
                                     ForEach(result.videos) { video in
                                         NavigationLink {
-                                            EditionDetail(item: video, site: result.site, routes: routes)
+                                            EditionDetail(item: video, site: result.site, routes: routes, chartCover: chartCover)
                                         } label: {
-                                            FeatureRow(video: video, site: result.site)
+                                            FeatureRow(video: video, site: result.site, chartCover: chartCover)
                                         }.buttonStyle(.plain)
                                             .accessibilityIdentifier("version-" + result.id + "-" + video.id)
                                     }
@@ -117,16 +129,19 @@ struct FeatureResults: View {
 private struct FeatureRow: View {
     let video: Video
     let site: SourceSite
+    let chartCover: ChartCover?
 
     var body: some View {
         HStack(spacing: 10) {
-            SearchPoster(address: video.poster, site: site)
+            SearchPoster(address: video.poster, site: site, chartCover: chartCover)
                 .frame(width: 72, height: 104).clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 6) {
                 Text(video.name).font(.headline).lineLimit(2)
                 let lines = video.lines.filter { !$0.featureEpisodes.isEmpty }
                 let count = lines.map { $0.featureEpisodes.count }.max() ?? 0
-                let note = count == 0 ? "\(video.cloudShares.count) 个网盘分享" : "\(lines.count) 条线路 · \(count) 集"
+                let shares = video.cloudShares.count
+                let note = count == 0 ? "\(shares) 个网盘分享" :
+                    "\(lines.count) 条线路 · \(count) 集" + (shares > 0 ? " · \(shares) 个分享" : "")
                 Text(note).font(.subheadline).lineLimit(2)
                     .foregroundStyle(count > 0 ? Color.accentColor : Color.secondary)
                 if !video.remarks.isEmpty {

@@ -49,6 +49,7 @@ public struct CatalogIndex: Sendable {
             target.name = source.name
             target.searchable = .number(source.permitsSearch && target.permitsSearch ? 1 : 0)
             target.catPawScope = source.catPawScope
+            if source.isPythonSource { target.pythonOrigin = true }
             return (source, target)
         }
     }

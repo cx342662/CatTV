@@ -12,6 +12,7 @@ final class CSPWebSession: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var links = [CloudShare]()
     @Published private(set) var canGoBack = false
     @Published private(set) var notice: String?
+    private(set) var playSelected = false
     @Published var selected: CloudShare?
     @Published var media: ResolvedPlayback?
 
@@ -47,8 +48,11 @@ final class CSPWebSession: NSObject, ObservableObject, WKNavigationDelegate {
         if failed { notice = "无法打开此视频，请检查站点是否允许直接播放。" }
     }
 
-    func choose(_ share: CloudShare) {
+    func choose(_ share: CloudShare, play: Bool = false) {
         web.pauseAllMediaPlayback(completionHandler: nil)
+        // Ordinary page links remain browse-only. Require a CatTV play gesture
+        // and a share from this page before requesting automatic selection.
+        playSelected = play && links.contains(share)
         selected = share
     }
 
@@ -140,6 +144,7 @@ struct CSPWebsite: View {
     let home: URL
     let title: String
     @StateObject private var session = CSPWebSession()
+    @ObservedObject private var accounts = DriveAccounts.shared
     @EnvironmentObject private var playback: PlaybackModel
     @State private var playing = false
 
@@ -159,9 +164,21 @@ struct CSPWebsite: View {
             if !session.links.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
-                        ForEach(Array(session.links.enumerated()), id: \.offset) { index, link in
-                            Button("\(link.provider.rawValue) \(index + 1)") { session.choose(link) }
-                                .buttonStyle(.borderedProminent)
+                        ForEach(accounts.ordered(session.links)) { link in
+                            let canPlay = accounts.enabled(link.provider)
+                            Button {
+                                guard session.links.contains(link) else { return }
+                                if canPlay {
+                                    playback.stop()
+                                    playback.beginSharePlayback(link.provider)
+                                }
+                                session.choose(link, play: canPlay)
+                            } label: {
+                                Label(link.lineLabel(in: session.links), systemImage: canPlay ? "play.fill" : "icloud")
+                            }.buttonStyle(.borderedProminent)
+                                .contextMenu {
+                                    Button("在网盘官网查看") { session.choose(link) }
+                                }
                         }
                     }.padding(.horizontal)
                 }
@@ -183,7 +200,7 @@ struct CSPWebsite: View {
         }
         .fullScreenCover(isPresented: $playing, onDismiss: { playback.stop() }) { ExpandedPlayer() }
         .fullScreenCover(item: $session.selected) { share in
-            DriveSheet(share: share, choices: session.links)
+            DriveSheet(share: share, choices: session.links, play: session.playSelected)
         }
     }
 }

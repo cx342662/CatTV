@@ -7,6 +7,19 @@ struct DriveVisit: Identifiable {
     let provider: CloudShare.Provider
     let desktop: Bool
 
+    @MainActor
+    func webConfiguration(using accounts: DriveAccounts) -> WKWebViewConfiguration {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = accounts.store(for: provider)
+        // A saved login, its files and the corresponding share should use
+        // the same website variant. A temporary file visit keeps mobile mode.
+        config.defaultWebpagePreferences.preferredContentMode =
+            (desktop || accounts.enabled(provider)) ? .desktop : .recommended
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = .all
+        return config
+    }
+
     var origin: URL {
         let site: String
         switch provider {
@@ -33,12 +46,7 @@ private final class FilePortal: NSObject, ObservableObject, WKNavigationDelegate
 
     init(_ visit: DriveVisit) {
         self.visit = visit
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = DriveAccounts.shared.store(for: visit.provider)
-        config.defaultWebpagePreferences.preferredContentMode = visit.desktop ? .desktop : .recommended
-        config.allowsInlineMediaPlayback = true
-        config.mediaTypesRequiringUserActionForPlayback = .all
-        view = WKWebView(frame: .zero, configuration: config)
+        view = WKWebView(frame: .zero, configuration: visit.webConfiguration(using: .shared))
         super.init()
         view.navigationDelegate = self
         view.allowsBackForwardNavigationGestures = true

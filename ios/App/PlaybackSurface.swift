@@ -156,6 +156,14 @@ struct PlaybackRetry: View {
             HStack(spacing: 12) {
                 Button { playback.retry() } label: { Label("重试", systemImage: "arrow.clockwise") }
                     .buttonStyle(.borderedProminent).accessibilityIdentifier("retry-playback")
+                let shares = DriveAccounts.shared.ordered(playback.retryShares)
+                if !shares.isEmpty {
+                    Menu("网盘线路") {
+                        ForEach(shares) { share in
+                            Button(share.lineLabel(in: shares)) { playback.selectRetryShare(share) }
+                        }
+                    }.buttonStyle(.bordered).accessibilityIdentifier("retry-drive-options")
+                }
                 Button("关闭") { playback.stop() }.buttonStyle(.bordered)
             }
         }.foregroundStyle(.white).padding(12)

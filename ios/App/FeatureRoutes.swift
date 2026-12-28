@@ -49,15 +49,13 @@ final class FeatureRoutes: ObservableObject {
                 self.total = max(self.total, self.checked)
                 if result.failure != nil { self.failures += 1 }
                 guard !result.videos.isEmpty, !self.choices.contains(where: { $0.id == result.id }) else { return }
-                let direct = result.videos.contains { $0.firstFeature != nil }
-                if direct, let index = self.choices.firstIndex(where: { entry in
-                    !entry.videos.contains { $0.firstFeature != nil }
-                }) {
+                let priority = result.playbackPriority
+                if let index = self.choices.firstIndex(where: { $0.playbackPriority > priority }) {
                     self.choices.insert(result, at: index)
                 } else {
                     self.choices.append(result)
                 }
-                if direct && self.selected == nil && !self.manual &&
+                if priority < (self.selected?.playbackPriority ?? 3) && !self.manual &&
                     playback.activeLineID == nil && playback.embeddedURL == nil {
                     self.selected = result
                 }
@@ -166,7 +164,7 @@ struct FilmSources: View {
     private func searchSaved() {
         sources = library.featureSources()
         guard !sources.isEmpty || library.discoveringSources else {
-            problem = "没有可搜索的点播源，请连接插件助手或添加可访问的接口。"
+            problem = library.focusedSources ? "当前\(library.focusName)没有可搜索的站点，请检查搜索来源或更新目录。" : "没有可搜索的点播源，请连接插件助手或添加可访问的接口。"
             return
         }
         problem = nil
@@ -234,7 +232,7 @@ struct FilmSources: View {
                     }.padding(.vertical, 3)
                 }
             }
-            if unpaired > 0 && routes.choices.isEmpty {
+            if !library.focusedSources && unpaired > 0 && routes.choices.isEmpty {
                 NavigationLink("管理 CSP 站点") { CSPCenter().onDisappear { routes.retry() } }
                 Text("另有 \(unpaired) 个站点需要安卓插件。用 CatTV 连接助手打开相同配置，扫码后自动重新找片。")
                     .font(.footnote).foregroundStyle(.secondary)

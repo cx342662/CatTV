@@ -9,15 +9,30 @@ public enum LocalSourceAction: String, Sendable {
     case catalog = "添加采集接口"
 }
 
+public enum DrivePanel: Sendable, Equatable {
+    case configuration, files
+}
+
 public extension SourceSite {
+    // Resolve the original subscription row, never a display name, key or
+    // arbitrary ext URL. A local panel does not execute the Android spider.
+    var drivePanel: DrivePanel? {
+        guard type == 3 else { return nil }
+        switch api.lowercased() {
+        case "csp_panconfigguard", "csp_panconfig": return .configuration
+        case "csp_mypanguard", "csp_mypan", "csp_fakeai115shareguard": return .files
+        default: return nil
+        }
+    }
+
     var localAction: LocalSourceAction? {
         guard type == 3 else { return nil }
+        if drivePanel != nil { return .shares }
         switch api.lowercased() {
         case "csp_alistguard", "csp_alist": return .alist
         case "csp_embyguard", "csp_embydiyguard", "csp_emby", "csp_embydiy": return .emby
         case "csp_webdavguard", "csp_webdav": return .webdav
         case "csp_pushguard", "csp_push": return .personal
-        case "csp_mypanguard", "csp_panconfigguard", "csp_fakeai115shareguard": return .shares
         case "csp_diyvodguard", "csp_diyvod": return .catalog
         default: return nil
         }
@@ -148,8 +163,11 @@ public struct FileLibrary: Sendable {
         return try await fetch(request, limit: limit, session: session)
     }
 
-    static func fetch(_ request: URLRequest, limit: Int, session: URLSession) async throws -> Data {
+    static func fetch(_ request: URLRequest, limit: Int, session: URLSession, trace: PlaybackTrace? = nil) async throws -> Data {
         let (stream, response) = try await session.bytes(for: request)
+        if let http = response as? HTTPURLResponse {
+            trace?.http(.parser, code: http.statusCode, type: http.mimeType)
+        }
         return try await collect(stream, response: response, limit: limit)
     }
 

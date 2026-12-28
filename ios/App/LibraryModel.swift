@@ -32,6 +32,10 @@ final class LibraryModel: ObservableObject {
     // Verified subscription endpoints are transient. Never write credentials,
     // derived sites or an automatically selected endpoint to a saved document.
     private var indexDocument: ConfigurationDocument?
+    // Live playlists from a verified nested index belong to that document only.
+    // Their relative URLs must be based on the index, not the top-level JSON.
+    private var indexedLive: (definitions: [JSONValue], origin: URL)?
+    var liveIndexOrigin: URL? { indexedLive?.origin }
     private var indexTask: Task<Void, Never>?
     private var verifiedSites: [String: (source: SourceSite, target: SourceSite)] = [:]
     private var paired: PairedCatalog? {
@@ -55,7 +59,38 @@ final class LibraryModel: ObservableObject {
     @Published var pluginToInspect: SourceSite?
     private let configurations = ConfigurationRepository.subscriptions()
     private let catalog: CatalogRepository
+
+    // Use the same active site keys and session for home, global search,
+    // details and /play. Other saved subscriptions stay on disk.
+    var usesCatPaw: Bool {
+        !activeIsPaired && (updatingCatPaw || configuration?.sites.contains {
+            $0.isCatPawCatalog || $0.publicCSPHome != nil
+        } == true)
+    }
+
+    var usesPython: Bool {
+        !activeIsPaired && configuration?.sites.contains(where: \.isPythonSource) == true
+    }
+
+    var focusedSources: Bool {
+        if usesCatPaw { return true }
+        guard usesPython, let sites = configuration?.sites else { return false }
+        return sites.contains(where: \.isPythonCatalog) || !sites.contains(where: \.canLoadCatalog)
+    }
+
+    var focusName: String {
+        if usesCatPaw { return usesPython ? "猫源和 PY" : "猫源" }
+        return "PY"
+    }
+
+    private var focusedSearchSites: [SourceSite] {
+        (configuration?.sites ?? []).filter {
+            ($0.isCatPawCatalog || $0.isPythonCatalog) && $0.canLoadCatalog && $0.permitsSearch
+        }
+    }
+
     func featureSources() -> [SourceSite] {
+        if focusedSources { return focusedSearchSites }
         var result: [SourceSite] = []
         var seen = Set<String>()
         for document in collection.documents {
@@ -72,12 +107,13 @@ final class LibraryModel: ObservableObject {
         return result
     }
     var automaticFeatureSources: [SourceSite] {
-        let candidates = (configuration?.sites ?? []).filter {
+        let candidates = focusedSources ? focusedSearchSites : (configuration?.sites ?? []).filter {
             !$0.isDouban && !$0.isWidgetFeed && $0.permitsSearch &&
                 ($0.canLoadCatalog || $0.platform == .series)
         }
         return SearchScope.filtered(candidates).sorted { first, second in
             let rank: (SourceSite) -> Int = { site in
+                if site.isCatPawServer { return -3 }
                 if site.isDirectoryFeed { return -2 }
                 if site.catPawHasEpisodes { return -1 }
                 if site.isCompanion { return 2 }
@@ -137,6 +173,7 @@ final class LibraryModel: ObservableObject {
         return results.filter { !$0.videos.isEmpty }
     }
     var searchSites: [SourceSite] {
+        if focusedSources { return focusedSearchSites }
         var result = configuration?.sites.filter(\.canLoadCatalog) ?? []
         if var series = configuration?.sites.first(where: { $0.platform == .series }) {
             series.searchable = .number(1)
@@ -333,8 +370,9 @@ final class LibraryModel: ObservableObject {
         let total = configuration?.sites.count ?? 0
         let usable = configuration?.sites.filter(\.canLoadCatalog).count ?? 0
         let live = configuration?.lives?.count ?? 0
-        if updatingCatPaw || configuration?.sites.contains(where: { $0.isCatPawDirectory || $0.isDirectoryFeed }) == true {
-            importMessage = "已保存 · 点播 \(total) 个 · 直播 \(live) 个"
+        if focusedSources {
+            let count = configuration?.sites.filter { $0.isCatPawCatalog || $0.isPythonCatalog }.count ?? 0
+            importMessage = updatingCatPaw ? "已保存，正在读取猫源目录" : "已保存 · \(focusName)目录和接口 \(count) 个 · 直播 \(live) 个"
         } else if site?.isWidgetFeed == true && total == 1 {
             importMessage = "已保存模块片单。只有明确提供视频直链的条目可直接播放。"
         } else if usable == 0 && site?.nativePlugin == true {
@@ -355,10 +393,9 @@ final class LibraryModel: ObservableObject {
         defer { importing = false }
         do {
             let data = try await Task.detached(priority: .userInitiated) {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                return try Data(contentsOf: url)
+                try ConfigurationFileReader.data(at: url)
             }.value
+            try Task.checkCancellation()
             try accept(data, origin: nil, name: url.deletingPathExtension().lastPathComponent)
         } catch { reportImportFailure(error) }
     }
@@ -517,8 +554,10 @@ final class LibraryModel: ObservableObject {
             indexTask?.cancel()
             indexTask = nil
             indexDocument = nil
+            indexedLive = nil
             verifiedSites.removeAll()
         } else if !verifiedSites.isEmpty, var current = configuration {
+            if current.lives?.isEmpty != false, let indexedLive { current.lives = indexedLive.definitions }
             for i in current.sites.indices {
                 let source = current.sites[i]
                 if let verified = verifiedSites[source.key], verified.source == source {
@@ -530,11 +569,20 @@ final class LibraryModel: ObservableObject {
         let key = collection.active.flatMap { collection.sourceKeys[$0.id.uuidString] }?.trimmingCharacters(in: .whitespacesAndNewlines)
         let available = configuration?.sites ?? []
         prepareCatPaw()
-        let chart = (updatingCatPaw || available.contains(where: \.isCatPawDirectory)) ? available.first(where: \.isDouban) : nil
+        let preferred = focusedSources ? Self.catPawHome(in: available) : nil
         site = available.first { $0.key == key && ($0.canLoadCatalog || $0.nativePlugin) }
-            ?? chart
+            ?? preferred
             ?? available.first { $0.canLoadCatalog && (!$0.isCompanion || $0.permitsSearch) }
             ?? available.first(where: \.canLoadCatalog)
+    }
+
+    static func catPawHome(in sites: [SourceSite]) -> SourceSite? {
+        let catalogs = sites.filter { $0.isCatPawCatalog && $0.canLoadCatalog }
+        if let server = catalogs.first(where: \.isCatPawServer) { return server }
+        if let feed = catalogs.first(where: \.isDirectoryFeed) { return feed }
+        if let episodes = catalogs.first(where: \.catPawHasEpisodes) { return episodes }
+        if let python = sites.first(where: \.isPythonCatalog) { return python }
+        return catalogs.first ?? sites.first(where: \.isDouban)
     }
     private func resetAndLoad() { categories = []; filters = [:]; query = CatalogQuery(); load() }
     func setHuBanHome(_ raw: String?, for site: SourceSite) async throws {
@@ -559,6 +607,35 @@ final class LibraryModel: ObservableObject {
         var next = collection
         try next.upsert(document)
         try next.selectSource(site.key)
+        try persist(next)
+        resetAndLoad()
+    }
+
+    func openPython(_ source: SourceSite) async throws {
+        let snapshot = collection
+        guard var document = snapshot.active, !importing, !updatingCatPaw, !activeIsPaired,
+              configuration?.sites.contains(source) == true,
+              let url = source.pythonScriptURL(origin: document.origin) else {
+            throw SourceError.invalidConfiguration("当前站点不能直接读取 PY 规则。")
+        }
+        let data = try await configurations.loadSubscription(from: url)
+        try Task.checkCancellation()
+        try document.bindPython(source, configuration: data)
+        guard let target = try document.configuration().sites.first(where: { $0.key == source.key && $0.isPythonCatalog }) else {
+            throw SourceError.invalidConfiguration("未找到可用的 PY 接口。")
+        }
+        let home = try await catalog.request(site: target)
+        try Task.checkCancellation()
+        guard !home.videos.isEmpty || !home.categories.isEmpty else {
+            throw SourceError.invalidConfiguration("PY 接口没有返回影片或分类，原配置已保留。")
+        }
+        guard collection == snapshot, configuration?.sites.contains(source) == true,
+              !importing, !updatingCatPaw, !activeIsPaired else {
+            throw SourceError.invalidConfiguration("配置已变化，请重新选择。")
+        }
+        var next = snapshot
+        try next.upsert(document)
+        try next.selectSource(source.key)
         try persist(next)
         resetAndLoad()
     }
@@ -590,6 +667,11 @@ final class LibraryModel: ObservableObject {
 
     func select(_ selected: SourceSite?) {
         guard let selected else { return }
+        // A PanConfig or MyPan entry is an action, not a new VOD home.
+        if selected.drivePanel != nil {
+            pluginToInspect = selected
+            return
+        }
         browsingRevision = UUID()
         if !selected.canLoadCatalog, selected.type == 3, indexDocument == collection.active,
            let verified = verifiedSites[selected.key], verified.source == selected, verified.target.canLoadCatalog {
@@ -691,8 +773,12 @@ final class LibraryModel: ObservableObject {
                     }
                 }
                 guard let first else { continue }
+                if current.lives?.isEmpty != false, let definitions = first.index.lives,
+                   !LiveCatalog.sources(definitions, baseURL: group.url).isEmpty {
+                    self.indexedLive = (definitions, group.url)
+                    current.lives = definitions
+                }
                 if self.site == nil {
-                    current.lives = current.lives ?? first.index.lives
                     current.parses = current.parses ?? first.index.parses
                 }
                 self.configuration = current

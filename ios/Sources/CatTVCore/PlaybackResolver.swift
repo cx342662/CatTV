@@ -159,11 +159,70 @@ public struct PlaybackDescriptor: Decodable, Sendable {
         }
     }
 
+    private static let fileFields = ["files", "fileList", "file_list"]
+
+    // Do not let an inner response reset a restriction on its outer envelope.
+    private static func allowsCatPawList(_ row: [String: JSONValue]) -> Bool {
+        guard !hasExtractionCode(row) else { return false }
+        for (key, flag) in row {
+            let name = key.lowercased().replacingOccurrences(of: "_", with: "")
+            switch name {
+            case "trial", "istrial", "trysee", "preview", "ispreview", "sample", "isdir", "isfolder", "folder",
+                 "vip", "isvip", "needvip", "pay", "paid", "ispaid", "needpay", "points", "needlogin", "drm",
+                 "encrypt", "encrypted", "parse", "jx", "locked", "restricted", "islocked":
+                guard ["false", "0"].contains(flag.text?.lowercased() ?? "") else { return false }
+            case "playable", "canplay", "success":
+                guard affirmative(flag) else { return false }
+            case "code", "status":
+                guard ["0", "1", "200"].contains(flag.text ?? "") else { return false }
+            default: break
+            }
+        }
+        return true
+    }
+
+    // A supported HTTP player response may identify an episode inside an explicit file
+    // list. Match by labels, never by array order or the numeric CDN asset ID.
+    private static func catPawFile(_ record: [String: JSONValue], episode: String, line: String) -> JSONValue? {
+        let keys = fileFields.filter { record[$0] != nil }
+        guard keys.count == 1, let key = keys.first, let raw = record[key],
+              case .array(let files) = unpack(raw), (1...512).contains(files.count) else { return nil }
+        if files.count == 1 {
+            guard case .object(let file) = unpack(files[0]), allowsCatPawList(file),
+                  !["html", "aac", "mp3"].contains(hint(file) ?? "") else { return nil }
+            return singleFile(record, episode: episode, line: line)
+        }
+        guard let target = CloudEpisodeTarget(episode: episode, season: MediaSeason.number(line)) else { return nil }
+        var selected: JSONValue?
+        for value in files {
+            guard case .object(let file) = unpack(value) else { return nil }
+            let labels = ["fileName", "file_name", "name", "title"].compactMap { file[$0]?.text }
+            let matches = labels.contains { label in
+                let text = MediaSeason.part(label) == nil ? (label as NSString).deletingPathExtension : label
+                return CloudEpisodeTarget(episode: text, season: nil) == target
+            }
+            guard matches else { continue }
+            guard selected == nil, allowsCatPawList(file),
+                  !["html", "aac", "mp3"].contains(hint(file) ?? "") else { return nil }
+            for key in ["episode", "episodeNumber", "episode_number"] where file[key] != nil {
+                guard Int(file[key]?.text ?? "") == target.part else { return nil }
+            }
+            for key in ["season", "seasonNumber", "season_number"] where file[key] != nil {
+                guard let n = Int(file[key]?.text ?? ""), n == target.season else { return nil }
+            }
+            selected = .object(file)
+        }
+        guard let selected else { return nil }
+        // Reuse single-file checks (including conflicting URL/label identities).
+        // Do not inherit credentials or format hints from the containing folder.
+        return singleFile([key: .array([selected])], episode: episode, line: line)
+    }
+
     // Some authorized /play endpoints return a single file alongside the
     // original folder. A directory listing is not a list of fallback qualities.
     // Require one explicit video, with neither an access gate nor a web parser.
     private static func singleFile(_ record: [String:JSONValue], episode: String?, line: String?) -> JSONValue? {
-        let arrays = ["files","fileList","file_list"].compactMap { record[$0] }
+        let arrays = fileFields.compactMap { record[$0] }
         guard arrays.count == 1, case .array(let files) = unpack(arrays[0]), files.count == 1,
               case .object(var file) = unpack(files[0]) else { return nil }
         for entry in [record, file] {
@@ -213,7 +272,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
     }
 
     private static func options(_ source: JSONValue?, record: [String: JSONValue],
-                                episode: String?, line: String?) -> ([Choice], [CloudShare]) {
+                                episode: String?, line: String?, allowSingleFile: Bool = true) -> ([Choice], [CloudShare]) {
         var choices = [Choice]()
         var shares = [CloudShare]()
         var seen = Set<String>()
@@ -304,7 +363,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
                 CloudShare.include(hasExtractionCode(record) ? share.withExtractionCode("") : share, in: &shares)
             }
         }
-        if choices.isEmpty, shares.allSatisfy({ $0.url.query == nil }),
+        if allowSingleFile, choices.isEmpty, shares.allSatisfy({ $0.url.query == nil }),
            let file = singleFile(record, episode: episode, line: line) {
             visit(file, depth: 1)
         }
@@ -314,11 +373,12 @@ public struct PlaybackDescriptor: Decodable, Sendable {
         try self.init(payload: JSONValue(from: decoder), episode: nil, line: nil)
     }
 
-    init(playerData: Data, episode: String, line: String) throws {
-        try self.init(payload: JSONDecoder().decode(JSONValue.self, from: playerData), episode: episode, line: line)
+    init(playerData: Data, episode: String, line: String, catPawHTTP: Bool = false) throws {
+        try self.init(payload: JSONDecoder().decode(JSONValue.self, from: playerData), episode: episode, line: line, catPawHTTP: catPawHTTP)
     }
 
-    private init(payload: JSONValue, episode: String?, line: String?) throws {
+    private init(payload: JSONValue, episode: String?, line: String?, catPawHTTP: Bool = false) throws {
+        var allowList = catPawHTTP
         var node = Self.unpack(payload)
         var record = [String:JSONValue]()
         var combined = [String:JSONValue]()
@@ -336,6 +396,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             if ["0", "false"].contains(row["success"]?.text?.lowercased() ?? "") {
                 throw SourceError.invalidConfiguration("播放接口拒绝了此次请求，请核对站点和授权。")
             }
+            allowList = allowList && Self.allowsCatPawList(row)
             record.merge(row) { _, new in new }
             func put(_ name: String, _ value: JSONValue) {
                 combined = combined.filter { $0.key.lowercased() != name.lowercased() }
@@ -408,7 +469,17 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             }
             wrappedVideo = lower.hasPrefix("video://")
         }
-        let options = Self.options(raw, record: record, episode: episode, line: line)
+        var options = Self.options(raw, record: record, episode: episode, line: line, allowSingleFile: !catPawHTTP)
+        if allowList, options.0.isEmpty, let episode, let line,
+           options.1.allSatisfy({ $0.url.query == nil }),
+           let file = Self.catPawFile(record, episode: episode, line: line) {
+            let matched = Self.options(file, record: [:], episode: episode, line: line)
+            if matched.0.count == 1 && matched.1.isEmpty {
+                options.0 = matched.0
+                combined.removeAll()
+                record.removeAll()
+            }
+        }
         let hints = record.filter { ["contentType","content_type","mimeType","format","type","proxy"].contains($0.key) }
         choices = options.0.map { choice in
             let fields = hints.merging(choice.fields) { _, local in local }
@@ -492,6 +563,14 @@ public struct DrivePlaybackRequest: LocalizedError, Sendable {
     public init(share: CloudShare, alternatives: [CloudShare] = []) {
         self.share = share
         self.shares = [share] + alternatives.filter { $0 != share }
+    }
+    // The episode endpoint can return just one of the detail page's drives.
+    // Keep its exact selection and expose the others only as manual choices.
+    public func choices(in video: Video) -> [CloudShare] {
+        var seen = Set<URL>()
+        // Numbering in the sheet must agree with the detail page even if
+        // the selected episode happens to resolve to the second share.
+        return (video.cloudShares + shares).filter { seen.insert($0.url).inserted }
     }
     public var errorDescription: String? { "接口返回了网盘分享，请使用网盘线路。" }
 }
@@ -712,7 +791,8 @@ public actor PlaybackResolver {
                     return try Self.direct([option], base: URL(string: site.api), headers: headers, declared: input.fields)
                 }
             }
-            let descriptor = try PlaybackDescriptor(playerData: data, episode: episode.name, line: line)
+            let descriptor = try PlaybackDescriptor(playerData: data, episode: episode.name, line: line,
+                                                    catPawHTTP: site.supportsDriveEpisodes)
             trace?.set("playerContent", "地址候选 \(descriptor.choices.count)，网盘分享 \(descriptor.shares.count)")
             if site.isCompanion, let url = URL(string: descriptor.url), url.scheme == "cattv-media",
                url.host == site.companionProfile {

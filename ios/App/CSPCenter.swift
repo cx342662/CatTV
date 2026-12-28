@@ -23,6 +23,7 @@ struct CSPCenter: View {
         if current.publicCSPHome != nil { return "网页入口" }
         if current.isCatPawServer { return "猫爪服务" }
         if current.isCatPawDirectory { return current.catPawHasEpisodes ? "猫源选集" : "猫源网盘" }
+        if current.drivePanel == .configuration { return "网盘授权" }
         if current.nativePlugin || current.localAction != nil { return "本机入口" }
         return current.canLoadCatalog ? "点播接口" : "需要插件"
     }
@@ -212,6 +213,13 @@ struct CSPEndpointView: View {
 
     var body: some View {
         List {
+            if let panel = site.drivePanel {
+                NavigationLink {
+                    DriveCenter(panel: panel)
+                } label: {
+                    Label(panel == .configuration ? "网盘授权与线路排序" : "我的网盘", systemImage: "icloud")
+                }
+            }
             Section("订阅站点") {
                 if let current = library.configuration?.sites.first(where: { $0.key == site.key }),
                    let home = current.publicCSPHome {

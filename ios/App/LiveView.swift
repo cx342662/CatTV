@@ -11,32 +11,66 @@ final class LiveViewModel: ObservableObject {
     private let repository = LiveRepository()
     private var task: Task<Void, Never>?
     private var generation = UUID()
-    private var initialized = false
-    func configure(_ configuration: SourceConfiguration?, origin: URL?) {
-        guard !initialized else { return }
-        initialized = true
-        let definitions = configuration?.lives ?? []
-        sources = LiveCatalog.sources(definitions, baseURL: origin)
-        if sources.isEmpty && !definitions.isEmpty { failure = "配置中的直播定义暂未识别" }
+    struct Input: Equatable {
+        let subscription: UUID?
+        let definitions: [JSONValue]
+        let origin: URL?
+        let indexed: Bool
+
+        @MainActor init(_ library: LibraryModel) {
+            subscription = library.collection.activeID
+            definitions = library.configuration?.lives ?? []
+            origin = library.liveIndexOrigin ?? library.collection.active?.origin
+            indexed = library.liveIndexOrigin != nil
+        }
+    }
+    private var input: Input?
+    @Published private(set) var configured = false
+
+    func reset() {
+        cancel()
+        input = nil
+        configured = false
+        selected = nil
+        channels = []
+        sources = []
+        failure = nil
+    }
+    func configure(_ next: Input) {
+        guard input != next else { return }
+        reset()
+        input = next
+        configured = true
+        sources = LiveCatalog.sources(next.definitions, baseURL: next.origin)
+        if sources.isEmpty && !next.definitions.isEmpty { failure = "配置中的直播定义暂未识别" }
         let saved = UserDefaults.standard.string(forKey: "CatTV.lastLiveSource")
-        if let source = sources.first(where: { $0.id == saved }) ?? sources.first { select(source) }
+        guard let source = sources.first(where: { $0.id == saved }) ?? sources.first else { return }
+        // An index was fetched to resolve a VOD site. Require a manual choice
+        // before loading an unrelated host introduced by that index.
+        if next.indexed, source.channels.isEmpty {
+            guard let origin = next.origin, let address = source.address, let url = URL(string: address),
+                  SourceConfiguration.sameServer(url, as: origin) else { return }
+        }
+        select(source)
     }
     func select(_ source: LiveSource) {
         task?.cancel(); generation = UUID()
         let expected = generation
         selected = source; channels = []; failure = nil; loading = true
         UserDefaults.standard.set(source.id, forKey: "CatTV.lastLiveSource")
-        task = Task {
+        task = Task { [weak self, repository] in
             do {
+                try Task.checkCancellation()
                 let result = try await repository.channels(source: source)
-                if !Task.isCancelled && generation == expected { channels = result }
+                if !Task.isCancelled && self?.generation == expected { self?.channels = result }
             } catch is CancellationError {} catch {
-                if !Task.isCancelled && generation == expected { failure = error.localizedDescription }
+                if !Task.isCancelled && self?.generation == expected { self?.failure = error.localizedDescription }
             }
-            if generation == expected { loading = false }
+            if self?.generation == expected { self?.loading = false }
         }
     }
     func cancel() { task?.cancel(); generation = UUID(); loading = false }
+    deinit { task?.cancel() }
 }
 struct LiveView: View {
     @EnvironmentObject var library: LibraryModel
@@ -54,12 +88,14 @@ struct LiveView: View {
                 if !model.sources.isEmpty {
                     Menu(model.selected?.name ?? "选择直播源") { ForEach(model.sources) { source in Button(source.name) { model.select(source) } } }
                 }
-                if model.loading { ProgressView("正在加载直播列表") }
+                if model.loading || !model.configured { ProgressView("正在加载直播列表") }
                 if let failure = model.failure {
                     Text(failure).foregroundStyle(.secondary)
                     if let selected = model.selected { Button("重试") { model.select(selected) } }
                 }
-                if model.sources.isEmpty && model.failure == nil { Text("当前配置没有直播源").foregroundStyle(.secondary) }
+                if model.configured && model.sources.isEmpty && model.failure == nil {
+                    Text("当前配置没有直播源").foregroundStyle(.secondary)
+                }
                 ForEach(groups, id: \.self) { group in
                     Section(group) {
                         ForEach(filtered.filter { $0.group == group }) { item in
@@ -75,7 +111,16 @@ struct LiveView: View {
             }.navigationTitle("直播").navigationBarTitleDisplayMode(.inline)
                 .searchable(text: $search, prompt: "搜索频道")
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { model.cancel(); dismiss() } } }
-                .task { model.configure(library.configuration, origin: library.collection.active?.origin) }
+                .task(id: LiveViewModel.Input(library)) {
+                    guard !Task.isCancelled else { return }
+                    let input = LiveViewModel.Input(library)
+                    if input.definitions.isEmpty {
+                        model.reset()
+                        await library.waitForCatalogIndexes()
+                    }
+                    guard !Task.isCancelled else { return }
+                    model.configure(LiveViewModel.Input(library))
+                }
                 .sheet(item: $channel) { item in
                     LivePlayerView(channel: item, epgAddress: model.selected?.epg, previous: { move(-1) }, next: { move(1) })
                 }

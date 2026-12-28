@@ -72,6 +72,14 @@ enum CatPawPlayer {
         return ResolvedPlayback(url: url, headers: headers)
     }
 
+    // Read only explicit negative flags. Missing, null and malformed values
+    // are not evidence of access, even if the page includes an apparent URL.
+    private static func isOff(_ value: Any?) -> Bool {
+        guard let value else { return false }
+        return ["0", "false"].contains(String(describing: value)
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
     private static func allowsDirect(_ row: [String: Any]) -> Bool {
         if let code = Int(String(describing: row["code"] ?? row["status"] ?? "")),
            code < 0 || (400...599).contains(code) { return false }
@@ -79,7 +87,7 @@ enum CatPawPlayer {
         for key in ["encrypt","points","trysee","parse","jx","vip","paid","trial","preview",
                     "needLogin","need_login","needPay","needVip","drm","encrypted"] {
             guard let value = row[key] else { continue }
-            guard ["0", "false"].contains(String(describing: value).lowercased()) else { return false }
+            guard isOff(value) else { return false }
         }
         for key in ["playable", "canPlay", "can_play"] {
             guard let value = row[key] else { continue }
@@ -244,10 +252,18 @@ enum CatPawPlayer {
                     continue
                 }
             }
-            guard ["encrypt","points","trysee"].allSatisfy({ String(describing: fields[$0] ?? "") == "0" }),
-                  allowsDirect(fields) else {
-                trace?.mark("播放数据未通过公开访问或非试看校验")
-                throw SourceError.invalidConfiguration("该集未明确提供免费、非试看且未加密的播放地址，请换线或使用官方服务。")
+            let required = ["encrypt", "points", "trysee"]
+            if let key = required.first(where: { !isOff(fields[$0]) }) {
+                // The name comes from our fixed allowlist. Never log remote values.
+                let missing = fields[key] == nil || fields[key] is NSNull
+                trace?.mark("分集页 " + key + (missing ? " 缺失" : " 未明确关闭"))
+                let reason = missing ? "页面缺少公开播放标记" : "页面未确认可直接播放完整视频"
+                throw SourceError.invalidConfiguration(reason + "（\(key)）。")
+            }
+            guard allowsDirect(fields) else {
+                let parser = ["parse", "jx"].contains { fields[$0] != nil && !isOff(fields[$0]) }
+                trace?.mark(parser ? "分集页要求额外解析" : "分集页未通过访问或内容校验")
+                throw SourceError.invalidConfiguration(parser ? "该线路需要站点解析服务，未返回可直接播放的媒体。" : "该页未提供可访问的完整视频。")
             }
             // Only addresses of the validated episode. Never follow url_next,
             // parser scripts, metadata URLs or arbitrary nested fields.

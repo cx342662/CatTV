@@ -21,6 +21,18 @@ public struct SearchSourceResult: Identifiable, Sendable {
     public let failure: String?
     public var id: String { site.key }
 
+    // A drive directory may also link a generic episode page. Its presence
+    // alone does not establish that the page serves an independent stream.
+    public var isDriveDirectory: Bool {
+        site.isCatPawDirectory && !site.catPawHasEpisodes
+    }
+
+    public var playbackPriority: Int {
+        if videos.contains(where: { $0.firstFeature != nil }) { return isDriveDirectory ? 2 : 0 }
+        if videos.count == 1, videos.first?.singleSiteShare(for: site) != nil { return 1 }
+        return 3
+    }
+
     static func searchTitle(_ text: String) -> String {
         let suffix = #"(?:[（(【\[]\s*(?:臻彩|杜比视界|原画|超高清|蓝光|高清|4k|2160p|1080p|hdr10\+?|hdr|uhd|sdr)(?:[\s+·./_-]+(?:4k|hdr10\+?|hdr|sdr|uhd|原画|臻彩|杜比视界|2160p|1080p))*\s*[）)】\]]\s*)+$"#
         let clean = HTMLSummary.plainText(text).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -61,16 +73,39 @@ public struct SearchSourceResult: Identifiable, Sendable {
 
     // Check episode availability before resolving title ambiguity. Two editions
     // can have the same title but only one may actually carry the requested episode.
-    public func recoveryMatch(for item: Video, episode: Episode, season: Int?, excluding attempted: Set<String>)
+    public func recoveryMatch(for item: Video, episode: Episode, season: Int?, excluding attempted: Set<String>,
+                              chartMovie: Video? = nil)
         -> (video: Video, line: PlaybackLine, episode: Episode)? {
         let sameSite = attempted.contains(LibraryIdentity.video(source: site, videoID: item.id))
         var matches = [(video: Video, line: PlaybackLine, episode: Episode)]()
+        // On a movie chart a generic single “第1集” can represent the same
+        // feature as “正片” or “HD”. Never generalize this to episodic TV.
+        let canMatchMoviePart = chartMovie.map { chart -> Bool in
+            guard season == nil, chart.id.hasPrefix("movie:"), chart.id.count > 6,
+                  chart.id.dropFirst(6).allSatisfy({ $0.isNumber }), chart.mediaKind != "tv",
+                  episode.isFirstMovieLabel, item.hasSingleMoviePart,
+                  item.lines.contains(where: { $0.featureEpisodes.contains(where: { $0.address == episode.address }) }),
+                  !SearchSourceResult(site: site, videos: [item], failure: nil).editions(for: chart).isEmpty else { return false }
+            return true
+        } ?? false
         for candidate in editions(for: item) {
+            if let chartMovie {
+                guard !SearchSourceResult(site: site, videos: [candidate], failure: nil)
+                    .editions(for: chartMovie).isEmpty else { continue }
+                if canMatchMoviePart && !candidate.hasSingleMoviePart { continue }
+            }
             guard !attempted.contains(LibraryIdentity.video(source: site, videoID: candidate.id)) else { continue }
             for line in candidate.playbackLines(season: season).compactMap(\.mediaOnly) {
-                guard !PlaybackLine.isPreview(line.name),
-                      let same = candidate.equivalentEpisode(to: episode, season: season, on: line),
-                      !PlaybackLine.isPreview(same.name), !(sameSite && same.address == episode.address) else { continue }
+                guard !PlaybackLine.isPreview(line.name) else { continue }
+                var resolved = candidate.equivalentEpisode(to: episode, season: season, on: line)
+                if resolved == nil, canMatchMoviePart, candidate.hasSingleMoviePart,
+                   let only = line.featureEpisodes.first, only.isFirstMovieLabel,
+                   only.isGenericFirst != episode.isGenericFirst {
+                    resolved = only
+                }
+                guard let same = resolved, !PlaybackLine.isPreview(same.name),
+                      !(sameSite && same.address == episode.address) else { continue }
+                if let durations = candidate.publicDurations, (durations[same.address] ?? 0) <= 0 { continue }
                 matches.append((candidate, line, same))
                 break
             }
@@ -103,6 +138,27 @@ public struct SearchSourceResult: Identifiable, Sendable {
         return matches.count == 1 ? matches.first : nil
     }
 }
+
+private extension Episode {
+    var isGenericFirst: Bool {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .range(of: #"^(?:第0*1集|0*1)$"#, options: .regularExpression) != nil
+    }
+
+    var isFirstMovieLabel: Bool {
+        isGenericFirst || PlaybackLine.isMovieFeatureLabel(name)
+    }
+}
+
+private extension Video {
+    var hasSingleMoviePart: Bool {
+        guard availableSeasons.isEmpty, mediaKind == nil || mediaKind == "movie",
+              !["电视剧", "综艺", "连续剧", "剧集", "短剧", "动漫连载"].contains(where: { genre.contains($0) }) else { return false }
+        let parts = lines.map(\.featureEpisodes).filter { !$0.isEmpty }
+        return !parts.isEmpty && parts.allSatisfy { $0.count == 1 && $0[0].isFirstMovieLabel }
+    }
+}
+
 public actor CatalogSearch {
     private let repository: CatalogRepository
     public init(repository: CatalogRepository = CatalogRepository()) { self.repository = repository }

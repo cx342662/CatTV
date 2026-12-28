@@ -171,38 +171,61 @@ struct HuBanCatalog {
                                         with: "", options: .regularExpression)
     }
 
+    private func poster(_ image: Element, base: URL) throws -> String? {
+        for key in ["data-src", "data-original", "src"] {
+            let raw = try image.attr(key).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty, raw.utf8.count < 4096, !raw.contains("\\"),
+                  let url = URL(string: raw, relativeTo: base)?.absoluteURL,
+                  HTMLRuleCatalog.valid(url), url.fragment == nil,
+                  SourceConfiguration.sameServer(url, as: home) || CatPawDirectory.external(url) else { continue }
+            return url.absoluteString
+        }
+        return nil
+    }
+
+    private func detailPoster(_ doc: Document, page: URL) throws -> String? {
+        // The first image in a detail page is often a logo or a recommendation.
+        // Only take artwork from the film's own cover, leaving the card as fallback.
+        let selector = ".module-info-poster img, .view-heading .video-cover img, .view-heading .mobile-play img, .detail-hero .detail-poster img"
+        for image in try doc.select(selector).array().prefix(8) {
+            if let address = try poster(image, base: page) { return address }
+        }
+        return nil
+    }
+
     private func cards(_ doc: Document) throws -> [[String: String]] {
         let useAnchors = kind == .jutou || kind == .pan123ziyuan || kind == .leijing
             || kind?.hasPublicCatalog == true || kind == .woniu4k || kind == .wexfengye4k
         let selector = useAnchors ? "a[href]" : ".module-item, .module-search-item, .module-card-item, .module-item-pic, .vod-item, .stui-vodlist__box, .myui-vodlist__box"
         let list = try doc.select(selector)
-        var seen = Set<URL>()
+        var indices = [URL: Int]()
+        var pendingPictures = [URL: String]()
         var rows = [[String: String]]()
         for node in list.array().prefix(800) {
             let anchors = try node.tagName() == "a" ? [node] : node.select("a[href]").array()
             guard let anchor = anchors.first(where: { a in
                 guard let raw = try? a.attr("href") else { return false }
                 return detailURL(raw) != nil
-            }), let url = detailURL(try anchor.attr("href")), !seen.contains(url) else { continue }
+            }), let url = detailURL(try anchor.attr("href")) else { continue }
+            if let index = indices[url] {
+                // Some lists split the title and poster across two anchors.
+                if rows[index]["vod_pic"] == "", let image = try node.select("img").first(),
+                   let address = try poster(image, base: home) { rows[index]["vod_pic"] = address }
+                continue
+            }
             let image = try node.select("img").first()
             let names = try [anchor.attr("title"), image?.attr("alt") ?? "",
                              node.select(".module-card-item-title, .module-item-title, .video-info-header h3, h3 a").text(),
                              anchor.text()]
-            guard let name = names.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty && $0.count < 250 }) else { continue }
-            var poster = ""
-            if let image {
-                for key in ["data-src", "data-original", "src"] {
-                    let raw = try image.attr(key)
-                    if !raw.isEmpty, raw.utf8.count < 4096, let pic = URL(string: raw, relativeTo: home)?.absoluteURL,
-                       HTMLRuleCatalog.valid(pic) {
-                        poster = pic.absoluteString
-                        break
-                    }
-                }
+            let imageAddress = try image.flatMap { try poster($0, base: home) }
+            guard let name = names.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty && $0.count < 250 }) else {
+                if pendingPictures[url] == nil { pendingPictures[url] = imageAddress }
+                continue
             }
+            let picture = imageAddress ?? pendingPictures[url] ?? ""
             let note = try node.select(".module-item-text, .module-item-note, .video-serial").first()?.text() ?? ""
-            seen.insert(url)
-            rows.append(["vod_id": url.absoluteString, "vod_name": cleanTitle(name), "vod_pic": poster, "vod_remarks": note])
+            indices[url] = rows.count
+            rows.append(["vod_id": url.absoluteString, "vod_name": cleanTitle(name), "vod_pic": picture, "vod_remarks": note])
         }
         return rows
     }
@@ -233,7 +256,12 @@ struct HuBanCatalog {
                 }
                 guard (groups[sid]?.count ?? 0) < 1500 else { continue }
             }
-            let label = try anchor.text().replacingOccurrences(of: "#", with: "＃")
+            let text = try anchor.text()
+            // Icon-only preview links carry their label in a tooltip. Do not
+            // invent a numbered feature for one beside the drive links.
+            let hints = try [anchor.attr("title"), anchor.attr("aria-label")]
+            let value = actions.contains(text) ? (hints.first(where: PlaybackLine.isPreview) ?? text) : text
+            let label = value.replacingOccurrences(of: "#", with: "＃")
                 .replacingOccurrences(of: "$", with: "＄")
             let generic = actions.contains(label)
             if existing != nil && generic { continue }
@@ -282,7 +310,8 @@ struct HuBanCatalog {
                 "分享 \(index + 1)$" + link.url.absoluteString
             }.joined(separator: "#")
         }
-        return ["vod_id": url.absoluteString, "vod_name": title, "vod_content": intro,
+        let picture = try detailPoster(doc, page: url) ?? ""
+        return ["vod_id": url.absoluteString, "vod_name": title, "vod_content": intro, "vod_pic": picture,
                 "vod_play_from": (groups.map { $0.0 } + providers.map(\.rawValue)).joined(separator: "$$$"),
                 "vod_play_url": (groups.map { $0.1 } + lines).joined(separator: "$$$")]
     }

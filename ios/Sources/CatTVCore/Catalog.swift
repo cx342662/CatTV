@@ -303,7 +303,7 @@ public actor CatalogRepository {
         }
         guard let base = URL(string: site.api), SourceConfiguration.sameServer(url, as: base),
               !site.isCompanion, !site.isDirectoryFeed, [0,1,4].contains(site.type) else { return [] }
-        let storage = (site.isCatPawServer || useIsolatedSessions) ? moduleSessions[ModuleKey(site)]?.configuration.httpCookieStorage : session.configuration.httpCookieStorage
+        let storage = (site.isCatPawServer || site.isPythonCatalog || useIsolatedSessions) ? moduleSessions[ModuleKey(site)]?.configuration.httpCookieStorage : session.configuration.httpCookieStorage
         return (storage?.cookies(for: url) ?? []).filter { MediaPolicy.matches($0, url: url) }
     }
     private var preferredHomes = [String: URL]()
@@ -433,7 +433,13 @@ public actor CatalogRepository {
             return try DoubanCatalog.decode(data, detail: parameters["ids"])
         }
         let data = try await requestData(site: site, parameters: parameters)
-        return try decode(data, type: site.type)
+        var page = try decode(data, type: site.type)
+        if page.videos.isEmpty, site.pythonHomeVideos,
+           SourceOperation(parameters: parameters) == .homeContent {
+            let extra = try await invoke(.homeVideoContent, site: site, parameters: [:], trace: nil)
+            page.videos = try decode(extra, type: site.type).videos
+        }
+        return page
     }
     public func request(site: SourceSite, query: CatalogQuery) async throws -> CatalogResponse {
         try await request(site: site, parameters: query.parameters(type: site.type))
@@ -446,7 +452,34 @@ public actor CatalogRepository {
         try await invoke(SourceOperation(parameters: parameters), site: site, parameters: parameters, trace: nil)
     }
 
+    func pythonReply(_ operation: SourceOperation, site: SourceSite, parameters: [String:String],
+                     trace: PlaybackTrace?) async throws -> RuntimeReply {
+        let plan = try PythonSpiderPlan(site: site)
+        let epoch = generation
+        switch try plan.action(operation, parameters: parameters) {
+        case .direct(let url):
+            let data = try JSONSerialization.data(withJSONObject: ["url":url.absoluteString, "parse":0] as [String:Any])
+            return RuntimeReply(data: data, responseURL: nil)
+        case .fetch(let request):
+            let data: Data
+            if let reader = playlistReader { data = try await reader(request) }
+            else {
+                let isolated = moduleSession(for: ModuleKey(site))
+                data = try await FileLibrary.fetch(request, limit: 4_000_000, session: isolated, trace: trace)
+            }
+            try Task.checkCancellation()
+            guard generation == epoch else { throw CancellationError() }
+            guard data.count <= 4_000_000 else { throw SourceError.invalidConfiguration("PY 接口响应过大。") }
+            try CatPawAPI.checkStatus(data)
+            trace?.mark("PY HTTP 规则已收到响应")
+            return RuntimeReply(data: data, responseURL: request.url)
+        }
+    }
+
     func transport(site: SourceSite, parameters: [String: String], trace: PlaybackTrace?) async throws -> RuntimeReply {
+        if site.hasPythonPlan {
+            return try await pythonReply(SourceOperation(parameters: parameters), site: site, parameters: parameters, trace: trace)
+        }
         if site.isDirectoryFeed {
             var publicFeed = site
             publicFeed.header = nil
@@ -500,7 +533,7 @@ public actor CatalogRepository {
             if !text.isEmpty { parameters["extend"] = text }
         }
         let request = try Self.makeRequest(site: site, address: site.api, parameters: parameters)
-        let scoped = useIsolatedSessions ? moduleSession(for: ModuleKey(site)) : session
+        let scoped = (useIsolatedSessions || site.isPythonCatalog) ? moduleSession(for: ModuleKey(site)) : session
         let epoch = generation
         let reply = try await transferResponse(request, session: scoped, trace: trace)
         guard epoch == generation else { throw CancellationError() }

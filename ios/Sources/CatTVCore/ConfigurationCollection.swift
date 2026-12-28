@@ -8,6 +8,7 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
     private var huBanHomes: [String: URL]?
     public var catPawDirectory: CatPawDirectory?
     var cspRoutes: [String: CSPRoute]?
+    var pythonBindings: [String: PythonBinding]?
     public init(id: UUID = UUID(), name: String, origin: URL?, data: Data) throws {
         _ = try SourceConfiguration.decode(data, baseURL: origin)
         self.id = id; self.name = name; self.origin = origin; self.data = data
@@ -47,7 +48,19 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
         // A declared module can supply /play and its own session. Only use a
         // public HTML directory for entries still unresolved after routing.
         catPawDirectory?.apply(to: &config)
+        // A CatPaw /config (or an older saved index) can declare only MyPan.
+        // Restore the local action without rewriting the subscription or its IDs.
+        if let i = config.sites.firstIndex(where: { $0.drivePanel == .files }),
+           config.sites.contains(where: { $0.isCatPawCatalog || $0.publicCSPHome != nil }),
+           !config.sites.contains(where: { $0.drivePanel == .configuration || $0.key == "catpaw.panconfig" }) {
+            let action = try JSONSerialization.data(withJSONObject: CatPawDirectory.driveSettings)
+            config.sites.insert(try JSONDecoder().decode(SourceSite.self, from: action), at: i)
+        }
         for index in config.sites.indices {
+            let original = config.sites[index]
+            if let bound = pythonBindings?[original.key]?.resolve(original, origin: origin) {
+                config.sites[index] = bound
+            }
             config.sites[index].catPawScope = id
         }
         return config
@@ -55,6 +68,14 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
 
     public mutating func retainHomeBindings(from previous: ConfigurationDocument) throws {
         guard previous.id == id, previous.origin == origin else { return }
+        if let bindings = previous.pythonBindings {
+            let fresh = try SourceConfiguration.decode(data, baseURL: origin)
+            let kept = bindings.filter { key, binding in
+                guard let site = fresh.sites.first(where: { $0.key == key }) else { return false }
+                return binding.resolve(site, origin: origin) != nil
+            }
+            pythonBindings = kept.isEmpty ? nil : kept
+        }
         if let routes = previous.cspRoutes {
             let oldSites = try previous.originalCSP()
             let fresh = try originalCSP()

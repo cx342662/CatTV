@@ -90,6 +90,15 @@ enum CatPawSite: String, CaseIterable, Sendable {
 }
 
 public extension SourceSite {
+    // Index entries with no runnable implementation are not search targets.
+    var isCatPawCatalog: Bool {
+        if isCatPawServer {
+            guard let endpoint = URL(string: api) else { return false }
+            return CatPawAPI.base(endpoint)
+        }
+        return isDirectoryFeed || isCatPawDirectory
+    }
+
     var isCatPawCandidate: Bool { catPawKind != nil && !canLoadCatalog && publicCSPHome == nil }
     var isCatPawDirectory: Bool {
         guard let kind = catPawKind, !catPawHomes.isEmpty else { return false }
@@ -146,6 +155,10 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         return origin.deletingLastPathComponent().appendingPathComponent("cat").appendingPathComponent("index.js.md5")
     }
 
+    static var driveSettings: [String: Any] {
+        ["key":"catpaw.panconfig", "name":"配置中心", "type":3, "api":"csp_PanConfigGuard", "searchable":0]
+    }
+
     public func configurationData() throws -> Data {
         var sites = [[String: Any]]()
         if hasCharts {
@@ -163,6 +176,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
                           "ext":fields])
         }
         if hasDrives {
+            sites.append(Self.driveSettings)
             sites.append(["key":"catpaw.mypan","name":"我的网盘","type":3,"api":"csp_MyPanGuard","searchable":0])
         }
         return try JSONSerialization.data(withJSONObject: ["sites":sites, "catpawSchema":Self.currentSchema], options: [.sortedKeys,.withoutEscapingSlashes])
@@ -351,8 +365,10 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         guard !groups.isEmpty || !feeds.isEmpty else {
             throw SourceError.invalidConfiguration("已识别猫爪脚本，但未读到可用的公开站点地址。可以导入猫爪服务的 /config。")
         }
-        let charts = script.contains("key:\"douban\"") || script.contains("key:'douban'")
-        let drives = script.contains("key:\"mypan\"") || script.contains("key:'mypan'")
+        let actions = Set(matches(#"(?:^|[,{])\s*(?:key|["']key["'])\s*:\s*["'](douban|mypan)["']\s*(?=[,}])"#,
+                                  in: script, limit: 128).compactMap { $0.first?.lowercased() })
+        let charts = actions.contains("douban")
+        let drives = actions.contains("mypan")
         // Keep the browser entry unless the declared host actually supplied a native catalogue.
         var verified = [String]()
         for site in CatPawSite.allCases where site.hasPublicCatalog {

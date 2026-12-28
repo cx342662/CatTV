@@ -24,7 +24,7 @@ public struct CSPRoute: Codable, Sendable, Equatable {
 
 public extension SourceSite {
     var isCSPEndpoint: Bool {
-        guard [0,1,4].contains(type), canLoadCatalog, !isCompanion, !isWidgetFeed,
+        guard [0,1,4].contains(type), canLoadCatalog, !isCompanion, !isWidgetFeed, !hasPythonPlan,
               let url = URL(string: api), url.user == nil, url.password == nil, url.fragment == nil else { return false }
         return !isCatPawServer || CatPawAPI.base(url)
     }
