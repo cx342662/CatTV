@@ -17,6 +17,8 @@ public extension SourceSite {
     // Resolve the original subscription row, never a display name, key or
     // arbitrary ext URL. A local panel does not execute the Android spider.
     var drivePanel: DrivePanel? {
+        if isCatPawDeclared, isCatPawServer, let url = URL(string: api),
+           CatPawAPI.settingsModule(url) { return .configuration }
         guard type == 3 else { return nil }
         switch api.lowercased() {
         case "csp_panconfigguard", "csp_panconfig": return .configuration
@@ -26,8 +28,8 @@ public extension SourceSite {
     }
 
     var localAction: LocalSourceAction? {
-        guard type == 3 else { return nil }
         if drivePanel != nil { return .shares }
+        guard type == 3 else { return nil }
         switch api.lowercased() {
         case "csp_alistguard", "csp_alist": return .alist
         case "csp_embyguard", "csp_embydiyguard", "csp_emby", "csp_embydiy": return .emby

@@ -18,6 +18,13 @@ enum CatPawAPI {
         ["1", "true"].contains(ConfigurationImport.clean(String(describing: value ?? "")).lowercased())
     }
 
+    // These two reserved HTTP modules represent the service settings entry.
+    // indexs controls card actions, not whether this entry exists.
+    static func settingsModule(_ url: URL) -> Bool {
+        guard base(url), url.host?.isEmpty == false else { return false }
+        return ["baseset", "panconfig"].contains(url.deletingLastPathComponent().lastPathComponent.lowercased())
+    }
+
     // Keep inference and CSP auto-matching restricted to the canonical /3 shape.
     // The service's own manifest can also declare alternate versions and paths.
     static func declaredBase(_ url: URL) -> Bool {
@@ -48,7 +55,6 @@ enum CatPawAPI {
         switch url.deletingLastPathComponent().lastPathComponent.lowercased() {
         case "douban": action = "csp_Douban"
         case "mypan": action = "csp_MyPanGuard"
-        case "panconfig": action = "csp_PanConfigGuard"
         default: return nil
         }
         var item: [String: Any] = ["key":key, "name":row["name"] as? String ?? key, "type":3,
@@ -63,7 +69,8 @@ enum CatPawAPI {
         guard !key.isEmpty else { return nil }
         if let action = localAction(row, origin: origin) { return action }
         let module = url.deletingLastPathComponent().lastPathComponent.lowercased()
-        let utility = base(url) && ["mypan","panconfig","baseset"].contains(module)
+        let settings = settingsModule(url)
+        let utility = settings || (base(url) && module == "mypan")
         var runtime: [String: Any] = ["format":"catpaw-http"]
         let previous = row["ext"] as? [String: Any]
         if let declared = row["vipFlags"] as? [String] ?? flags ?? previous?["vipFlags"] as? [String] {
@@ -74,7 +81,12 @@ enum CatPawAPI {
             "searchable":row["searchable"] ?? (utility ? 0 : 1), "ext":runtime, "catpawDeclared":true
         ]
         // Never attach arbitrary plugin extensions or copy credentials to local actions.
-        for field in ["indexs", "hide", "header", "headers"] { item[field] = row[field] }
+        for field in ["indexs", "hide"] { item[field] = row[field] }
+        if settings {
+            item["searchable"] = 0
+        } else {
+            for field in ["header", "headers"] { item[field] = row[field] }
+        }
         return item
     }
 
@@ -125,7 +137,7 @@ enum CatPawAPI {
     enum Variant { case standard, alternateDetail, homeVod, homeVideo }
 
     static func request(site: SourceSite, parameters: [String: String]?, variant: Variant = .standard) throws -> URLRequest {
-        guard site.isCatPawServer, let baseURL = URL(string: site.api),
+        guard site.isCatPawServer, site.drivePanel == nil, let baseURL = URL(string: site.api),
               base(baseURL) || (site.isCatPawDeclared && declaredBase(baseURL)) else { throw SourceError.invalidURL }
         let route: String
         var body = [String: Any]()

@@ -336,6 +336,18 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 20), .completed)
         waitForSpotlight(app)
         capture(app, name: "ipad-landscape-home")
+        app.buttons["source-picker"].tap()
+        let station = app.descendants(matching: .any).matching(identifier: "catpaw-station-settings").firstMatch
+        XCTAssertTrue(station.waitForExistence(timeout: 12))
+        station.tap()
+        XCTAssertTrue(app.buttons["pan-refresh"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["pan-tab-站源设置"].isHittable)
+        XCTAssertTrue(app.buttons["pan-tab-备份数据"].isHittable)
+        capture(app, name: "ipad-station-settings")
+        app.navigationBars["站源配置"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["source-close"].waitForExistence(timeout: 10))
+        app.buttons["source-close"].tap()
+        waitForSpotlight(app)
         tile.tap()
         let episode = app.buttons["episode-0"]
         XCTAssertTrue(episode.waitForExistence(timeout: 20))

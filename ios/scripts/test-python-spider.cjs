@@ -65,6 +65,61 @@ assert.deepEqual(parse(simple).routes.searchContent.params, {wd:'$wd',quick:'$qu
 const tags = source.replace("'flag':flag", "'flag':flag, 'constant':'$flag'");
 assert.equal(parse(tags).routes.playerContent.params.constant,'=$flag');
 
+const long = source + '\n#' + 'x'.repeat(2 * 1024 * 1024 - source.length - 2);
+const equivalent = [
+    source + '\n#' + 'x'.repeat(2 * 1024 * 1024 - Buffer.byteLength(source, 'utf8') - 2),
+    source + '\n    #' + 'x'.repeat(2048),
+    source + '\n' + '#\n'.repeat(33000),
+    long,
+    '"""Readme\n' + 'x'.repeat(130000) + '\n"""\n' + source,
+    source.replace('class Spider(BaseSpider):','class Spider:'),
+    source.replace('class Spider(BaseSpider):','class Spider():'),
+    source.replaceAll('BaseSpider','_BaseSpider'),
+    source.replace('    host =', '    """Site documentation"""\n    host ='),
+    source.replace('return result.json()', 'data = result.json()\n        return data'),
+    source.replace('return result.json()', 'return json.loads(result.text)'),
+    source.replace('return result.json()', 'payload = json.loads(result.text)\n        return payload'),
+    source.replace('return result.json()', 'return result.text'),
+    source.replace('searchContent(self, key, quick, pg=1):', 'searchContent(self, key: str, quick: bool, pg: int=1) -> dict:'),
+    'from typing import List, Dict\n' + source.replace('detailContent(self, ids):', 'detailContent(self, ids: List[str]) -> Dict[str, str]:'),
+    source.replace('return requests.post(', 'vod = ids[0]\n        return requests.post(').replace('"ids":ids[0]', '"ids":vod'),
+    source.replace('return requests.get(self.host+\'/latest\').text', 'return json.loads(requests.get(url=self.host + "/latest").text)'),
+    source.replace('page = self.host + \'/category\'', 'page = f"{self.host}/category"'),
+    source.replace(player,'url = f"{self.host}/play?id={id}&flag={flag}"\n        return self.fetch(url).json()'),
+    source.replace(player,'return self.fetch(f"{self.host}/play?flag={flag}&id={id}").json()'),
+    source.replace(player,'episode = id\n        return self.fetch(f"{self.host}/play?flag={flag}&id={episode}").json()'),
+    source.replace('return requests.get(self.host + "/search", params={\'wd\':key,\'pg\':pg,\'quick\':quick}).json()', 'return self.fetch(f"{self.host}/search?wd={key}&pg={pg}&quick={quick}").json()'),
+    source.replace('    def getName(self): return \'测试#1\'', '    title = "测试#1"\n    def getName(self): return self.title'),
+    source + '\n    def manualVideoCheck(self): return False\n    def isVideoFormat(self, url): return False',
+    'ROOT = "https://catalog.invalid"\n' + source.replace('host = "https://catalog.invalid"', 'host = ROOT')
+];
+for (const [i,fixture] of equivalent.entries()) assert.deepEqual(parse(fixture), parsed, 'equivalent fixture ' + i);
+assert.deepEqual(parse(direct.replace("'jx':0","'jx':0, 'header':{}")),parse(direct));
+assert.match(parse(source.replace('import requests','import private_value')).error,/第 2 行/);
+assert.ok(JSON.parse(context.parsePythonSpider(source, 12)).error);
+
+const dynamic = [
+    'import unknown',
+    'class SampleClient: pass',
+    'def obtain():',
+    '    client = SampleClient()',
+    'class Spider(_BaseSpider):',
+    '    def homeContent(self, filter): return client.api()',
+    '    def detailContent(self, ids): return client.api()',
+    '    def playerContent(self, flag, id, flags): return unknown(id)'
+].join('\n');
+const dynamicResult = parse(dynamic);
+assert.equal(dynamicResult.moduleHint,'sample');
+assert.ok(dynamicResult.error && !dynamicResult.routes);
+for (const input of [
+    dynamic.replace('client = SampleClient()', 'client = DifferentClient()'),
+    dynamic.replace('def playerContent(', 'def other('),
+    dynamic.replace('return client.api()', 'pass'),
+    'class SecondClient: pass\n' + dynamic,
+    '"""\n'+dynamic+'\n"""\nimport unknown',
+    dynamic.split('\n').map(line => '# '+line).join('\n')
+]) assert.ok(!parse(input).moduleHint);
+
 const rejects = [
     ['import json','import os'],
     ['import requests','from socket import socket'],
@@ -106,14 +161,26 @@ const rejects = [
     [player,"return {'url':flag,'parse':0}"],
     [player,"return {'url':'https://fixed.invalid/','parse':0}"],
     [player,"return self.fetch(self.host + '/play', params={'flag':flag}).json()"],
-    [player,"return self.fetch(self.host + '/play' + id).json()"]
+    [player,"return self.fetch(self.host + '/play' + id).json()"],
+    [player,'return self.fetch(f"https://{id}/play?id={id}").json()'],
+    [player,'return self.fetch(f"{self.host}/{flag}?id={id}").json()'],
+    [player,'return self.fetch(f"{self.host}/play?id={id}&token=private_value").json()'],
+    [player,'return self.fetch(f"{self.host}/play?id={id}&id=other").json()'],
+    [player,'return self.fetch(f"{self.host}/play?id={id.strip()}").json()'],
+    [player,'episode = id\n        return self.fetch(f"{self.host}/play?id={episode[0]}").json()'],
+    [player,'return self.fetch(f"{self.host}/play?id={id}&' + 'a={id}&'.repeat(50) + 'x=1").json()'],
+    [player,'return self.fetch(f"' + '{self.host}'.repeat(120) + '/play?id={id}").json()'],
+    ['return result.json()', 'return json.loads(result.text)["data"]'],
+    ['    host =', '    """doc"""; hidden()\n    host ='],
+    ['    host =', '    """opening string\n    host ='],
+    ['def destroy(self): pass', 'def manualVideoCheck(self): return True']
 ];
 const bad = rejects.map(([before,after])=>{
     assert.ok(source.includes(before),before);
     return source.replace(before,after);
 });
 bad.push('',source.slice(0,source.indexOf('    def playerContent')),source+'\ncall()',
-    source+'\n    #'+ 'x'.repeat(2048),source+'\n'+'#\n'.repeat(33000),
+    long+'x',source+'\n    a = "' + 'x'.repeat(8192) + '"',
     tabbed.replace('\tdef getName','        def getName'),
     tabbed.replace('\t\tpass','\t        pass'),
     tabbed.replace('\t\tpass',' \t\tpass'),
@@ -128,4 +195,4 @@ for (const [index,fixture] of bad.entries()) {
     assert.ok(!result.error.includes('private_value'));
 }
 assert.deepEqual(parse(source),parsed,'calls must not share state');
-console.log('PASS: 9 valid recipe checks, '+bad.length+' rejected inputs. No Python execution or network.');
+console.log('PASS: '+equivalent.length+' equivalent sources, boundary and route checks, '+bad.length+' rejected inputs. No Python execution or network.');

@@ -53,7 +53,7 @@ private struct SourcePicker: View {
     private func status(_ site: SourceSite) -> String {
         if site.isCompanion { return site.canLoadCatalog ? "安卓助手" : "待配对" }
         if let platform = site.platform { return platform.rawValue }
-        if site.drivePanel == .configuration { return "网盘授权" }
+        if site.drivePanel == .configuration { return "站源配置" }
         if site.isPythonSource {
             if site.isPythonCatalog { return site.executionMode }
             return site.pythonScriptURL(origin: library.collection.active?.origin) == nil ? "PY · 需兼容接口" : "PY · 待读取"
@@ -93,7 +93,7 @@ private struct SourcePicker: View {
     private var matches: [SourceSite] {
         let word = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return visibleSites.filter { site in
-            if onlyReturned && check.results[site.key]?.returnedItems != true { return false }
+            if onlyReturned && site.drivePanel == nil && check.results[site.key]?.returnedItems != true { return false }
             return word.isEmpty || site.name.localizedCaseInsensitiveContains(word)
                 || site.key.localizedCaseInsensitiveContains(word) || status(site).localizedCaseInsensitiveContains(word)
         }
@@ -102,6 +102,15 @@ private struct SourcePicker: View {
     var body: some View {
         NavigationStack {
             List {
+                NavigationLink {
+                    DriveCenter(panel: .configuration)
+                } label: {
+                    HStack {
+                        Label("站源配置", systemImage: "slider.horizontal.3")
+                        Spacer()
+                        Text("配置中心").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }.accessibilityIdentifier("catpaw-station-settings")
                 LibraryShortcuts()
                 if scope != .focused && !library.cspSources.isEmpty {
                     NavigationLink("CSP 站点") { CSPCenter() }.accessibilityIdentifier("source-csp-center")
@@ -113,8 +122,8 @@ private struct SourcePicker: View {
                         Text("全部站点").tag(Scope.all)
                     }.pickerStyle(.segmented)
                 }
-                if visibleSites.contains(where: { $0.canLoadCatalog || $0.nativePlugin }) {
-                    SourceCheckBar(sites: visibleSites, check: check, onlyReturned: $onlyReturned)
+                if visibleSites.contains(where: { $0.drivePanel == nil && ($0.canLoadCatalog || $0.nativePlugin) }) {
+                    SourceCheckBar(sites: visibleSites.filter { $0.drivePanel == nil }, check: check, onlyReturned: $onlyReturned)
                 }
                 if updatingCatPaw { ProgressView("正在读取猫源目录") }
                 if matches.isEmpty && !updatingCatPaw {
@@ -122,7 +131,8 @@ private struct SourcePicker: View {
                 }
                 ForEach(matches) { site in
                     Button {
-                        if site.publicCSPHome != nil { browsing = site }
+                        if site.drivePanel != nil { inspect(site); dismiss() }
+                        else if site.publicCSPHome != nil { browsing = site }
                         else { select(site); dismiss() }
                     } label: {
                         HStack {
@@ -138,7 +148,7 @@ private struct SourcePicker: View {
                             if site.key == current { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("source-row-\(site.key)")
-                        .disabled(updatingCatPaw && site.isCatPawCandidate)
+                        .disabled(updatingCatPaw && site.drivePanel == nil && site.isCatPawCandidate)
                         .contextMenu {
                             if site.cspBrowseHome != nil {
                                 Button("在应用内打开网页") { browsing = site }
@@ -321,7 +331,7 @@ struct RootView: View {
             } else if selectedTab == 2 {
                 NavigationStack { RecordsHub() }
             } else {
-                NavigationStack { ConfigurationView() }
+                NavigationStack { ConfigurationView(showHome: { selectedTab = 0 }) }
             }
         }.overlay(alignment: .bottom) {
             if !chrome.detailVisible {
@@ -413,6 +423,7 @@ struct RootView: View {
             } else {
                 Menu {
                     Button("配置中心") { selectedTab = 3 }
+                    Button("站源配置") { libraryShortcut = .settings }
                     Button("我的网盘") { libraryShortcut = .cloud }
                     Button("添加 Emby") { libraryShortcut = .emby }
                 } label: { sourceLabel("配置中心") }.accessibilityIdentifier("source-picker")
@@ -431,6 +442,9 @@ struct RootView: View {
     }
 }
 struct ConfigurationView: View {
+    let showHome: () -> Void
+    init(showHome: @escaping () -> Void) { self.showHome = showHome }
+    @State private var openingAlternative: SourceSite?
     @AppStorage("CatTV.immersivePosters") private var immersive = true
     @AppStorage("CatTV.heroCount") private var heroCount = 7
     @AppStorage("CatTV.heroRotate") private var heroRotate = true
@@ -452,9 +466,17 @@ struct ConfigurationView: View {
                 TextField("配置地址", text: $library.configurationURL).focused($addressFocused).keyboardType(.URL)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("导入配置") { addressFocused = false; Task { await library.importConfiguration() } }.disabled(library.importing)
-                if library.importing { ProgressView("正在识别接口") }
+                if library.importing { ProgressView(openingAlternative == nil ? "正在识别接口" : "正在验证已保存的猫源") }
                 if let message = library.importMessage {
                     Text(message).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("import-status")
+                }
+                if let option = library.pythonAlternative {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("当前订阅另有同模块猫源，内容可能不同。").font(.footnote).foregroundStyle(.secondary)
+                        Button("验证并打开猫源「\(option.name)」") { openingAlternative = option }
+                            .disabled(library.importing || library.updatingCatPaw)
+                            .accessibilityIdentifier("open-python-alternative")
+                    }
                 }
                 if library.updatingCatPaw {
                     ProgressView("正在读取猫源目录")
@@ -488,7 +510,10 @@ struct ConfigurationView: View {
                 NavigationLink {
                     DriveCenter(panel: .configuration)
                 } label: {
-                    Label("网盘授权与我的文件", systemImage: "icloud")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("站源配置", systemImage: "slider.horizontal.3")
+                        Text("网盘授权与我的文件").font(.caption).foregroundStyle(.secondary)
+                    }
                 }.accessibilityIdentifier("configuration-drive-center")
                 if library.collection.active?.origin != nil { Button("配置二维码") { showQRCode = true } }
             }
@@ -559,6 +584,19 @@ struct ConfigurationView: View {
             }
             Color.clear.frame(height: 100).listRowBackground(Color.clear).listRowSeparator(.hidden)
         }.navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
+            .task(id: openingAlternative?.key) {
+                guard let candidate = openingAlternative else { return }
+                defer { openingAlternative = nil }
+                do {
+                    try await library.openPythonAlternative(candidate)
+                    showHome()
+                } catch is CancellationError {
+                } catch {
+                    if !Task.isCancelled {
+                        library.error = (error as? SourceError)?.localizedDescription ?? "猫源首页请求失败，原配置已保留。"
+                    }
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     NavigationLink { AboutView() } label: {

@@ -135,7 +135,14 @@ final class DriveAccounts: ObservableObject {
 struct DriveCenter: View {
     var panel: DrivePanel = .files
     @ObservedObject private var accounts = DriveAccounts.shared
+    @EnvironmentObject private var library: LibraryModel
     @EnvironmentObject private var playback: PlaybackModel
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var section = StationSection.login
+    @State private var showScope = false
+    @State private var sessionData: [CloudShare.Provider: Bool] = [:]
+    @State private var revision = UUID()
+    @State private var refreshed: Date?
     @State private var text = ""
     @State private var playing = false
     @State private var visit: DriveVisit?
@@ -149,32 +156,16 @@ struct DriveCenter: View {
     }
 
     var body: some View {
-        let links = CloudShare.extract(text)
         ScrollView {
             VStack(alignment: .leading, spacing: 13) {
                 if panel == .configuration {
-                    Text("综合设置").font(.headline)
-                    NavigationLink {
-                        DrivePriorityView()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "arrow.up.arrow.down").foregroundStyle(Color.accentColor)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("网盘线路排序").font(.headline)
-                                Text(accounts.manualOrder.isEmpty ? "自动优先显示已启用共用的网盘" : "按自定顺序显示")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }.padding(16).background { CatGlassSurface(shape: RoundedRectangle(cornerRadius: 18)) }
-                    }.buttonStyle(.plain).accessibilityIdentifier("pan-config-priority")
-                    Text("网盘授权").font(.headline).padding(.top, 5)
-                    Text("每个网盘分别登录。其他站点打开同一网盘分享时沿用官网会话，登录信息不会交给影视站点。扫码方式以官网为准。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    if #unavailable(iOS 17.0) {
-                        Text("iOS 16 只能在本次运行期间共用登录。").font(.footnote).foregroundStyle(.secondary)
+                    StationHeader(section: $section)
+                    switch section {
+                    case .login: loginSettings
+                    case .sources: sourceSettings
+                    case .general: generalSettings
+                    case .backup: SitePreferenceBackup()
                     }
-                    ForEach(accounts.displayOrder, id: \.self) { card($0) }
                 } else {
                     ForEach([CloudShare.Provider.quark, .uc, .baidu, .ali], id: \.self) { card($0) }
                     Text("扩展网盘").font(.headline).padding(.top, 5)
@@ -182,25 +173,29 @@ struct DriveCenter: View {
                     card(.pan123)
                     card(.tianyi)
                     card(.xunlei)
+                    Text("「登录」打开网盘官网，扫码方式以官网提供为准。「我的文件」使用同一网盘的网页会话。状态仅表示本机是否保留会话，访问权限由网盘确认。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                Text("「登录」打开网盘官网，扫码方式以官网提供为准。「我的文件」使用同一网盘的网页会话。状态仅表示本机是否保留会话，访问权限由网盘确认。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                if panel == .files {
+                if panel == .files || section == .login {
                     if #unavailable(iOS 17.0) {
                         Text("在当前系统上仅在应用运行期间保留登录。").font(.footnote).foregroundStyle(.secondary)
                     }
+                    shareFiles
                 }
-                Text("分享与本地文件").font(.headline).padding(.top, 6)
-                TextField("粘贴一个或多个分享链接", text: $text, axis: .vertical)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(2...5).privacySensitive()
-                    .padding(14).background { CatGlassSurface(shape: RoundedRectangle(cornerRadius: 15)) }
-                if !text.isEmpty && links.isEmpty { Text("未识别到支持的网盘分享链接").foregroundStyle(.secondary) }
-                DriveOptions(links: links, playing: $playing)
             }.padding(16).frame(maxWidth: 680).frame(maxWidth: .infinity)
         }
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle(panel == .configuration ? "配置中心" : "我的网盘").navigationBarTitleDisplayMode(.inline)
-        .fullScreenCover(item: $visit) { DrivePortal(visit: $0) }
+        .background {
+            if panel == .configuration && colorScheme == .dark {
+                LinearGradient(colors: [Color(red: 0.12, green: 0.25, blue: 0.42),
+                                        Color(red: 0.04, green: 0.08, blue: 0.14)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
+            } else {
+                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
+            }
+        }
+        .navigationTitle(panel == .configuration ? "站源配置" : "我的网盘").navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showScope) { SearchSources(sites: library.searchSites) }
+        .fullScreenCover(item: $visit, onDismiss: { revision = UUID() }) { DrivePortal(visit: $0) }
         .fullScreenCover(isPresented: $playing, onDismiss: { playback.stop() }) { ExpandedPlayer() }
         .confirmationDialog("在 CatTV 的其他站点共用此网盘登录？", isPresented: Binding(
             get: { login != nil }, set: { if !$0 { login = nil } }
@@ -214,8 +209,114 @@ struct DriveCenter: View {
         .confirmationDialog("清除此网盘在 CatTV 中的网页数据？", isPresented: Binding(
             get: { logout != nil }, set: { if !$0 { logout = nil } }
         ), titleVisibility: .visible, presenting: logout) { provider in
-            Button("退出本机会话", role: .destructive) { accounts.set(false, for: provider) }
+            Button("退出本机会话", role: .destructive) {
+                accounts.set(false, for: provider)
+                sessionData[provider] = nil
+                revision = UUID()
+            }
         }
+    }
+
+    @ViewBuilder private var shareFiles: some View {
+        let links = CloudShare.extract(text)
+        Text("分享与本地文件").font(.headline).padding(.top, 6)
+        TextField("粘贴一个或多个分享链接", text: $text, axis: .vertical)
+            .textInputAutocapitalization(.never).autocorrectionDisabled().lineLimit(2...5).privacySensitive()
+            .padding(14).background { CatGlassSurface(shape: RoundedRectangle(cornerRadius: 15)) }
+        if !text.isEmpty && links.isEmpty { Text("未识别到支持的网盘分享链接").foregroundStyle(.secondary) }
+        DriveOptions(links: links, playing: $playing)
+    }
+
+    @ViewBuilder private var loginSettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("网盘登录").font(.title2.bold())
+                Spacer()
+                Button("刷新状态") { revision = UUID() }.buttonStyle(.bordered)
+                    .accessibilityIdentifier("pan-refresh")
+            }
+            Text("同一网盘的官网会话可在不同站点间共用。本站点和脚本均无法读取登录信息。")
+                .font(.subheadline)
+            if let refreshed {
+                Text("上次检查 \(refreshed.formatted(date: .omitted, time: .standard)) · 是否登录以网盘官网为准")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.task(id: revision) { await refreshSessions() }
+        ForEach(accounts.displayOrder, id: \.self) { card($0) }
+    }
+
+    // Read WebKit's website summary only. Never extract a cookie, pass it to
+    // a source, or equate an anonymous session with an authenticated account.
+    private func refreshSessions() async {
+        let requested = revision
+        var states: [CloudShare.Provider: Bool] = [:]
+        for provider in accounts.displayOrder where accounts.enabled(provider) {
+            let store = accounts.store(for: provider)
+            guard let host = DriveVisit(provider: provider, desktop: true).origin.host?.lowercased() else { continue }
+            let found: Bool = await withCheckedContinuation { continuation in
+                store.fetchDataRecords(ofTypes: [WKWebsiteDataTypeCookies]) { records in
+                    continuation.resume(returning: records.contains { record in
+                        let domain = record.displayName.lowercased()
+                        return domain.contains(".") && (host == domain || host.hasSuffix("." + domain))
+                    })
+                }
+            }
+            guard requested == revision, !Task.isCancelled else { return }
+            guard accounts.enabled(provider), accounts.store(for: provider) === store else { continue }
+            states[provider] = found
+        }
+        guard requested == revision, !Task.isCancelled else { return }
+        sessionData = states
+        refreshed = Date()
+    }
+
+    private func status(for provider: CloudShare.Provider) -> String {
+        let enabled = accounts.enabled(provider)
+        if panel == .files { return enabled ? "站点间共用会话已开启" : "未开启共用" }
+        guard enabled else { return "未配置" }
+        guard let found = sessionData[provider] else { return "已开启共用" }
+        return found ? "已开启共用 · 有官网会话数据" : "已开启共用 · 未检测到官网会话"
+    }
+
+    @ViewBuilder private var sourceSettings: some View {
+        let available = SearchScope.available(library.searchSites)
+        Text("站源设置").font(.title2.bold())
+        if let current = library.site { Text("首页站点 · \(current.name)").font(.subheadline) }
+        Button { showScope = true } label: {
+            Label("搜索来源（\(available.count)）", systemImage: "checklist")
+        }.buttonStyle(.bordered).disabled(available.isEmpty)
+            .accessibilityIdentifier("pan-search-sources")
+        if library.catPawURL != nil {
+            Button { library.refreshCatPaw() } label: {
+                Label(library.updatingCatPaw ? "正在读取猫源目录" : "更新猫源目录", systemImage: "arrow.clockwise")
+            }.buttonStyle(.bordered).disabled(library.updatingCatPaw || library.importing)
+        }
+        if let status = library.catPawStatus { Text(status).font(.footnote).foregroundStyle(.secondary) }
+        if library.configuration?.sites.isEmpty != false {
+            Text("请在「我的」导入站源配置。").foregroundStyle(.secondary)
+        } else if library.stationSettingsURL == nil {
+            Text("当前配置没有可打开的同源配置页。这里的设置只保存在 CatTV 本机。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var generalSettings: some View {
+        Text("综合设置").font(.title2.bold())
+        NavigationLink {
+            DrivePriorityView()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.up.arrow.down").foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("网盘线路排序").font(.headline)
+                    Text(accounts.manualOrder.isEmpty ? "自动优先显示已启用共用的网盘" : "按自定顺序显示")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }.padding(16).background { CatGlassSurface(shape: RoundedRectangle(cornerRadius: 18)) }
+        }.buttonStyle(.plain).accessibilityIdentifier("pan-config-priority")
+        NavigationLink("播放与手势") { PlayerPreferences() }.buttonStyle(.bordered)
     }
 
     private func card(_ provider: CloudShare.Provider) -> some View {
@@ -228,7 +329,7 @@ struct DriveCenter: View {
                     .background((active ? Color.teal : Color.blue).opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(provider.rawValue).font(.headline)
-                    Text(active ? "站点间共用会话已开启" : "未开启共用").font(.caption).foregroundStyle(.secondary)
+                    Text(status(for: provider)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if active {
@@ -252,7 +353,60 @@ struct DriveCenter: View {
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
             }.font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
         }.padding(16)
-            .background { CatGlassSurface(shape: RoundedRectangle(cornerRadius: 22)) }
+            .background {
+                if panel == .configuration && colorScheme == .dark {
+                    RoundedRectangle(cornerRadius: 16).fill(Color(red: 0.05, green: 0.10, blue: 0.17))
+                        .overlay { RoundedRectangle(cornerRadius: 16).stroke(active ? Color.orange.opacity(0.6) : Color.white.opacity(0.13)) }
+                } else {
+                    CatGlassSurface(shape: RoundedRectangle(cornerRadius: 22))
+                }
+            }
+    }
+}
+
+private enum StationSection: String, CaseIterable {
+    case login = "网盘登录"
+    case sources = "站源设置"
+    case general = "综合设置"
+    case backup = "备份数据"
+}
+
+@MainActor
+private struct StationHeader: View {
+    @Binding var section: StationSection
+    @EnvironmentObject private var library: LibraryModel
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("配置中心").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text("CatTV 本机配置 · \(library.configuration?.sites.count ?? 0) 个站点")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if let url = library.stationSettingsURL {
+                NavigationLink {
+                    CatPawSettingsPage(url: url)
+                } label: {
+                    Label("打开站源自带配置页", systemImage: "globe")
+                }.buttonStyle(.bordered).accessibilityIdentifier("catpaw-web-settings")
+                Text("该页面由站源提供，登录状态与下方本机网盘分开管理。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5),
+                                     count: typeSize.isAccessibilitySize ? 2 : 4), spacing: 5) {
+                ForEach(StationSection.allCases, id: \.self) { item in
+                    let selected = section == item
+                    Button { section = item } label: {
+                        Text(item.rawValue).font(.subheadline.bold()).multilineTextAlignment(.center)
+                            .foregroundStyle(selected ? Color.black : Color.white)
+                            .padding(.vertical, 9).frame(maxWidth: .infinity, minHeight: 48)
+                            .background(selected ? Color(red: 0.97, green: 0.71, blue: 0.25) : Color.white.opacity(0.07),
+                                        in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("pan-tab-" + item.rawValue)
+                }
+            }.padding(5).background(Color(red: 0.055, green: 0.11, blue: 0.19), in: RoundedRectangle(cornerRadius: 12))
+        }
     }
 }
 

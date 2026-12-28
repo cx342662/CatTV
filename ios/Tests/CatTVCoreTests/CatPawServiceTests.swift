@@ -64,6 +64,60 @@ final class CatPawServiceTests: XCTestCase {
         XCTAssertThrowsError(try imported(#"{"sites":[{"key":"a","type":1,"api":"/a"},{"key":"a","type":1,"api":"/b"}]}"#))
     }
 
+    func testDeclaredHTTPSettingsRetainProtocolAndNeverBecomeMovieSources() throws {
+        let origin = try XCTUnwrap(URL(string: "https://catalog.invalid/config"))
+        for module in ["baseset", "panconfig"] {
+            for index in [0, 1] {
+                let json = #"""
+                {"data":{"video":{"website":"/settings","sites":[
+                  {"key":"control","name":"Manage","api":"/app/spider/\#(module)/3",
+                   "indexs":\#(index),"searchable":1,"headers":{"Cookie":"test=fixture"}},
+                  {"key":"files","api":"/spider/mypan/3","indexs":1},
+                  {"key":"movie","api":"/spider/movie/3"}
+                ]}}}
+                """#
+                let imported = try ConfigurationImport.prepare(Data(json.utf8), origin: origin)
+                let doc = try ConfigurationDocument(name: "Service", origin: origin, data: imported.data)
+                let sites = try doc.configuration().sites
+                XCTAssertEqual(sites.map(\.key), ["control", "files", "movie"])
+                XCTAssertEqual(sites.compactMap(\.drivePanel), [.configuration, .files])
+                XCTAssertEqual(sites.filter(\.canLoadCatalog).map(\.key), ["movie"])
+                XCTAssertEqual(sites.filter(\.canFindEpisodes).map(\.key), ["movie"])
+                let settings = try XCTUnwrap(sites.first)
+                XCTAssertEqual(settings.type, 4)
+                XCTAssertEqual(settings.api, "https://catalog.invalid/app/spider/\(module)/3")
+                XCTAssertTrue(settings.isCatPawServer)
+                XCTAssertEqual(settings.isIndexSource, index == 1)
+                XCTAssertEqual(settings.localAction, .shares)
+                XCTAssertFalse(settings.permitsSearch)
+                XCTAssertFalse(settings.usesPlayerEndpoint)
+                XCTAssertFalse(settings.supportsDriveEpisodes)
+                XCTAssertTrue(settings.headers.isEmpty)
+                XCTAssertThrowsError(try CatPawAPI.request(site: settings, parameters: [:]))
+                XCTAssertEqual(doc.catPawSettingsURL?.path, "/settings")
+            }
+        }
+    }
+
+    func testHTTPSettingsRequireExactModuleAndServiceDeclaration() throws {
+        let rows = try imported(#"""
+        {"sites":[
+          {"key":"baseset","name":"配置中心","api":"/spider/films/3","indexs":1},
+          {"key":"panconfig","api":"/spider/panconfig2/3"},
+          {"key":"other","api":"/spider/baseset/3/list"},
+          {"key":"version","api":"/spider/panconfig/4"},
+          {"key":"external","api":"https://elsewhere.invalid/spider/baseset/3",
+           "type":4,"ext":{"format":"catpaw-http"},"catpawDeclared":true},
+          {"key":"json","type":1,"api":"/api/panconfig"}
+        ]}
+        """#)
+        XCTAssertEqual(rows.count, 6)
+        XCTAssertTrue(rows.compactMap(\.drivePanel).isEmpty)
+        XCTAssertTrue(rows.allSatisfy(\.canLoadCatalog))
+        let url = try XCTUnwrap(URL(string: "https://catalog.invalid/spider/baseset/3"))
+        XCTAssertNil(try CSPRouting.direct(url, type: 4, name: "配置中心").drivePanel)
+    }
+
     func testNodePayloadPreservesOpaqueIDsFlagsFiltersAndOlderModules() throws {
         let site = try XCTUnwrap(imported(#"{"video":{"flags":["line"],"sites":[{"key":"a","api":"/spider/name/3"}]}}"#).first)
         let home = try body(CatPawAPI.request(site: site, parameters: [:]))

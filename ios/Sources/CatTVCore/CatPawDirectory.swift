@@ -93,7 +93,7 @@ public extension SourceSite {
     // Index entries with no runnable implementation are not search targets.
     var isCatPawCatalog: Bool {
         if isCatPawServer {
-            guard let endpoint = URL(string: api) else { return false }
+            guard drivePanel == nil, let endpoint = URL(string: api) else { return false }
             return CatPawAPI.base(endpoint) || (isCatPawDeclared && CatPawAPI.declaredBase(endpoint))
         }
         return isDirectoryFeed || isCatPawDirectory

@@ -4,6 +4,36 @@ import CatTVCore
 
 final class CatPawUpgradeTests: XCTestCase {
     @MainActor
+    func testSettingsBeforeCatalogDoesNotReplaceHomeOrAlterSavedConfiguration() throws {
+        let origin = try XCTUnwrap(URL(string: "https://service.invalid/config"))
+        let payload = #"""
+        {"data":{"video":{"webui":"/settings","sites":[
+          {"key":"settings","api":"/spider/baseset/3","indexs":1},
+          {"key":"films","api":"/spider/films/3"}
+        ]}}}
+        """#
+        let input = try ConfigurationImport.prepare(Data(payload.utf8), origin: origin)
+        let doc = try ConfigurationDocument(name: "Service", origin: origin, data: input.data)
+        var saved = ConfigurationCollection()
+        try saved.upsert(doc)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let bytes = try JSONEncoder().encode(saved)
+        try bytes.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        let model = LibraryModel(storage: file)
+        XCTAssertEqual(model.site?.key, "films")
+        XCTAssertEqual(model.stationSettingsURL?.absoluteString, "https://service.invalid/settings")
+        XCTAssertEqual(model.searchSites.map(\.key), ["films"])
+        let control = try XCTUnwrap(model.configuration?.sites.first)
+        model.select(control)
+        XCTAssertEqual(model.pluginToInspect?.drivePanel, .configuration)
+        XCTAssertEqual(model.site?.key, "films")
+        XCTAssertEqual(model.collection, saved)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+    }
+
+    @MainActor
     func testUpgradeKeepsSelectionAndExcludesIndexOnlyAndUnresolvedRowsFromPlayback() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

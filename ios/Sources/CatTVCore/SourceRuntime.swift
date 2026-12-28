@@ -38,16 +38,16 @@ extension SourceSite {
     // Only ask the site's own playback endpoint for a share it supplied.
     // Never forward extraction codes, account cookies or links from another site.
     public func canResolveShare(_ share: CloudShare) -> Bool {
-        guard type == 4, !isHuBan, !isDirectoryFeed, !isCatPawDirectory, share.url.query == nil else { return false }
+        guard type == 4, drivePanel == nil, !isHuBan, !isDirectoryFeed, !isCatPawDirectory, share.url.query == nil else { return false }
         return isCompanion || (URL(string: api)?.scheme?.lowercased() == "https")
     }
 
     public var usesPlayerEndpoint: Bool {
-        type == 4 && !isDirectoryFeed && !isCatPawDirectory && !isHuBan && !isDouban && !hasBiliPlayer
+        type == 4 && drivePanel == nil && !isDirectoryFeed && !isCatPawDirectory && !isHuBan && !isDouban && !hasBiliPlayer
     }
 
     public var supportsDriveEpisodes: Bool {
-        isCatPawDirectory || isCatPawServer || (isPythonCatalog && usesPlayerEndpoint)
+        isCatPawDirectory || (isCatPawServer && drivePanel == nil) || (isPythonCatalog && usesPlayerEndpoint)
     }
 
     public var executionMode: String {

@@ -63,7 +63,7 @@ enum ConfigurationFileReader {
             throw SourceError.invalidConfiguration("请选择单个配置文件，不能导入文件夹或链接。")
         }
         let limit = python ? ConfigurationImport.pythonFileLimit : 8 * 1024 * 1024
-        let tooLarge = SourceError.invalidConfiguration(python ? "PY 文件超过 96 KB。" : "配置文件超过 8 MB。")
+        let tooLarge = python ? ConfigurationImport.pythonTooLarge : SourceError.invalidConfiguration("配置文件超过 8 MB。")
         guard (values.fileSize ?? 0) <= limit else { throw tooLarge }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }

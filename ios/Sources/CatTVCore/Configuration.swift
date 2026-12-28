@@ -115,6 +115,17 @@ public struct SourceConfiguration: Codable, Equatable, Sendable {
                 configuration.sites[index].catpawDeclared = original.catpawDeclared
             }
             let resolved = configuration.sites[index]
+            // Recheck the service boundary on saved manifests as well as new
+            // imports. A copied declaration cannot nominate a different host.
+            if resolved.isCatPawServer, resolved.drivePanel == .configuration,
+               let endpoint = URL(string: resolved.api) {
+                if let baseURL, sameServer(endpoint, as: baseURL) {
+                    configuration.sites[index].header = nil
+                    configuration.sites[index].searchable = .number(0)
+                } else {
+                    configuration.sites[index].catpawDeclared = nil
+                }
+            }
             if resolved.hasPythonPlan {
                 _ = try PythonSpiderPlan(site: resolved, origin: baseURL)
             }

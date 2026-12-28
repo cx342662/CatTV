@@ -40,11 +40,41 @@ extension SourceSite {
     }
 }
 
+// The optional identifier comes from a static declaration, not an
+// authenticated binding. It may only suggest an existing catalog for
+// explicit user selection, never supply a host, a header or script data.
+public struct PythonClientRequired: LocalizedError, Sendable {
+    private let module: CatPawSite?
+    init(hint: String) { module = CatPawSite(rawValue: hint) }
+
+    public var errorDescription: String? {
+        "此 PY 的首页和详情依赖自定义 Python 客户端，当前版本无法执行。文件未运行，原配置已保留。"
+    }
+
+    public func alternative(in sites: [SourceSite]) -> SourceSite? {
+        guard let module else { return nil }
+        let options = sites.filter { site in
+            guard !site.isHidden, !site.isIndexSource, site.drivePanel == nil, site.canLoadCatalog,
+                  !site.isCompanion, site.isCatPawCatalog else { return false }
+            if site.isCatPawDirectory {
+                return site.catPawKind == module && site.catPawHasEpisodes &&
+                    site.catPawHomes.allSatisfy { $0.scheme?.lowercased() == "https" }
+            }
+            return site.isCatPawDeclared && site.isCatPawServer && site.usesPlayerEndpoint &&
+                site.moduleKey == module.rawValue && URL(string: site.api)?.scheme?.lowercased() == "https"
+        }
+        return options.count == 1 ? options.first : nil
+    }
+}
+
 // Translate a small, auditable set of forwarding methods to data, never
 // evaluate subscription code. Only the app's parser is JavaScript.
 struct PythonSpiderPlan {
     static let format = "cattv-py-http-v1"
-    static let maxBytes = 96 * 1024
+    // Source includes comments and documentation, while a validated plan
+    // contains only a small number of routes and their bounded parameters.
+    static let maxBytes = 2 * 1024 * 1024
+    private static let maxPlanBytes = 96 * 1024
     private static let required: [String: String] = [
         "categoryContent":"$t", "detailContent":"$ids", "searchContent":"$wd", "playerContent":"$play"
     ]
@@ -65,8 +95,9 @@ struct PythonSpiderPlan {
     }
 
     static func recognizes(_ source: String) -> Bool {
-        source.utf8.count <= maxBytes &&
-            source.range(of: #"(?m)^class +Spider *\("#, options: .regularExpression) != nil
+        // Even an oversized paste must reach the Python size error, not the
+        // fallback for an unrecognized JSON subscription.
+        source.range(of: #"(?m)^class +Spider *[(:]"#, options: .regularExpression) != nil
     }
 
     static func load(_ url: URL) async throws -> Data {
@@ -76,23 +107,30 @@ struct PythonSpiderPlan {
               CatPawDirectory.external(url) else { throw invalid }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpShouldHandleCookies = false
-        let body = try await FileLibrary.fetch(request, limit: maxBytes)
+        let body: Data
+        do {
+            body = try await FileLibrary.fetch(request, limit: maxBytes)
+        } catch SourceError.invalidConfiguration("响应内容过大。") {
+            throw ConfigurationImport.pythonTooLarge
+        }
         try Task.checkCancellation()
         return try ConfigurationImport.prepare(body, origin: url).data
     }
 
     static func configuration(_ source: String, origin: URL?) throws -> Data {
-        guard !source.isEmpty, source.utf8.count <= maxBytes else { throw invalid }
+        guard source.utf8.count <= maxBytes else { throw ConfigurationImport.pythonTooLarge }
+        guard !source.isEmpty else { throw invalid }
         #if canImport(JavaScriptCore)
         guard let context = JSContext() else { throw invalid }
         context.evaluateScript(PythonSpiderParser.program)
         guard context.exception == nil,
               let parse = context.objectForKeyedSubscript("parsePythonSpider"),
-              let result = parse.call(withArguments: [source]), context.exception == nil, result.isString,
-              let text = result.toString(), text.utf8.count <= maxBytes,
+              let result = parse.call(withArguments: [source, NSNumber(value: maxBytes)]), context.exception == nil, result.isString,
+              let text = result.toString(), text.utf8.count <= maxPlanBytes,
               let resultObject = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
         else { throw invalid }
         if let reason = resultObject["error"] as? String {
+            if let hint = resultObject["moduleHint"] as? String { throw PythonClientRequired(hint: hint) }
             throw SourceError.invalidConfiguration("PY 规则无法导入。" + String(reason.prefix(100)))
         }
         guard let routes = resultObject["routes"] as? [String: [String: Any]],
@@ -119,7 +157,7 @@ struct PythonSpiderPlan {
               case .object(let fields) = site.ext, let raw = fields["routes"],
               case .object(let items) = raw, items.count <= Self.allowed.count else { throw Self.invalid }
         let bytes = try JSONEncoder().encode(raw)
-        guard bytes.count <= Self.maxBytes,
+        guard bytes.count <= Self.maxPlanBytes,
               let values = try? JSONDecoder().decode([String: Route].self, from: bytes),
               values["homeContent"]?.url == site.api, values["detailContent"] != nil,
               values["playerContent"] != nil else { throw Self.invalid }

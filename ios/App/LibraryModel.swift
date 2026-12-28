@@ -45,6 +45,7 @@ final class LibraryModel: ObservableObject {
         guard let paired else { return false }
         return paired.document == collection.active
     }
+    private(set) var stationSettingsURL: URL?
     var pairedCount: Int {
         guard let paired, paired.document == collection.active else { return 0 }
         return paired.linkedKeys.count
@@ -55,6 +56,11 @@ final class LibraryModel: ObservableObject {
     }
     @Published private(set) var subscriptionChoices: [SubscriptionChoice] = []
     @Published private(set) var importMessage: String?
+    @Published private var pythonClient: PythonClientRequired?
+    var pythonAlternative: SourceSite? {
+        guard !activeIsPaired, let pythonClient else { return nil }
+        return pythonClient.alternative(in: configuration?.sites ?? [])
+    }
     @Published private(set) var catalogFailure: String?
     @Published var pluginToInspect: SourceSite?
     private let configurations = ConfigurationRepository.subscriptions()
@@ -209,7 +215,9 @@ final class LibraryModel: ObservableObject {
     }
     func importConfiguration() async {
         guard !importing else { return }
-        let input = ConfigurationImport.clean(configurationURL)
+        pythonClient = nil
+        let field = configurationURL
+        let input = ConfigurationImport.clean(field)
         subscriptionChoices = []
         importMessage = nil
         importing = true
@@ -222,12 +230,14 @@ final class LibraryModel: ObservableObject {
                 try Task.checkCancellation()
                 guard original == collection.active else { throw SourceError.invalidConfiguration("配置已切换，请重新扫码。") }
                 try installCompanion(offer)
-            } else if input.hasPrefix("{") || input.hasPrefix("[") {
-                try accept(Data(input.utf8), origin: nil, name: "粘贴的配置")
             } else {
-                let url = try ConfigurationImport.address(input)
-                let data = try await configurations.loadSubscription(from: url)
-                try accept(data, origin: url, name: url.host ?? "配置")
+                try await accept(inputField: field) {
+                    if input.hasPrefix("{") || input.hasPrefix("[") || ConfigurationImport.recognizesPythonText(input) {
+                        return ("粘贴的配置", nil, Data(field.utf8))
+                    }
+                    let url = try ConfigurationImport.address(input)
+                    return (url.host ?? "配置", url, nil)
+                }
             }
         } catch is CancellationError {} catch { reportImportFailure(error) }
     }
@@ -340,19 +350,102 @@ final class LibraryModel: ObservableObject {
     private func reportImportFailure(_ error: Error) {
         let message = "导入失败：\(ConfigurationImport.errorMessage(error))"
         importMessage = message
+        if let requirement = error as? PythonClientRequired {
+            pythonClient = requirement
+            if pythonAlternative == nil {
+                importMessage = message + "\n当前订阅没有唯一且支持选集的对应猫源。"
+                self.error = message
+            }
+            return
+        }
         self.error = message
     }
-    func saveEditor(id: UUID?, name: String, origin: String, text: String) async throws {
-        let input = try ConfigurationImport.editorInput(name: name, origin: origin, text: text)
-        let data: Data
-        if let inline = input.inline { data = inline }
-        else if let url = input.url { data = try await configurations.loadSubscription(from: url) }
-        else { throw SourceError.invalidURL }
+
+    // A dynamic PY file cannot authorize requests. Only on explicit
+    // selection, load the already configured site's ordinary home session.
+    // Do not send the script, persist an alias, or overwrite the subscription.
+    func openPythonAlternative(_ candidate: SourceSite) async throws {
+        guard !importing, !updatingCatPaw, candidate == pythonAlternative else {
+            throw SourceError.invalidConfiguration("当前站源已变化，请重新选择。")
+        }
+        let snapshot = collection
+        let generation = catalogGeneration
+        let revision = browsingRevision
+        guard let original = snapshot.active,
+              try original.configuration().sites.contains(candidate) else {
+            throw SourceError.invalidConfiguration("原订阅没有此猫源，未改变当前选择。")
+        }
         try Task.checkCancellation()
-        try accept(data, origin: input.url, name: input.name, editing: id, manual: true)
+        importing = true
+        defer { importing = false }
+        let home = try await catalog.request(site: candidate, query: CatalogQuery())
+        try Task.checkCancellation()
+        guard snapshot == collection, generation == catalogGeneration, revision == browsingRevision,
+              !updatingCatPaw, candidate == pythonAlternative else {
+            throw SourceError.invalidConfiguration("站点已切换，未改变当前选择。")
+        }
+        guard !home.videos.isEmpty || home.categories.contains(where: { !$0.id.isEmpty }) else {
+            throw SourceError.invalidConfiguration("猫源未返回影片或分类，原配置已保留。")
+        }
+        var next = snapshot
+        try next.selectSource(candidate.key)
+        try persist(next)
+        browsingRevision = UUID()
+        showingHome = true
+        categories = []
+        filters = [:]
+        query = CatalogQuery()
+        fetch(append: false, validatedHome: home)
+        importMessage = "已打开原订阅中的「\(candidate.name)」。本次未导入或运行 PY。"
     }
-    private func accept(_ data: Data, origin: URL?, name: String, editing: UUID? = nil, manual: Bool = false) throws {
-        let result = try ConfigurationImport.prepare(data, origin: origin)
+    func saveEditor(id: UUID?, name: String, origin: String, text: String) async throws {
+        guard !importing else { throw SourceError.invalidConfiguration("正在导入其他配置，请稍后再保存。") }
+        importing = true
+        defer { importing = false }
+        try await accept(editing: id, manual: true) {
+            try ConfigurationImport.editorInput(name: name, origin: origin, text: text)
+        }
+    }
+
+    // Reading a file, inspecting a large paste and compiling a static PY
+    // plan can be expensive. Keep all three off the UI actor. Only commit
+    // the result if it still belongs to the same selection and editor.
+    private func accept(editing: UUID? = nil, manual: Bool = false, inputField: String? = nil,
+                        read: @escaping @Sendable () throws -> (name: String, url: URL?, inline: Data?)) async throws {
+        pythonClient = nil
+        let snapshot = collection
+        let generation = catalogGeneration
+        @MainActor func validate() throws {
+            try Task.checkCancellation()
+            if let inputField, inputField != configurationURL { throw CancellationError() }
+            guard generation == catalogGeneration, snapshot == collection else {
+                throw SourceError.invalidConfiguration("配置已切换，本次导入未保存。")
+            }
+        }
+        let origin: URL?
+        let name: String
+        let result: (data: Data, choices: [SubscriptionChoice])
+        do {
+            try validate()
+            let input = try await Task.detached(priority: .userInitiated) { try read() }.value
+            try validate()
+            let data: Data
+            if let inline = input.inline { data = inline }
+            else if let url = input.url { data = try await configurations.loadSubscription(from: url) }
+            else { throw SourceError.invalidURL }
+            try validate()
+            origin = input.url
+            name = input.name
+            result = try await Task.detached(priority: .userInitiated) {
+                try ConfigurationImport.prepare(data, origin: origin)
+            }.value
+        } catch {
+            // Treat cancellation or a changed address as stale even when a
+            // background file read or conversion happens to fail afterwards.
+            try validate()
+            throw error
+        }
+        try validate()
         subscriptionChoices = result.choices
         if !result.choices.isEmpty {
             importMessage = "识别到 \(result.choices.count) 个子配置，请选择要导入的线路"
@@ -389,12 +482,10 @@ final class LibraryModel: ObservableObject {
         importing = true
         defer { importing = false }
         do {
-            let data = try await Task.detached(priority: .userInitiated) {
-                try ConfigurationFileReader.data(at: url)
-            }.value
-            try Task.checkCancellation()
-            try accept(data, origin: nil, name: url.deletingPathExtension().lastPathComponent)
-        } catch { reportImportFailure(error) }
+            try await accept {
+                (url.deletingPathExtension().lastPathComponent, nil, try ConfigurationFileReader.data(at: url))
+            }
+        } catch is CancellationError {} catch { reportImportFailure(error) }
     }
     func save(_ document: ConfigurationDocument) throws {
         var next = collection
@@ -429,6 +520,7 @@ final class LibraryModel: ObservableObject {
             companionProfile = nil
         }
         collection = next
+        pythonClient = nil
         importMessage = nil
         subscriptionChoices = []
         configuration = parsed
@@ -554,6 +646,7 @@ final class LibraryModel: ObservableObject {
 
     private func restoreSource() {
         pluginToInspect = nil
+        stationSettingsURL = activeIsPaired ? nil : collection.active?.catPawSettingsURL
         if indexDocument != collection.active || activeIsPaired {
             indexTask?.cancel()
             indexTask = nil
@@ -571,7 +664,7 @@ final class LibraryModel: ObservableObject {
             configuration = current
         }
         let key = collection.active.flatMap { collection.sourceKeys[$0.id.uuidString] }?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let available = configuration?.sites ?? []
+        let available = configuration?.sites.filter { $0.drivePanel == nil } ?? []
         prepareCatPaw()
         let visible = available.filter { !$0.isHidden }
         let preferred = focusedSources ? Self.catPawHome(in: visible) : nil
@@ -582,6 +675,7 @@ final class LibraryModel: ObservableObject {
     }
 
     static func catPawHome(in sites: [SourceSite]) -> SourceSite? {
+        let sites = sites.filter { $0.drivePanel == nil }
         let catalogs = sites.filter { ($0.isCatPawCatalog || $0.isCatPawDeclared) && $0.canLoadCatalog }
         if let server = catalogs.first(where: \.isCatPawServer) { return server }
         if let feed = catalogs.first(where: \.isDirectoryFeed) { return feed }
@@ -807,7 +901,7 @@ final class LibraryModel: ObservableObject {
             }
         }
     }
-    private func fetch(append: Bool) {
+    private func fetch(append: Bool, validatedHome: CatalogResponse? = nil) {
         catalogFailure = nil
         requestTask?.cancel()
         let token = UUID()
@@ -824,7 +918,9 @@ final class LibraryModel: ObservableObject {
         busy = true
         requestTask = Task {
             do {
-                var response = try await catalog.request(site: site, query: requested)
+                var response: CatalogResponse
+                if let validatedHome { response = validatedHome }
+                else { response = try await catalog.request(site: site, query: requested) }
                 guard !Task.isCancelled, requestID == token else { return }
                 if !append && requested.category == nil && requested.search == nil {
                     categoryPosters = response.categoryPosters

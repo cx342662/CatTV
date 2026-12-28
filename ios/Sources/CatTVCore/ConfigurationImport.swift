@@ -8,17 +8,25 @@ public struct SubscriptionChoice: Identifiable, Sendable {
 
 public enum ConfigurationImport {
     public static let pythonFileLimit = PythonSpiderPlan.maxBytes
+    public static var pythonTooLarge: SourceError {
+        .invalidConfiguration("PY 文件超过 \(pythonFileLimit / (1024 * 1024)) MB。")
+    }
 
     public static func pythonText(_ data: Data) throws -> String {
-        guard data.count <= pythonFileLimit else { throw SourceError.invalidConfiguration("PY 文件超过 96 KB。") }
-        guard let decoded = try? LiveCatalog.decodeText(data), !decoded.contains("\0") else {
+        guard data.count <= pythonFileLimit else { throw pythonTooLarge }
+        guard let decoded = try? LiveCatalog.decodeText(data) else {
+            throw SourceError.invalidConfiguration("无法读取 PY 文本，请另存为 UTF-8。")
+        }
+        return try pythonText(decoded)
+    }
+
+    private static func pythonText(_ decoded: String) throws -> String {
+        guard decoded.utf8.count <= pythonFileLimit else { throw pythonTooLarge }
+        guard !decoded.contains("\0") else {
             throw SourceError.invalidConfiguration("无法读取 PY 文本，请另存为 UTF-8。")
         }
         let source = clean(decoded).replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         guard !source.isEmpty else { throw SourceError.invalidConfiguration("PY 文件为空。") }
-        guard source.utf8.count <= pythonFileLimit else {
-            throw SourceError.invalidConfiguration("PY 文本转成 UTF-8 后超过 96 KB。")
-        }
         guard !source.hasPrefix("{"), !source.hasPrefix("["), PythonSpiderPlan.recognizes(source) else {
             throw SourceError.invalidConfiguration("已读取 PY 文件，未找到可识别的 Spider 类。仅支持简单的 HTTPS 接口转发规则。")
         }
@@ -49,6 +57,10 @@ public enum ConfigurationImport {
             throw SourceError.invalidConfiguration("请填写接口地址，或粘贴 JSON 配置。两者填写一项即可。")
         }
         let url = source.isEmpty ? nil : try address(source)
+        if text.utf8.count > pythonFileLimit, !content.hasPrefix("{"), !content.hasPrefix("["),
+           PythonSpiderPlan.recognizes(content) {
+            throw pythonTooLarge
+        }
         return (title.isEmpty ? (url?.host ?? "本地配置") : title, url, content.isEmpty ? nil : Data(content.utf8))
     }
 
@@ -77,11 +89,15 @@ public enum ConfigurationImport {
     }
 
     public static func prepare(_ data: Data, origin: URL?) throws -> (data: Data, choices: [SubscriptionChoice]) {
+        let pythonURL = origin?.pathExtension.lowercased() == "py"
+        if pythonURL && data.count > pythonFileLimit { throw pythonTooLarge }
         guard !data.isEmpty, data.count <= 8 * 1024 * 1024 else { throw SourceError.invalidConfiguration("接口内容为空或超过 8 MB") }
-        var text = clean(try LiveCatalog.decodeText(data))
+        let decoded = try LiveCatalog.decodeText(data)
+        var text = clean(decoded)
         if !text.hasPrefix("{") && !text.hasPrefix("[") &&
-            (origin?.pathExtension.lowercased() == "py" || PythonSpiderPlan.recognizes(text)) {
-            return (try PythonSpiderPlan.configuration(text, origin: origin), [])
+            (pythonURL || PythonSpiderPlan.recognizes(text)) {
+            guard data.count <= pythonFileLimit else { throw pythonTooLarge }
+            return (try PythonSpiderPlan.configuration(pythonText(decoded), origin: origin), [])
         }
         if !text.hasPrefix("{") && !text.hasPrefix("[") {
             let encoded = text.components(separatedBy: "**").last ?? text
@@ -128,6 +144,7 @@ public enum ConfigurationImport {
         guard var root = strict ?? fallback else {
             throw SourceError.invalidConfiguration("未识别到 JSON 配置、采集接口或直播列表。请检查地址是否为直链，或配置是否加密")
         }
+        let settings = CatPawWebSettings.declaredURL(in: root, origin: origin)
         // Some CatPaw /config services wrap the video manifest in a response
         // envelope. Validate it before extracting anything from the child.
         if (root["sites"] as? [Any])?.isEmpty != false, root["video"] == nil,
@@ -216,6 +233,7 @@ public enum ConfigurationImport {
                 root["sites"] = CatPawAPI.unique(prepared.compactMap { $0 as? [String: Any] })
             } else { root["sites"] = prepared }
         }
+        if let settings { root["website"] = settings.absoluteString }
         return (try JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes]), [])
     }
 }

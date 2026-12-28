@@ -73,7 +73,7 @@ public extension SourceSite {
     }
 
     var canFindEpisodes: Bool {
-        !isIndexSource && !isDouban && !isWidgetFeed && permitsSearch &&
+        drivePanel == nil && !isIndexSource && !isDouban && !isWidgetFeed && permitsSearch &&
             (canLoadCatalog || platform == .series)
     }
 }

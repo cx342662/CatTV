@@ -2,7 +2,7 @@ import CatTVCore
 import SwiftUI
 
 enum LibraryShortcut: String, Identifiable {
-    case cloud, emby, scope
+    case cloud, emby, scope, settings
     var id: String { rawValue }
 }
 
@@ -35,6 +35,10 @@ struct LibraryShortcutView: View {
 
     var body: some View {
         switch item {
+        case .settings:
+            NavigationStack {
+                DriveCenter(panel: .configuration).toolbar { Button("完成") { dismiss() } }
+            }
         case .cloud:
             NavigationStack { DriveCenter().toolbar { Button("关闭") { dismiss() }.accessibilityIdentifier("drive-center-close") } }
         case .emby:
