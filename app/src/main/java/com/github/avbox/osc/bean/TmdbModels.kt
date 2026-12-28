@@ -38,6 +38,7 @@ data class TmdbDetail(
     val badgeNetworks: Map<String,String>? = null,
     val originalLanguage: String? = null,
     val imdbId: String? = null,
+    val runtimeMinutes: Int? = null,
 )
 
 data class TmdbSeason(

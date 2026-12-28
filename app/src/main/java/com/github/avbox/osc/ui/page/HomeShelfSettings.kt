@@ -154,7 +154,7 @@ internal fun ShelfEditor(
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                TextButton({ save(ShelfPlacement()) }) { Text(stringResource(R.string.discovery_reset)) }
+                TextButton({ save(ShelfPlacement(visible = shelf.defaultVisible)) }) { Text(stringResource(R.string.discovery_reset)) }
                 TextButton(dismiss) { Text(stringResource(R.string.common_done)) }
             }
             val orderState = rememberLazyListState()

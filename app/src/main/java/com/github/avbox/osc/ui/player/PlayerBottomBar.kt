@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -105,8 +106,7 @@ fun PlayerBottomBar(
             .padding(start = edge, end = edge, top = 10.dp, bottom = bottomPad)
     ) {
         if (!state.previewMode) {
-            if (state.featureLogoUrl.isNullOrBlank() ||
-                !com.github.avbox.osc.player.state.PlaybackSettingsState.config.persistentLogo) PlaybackFeatureTitle(state.featureTitle, state.featureLogoUrl)
+            PlaybackFeatureTitle(state.featureTitle, state.featureLogoUrls)
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -583,8 +583,10 @@ private fun PlayerSeekRow(
 }
 
 @Composable
-private fun PlaybackFeatureTitle(title: String, logoUrl: String?) {
-    if (title.isBlank()) return
+internal fun PlaybackFeatureTitle(title: String, urls: List<String>) {
+    if (title.isBlank() && urls.isEmpty()) return
+    var attempt by remember(urls) { mutableIntStateOf(0) }
+    val logoUrl = urls.getOrNull(attempt)
     var logoReady by remember(title, logoUrl) { mutableStateOf(false) }
     Box(
         Modifier.widthIn(max = 172.dp).padding(bottom = 4.dp),
@@ -598,7 +600,7 @@ private fun PlaybackFeatureTitle(title: String, logoUrl: String?) {
                 alignment = Alignment.CenterStart,
                 modifier = Modifier.fillMaxWidth().height(36.dp),
                 onSuccess = { logoReady = true },
-                onError = { logoReady = false },
+                onError = { attempt++ },
             )
         }
         if (!logoReady) {

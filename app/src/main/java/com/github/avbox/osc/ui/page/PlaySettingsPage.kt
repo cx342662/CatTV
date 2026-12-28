@@ -18,8 +18,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
@@ -28,9 +30,11 @@ import com.github.avbox.osc.player.PlaybackService
 import com.github.avbox.osc.player.controller.PlayerTextFormat
 import com.github.avbox.osc.player.effect.anime4k.Anime4kTier
 import com.github.avbox.osc.player.state.PlaybackSettingsState
+import com.github.avbox.osc.player.state.PlayerLogoPosition
 import com.github.avbox.osc.player.state.openingDurations
 import com.github.avbox.osc.player.state.OpeningStyle
 import com.github.avbox.osc.player.thirdparty.PlayerCatalog
+import com.github.avbox.osc.ui.WindowSize
 import com.github.avbox.osc.ui.components.AVBoxAlertDialog
 import com.github.avbox.osc.ui.components.AppTopBarScaffold
 import com.github.avbox.osc.ui.components.LocalSheetDismiss
@@ -367,9 +371,19 @@ internal fun PlayControls(section: Int) {
                     SettingsSwitchRow(
                         title = stringResource(R.string.film_logo_pin),
                         subtitle = stringResource(R.string.film_logo_hint),
-                        checked = config.persistentLogo,
-                        onCheckedChange = { PlaybackSettingsState.persistentLogo = it },
+                        checked = config.corner.persistentLogo,
+                        onCheckedChange = { PlaybackSettingsState.updateCorner(config.corner.copy(persistentLogo = it)) },
                     )
+                    if (config.corner.persistentLogo) {
+                        val positions = stringArrayResource(R.array.film_logo_positions).toList()
+                        SettingsOptionMenuRow(
+                            title = stringResource(R.string.film_logo_position),
+                            options = positions,
+                            selectedIndex = config.corner.logoPosition.id,
+                            onSelect = { PlaybackSettingsState.updateCorner(config.corner.copy(logoPosition = PlayerLogoPosition.stored(it))) },
+                            valueText = positions[config.corner.logoPosition.id],
+                        )
+                    }
                     SettingsSwitchRow(
                         title = stringResource(R.string.settings_detail_play_fullscreen),
                         leadingIconRes = R.drawable.ic_detail_fullscreen,
@@ -377,6 +391,15 @@ internal fun PlayControls(section: Int) {
                         checked = config.detailPlayFullscreen,
                         onCheckedChange = { PlaybackSettingsState.detailPlayFullscreen = it },
                     )
+                    if (WindowSize.shouldLockPortrait(LocalConfiguration.current.smallestScreenWidthDp)) {
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_follow_device_fullscreen),
+                            leadingIconRes = R.drawable.ic_player_rotate,
+                            subtitle = stringResource(R.string.settings_follow_device_fullscreen_hint),
+                            checked = config.followDeviceFullscreen,
+                            onCheckedChange = { PlaybackSettingsState.followDeviceFullscreen = it },
+                        )
+                    }
                     SettingsSwitchRow(
                         title = stringResource(R.string.settings_swipe_fullscreen),
                         leadingIconRes = R.drawable.ic_detail_fullscreen,

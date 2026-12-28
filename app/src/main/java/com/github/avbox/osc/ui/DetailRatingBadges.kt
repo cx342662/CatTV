@@ -49,7 +49,14 @@ private enum class RatingBadge(
 }
 
 @Composable
-internal fun DetailRatingBadges(ratings: Map<String, Double>, numberColor: Color, alwaysShowDouban: Boolean = false, compact: Boolean = false, startAligned: Boolean = false) {
+internal fun DetailRatingBadges(
+    ratings: Map<String, Double>,
+    numberColor: Color,
+    alwaysShowDouban: Boolean = false,
+    compact: Boolean = false,
+    startAligned: Boolean = false,
+    detailPage: Boolean = false,
+) {
     val unavailable = stringResource(R.string.detail_rating_unavailable)
     val display = com.github.avbox.osc.util.RatingDisplaySettings
     val badges = RatingBadge.entries.filter { display.visible(it.source) }.sortedBy { display.order.indexOf(it.source) }.mapNotNull { badge ->
@@ -60,35 +67,41 @@ internal fun DetailRatingBadges(ratings: Map<String, Double>, numberColor: Color
         else null
     }
     if (badges.isEmpty()) return
-    FlowRow(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 9.dp, if (startAligned) Alignment.Start else Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-        maxItemsInEachRow = 5,
-    ) {
+    val items = @Composable {
         for ((badge, number) in badges) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (detailPage) 3.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RatingSymbol(badge.source, compact)
+                RatingSymbol(badge.source, compact || detailPage, detailPage)
                 Text(
                     text = number,
                     color = numberColor,
-                    fontWeight = if (compact) FontWeight.Medium else FontWeight.Bold,
+                    fontWeight = if (detailPage) FontWeight.Normal else if (compact) FontWeight.Medium else FontWeight.Bold,
                     style = MaterialTheme.typography.titleSmall,
-                    fontSize = if (compact) 12.sp else 13.sp,
-                    lineHeight = if (compact) 15.sp else 16.sp,
+                    fontSize = if (detailPage) 10.sp else if (compact) 12.sp else 13.sp,
+                    lineHeight = if (detailPage) 14.sp else if (compact) 15.sp else 16.sp,
                 )
             }
         }
     }
+    val row = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+    if (detailPage) {
+        DetailWrappingRow(startAligned, modifier = row, content = items)
+    } else {
+        FlowRow(
+            modifier = row,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 9.dp, if (startAligned) Alignment.Start else Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            maxItemsInEachRow = 5,
+        ) { items() }
+    }
 }
 
 @Composable
-internal fun RatingSymbol(source: String, compact: Boolean = false) {
+internal fun RatingSymbol(source: String, compact: Boolean = false, detailPage: Boolean = false) {
     val badge = RatingBadge.entries.first { it.source == source }
-    val scale = com.github.avbox.osc.util.RatingDisplaySettings.percent / 100f
+    val scale = com.github.avbox.osc.util.RatingDisplaySettings.percent / 100f * if (detailPage) .84f else 1f
     val labelModifier = if (badge.colors.isEmpty()) Modifier else Modifier
         .background(
             Brush.horizontalGradient(badge.colors),

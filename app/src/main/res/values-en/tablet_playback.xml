@@ -5,6 +5,10 @@
     <string name="tablet_compact">Compact list</string>
     <string name="tablet_detailed">Detailed list</string>
     <string name="tablet_jump_missing">Episode unavailable on this source</string>
+    <string name="detail_runtime_minutes">%1$dmin</string>
+    <string name="detail_runtime_hours">%1$dh</string>
+    <string name="detail_runtime_hours_minutes">%1$dh %2$dmin</string>
+    <string name="detail_last_played_at">Last played at %1$s</string>
     <string name="tablet_resume">Resume</string>
     <string name="tablet_match_auto">Match automatically</string>
     <string name="tablet_match_no_key">Enable and configure TMDB in Settings first</string>

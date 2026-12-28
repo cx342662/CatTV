@@ -1,6 +1,13 @@
 <resources>
     <string name="film_logo_pin">TMDB 藝術字常駐</string>
-    <string name="film_logo_hint">有片名藝術字時，收起控制列後仍顯示在左上角</string>
+    <string name="film_logo_hint">有片名藝術字時，收起控制列後仍顯示在所選位置</string>
+    <string name="film_logo_position">藝術字位置</string>
+    <string-array name="film_logo_positions">
+        <item>左上</item>
+        <item>右上</item>
+        <item>左下</item>
+        <item>右下</item>
+    </string-array>
     <string name="film_transition">開播特效</string>
     <string name="film_original">原樣</string>
     <string name="film_curtain">斜幕</string>
@@ -34,4 +41,9 @@
     <string name="film_warp">星海穿梭</string>
     <string name="film_ink">水墨揮毫</string>
     <string name="film_shutter">鏡頭光圈</string>
+    <string name="film_poster_motion">海報動效</string>
+    <string name="film_disc">海報唱片</string>
+    <string name="film_card">立體翻卡</string>
+    <string name="film_reel">菲林連拍</string>
+    <string name="player_picture_mpv">MPV 支援基本調色及銳化。色溫、暗部提升及 Anime4K 需切換至 Media3 播放器。</string>
 </resources>

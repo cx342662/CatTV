@@ -16,7 +16,7 @@ internal data class HomeRow(
     companion object {
         const val RECOMMENDED = "recommendations"
         const val BRANDS = "brands"
-        fun shelf(type: HomeShelf) = HomeRow("shelf_${type.name}", shelf = type)
+        fun shelf(type: HomeShelf) = HomeRow("shelf_${type.name}", shelf = type, visible = type.defaultVisible)
     }
 }
 

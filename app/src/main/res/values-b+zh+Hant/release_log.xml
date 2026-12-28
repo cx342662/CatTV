@@ -7,17 +7,21 @@
     <string name="release_log_node">本版內建 Node.js 24.22.1。使用本機彈幕比對或需要它的貓源時，無須再另外下載執行元件。</string>
     <string name="cattv_official_site">CatTV 官網</string>
     <string name="cattv_site_copied">無法開啟瀏覽器，已複製官網網址</string>
+    <string name="cattv_tip">讚賞</string>
+    <string name="cattv_support_dev">支持開發</string>
     <string-array name="release_log_features">
-        <item>新增短劇模式，支援切換站點、分類和選集。</item>
-        <item>追更月曆按日期顯示可用的更新和觀看記錄。</item>
-        <item>在「資源與服務」中連接 Emby 或 WebDAV，直接在 CatTV 首頁瀏覽。網盤需要先掛載到 AList 或 OpenList。</item>
-        <item>首頁新增捲動公告和節日特效，「關於 CatTV」新增官網入口。</item>
+        <item>手機與電視連上同一區域網路時，可在「備份與同步」掃碼同步觀看記錄和收藏。電視端需支援配對。</item>
+        <item>新增海報唱片、立體翻卡和膠片連拍三種開播動效。海報唱片會先在詳情頁縮成圓形，再進入全螢幕播放。</item>
+        <item>設定頁頂部新增「讚賞」入口，點按即可查看微信讚賞碼。</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>一般點播全螢幕預設橫向載入，識別到直向影片後自動調整。可在播放設定中開啟無縫下一集。</item>
-        <item>壓縮公告和桌面圖示資源，保留完整執行元件。</item>
+        <item>手機首頁預設每排顯示三張海報，播出平台、熱門榜單和平台熱榜預設隱藏，可在「首頁欄目」開啟。</item>
+        <item>底部導覽列可從六個入口中選一至五個，支援加入短劇。手機和平板詳情頁的評分和播放資訊更精簡。</item>
+        <item>搜尋 Emby 時可同時搜尋已勾選的站點。網路硬碟改善片名、年份和集數辨識，支援讀取同目錄海報和 NFO 簡介。</item>
+        <item>一般點播預設橫向全螢幕，可開啟跟隨手機方向。子母畫面彈幕可單獨設定，片名藝術字可在四角常駐。</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>修復大量瀏覽海報後播放網址可能失效的問題，減少 Emby 詳情重複請求。</item>
+        <item>修正部分畫面預設未生效、長按比較後畫面未還原的問題。</item>
+        <item>修正再次播放時，上一次暫停可能提前中斷唱片動畫的問題。</item>
     </string-array>
 </resources>

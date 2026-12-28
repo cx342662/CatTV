@@ -191,6 +191,14 @@ internal fun PreferenceControls(section: Int) {
                     )
                 }
                 SettingsCard(SettingsCardPosition.MIDDLE) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.danmu_show_in_pip),
+                        leadingIconRes = R.drawable.ic_pref_danmu,
+                        checked = danmuConfig.showInPip,
+                        onCheckedChange = DanmuSettingsState::setShowInPip,
+                    )
+                }
+                SettingsCard(SettingsCardPosition.MIDDLE) {
                     SettingsRow(
                         title = stringResource(R.string.settings_danmu_api),
                         leadingIconRes = R.drawable.ic_pref_danmu_api,

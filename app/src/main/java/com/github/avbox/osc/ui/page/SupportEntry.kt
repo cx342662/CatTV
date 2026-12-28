@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -25,14 +26,9 @@ import com.github.avbox.osc.R
 import kotlinx.coroutines.*
 
 @Composable
-internal fun SupportEntry() {
-    val context = LocalContext.current
-    val code = remember {
-        context.resources.getIdentifier("cattv_wechat_support", "drawable", context.packageName)
-    }
-    if (code == 0) return
+internal fun SupportEntry(prominent: Boolean = false) {
     var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) {
+    val content: @Composable RowScope.() -> Unit = {
         val tint = LocalContentColor.current
         Canvas(Modifier.size(20.dp)) {
             val w = size.width
@@ -42,13 +38,22 @@ internal fun SupportEntry() {
                 cubicTo(.76f*w,-.1f*w,1.37f*w,.28f*w,.5f*w,.88f*w)
                 close()
             }
-            drawPath(path, tint, style = Stroke(1.6.dp.toPx()))
+            if (prominent) drawPath(path, tint)
+            else drawPath(path, tint, style = Stroke(1.6.dp.toPx()))
         }
         Spacer(Modifier.width(8.dp))
-        Text("支持开发")
+        Text(stringResource(if (prominent) R.string.cattv_tip else R.string.cattv_support_dev))
+    }
+    if (prominent) {
+        Button(onClick = { open = true },
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC42850), contentColor = Color.White),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+            content = content)
+    } else {
+        TextButton(onClick = { open = true }, content = content)
     }
     if (open) Dialog({ open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        SupportPage(code) { open = false }
+        SupportPage(R.drawable.cattv_wechat_support) { open = false }
     }
 }
 

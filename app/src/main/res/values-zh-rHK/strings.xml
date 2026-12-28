@@ -4,6 +4,8 @@
     <string name="common_load_failed_network">載入失敗，請檢查網絡</string>
     <string name="config_no_vod_source">未設定點播源</string>
     <string name="config_current_vod_source">目前點播源：%1$s</string>
+    <string name="mdblist_api_key_hint">評分欄毋須設定即可顯示 TMDB 和豆瓣評分。登入 mdblist.com，在 Preferences 內免費申請 API Key 並填在這裏，還可顯示 Trakt、IMDb、爛番茄、爆米花和 Metacritic 評分。實際顯示的評分視乎影片提供的資料而定。API Key 只會儲存在本機。</string>
+    <string name="mdblist_save_failed">未能儲存 MDBList API Key，請重試</string>
     <string name="live_follow_vod_source">跟隨點播源</string>
     <string name="toast_live_follow_vod">直播已跟隨點播源</string>
     <string name="home_load_failed">首頁載入失敗，請檢查網絡後重試</string>

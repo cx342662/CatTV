@@ -1,0 +1,18 @@
+<resources>
+    <string name="tv_sync_title">手机与电视同步</string>
+    <string name="tv_sync_scan">扫码同步</string>
+    <string name="tv_sync_hint">同一局域网下，扫描电视「系统与维护」里的同步二维码。</string>
+    <string name="tv_sync_busy">正在交换观看记录…</string>
+    <string name="tv_sync_records">跨设备续看</string>
+    <string name="tv_sync_details">点片名搜索本机片源，匹配到同一集后接着看。</string>
+    <string name="tv_sync_confirm">与电视 %1$s 双向合并收藏、观看历史和进度。不同站点的内容可在「跨设备续看」中选择。只同步你信任的电视。</string>
+    <string name="tv_sync_start">确认同步</string>
+    <string name="tv_sync_empty">还没有跨设备记录，先扫描电视上的同步二维码。</string>
+    <string name="tv_sync_favorite">收藏</string>
+    <string name="tv_sync_done">同步完成，收到电视端 %1$d 条记录。</string>
+    <string name="tv_sync_clear">清空跨设备列表</string>
+    <string name="tv_sync_clear_hint">只清空本机的跨设备列表，保留已合并的收藏、历史和进度。</string>
+    <string name="tv_sync_failed">同步未完成。请确认两台设备在同一局域网，重新打开电视端二维码再试。</string>
+    <string name="tv_sync_invalid">请扫描 CatTV 电视端的有效同步码。</string>
+    <string name="tv_sync_permission">同步需要本地网络权限，请在系统设置中允许后再试。</string>
+</resources>

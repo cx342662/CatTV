@@ -1,0 +1,12 @@
+<resources>
+    <string name="dock_all">All shortcuts</string>
+    <string name="dock_customize">Customize navigation</string>
+    <string name="dock_replace">Change button %1$d</string>
+    <string name="dock_help">Show 1–5 buttons. Pick a slot, then choose a shortcut below. Existing buttons swap places. Hold Search to open all shortcuts.</string>
+    <string name="dock_add">Add</string>
+    <string name="dock_remove">Remove</string>
+    <string name="dock_left">← Left</string>
+    <string name="dock_right">Right →</string>
+    <string name="dock_bold">Bold</string>
+    <string name="dock_size">Size · %1$d sp</string>
+</resources>

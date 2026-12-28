@@ -58,6 +58,8 @@ import com.github.avbox.osc.ui.components.glassTopBarSurface
 import com.github.avbox.osc.ui.components.rememberVodCardMenuState
 import com.github.avbox.osc.ui.page.jumpToSearch
 import com.github.avbox.osc.ui.page.openVodCardOrDetail
+import com.github.avbox.osc.ui.page.isFolderCard
+import com.github.avbox.osc.ui.page.takeRemoteRecord
 import kotlinx.coroutines.delay
 
 private const val SuggestDebounceMs = 120L
@@ -94,11 +96,12 @@ fun SearchScreen(vm: SearchViewModel = rememberSearchViewModel()) {
     val resultLayout = SearchSettingsState.resultLayout
     var showSources by remember { mutableStateOf(false) }
     if (showSources) {
-        val state by com.github.avbox.osc.api.SearchSourcesState.state.collectAsState()
+        val regular by com.github.avbox.osc.api.SearchSourcesState.state.collectAsState()
+        val state = vm.searchScope(regular)
         SearchSourcePreferences(state, { showSources = false }) { keys ->
             showSources = false
             if (keys != state.pickedKeys) {
-                com.github.avbox.osc.api.SearchSourcesState.applySelection(keys)
+                vm.applySearchScope(keys)
                 selectedSource = null
                 if (searchedTitle.isNotBlank()) vm.search(searchedTitle)
             }
@@ -204,7 +207,8 @@ fun SearchScreen(vm: SearchViewModel = rememberSearchViewModel()) {
                         topPad = topPad,
                         onCardClick = {
                             focusManager.clearFocus()
-                            context.openVodCardOrDetail(it)
+                            val remote = if (it.isFolderCard()) null else activity?.intent?.takeRemoteRecord(it.name)
+                            context.openVodCardOrDetail(it, remote)
                         },
                         onCardLongClick = { vodMenu.show(it) },
                     )

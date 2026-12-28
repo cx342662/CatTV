@@ -1,0 +1,9 @@
+<resources>
+    <string name="tv_qr_title">掃碼連接電視</string>
+    <string name="tv_qr_permission">前往設定</string>
+    <string name="tv_qr_denied">未開啟相機權限。你也可以從相簿匯入 QR 碼。</string>
+    <string name="tv_qr_unavailable">相機暫時無法使用，請重試或從相簿匯入 QR 碼。</string>
+    <string name="tv_qr_hint">將電視端 CatTV 的同步 QR 碼對準取景框</string>
+    <string name="tv_qr_import">從相簿辨識</string>
+    <string name="tv_qr_invalid">無法從圖片中辨識 CatTV 同步 QR 碼，請重新選擇或掃碼。</string>
+</resources>

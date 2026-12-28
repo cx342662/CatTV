@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="release_log_versions" translatable="false">1.4.6 (252) → 1.4.7 (280)</string>
+    <string name="release_log_versions" translatable="false">1.4.7 (280) → 1.4.8 (290)</string>
     <string name="release_log_title">更新日志</string>
     <string name="release_log_new">新增</string>
     <string name="release_log_improved">优化</string>
@@ -8,17 +8,21 @@
     <string name="release_log_node">本版内置 Node.js 24.22.1。使用本地弹幕匹配或依赖它的猫源时，无需再单独下载运行组件。</string>
     <string name="cattv_official_site">CatTV 官网</string>
     <string name="cattv_site_copied">无法打开浏览器，已复制官网地址</string>
+    <string name="cattv_tip">赞赏</string>
+    <string name="cattv_support_dev">支持开发</string>
     <string-array name="release_log_features">
-        <item>新增短剧模式，支持切换站点、分类和选集。</item>
-        <item>追更台历按日期展示可用的更新和观看记录。</item>
-        <item>在「资源与服务」中连接 Emby 或 WebDAV，直接在 CatTV 首页浏览。网盘需要先挂载到 AList 或 OpenList。</item>
-        <item>首页新增滚动公告和节日特效，「关于 CatTV」新增官网入口。</item>
+        <item>手机与电视连在同一局域网时，可在「备份与同步」扫码同步观看记录和收藏。电视端需支持配对。</item>
+        <item>新增海报唱片、立体翻卡和胶片连拍三种开播动效。海报唱片会先在详情页收圆，再进入全屏播放。</item>
+        <item>设置页顶部新增「赞赏」入口，点击即可查看微信赞赏码。</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>普通点播全屏默认横屏加载，识别到竖屏视频后自动调整。可在播放设置中开启无缝下一集。</item>
-        <item>压缩公告和桌面图标资源，保留完整运行组件。</item>
+        <item>手机首页默认每排显示三张海报，播出平台、热门榜单和平台热榜默认隐藏，可在「首页栏目」开启。</item>
+        <item>底部导航栏可从六个入口中选一至五个，支持加入短剧。手机和平板详情页的评分和播放信息更紧凑。</item>
+        <item>搜索 Emby 时可同时搜索已勾选的站点。网盘优化片名、年份和集数识别，支持读取同目录海报和 NFO 简介。</item>
+        <item>普通点播默认横屏全屏，可开启跟随手机方向。画中画弹幕可单独设置，片名艺术字可在四角常驻。</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>修复大量浏览海报后播放地址可能失效的问题，减少 Emby 详情重复请求。</item>
+        <item>修复部分画面预设不生效、长按对比后画面未恢复的问题。</item>
+        <item>修复再次播放时，上一次暂停可能提前打断唱片动画的问题。</item>
     </string-array>
 </resources>

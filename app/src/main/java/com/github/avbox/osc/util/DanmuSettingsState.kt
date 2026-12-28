@@ -42,7 +42,11 @@ data class DanmuSettingsConfig(
     val style: DanmuStyle,
     val api: String,
     val autoOrder: Int = 0,
-)
+    val showInPip: Boolean = false,
+) {
+    internal fun canDisplay(inPictureInPicture: Boolean, temporarilyClosed: Boolean, overlayHidden: Boolean): Boolean =
+        open && !temporarilyClosed && !overlayHidden && (!inPictureInPicture || showInPip)
+}
 
 object DanmuSettingsState {
 
@@ -81,6 +85,7 @@ object DanmuSettingsState {
         ).normalized(),
         api = KV.get(KVKeys.DANMU_API, ""),
         autoOrder = KV.get(KVKeys.DANMU_AUTO_ORDER, 0).coerceIn(0, 2),
+        showInPip = KV.get(KVKeys.DANMU_SHOW_IN_PIP, false),
     )
 
     private fun storedColor(): DanmuColor {
@@ -95,6 +100,11 @@ object DanmuSettingsState {
             KV.put(KVKeys.DANMU_OPEN, value)
             current = current.copy(open = value)
         }
+
+    fun setShowInPip(enabled: Boolean) {
+        if (current.showInPip == enabled) return
+        if (KV.put(KVKeys.DANMU_SHOW_IN_PIP, enabled)) current = current.copy(showInPip = enabled)
+    }
 
     fun applyStyle(value: DanmuStyle) {
         val old = current.style
@@ -139,6 +149,7 @@ object DanmuSettingsState {
 
     fun reset() {
         KV.delete(KVKeys.DANMU_AUTO_ORDER)
+        KV.delete(KVKeys.DANMU_SHOW_IN_PIP)
         KV.delete(KVKeys.DANMU_RANDOM_COLOR)
         KV.delete(KVKeys.DANMU_COLOR_MODE)
         KV.delete(KVKeys.DANMU_MAX_LINE)

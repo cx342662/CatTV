@@ -8,6 +8,8 @@ import android.os.Looper
 import android.view.Surface
 import android.view.SurfaceHolder
 import com.github.avbox.osc.player.core.*
+import com.github.avbox.osc.player.effect.PictureEffects
+import com.github.avbox.osc.player.effect.PictureProfile
 import com.github.avbox.osc.player.engine.FirstFrameWatchdog
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.KV
@@ -55,6 +57,18 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
     private var recoveryCheck: Job? = null
     private var colorCheck: Job? = null
     private var fileVideo: MpvVideoOutput? = null
+    @Volatile private var filePicture: MpvPictureOutput? = null
+    val isPictureHdrSource: Boolean get() = filePicture?.hdr == true
+
+    fun applyPictureProfile(profile: PictureProfile) {
+        val picture = filePicture ?: return
+        if (Looper.myLooper() == main.looper) {
+            if (activeLoad) picture.select(profile)
+        } else {
+            main.post { if (activeLoad && filePicture === picture) picture.select(profile) }
+        }
+    }
+
     internal var incompatibleDolbyVision = false
         private set
     internal var missingVideoOutput = false
@@ -126,6 +140,13 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
                     when (eventId) {
                         MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
                             fileVideo = MpvVideoOutput(videoRecovery, decoder)
+                            filePicture = MpvPictureOutput(PictureEffects.applied()) { key, value ->
+                                try {
+                                    instance.setPropertyString("file-local-options/$key", value)
+                                } catch (_: RuntimeException) {
+                                    AppLog.i("MPV picture option unavailable: $key")
+                                }
+                            }
                             updateVideoOutput(instance)
                             if (startPosition > 0) instance.command(arrayOf("seek", (startPosition / 1000.0).toString(), "absolute+exact"))
                             if (!videoRecovery && fileVideo?.hasDolbyVision != true && BuildConfig.MOTION_EXPERIMENT && playbackSpeed == 1f) {
@@ -204,6 +225,7 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
         val profile = instance.getPropertyInt(MpvVideoOutput.PROFILE)
         val matrix = instance.getPropertyString(MpvVideoOutput.MATRIX)
         val options = video.fileOptions(profile, matrix)
+        filePicture?.onVideoOutput(video.hasDolbyVision, technicalProperty("video-params/gamma"))
         if (!video.hasDolbyVision) return
         stopMotion()
         // mpv restores file-local options on unload, including when reusing the
@@ -271,6 +293,7 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
         recoveryCheck?.cancel()
         colorCheck?.cancel()
         fileVideo = null
+        filePicture = null
         incompatibleDolbyVision = false
         missingVideoOutput = false
         target = path
@@ -326,6 +349,7 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
         return true
     }
     override fun stop(): Boolean {
+        filePicture = null
         subtitles.reset()
         recoveryCheck?.cancel()
         colorCheck?.cancel()
@@ -342,6 +366,7 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
     override val isPlaying get() = mpv?.getPropertyBoolean("pause") == false && playState.isInPlaybackState
     override fun seekTo(time: Long) { mpv?.command(arrayOf("seek", (time.coerceAtLeast(0) / 1000.0).toString(), "absolute+exact")) }
     override fun release() {
+        filePicture = null
         subtitles.reset()
         stopMotion()
         activeLoad = false

@@ -370,6 +370,7 @@ class DiscoveryUiTest {
         compose.onNodeWithText("Peacock").assertIsDisplayed()
         text(R.string.discovery_reset).performClick()
         assertEquals(ChartFeed.platforms, choice.value.feeds(shelf))
+        assertFalse(choice.value.visible)
     }
 
     private fun sampleMovies() = localCardPreviewVideos(
@@ -561,11 +562,16 @@ class DiscoveryUiTest {
                 config.value = updateHomeShelf(config.value, shelf, choice)
             }
         } } }
+        val hidden = setOf(HomeShelf.PLATFORMS, HomeShelf.POPULAR, HomeShelf.STREAMING)
         for (shelf in HomeShelf.entries) {
             val toggle = compose.onNodeWithContentDescription(label(R.string.discovery_show, label(shelf.labelRes())))
-            toggle.assertIsOn().performClick().assertIsOff()
-            assertEquals(listOf(shelf), homeShelves(config.value).filterValues { !it.visible }.keys.toList())
-            toggle.performClick().assertIsOn()
+            if (shelf in hidden) toggle.assertIsOff().performClick().assertIsOn()
+            else toggle.assertIsOn().performClick().assertIsOff()
+            val expected = if (shelf in hidden) hidden - shelf else hidden + shelf
+            assertEquals(expected, homeShelves(config.value).filterValues { !it.visible }.keys)
+            toggle.performClick()
+            compose.waitForIdle()
+            assertEquals(hidden, homeShelves(config.value).filterValues { !it.visible }.keys)
         }
         capture("settings", text(R.string.discovery_card_group).onParent())
     }
@@ -802,7 +808,8 @@ class DiscoveryUiTest {
         compose.onAllNodesWithText(label(R.string.discovery_hide))[0].performClick()
         compose.onNodeWithContentDescription(label(R.string.common_cancel)).performClick()
         compose.runOnIdle { assertEquals(0, writes); editing.value = true }
-        compose.onAllNodesWithText(label(R.string.discovery_hide)).assertCountEquals(defaults.size)
+        compose.onAllNodesWithText(label(R.string.discovery_hide)).assertCountEquals(defaults.count { it.visible })
+        compose.onAllNodesWithText(label(R.string.discovery_reveal)).assertCountEquals(defaults.count { !it.visible })
         text(R.string.common_save).performClick()
         compose.runOnIdle { assertEquals(1, writes) }
     }

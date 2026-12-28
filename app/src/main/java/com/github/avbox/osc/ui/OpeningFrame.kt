@@ -62,7 +62,9 @@ internal fun OpeningFrame(
                 renderEffect = blur.getOrNull((strength * blur.size).roundToInt() - 1)
             }
         }) { artwork() }
-        Box(Modifier.matchParentSize().openingShade())
+        Box(Modifier.matchParentSize().graphicsLayer {
+            alpha = if (style.posterMotion) 1f - reveal().openingEase(0f, .21f) else 1f
+        }.openingShade())
         val compact = maxHeight < 245.dp
         val portrait = maxHeight > maxWidth
         val base = minOf(maxHeight.value * .119f, maxWidth.value * .084f).coerceIn(18f, 52f)
@@ -74,7 +76,7 @@ internal fun OpeningFrame(
                 .fillMaxWidth(if (portrait) .89f else .69f)
                 .graphicsLayer {
                     val ms = elapsedMs()
-                    val fade = reveal().openingEase(.01f, .45f)
+                    val fade = reveal().openingEase(.01f, if (style.posterMotion) .18f else .45f)
                     val settle = ms.openingEase(0f, 610f)
                     translationY = size.height * (.075f * (1f - settle) - .085f * fade)
                     alpha = (1f - fade) * (.73f + .27f * settle)

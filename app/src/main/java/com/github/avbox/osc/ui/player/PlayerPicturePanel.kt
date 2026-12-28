@@ -37,7 +37,9 @@ internal fun PictureParams(state: PictureParamsState) {
         onDispose { state.onCompareChanged(false) }
     }
     Column(Modifier.fillMaxWidth()) {
-        state.unavailableReason.hintRes()?.let { hintRes ->
+        val unavailable = state.unavailableReason.hintRes()
+        val hint = unavailable ?: R.string.player_picture_mpv.takeIf { state.mpv }
+        hint?.let { hintRes ->
             Text(
                 text = stringResource(hintRes),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -48,12 +50,22 @@ internal fun PictureParams(state: PictureParamsState) {
             )
             Spacer(Modifier.height(playerDim(R.dimen.vs_15)))
         }
+        if (unavailable != null) {
+            SheetActionButton(
+                text = stringResource(R.string.player_picture_reset),
+                onClick = state.onReset,
+                iconRes = R.drawable.player_ic_params_reset,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            return@Column
+        }
         ParamsGroupHeader(R.string.player_picture_preset, R.drawable.player_ic_params_preset)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10)),
             verticalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10)),
         ) {
             PicturePreset.entries.forEach { preset ->
+                if (state.mpv && (preset == PicturePreset.Warm || preset == PicturePreset.Cool)) return@forEach
                 SheetButton(
                     text = stringResource(preset.labelRes()),
                     selected = state.preset == preset,
@@ -65,48 +77,50 @@ internal fun PictureParams(state: PictureParamsState) {
         }
         Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
         ParamsGroupDivider()
-        ParamsGroupHeader(R.string.player_anime4k_title, valueText = state.anime4kTierText)
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10)),
-        ) {
-            SheetButton(
-                text = stringResource(if (state.anime4kEnabled) R.string.common_on else R.string.common_off),
-                selected = state.anime4kEnabled,
-                onClick = { state.onAnime4kToggled(!state.anime4kEnabled) },
-                contentPadding = playerDim(R.dimen.vs_20),
-                modifier = Modifier.weight(1f),
-            )
-            if (state.anime4kEnabled) {
+        if (!state.mpv) {
+            ParamsGroupHeader(R.string.player_anime4k_title, valueText = state.anime4kTierText)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10)),
+            ) {
                 SheetButton(
-                    text = stringResource(R.string.player_anime4k_deblur),
-                    selected = state.anime4kDeblur,
-                    onClick = { state.onAnime4kDeblurToggled(!state.anime4kDeblur) },
+                    text = stringResource(if (state.anime4kEnabled) R.string.common_on else R.string.common_off),
+                    selected = state.anime4kEnabled,
+                    onClick = { state.onAnime4kToggled(!state.anime4kEnabled) },
                     contentPadding = playerDim(R.dimen.vs_20),
                     modifier = Modifier.weight(1f),
                 )
+                if (state.anime4kEnabled) {
+                    SheetButton(
+                        text = stringResource(R.string.player_anime4k_deblur),
+                        selected = state.anime4kDeblur,
+                        onClick = { state.onAnime4kDeblurToggled(!state.anime4kDeblur) },
+                        contentPadding = playerDim(R.dimen.vs_20),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
-        }
-        if (state.anime4kEnabled) {
-            var sharpen by remember(state) { mutableStateOf(state.anime4kSharpen) }
-            PictureSlider(R.string.player_anime4k_sharpen, sharpen, 0f..1f, "%.2f") {
-                sharpen = it
-                state.onAnime4kSharpenChanged(it)
+            if (state.anime4kEnabled) {
+                var sharpen by remember(state) { mutableStateOf(state.anime4kSharpen) }
+                PictureSlider(R.string.player_anime4k_sharpen, sharpen, 0f..1f, "%.2f") {
+                    sharpen = it
+                    state.onAnime4kSharpenChanged(it)
+                }
             }
+            if (state.anime4kUnavailable) {
+                Spacer(Modifier.height(playerDim(R.dimen.vs_15)))
+                Text(
+                    text = stringResource(R.string.player_anime4k_unavailable),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = playerTextSize(R.dimen.ts_18),
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
+            ParamsGroupDivider()
         }
-        if (state.anime4kUnavailable) {
-            Spacer(Modifier.height(playerDim(R.dimen.vs_15)))
-            Text(
-                text = stringResource(R.string.player_anime4k_unavailable),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = playerTextSize(R.dimen.ts_18),
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Spacer(Modifier.height(playerDim(R.dimen.vs_20)))
-        ParamsGroupDivider()
         if (state.preset.adjustable) {
             PictureSlider(
                 R.string.player_picture_saturation,
@@ -153,14 +167,16 @@ internal fun PictureParams(state: PictureParamsState) {
                 tuning = tuning.copy(hue = it)
                 state.onTuningChanged(tuning)
             }
-            PictureSlider(
-                R.string.player_picture_temperature,
-                tuning.temperature,
-                PictureProfile.MIN_TEMPERATURE..PictureProfile.MAX_TEMPERATURE,
-                "%+.0f",
-            ) {
-                tuning = tuning.copy(temperature = it)
-                state.onTuningChanged(tuning)
+            if (!state.mpv) {
+                PictureSlider(
+                    R.string.player_picture_temperature,
+                    tuning.temperature,
+                    PictureProfile.MIN_TEMPERATURE..PictureProfile.MAX_TEMPERATURE,
+                    "%+.0f",
+                ) {
+                    tuning = tuning.copy(temperature = it)
+                    state.onTuningChanged(tuning)
+                }
             }
             PictureSlider(
                 R.string.player_picture_sharpness,
@@ -171,14 +187,16 @@ internal fun PictureParams(state: PictureParamsState) {
                 tuning = tuning.copy(sharpness = it)
                 state.onTuningChanged(tuning)
             }
-            PictureSlider(
-                R.string.player_picture_shadow,
-                tuning.shadowLift,
-                PictureProfile.MIN_SHADOW_LIFT..PictureProfile.MAX_SHADOW_LIFT,
-                "%.2f",
-            ) {
-                tuning = tuning.copy(shadowLift = it)
-                state.onTuningChanged(tuning)
+            if (!state.mpv) {
+                PictureSlider(
+                    R.string.player_picture_shadow,
+                    tuning.shadowLift,
+                    PictureProfile.MIN_SHADOW_LIFT..PictureProfile.MAX_SHADOW_LIFT,
+                    "%.2f",
+                ) {
+                    tuning = tuning.copy(shadowLift = it)
+                    state.onTuningChanged(tuning)
+                }
             }
             ParamsGroupDivider()
         }

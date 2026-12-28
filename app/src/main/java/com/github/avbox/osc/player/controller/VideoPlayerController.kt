@@ -386,7 +386,10 @@ class VideoPlayerController(
             initOrientationState()
             startProgress()
         }
-        PlayState.PREPARED -> listener?.prepared()
+        PlayState.PREPARED -> {
+            config.refreshParamsSheet()
+            listener?.prepared()
+        }
         PlayState.COMPLETED -> {
             state.updateLocked(false)
         }
@@ -402,6 +405,7 @@ class VideoPlayerController(
     override fun onVideoSizeChanged(width: Int, height: Int) {
         state.updatePortraitVideo(width, height)
         state.updateVideoSize(videoSizeGate.textFor(width, height))
+        config.refreshParamsSheet()
         onVideoSizeReady?.invoke(width, height)
     }
 

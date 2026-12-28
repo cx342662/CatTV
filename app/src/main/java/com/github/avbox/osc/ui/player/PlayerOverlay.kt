@@ -10,18 +10,28 @@ import androidx.annotation.DimenRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +49,8 @@ import androidx.compose.ui.unit.TextUnit
 import com.github.avbox.osc.R
 import com.github.avbox.osc.player.state.ParamsChoice
 import com.github.avbox.osc.player.state.PlayerActions
+import com.github.avbox.osc.player.state.PlayerCorner
+import com.github.avbox.osc.player.state.PlayerLogoPosition
 import com.github.avbox.osc.player.state.PlayerUiState
 import com.github.avbox.osc.player.state.PlaybackSettingsState
 import com.github.avbox.osc.util.AppLog
@@ -98,6 +110,12 @@ fun PlayerOverlay(
         val showControls = !shortMode || shortControls || state.overlayPanelOpen || state.tipVisible
         val corner = PlaybackSettingsState.config.corner
         val statusScale = cornerScale(maxWidth, maxHeight)
+        var badgeHeight by remember { mutableIntStateOf(0) }
+        val badges = playerBadgeDisplay()
+        val showBadges = showControls && !state.topLeftVisible && !state.locked &&
+            badges?.player == true && !badges.followControls
+        val options = if (showControls && state.topRightVisible) corner.copy(clock = true, battery = true) else corner
+        PlayerPinnedLogo(state, corner, badgesPx = if (showBadges) badgeHeight else 0, showControls = showControls)
         if (showControls) {
             val iconBox = playerIconBox(maxWidth - playerEdgePadding() * 2)
             // Keep the controls' own timer and visibility state intact while the video shows through a drawer.
@@ -109,13 +127,10 @@ fun PlayerOverlay(
             ) {
                 PlayerTopBar(state, actions, onPictureInPicture = pipAction, cornerScale = statusScale)
             }
-            if (!drawerOpen && !state.previewMode && !state.topLeftVisible) {
-                val badges = playerBadgeDisplay()
-                androidx.compose.foundation.layout.Column(
-                    Modifier.padding(start = playerEdgePadding()).statusBarsPadding().padding(top = 10.dp)
-                ) {
-                    PlayerPinnedLogo(state)
-                    if (!state.locked && badges?.player == true && !badges.followControls) PlayerMediaBadges(state)
+            if (!drawerOpen && !state.previewMode && showBadges) {
+                Box(Modifier.onSizeChanged { badgeHeight = it.height }) {
+                    PlayerMediaBadges(state, Modifier.padding(start = playerEdgePadding()).statusBarsPadding()
+                        .padding(top = 10.dp))
                 }
             }
             PlayerSlideVisibility(
@@ -143,7 +158,7 @@ fun PlayerOverlay(
             ) {
                 PlayerInfoOsd(state, actions, maxWidth)
             }
-            PlayerSpeedBoostHint(state, corner.lockedSpeed)
+            PlayerSpeedBoostHint(state)
 
             state.selectDialog?.let { dialogState ->
                 PlayerSelectDialog(
@@ -182,10 +197,7 @@ fun PlayerOverlay(
                 SubtitleSearchSheet(sheet) { state.dismissSubtitleSearchSheet() }
             }
         }
-        if (!state.previewMode && !state.overlayPanelOpen) {
-            val options = if (showControls && state.topRightVisible) corner.copy(clock = true, battery = true) else corner
-            PlayerStatusOverlay(state, options)
-        }
+        if (!state.previewMode && !state.overlayPanelOpen) PlayerStatusOverlay(state, options)
         pinchScale?.let { scale ->
             Text(
                 context.getString(R.string.player_gesture_percent, (scale * 100).roundToInt()),
@@ -318,16 +330,58 @@ internal fun playerIconBox(availableWidth: Dp): Dp {
 }
 
 @Composable
-internal fun PlayerPinnedLogo(state: PlayerUiState) {
-    val url = state.featureLogoUrl?.takeIf { it.isNotBlank() } ?: return
-    if (state.previewMode || !com.github.avbox.osc.player.state.PlaybackSettingsState.config.persistentLogo) return
-    var failed by remember(url) { mutableStateOf(false) }
-    if (!failed) coil3.compose.AsyncImage(
+internal fun BoxWithConstraintsScope.PlayerPinnedLogo(
+    state: PlayerUiState,
+    options: PlayerCorner,
+    badgesPx: Int = 0,
+    showControls: Boolean = true,
+) {
+    if (state.previewMode || !options.persistentLogo) return
+    val urls = state.featureLogoUrls
+    var attempt by remember(urls) { mutableIntStateOf(0) }
+    val url = urls.getOrNull(attempt) ?: return
+    val covered = state.overlayPanelOpen || showControls &&
+        (state.controlsVisible || state.topLeftVisible || state.topRightVisible)
+    val opacity = remember { Animatable(if (covered) 0f else .86f) }
+    LaunchedEffect(covered) {
+        if (covered) opacity.snapTo(0f)
+        else opacity.animateTo(.86f, tween(PLAYER_IN_MS, delayMillis = PLAYER_OUT_MS))
+    }
+    if (covered) return
+    val position = options.logoPosition
+    val alignment = when (position) {
+        PlayerLogoPosition.TopLeft -> AbsoluteAlignment.TopLeft
+        PlayerLogoPosition.TopRight -> AbsoluteAlignment.TopRight
+        PlayerLogoPosition.BottomLeft -> AbsoluteAlignment.BottomLeft
+        PlayerLogoPosition.BottomRight -> AbsoluteAlignment.BottomRight
+    }
+    val scale = cornerScale(maxWidth, maxHeight)
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val safe = WindowInsets.safeDrawing
+    val side = (maxWidth * .024f).coerceIn(10.dp, 28.dp)
+    val edge = (minOf(maxWidth, maxHeight) * .024f).coerceIn(6.dp, 14.dp)
+    val horizontal = with(density) { maxOf(safe.getLeft(this, direction), safe.getRight(this, direction)).toDp() } + side
+    val vertical = with(density) { maxOf(safe.getTop(this), safe.getBottom(this)).toDp() } + edge
+    val margin = when (position) {
+        PlayerLogoPosition.TopLeft -> maxOf(vertical, with(density) { badgesPx.toDp() } + edge)
+        PlayerLogoPosition.TopRight -> {
+            val status = options.battery && state.batteryPercent in 0..100 || options.clock && state.sysTime.isNotBlank()
+            val progress = options.progress && state.duration > 0
+            val gap = if (status) 20.dp else 0.dp
+            vertical + (gap + if (progress) 9.dp else 0.dp) * scale
+        }
+        else -> vertical
+    }
+    coil3.compose.AsyncImage(
         model = url,
         contentDescription = state.featureTitle,
         contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-        alignment = Alignment.CenterStart,
-        onError = { failed = true },
-        modifier = Modifier.padding(bottom = 4.dp).size(width = 122.dp, height = 32.dp).alpha(.86f),
+        alignment = alignment,
+        onError = { attempt++ },
+        modifier = Modifier.align(alignment)
+            .padding(horizontal = horizontal, vertical = margin)
+            .size(width = minOf(122.dp * scale, maxWidth * .32f), height = 32.dp * scale)
+            .graphicsLayer { alpha = opacity.value },
     )
 }

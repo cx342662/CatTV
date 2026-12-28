@@ -49,6 +49,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
@@ -248,15 +249,14 @@ private fun MainContent() {
 
 
     }
-    val tabLabels = AppTab.entries.map { stringResource(it.labelRes) }
-    val pages = DockStyle.order.filter { it != 4 }
-    val glassTabs = remember(tabLabels, pages) {
-        pages.map { index -> GlassTabItem(AppTab.entries[index].icon, tabLabels[index]) }
-    }
-    val liveActionLabel = stringResource(R.string.common_live)
-    val liveActionItem = remember(liveActionLabel) { GlassTabItem(R.drawable.ic_dock_live, liveActionLabel) }
+    val dock = DockStyle.order.visibleDock(navLiveHidden)
+    val glassTabs = dock.map { GlassTabItem(it.icon, stringResource(it.label), isAction = it.page == null) }
+    var shortcutsOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
     val openLive: () -> Unit = remember(context) {
         { context.startActivity(Intent(context, LivePlayActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
+    }
+    val openDestination: (DockItem) -> Unit = { item ->
+        item.open(selectTab, openLive) { homeViewModel.showDrama(true) }
     }
     val openSearch: () -> Unit = {
         if (pagerState.currentPage == AppTab.BRANDS.ordinal) brandSearch.value = true
@@ -344,23 +344,28 @@ private fun MainContent() {
                 },
             ) {
                 androidx.compose.foundation.layout.Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                 ) {
                 val searchSize = (NavMetrics.BAR_CROSS_DP * com.github.avbox.osc.ui.theme.ControlSizeState.scale(2) * com.github.avbox.osc.ui.theme.ControlSizeState.scale(4)).dp.coerceAtLeast(48.dp)
-                val centered = tablet && com.github.avbox.osc.ui.adaptive().width >= 600
+                val screenWidth = com.github.avbox.osc.ui.adaptive().width
+                val compactDock = dock.size < 4
+                val centered = !compactDock && tablet && screenWidth >= 600
                 if (centered) androidx.compose.foundation.layout.Spacer(Modifier.size(searchSize))
                 FloatingNavBar(
-                    modifier = if (centered) Modifier.weight(1f).wrapContentWidth().widthIn(max = (com.github.avbox.osc.ui.adaptive().width * .40f).coerceIn(360f, 560f).dp).fillMaxWidth() else Modifier.weight(1f),
+                    modifier = when {
+                        compactDock -> Modifier.weight(1f, fill = false).widthIn(max = searchSize * dock.size + 8.dp).fillMaxWidth()
+                        centered -> Modifier.weight(1f).wrapContentWidth().widthIn(max = (screenWidth * .40f).coerceIn(360f, 560f).dp).fillMaxWidth()
+                        else -> Modifier.weight(1f)
+                    },
                     backdrop = liquidBackdrop,
                     axis = navAxis,
-                    selectedTabIndex = { pages.indexOf(pagerState.targetPage) },
-                    onTabSelected = { selectTab(pages[it]) },
+                    selectedTabIndex = { dock.activeSlot(pagerState.targetPage) },
+                    onTabSelected = { dock.getOrNull(it)?.let(openDestination) },
                     tabs = glassTabs,
                     config = liquidGlassConfig.copy(navbarEnabled = liquidGlassEnabled),
                     interactive = { true },
-                    actionItem = if (navLiveHidden) null else liveActionItem,
-                    onActionClick = openLive,
                 )
                 if (navAxis == NavAxis.Horizontal) androidx.compose.runtime.CompositionLocalProvider(
                     com.github.avbox.osc.ui.components.LocalTopBarGlassBackdrop provides
@@ -371,11 +376,19 @@ private fun MainContent() {
                     iconTint = DockStyle.tint,
                     iconScale = com.github.avbox.osc.ui.theme.ControlSizeState.scale(3) *
                         com.github.avbox.osc.ui.theme.ControlSizeState.scale(5),
+                    onLongClick = { shortcutsOpen = true },
                     onClick = openSearch,
                 )
                 }
                 }
 
+            }
+            if (shortcutsOpen) DockShortcuts({ shortcutsOpen = false }, openDestination)
+            val dramaOpen by homeViewModel.dramaOpen.collectAsStateWithLifecycle()
+            if (dramaOpen) {
+                val sites by homeViewModel.sources.collectAsStateWithLifecycle()
+                val currentSource by homeViewModel.currentSource.collectAsStateWithLifecycle()
+                DramaDialog(homeViewModel, sites, currentSource?.key.orEmpty()) { homeViewModel.showDrama(false) }
             }
             SheetHost(sheetHost)
         }
@@ -390,6 +403,9 @@ internal fun HomeSurfaceNavigationBar(
     openLive: () -> Unit,
     openSearch: () -> Unit,
     modifier: Modifier = Modifier,
+    openDrama: () -> Unit = {},
+    openShortcuts: (() -> Unit)? = null,
+    items: List<DockItem> = DockStyle.order,
 ) {
     val container = MaterialTheme.colorScheme.surfaceContainerHigh
     // Reserve the search target first, even when five tabs and large labels share a small phone.
@@ -406,45 +422,27 @@ internal fun HomeSurfaceNavigationBar(
             containerColor = container,
             windowInsets = WindowInsets(0, 0, 0, 0),
         ) {
-            DockStyle.order.forEach { index ->
-                if (index == 4) {
-                    if (navLiveHidden) return@forEach
-                    ShortNavigationBarItem(
-                        selected = false,
-                        onClick = openLive,
-                        icon = {
-                            Icon(
-                                painterResource(R.drawable.ic_dock_live),
-                                tint = DockStyle.tint.takeUnless { it == androidx.compose.ui.graphics.Color.Unspecified } ?: androidx.compose.material3.LocalContentColor.current,
-                                modifier = Modifier.size(24.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(3)),
-                                contentDescription = stringResource(R.string.common_live),
-                            )
-                        },
-                        label = null,
-                    )
-                    return@forEach
-                }
-                val tab = AppTab.entries[index]
-                val selected = selectedPage == index
+            items.visibleDock(navLiveHidden).forEach { tab ->
+                val selected = selectedPage == tab.page?.ordinal
                 ShortNavigationBarItem(
                     selected = selected,
-                    onClick = { selectTab(index) },
+                    onClick = { tab.open(selectTab, openLive, openDrama) },
                     icon = {
                         Icon(
                             painterResource(tab.icon),
                             tint = DockStyle.tint.takeUnless { it == androidx.compose.ui.graphics.Color.Unspecified } ?: androidx.compose.material3.LocalContentColor.current,
                             modifier = Modifier.size(24.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(3)),
-                            contentDescription = stringResource(tab.labelRes),
+                            contentDescription = stringResource(tab.label),
                         )
                     },
                     label = if (selected) {
-                        { DockText(stringResource(tab.labelRes)) }
+                        { DockText(stringResource(tab.label)) }
                     } else {
                         null
                     },
                 )
             }
         }
-        HomeSearchButton(diameter = 48.dp, iconScale = 1f, onClick = openSearch)
+        HomeSearchButton(diameter = 48.dp, iconScale = 1f, onClick = openSearch, onLongClick = openShortcuts)
     }
 }

@@ -5,7 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.ContentScale
@@ -54,7 +54,7 @@ private val marks = intArrayOf(R.drawable.tw_rating_0, R.drawable.tw_rating_6,
 
 @Composable
 internal fun PlaybackRatingOverlay(identity: Any, state: PlayState, level: Int?, controls: Boolean,
-    permanent: Boolean = PlaybackRatings.always) {
+    permanent: Boolean = PlaybackRatings.always, avoidRight: Boolean = false) {
     if (level == null || level !in marks.indices) return
     val playing = state == PlayState.PLAYING || state == PlayState.BUFFERED
     var started by remember(identity) { mutableStateOf(playing) }
@@ -69,10 +69,11 @@ internal fun PlaybackRatingOverlay(identity: Any, state: PlayState, level: Int?,
     }
     val opacity by animateFloatAsState(if (expired) 0f else 1f, tween(450), label="rating")
     if (controls || opacity <= 0f) return
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment=Alignment.BottomEnd) {
+    val corner = if (avoidRight) AbsoluteAlignment.BottomLeft else AbsoluteAlignment.BottomRight
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = corner) {
         val side = (minOf(maxHeight,maxWidth)*.075f).coerceIn(22.dp,64.dp)
         val bottom = maxHeight*.06f
-        val frame = Modifier.padding(end=maxWidth*.035f,bottom=bottom).size(side).alpha(opacity)
+        val frame = Modifier.padding(horizontal=maxWidth*.035f).padding(bottom=bottom).size(side).alpha(opacity)
         Image(painterResource(marks[level]), AgeCert.BAND_NAME[level], frame, contentScale=ContentScale.FillBounds)
     }
 }

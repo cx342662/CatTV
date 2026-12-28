@@ -23,6 +23,7 @@ internal fun Modifier.filmMask(
     style: Int, accent: Color = Color(0xFFA89BF4), progress: () -> Float,
 ): Modifier = when (val effect = OpeningStyle.stored(style)) {
     OpeningStyle.Original -> this
+    OpeningStyle.Disc, OpeningStyle.Card, OpeningStyle.Reel -> posterTransition(effect, progress)
     OpeningStyle.Cinema -> isolateReveal(progress).screenAperture(progress)
     OpeningStyle.Leak -> isolateReveal(progress).filmLeak(progress)
     OpeningStyle.Focus -> graphicsLayer { alpha = 1f - progress().openingEase(.05f, .94f) }

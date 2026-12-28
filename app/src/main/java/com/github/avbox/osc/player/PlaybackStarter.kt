@@ -174,7 +174,7 @@ class PlaybackStarter(private val host: Host) {
             host.view()?.clearLyric()
             if (reusePlayer) {
                 savePreviousContentProgress()
-                val targetKey = vod.sourceKey + vod.id + vod.playFlag + vod.playIndex + vs.name
+                val targetKey = vod.playerProgressKey(vod.playFlag, vod.playIndex, vs.name)
                 val exo = host.view()?.mediaPlayer() as? ExoPlayer
                 if (reset || exo?.holdForNext(targetKey) != true) host.view()?.clearVideoFrame()
             } else if (kernelPresent) {
@@ -186,7 +186,7 @@ class PlaybackStarter(private val host: Host) {
             vod.sourceKey + "-" + vod.id + "-" + vod.playFlag + "-"
                 + vod.playIndex + "-" + vs.name + "-subt"
         )
-        host.setProgressKey(vod.sourceKey + vod.id + vod.playFlag + vod.playIndex + vs.name)
+        host.setProgressKey(vod.playerProgressKey(vod.playFlag, vod.playIndex, vs.name))
         if (!prepareOnly) {
             PlaybackProgress.onEpisodeStart(host.vod())
         }

@@ -213,7 +213,9 @@ internal fun PosterThumbnail(
     var failed by remember { mutableStateOf(emptySet<String>()) }
     val site = sites.firstOrNull { it !in failed }
     val tmdb = if ((preferTmdb || site == null) && movie.sourceKey != TMDB_SOURCE_KEY &&
-        movie.tag != "folder" && !name.isNullOrBlank()) resolve() else null
+        (movie.tag != "folder" || ((movie.year > 0 || movie.skipMetadata?.tmdb != null) &&
+            com.github.avbox.osc.util.LibrarySources.privateKey(movie.sourceKey))) &&
+        !name.isNullOrBlank()) resolve() else null
     val url = tmdb?.takeUnless { it.isBlank() || it in failed } ?: site
     val context = LocalPlatformContext.current
     var retained by remember { mutableStateOf(DisplayedPosters.get(name, pic)) }

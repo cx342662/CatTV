@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -208,21 +209,30 @@ internal fun SheetButton(
     } else {
         MaterialTheme.colorScheme.onSurface
     }
+    val gesture = if (onPressChange == null) {
+        Modifier.clickable(onClick = onClick)
+    } else {
+        val currentClick by rememberUpdatedState(onClick)
+        val currentPressChange by rememberUpdatedState<(Boolean) -> Unit>(onPressChange)
+        Modifier.pointerInput(Unit) {
+            detectTapGestures(
+                onTap = { currentClick() },
+                onPress = {
+                    try {
+                        currentPressChange(true)
+                        tryAwaitRelease()
+                    } finally {
+                        currentPressChange(false)
+                    }
+                },
+            )
+        }
+    }
     val rowModifier = modifier
         .clip(ItemShape)
         .background(container)
         .semantics { this.selected = selected }
-        .then(if (onPressChange == null) Modifier.clickable(onClick = onClick) else Modifier.pointerInput(onClick, onPressChange) {
-            detectTapGestures(
-                onTap = { onClick() },
-                onPress = press@{
-                    val change = onPressChange
-                    change(true)
-                    tryAwaitRelease()
-                    change(false)
-                },
-            )
-        })
+        .then(gesture)
         .padding(horizontal = contentPadding)
         .heightIn(min = 42.dp)
     Box(modifier = rowModifier, contentAlignment = Alignment.Center) {

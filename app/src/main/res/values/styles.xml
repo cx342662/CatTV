@@ -29,5 +29,7 @@
         <item name="android:activityCloseExitAnimation">@anim/detail_leave</item>
     </style>
 
-    <style name="AppTheme.Splash" parent="AppTheme.NoActionBar" />
+    <style name="AppTheme.Splash" parent="AppTheme.NoActionBar">
+        <item name="android:windowBackground">#100E1D</item>
+    </style>
 </resources>

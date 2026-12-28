@@ -33,7 +33,8 @@ internal class LibraryAccount(val base: String, val name: String, val userId: St
 
 internal data class LibraryItem(val title: String, val path: String, val folder: Boolean, val mediaId: String = "",
     val year: String = "", val rating: Double? = null, val positionMs: Long = 0,
-    val durationMs: Long = 0, val backdrop: String? = null, val series: String = "", val kind: String = "", val overview: String = "") {
+    val durationMs: Long = 0, val backdrop: String? = null, val series: String = "", val kind: String = "", val overview: String = "",
+    val metadata: LibraryMetadata = LibraryMetadata(), val poster: String? = null, val nfo: String? = null) {
     val resumeMs get() = positionMs.takeIf { it > 0 && (durationMs <= 0 || it < durationMs) } ?: 0L
 }
 
@@ -91,7 +92,8 @@ internal object PersonalLibrary {
     fun item(account: LibraryAccount, id: String): LibraryItem {
         require(account.emby)
         val url = account.base.toHttpUrl().newBuilder().addPathSegment("Users").addPathSegment(account.userId)
-            .addPathSegment("Items").addPathSegment(id).build()
+            .addPathSegment("Items").addPathSegment(id)
+            .addQueryParameter("Fields", "Overview,People,Genres,OriginalTitle,ProviderIds").build()
         return requireNotNull(embyItem(account,JSONObject(request(account.client(), Request.Builder().url(url).build()))))
     }
 
@@ -147,7 +149,7 @@ internal object PersonalLibrary {
                 if (e.code !in listOf(405, 415, 501)) throw e
                 request(http,req.newBuilder().method("PROPFIND",null).build())
             }
-            return dav(xml,url)
+            return dav(xml,url).map { CloudMedia.identify(it, account.base) }
         }
         val root = account.base.toHttpUrl().newBuilder().addPathSegment("Users").addPathSegment(account.userId)
         if (path.isEmpty()) root.addPathSegment("Views") else root.addPathSegment("Items").addQueryParameter("ParentId",path)
@@ -192,7 +194,9 @@ internal object PersonalLibrary {
             when {
                 (item.optJSONArray("BackdropImageTags")?.length() ?: 0) > 0 -> id
                 else -> item.optString("ParentBackdropItemId").takeIf { it.isNotBlank() }
-            }, item.optString("SeriesName"), type, item.optString("Overview"))
+            }, item.optString("SeriesName"), type, item.optString("Overview"),
+            metadata = LibraryMetadata.fromEmby(item, type),
+            poster = item.optString("SeriesId").takeIf { type == "Episode" && it.isNotBlank() })
     }
 
     fun page(account: LibraryAccount, kind: Shelf, parent: String = "", query: String = "",
@@ -203,15 +207,17 @@ internal object PersonalLibrary {
         if (parent.isNotBlank()) url.addQueryParameter("ParentId",parent)
         if (kind != Shelf.RESUME) {
             val children = kind == Shelf.CHILDREN
-            url.addQueryParameter("Recursive",(!children).toString())
-                .addQueryParameter("SortBy",if (children) "SortName" else "DateCreated,SortName")
-                .addQueryParameter("SortOrder",if (children) "Ascending" else "Descending")
+            url.addQueryParameter("Recursive", (!children).toString())
+            if (kind != Shelf.SEARCH) {
+                url.addQueryParameter("SortBy", if (children) "SortName" else "DateCreated,SortName")
+                    .addQueryParameter("SortOrder", if (children) "Ascending" else "Descending")
+            }
             if (!children) url.addQueryParameter("IncludeItemTypes", if (kind == Shelf.RECENT) "Movie,Series,Video" else "Movie,Series,Video,Episode")
             if (kind == Shelf.FAVORITES) url.addQueryParameter("Filters","IsFavorite")
             if (kind == Shelf.SEARCH) url.addQueryParameter("SearchTerm",query)
         }
         url.addQueryParameter("StartIndex",start.toString()).addQueryParameter("Limit",limit.toString())
-            .addQueryParameter("EnableUserData","true").addQueryParameter("Fields","PrimaryImageAspectRatio")
+            .addQueryParameter("EnableUserData","true").addQueryParameter("Fields","PrimaryImageAspectRatio,Overview,Genres,OriginalTitle,ProviderIds")
         val json = JSONObject(request(account.client(),Request.Builder().url(url.build()).build()))
         val array = json.getJSONArray("Items")
         val items = (0 until array.length()).mapNotNull { embyItem(account,array.getJSONObject(it)) }.distinctBy { it.mediaId }
@@ -244,17 +250,18 @@ internal object PersonalLibrary {
         val doc = Jsoup.parse(xml,"",Parser.xmlParser())
         val nodes = doc.getAllElements()
         require(nodes.any { it.tagName().substringAfterLast(':').equals("multistatus",true) })
-        return nodes.filter { it.tagName().substringAfterLast(':').equals("response",true) }.mapNotNull { node ->
+        val entries = nodes.filter { it.tagName().substringAfterLast(':').equals("response",true) }.mapNotNull { node ->
             val children = node.getAllElements()
             val href = children.firstOrNull { it.tagName().substringAfterLast(':').equals("href",true) }?.text() ?: return@mapNotNull null
             val url = base.resolve(href.replace("#","%23")) ?: return@mapNotNull null
             if (url.host != base.host || url.scheme != base.scheme || url.port != base.port ||
                 !url.encodedPath.startsWith(base.encodedPath.trimEnd('/')+"/") ||
-                url.pathSegments.dropLastWhile { it.isEmpty() } == parent) return@mapNotNull null
+                url.pathSegments.dropLastWhile { it.isEmpty() }.dropLast(1) != parent ||
+                url.encodedUsername.isNotEmpty() || url.encodedPassword.isNotEmpty()) return@mapNotNull null
             val folder = url.encodedPath.endsWith("/") || children.any { it.tagName().substringAfterLast(':').equals("collection",true) }
             val title = url.pathSegments.lastOrNull { it.isNotBlank() } ?: return@mapNotNull null
-            if (!folder && title.substringAfterLast('.').lowercase() !in setOf("mp4","mkv","avi","ts","mov","webm","m4v","flv","m2ts","mpg","mpeg","wmv","asf","rmvb","3gp","m3u8","mpd","mts","vob")) return@mapNotNull null
             LibraryItem(title,if (folder && !url.encodedPath.endsWith("/")) url.newBuilder().addPathSegment("").build().toString() else url.toString(),folder)
-        }.distinctBy { it.path }.sortedWith(compareByDescending<LibraryItem> { it.folder }.thenBy { it.title })
+        }.distinctBy { it.path }
+        return CloudMedia.attachFiles(entries).sortedWith(compareByDescending<LibraryItem> { it.folder }.thenBy { it.title })
     }
 }

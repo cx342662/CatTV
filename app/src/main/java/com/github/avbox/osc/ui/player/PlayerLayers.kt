@@ -268,8 +268,16 @@ private fun BoxScope.SideButton(
 }
 
 @Composable
-fun PlayerSpeedBoostHint(state: PlayerUiState, showLocked: Boolean) {
-    val visible = showLocked && state.speedBoostVisible && !state.tipVisible
+fun PlayerSpeedBoostHint(state: PlayerUiState) {
+    val locked = state.speedBoostVisible && state.boostLocked
+    var expired by remember(state, locked) { mutableStateOf(false) }
+    LaunchedEffect(state, locked) {
+        if (locked) {
+            kotlinx.coroutines.delay(2_500)
+            expired = true
+        }
+    }
+    val visible = state.speedBoostVisible && !state.tipVisible && !expired
     PlayerHintVisibility(visible = visible) {
         HintPillLayer {
             Text(

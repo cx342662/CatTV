@@ -11,6 +11,7 @@ import com.github.avbox.osc.bean.TmdbPosterCache
 import com.github.avbox.osc.net.SearchSettings
 import com.github.avbox.osc.sourcedata.SourceViewModel
 import com.github.avbox.osc.util.KVKeys
+import com.github.avbox.osc.util.LibrarySources
 import com.github.avbox.osc.util.HistoryHelper
 import com.github.avbox.osc.util.SearchSettingsState
 import com.github.avbox.osc.util.KV
@@ -230,6 +231,23 @@ class SearchViewModel(
         emptyList()
     }
 
+    private val librarySearch = Semaphore(1)
+    private var librarySelection: Pair<String, Set<String>>? = null
+
+    internal fun searchScope(regular: SearchSourcesState.Ui): SearchSourcesState.Ui {
+        val home = ApiConfig.get().homeSourceBean()
+        return regular.withActiveLibrary(home, librarySelection?.takeIf { it.first == home.key }?.second)
+    }
+
+    internal fun applySearchScope(keys: Set<String>) {
+        val home = ApiConfig.get().homeSourceBean()
+        if (LibrarySources.privateKey(home.key) && home.isSearchable()) {
+            librarySelection = home.key.orEmpty() to keys.toSet()
+        } else {
+            SearchSourcesState.applySelection(keys)
+        }
+    }
+
     fun search(title: String) {
         val t = title.trim()
         if (t.isEmpty()) return
@@ -261,9 +279,9 @@ class SearchViewModel(
         }
         pendingSources.clear()
         val home = ApiConfig.get().homeSourceBean()
-        val picked = SearchSourcesState.state.value.pickedKeys
-        val sources = ApiConfig.get().getSourceBeanList()
-            .filter { it.isSearchable() && picked.contains(it.key) }
+        val searchScope = searchScope(SearchSourcesState.state.value)
+        val sources = searchScope.sources
+            .filter { it.isSearchable() && it.key in searchScope.pickedKeys }
             .sortedBy { it.key != home.key }
         arriveSeq = 0
         _results.value = sources.map { SourceResult(it.key.orEmpty(), it.name.orEmpty(), ResultState.Pending, emptyList()) }
@@ -277,7 +295,8 @@ class SearchViewModel(
             coroutineScope {
                 sources.map { bean ->
                     async {
-                        semaphore.withPermit {
+                        val permits = if (LibrarySources.privateKey(bean.key)) librarySearch else semaphore
+                        permits.withPermit {
                             if (myToken != token) return@async
                             val done = kotlinx.coroutines.CompletableDeferred<Unit>()
                             pendingSources[bean.key.orEmpty()] = done

@@ -57,8 +57,8 @@ internal fun homeHeroVisible(serialized: String): Boolean = runCatching {
     JsonParser.parseString(serialized).asJsonObject.get("@heroVisible")?.asBoolean ?: true
 }.getOrDefault(true)
 
-internal enum class HomeShelf {
-    CATEGORIES, PLATFORMS, POPULAR, STREAMING, ANIME;
+internal enum class HomeShelf(val defaultVisible: Boolean = true) {
+    CATEGORIES, PLATFORMS(false), POPULAR(false), STREAMING(false), ANIME;
 
     val hasFeeds get() = this != CATEGORIES && this != ANIME
 }
@@ -133,15 +133,24 @@ internal fun homeShelves(
     serialized: String, source: String = "", horizontal: Boolean = true, categoryStyle: CategoryStyle = CategoryStyle.Auto,
 ): Map<HomeShelf, ShelfPlacement> {
     val root = runCatching { JsonParser.parseString(serialized).asJsonObject }.getOrElse { JsonObject() }
+    val savedRows = root.get("@rows:$source")?.takeIf { it.isJsonArray }?.asJsonArray
     return HomeShelf.entries.associateWith { shelf ->
         val prefix = "@shelf_${shelf.name}"
         val visible = root.get("${prefix}_visible")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
         val row = root.get("${prefix}_after")?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()
         fun list(field: String) = root.get("${prefix}_$field")?.takeIf { it.isJsonPrimitive }
             ?.asString?.split(',')?.mapNotNull { name -> shelf.catalog().find { it.name == name } }?.distinct().orEmpty()
-        // Prior layouts only had the strip on the horizontal home, subject to the navigation style.
-        val enabled = visible?.asBoolean ?: (shelf != HomeShelf.CATEGORIES ||
-            horizontal && categoryStyle.visible(homeCardLayout(serialized, source, "@navigation") >= 15))
+        val enabled = visible?.asBoolean ?: when {
+            shelf == HomeShelf.CATEGORIES -> horizontal && categoryStyle.visible(homeCardLayout(serialized, source, "@navigation") >= 15)
+            shelf.hasFeeds && savedRows != null -> {
+                val key = HomeRow.shelf(shelf).key
+                val saved = savedRows.firstOrNull {
+                    it.isJsonObject && it.asJsonObject.get("key")?.takeIf { value -> value.isJsonPrimitive }?.asString == key
+                }?.asJsonObject?.get("visible")
+                saved?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: shelf.defaultVisible
+            }
+            else -> shelf.defaultVisible
+        }
         ShelfPlacement(enabled, row?.takeIf { it in ShelfPlacement.END..ShelfPlacement.MAX_ROW },
             list("order"), list("hidden").toSet())
     }

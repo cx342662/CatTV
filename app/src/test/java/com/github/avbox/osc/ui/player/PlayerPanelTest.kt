@@ -4,12 +4,14 @@ import android.graphics.Bitmap
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.media3.ui.SubtitleView
 import com.github.avbox.osc.subtitle.widget.SimpleSubtitleView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -73,27 +75,70 @@ class PlayerPanelTest {
         }
     }
 
-    @Test fun lockIndicatorCanBeHiddenWithoutChangingSpeed() {
-        val show = mutableStateOf(false)
+    @Test fun lockIndicatorFadesOnlyAfterLockAndDoesNotChangeSpeed() {
         val state = PlayerUiState()
         state.updateSpeedBoostValue(3f)
         state.updateSpeedBoostVisible(true)
-        display { PlayerSpeedBoostHint(state, show.value) }
+        display { PlayerSpeedBoostHint(state) }
         val speed = compose.onNodeWithText("3.0x", substring = true)
-        speed.assertDoesNotExist()
-        compose.runOnIdle { show.value = true }
-        compose.mainClock.advanceTimeBy(800)
+        compose.mainClock.advanceTimeBy(3200)
         speed.assertIsDisplayed()
-        compose.runOnIdle { state.boostLockReady = true; show.value = false }
-        compose.mainClock.advanceTimeBy(800)
-        speed.assertDoesNotExist()
+        compose.runOnIdle { state.boostLockReady = true }
+        compose.mainClock.advanceTimeBy(300)
+        speed.assertIsDisplayed().assertTextEquals("3.0x  " + compose.activity.getString(R.string.boost_lock_ready))
         compose.runOnIdle { state.boostLockReady = false; state.boostLocked = true }
+        compose.waitForIdle()
+        speed.assertIsDisplayed().assertTextEquals("3.0x  " + compose.activity.getString(R.string.boost_locked))
+        compose.mainClock.advanceTimeBy(2200)
+        speed.assertIsDisplayed()
         compose.mainClock.advanceTimeBy(800)
         speed.assertDoesNotExist()
-        compose.runOnIdle { show.value = true }
-        compose.mainClock.advanceTimeBy(800)
+        compose.runOnIdle {
+            assertTrue(state.boostLocked)
+            assertTrue(state.speedBoostVisible)
+            assertEquals(3f, state.speedBoostValue, 0f)
+            state.boostLocked = false
+        }
+        compose.mainClock.advanceTimeBy(400)
         speed.assertIsDisplayed()
-        compose.runOnIdle { assertTrue(state.boostLocked) }
+        compose.runOnIdle { state.boostLocked = true }
+        compose.mainClock.advanceTimeBy(700)
+        speed.assertIsDisplayed().assertTextEquals("3.0x  " + compose.activity.getString(R.string.boost_locked))
+        compose.runOnIdle { state.boostLocked = false; state.updateSpeedBoostVisible(false) }
+        compose.mainClock.advanceTimeBy(400)
+        speed.assertDoesNotExist()
+    }
+
+    @Test fun pictureOptionsFollowTheActiveDecoderAndBlockUnsupportedInput() {
+        val mpv = mutableStateOf(true)
+        val reason = mutableStateOf(PictureEffectUnavailableReason.None)
+        val preset = mutableStateOf(PicturePreset.Original)
+        display {
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                PictureParams(PictureParamsState(
+                    preset.value, PictureProfile(), reason.value, "", false, false, 0f, false,
+                    {}, {}, {}, { preset.value = it }, {}, { preset.value = PicturePreset.Original }, {}, mpv.value,
+                ))
+            }
+        }
+        text(R.string.player_picture_mpv).assertIsDisplayed()
+        text(R.string.player_picture_preset_vivid).performClick().assertIsSelected()
+        text(R.string.player_picture_preset_warm).assertDoesNotExist()
+        text(R.string.player_picture_preset_custom).performClick()
+        text(R.string.player_picture_saturation).assertExists()
+        text(R.string.player_picture_temperature).assertDoesNotExist()
+        text(R.string.player_picture_shadow).assertDoesNotExist()
+        text(R.string.player_anime4k_title).assertDoesNotExist()
+        compose.runOnIdle { mpv.value = false }
+        text(R.string.player_picture_mpv).assertDoesNotExist()
+        text(R.string.player_picture_temperature).assertExists()
+        text(R.string.player_picture_shadow).assertExists()
+        text(R.string.player_picture_preset_warm).performClick().assertIsSelected()
+        compose.runOnIdle { reason.value = PictureEffectUnavailableReason.Hdr }
+        text(R.string.player_picture_unavailable_hdr).assertIsDisplayed()
+        text(R.string.player_picture_preset_vivid).assertDoesNotExist()
+        text(R.string.player_picture_reset).performClick()
+        compose.runOnIdle { assertEquals(PicturePreset.Original, preset.value) }
     }
 
     @Test fun morePanelHasSeparateActionsAndScrollablePlaybackAndPictureTabs() {
@@ -123,8 +168,21 @@ class PlayerPanelTest {
         text(R.string.player_corner_progress).assertIsNotSelected().performClick().assertIsSelected()
         text(R.string.player_corner_clock).assertIsNotSelected().performClick()
         compose.runOnIdle { assertEquals(PlayerCorner(true, true, true), corner.value) }
-        text(R.string.player_locked_speed_hint).performScrollTo().assertIsNotSelected().performClick()
-        compose.runOnIdle { assertEquals(PlayerCorner(true, true, true, true), corner.value) }
+        val pin = text(R.string.film_logo_pin)
+        val labels = compose.activity.resources.getStringArray(R.array.film_logo_positions)
+        pin.performScrollTo().assertIsOff().performClick().assertIsOn()
+        compose.onNodeWithText(labels.first()).performScrollTo().assertIsSelected()
+        for (position in PlayerLogoPosition.entries) {
+            compose.onNodeWithText(labels[position.id]).performScrollTo().performClick().assertIsSelected()
+            compose.runOnIdle {
+                assertEquals(PlayerCorner(true, true, true, true, position), corner.value)
+            }
+        }
+        capture("logo-position")
+        pin.performScrollTo().performClick().assertIsOff()
+        compose.onNodeWithText(labels.last()).assertDoesNotExist()
+        pin.performClick().assertIsOn()
+        compose.onNodeWithText(labels.last()).performScrollTo().assertIsSelected()
         text(R.string.player_info).performScrollTo().assertIsDisplayed()
         text(R.string.player_menu_picture).performClick()
         compose.runOnIdle { assertEquals(ParamsTab.Picture, tab.value) }
@@ -132,6 +190,120 @@ class PlayerPanelTest {
         text(R.string.player_subtitle_search_entry).assertIsDisplayed().performClick()
         compose.waitForIdle()
         assertEquals(listOf("closed", "search"), events)
+    }
+
+    @Test fun pinnedTitleUsesChosenCornerInLandscape() = checkLogoPosition()
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w360dp-h800dp-port-xhdpi")
+    fun pinnedTitleUsesChosenCornerInPortrait() = checkLogoPosition()
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w1200dp-h800dp-land-mdpi")
+    fun pinnedTitleUsesChosenCornerOnTablet() = checkLogoPosition()
+
+    private fun checkLogoPosition() {
+        val state = PlayerUiState().apply {
+            featureTitle = "Test Film"
+            featureLogoUrls = listOf("android.resource://" + compose.activity.packageName + "/" + R.drawable.card_sample_b2)
+        }
+        val corner = mutableStateOf(PlayerCorner())
+        val badgeHeight = mutableStateOf(0)
+        display {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                PlayerPinnedLogo(state, corner.value, badgesPx = badgeHeight.value)
+            }
+        }
+        val logo = compose.onNodeWithContentDescription(state.featureTitle)
+        fun bounds() = logo.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        logo.assertDoesNotExist()
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertEquals(PlayerLogoPosition.TopLeft, PlayerLogoPosition.stored(-1))
+        val margins = PlayerLogoPosition.entries.map { position ->
+            assertEquals(position, PlayerLogoPosition.stored(position.id))
+            compose.runOnIdle { corner.value = PlayerCorner(persistentLogo = true, logoPosition = position) }
+            val bounds = bounds()
+            val left = position == PlayerLogoPosition.TopLeft || position == PlayerLogoPosition.BottomLeft
+            val top = position == PlayerLogoPosition.TopLeft || position == PlayerLogoPosition.TopRight
+            assertTrue(if (left) bounds.right < screen.center.x else bounds.left > screen.center.x)
+            assertTrue(if (top) bounds.bottom < screen.center.y else bounds.top > screen.center.y)
+            val x = if (left) bounds.left - screen.left else screen.right - bounds.right
+            val y = if (top) bounds.top - screen.top else screen.bottom - bounds.bottom
+            assertTrue(x > 0 && y > 0 && bounds.width > 0 && bounds.height > 0)
+            listOf(x, y, bounds.width, bounds.height)
+        }
+        for (values in margins.drop(1)) {
+            values.zip(margins.first()).forEach { (actual, expected) -> assertEquals(expected, actual, 1f) }
+        }
+        compose.runOnIdle { corner.value = corner.value.copy(logoPosition = PlayerLogoPosition.TopRight) }
+        val original = bounds()
+        compose.runOnIdle { corner.value = corner.value.copy(clock = true, battery = true, progress = true) }
+        assertEquals(original, bounds())
+        compose.runOnIdle { state.updateSysTime("12:34") }
+        val withClock = bounds()
+        assertTrue(withClock.top > original.top)
+        compose.runOnIdle { state.updateSysTime(""); state.updateBatteryPercent(65) }
+        assertEquals(withClock, bounds())
+        compose.runOnIdle { state.updateDuration(120_000) }
+        val withProgress = bounds()
+        assertTrue(withProgress.top > withClock.top)
+        assertEquals(original.right, withProgress.right, 1f)
+        assertEquals(original.size, withProgress.size)
+        compose.runOnIdle { state.updateBatteryPercent(-1); state.updateDuration(0) }
+        assertEquals(original, bounds())
+        compose.runOnIdle {
+            corner.value = corner.value.copy(logoPosition = PlayerLogoPosition.TopLeft)
+            badgeHeight.value = original.top.toInt() + 20
+        }
+        assertTrue(bounds().top >= badgeHeight.value)
+        compose.runOnIdle { badgeHeight.value = 0 }
+        assertEquals(original.top, bounds().top, 1f)
+        compose.runOnIdle { state.updatePreviewMode(true) }
+        logo.assertDoesNotExist()
+        compose.runOnIdle { state.updatePreviewMode(false); state.featureLogoUrls = emptyList() }
+        logo.assertDoesNotExist()
+    }
+
+    @Test fun pinnedLogoHidesForControlsAndDrawersAndReturnsAfterDismissal() {
+        val state = PlayerUiState().apply {
+            featureTitle = "Pinned Film"
+            featureLogoUrls = listOf("android.resource://${compose.activity.packageName}/${R.drawable.card_sample_b2}")
+        }
+        display {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                PlayerPinnedLogo(state, PlayerCorner(persistentLogo = true))
+            }
+        }
+        val logo = compose.onNodeWithContentDescription(state.featureTitle)
+        val original = logo.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { state.updateControlsVisible(true) }
+        logo.assertDoesNotExist()
+        compose.runOnIdle { state.updateControlsVisible(false); state.updateTopLeftVisible(true) }
+        logo.assertDoesNotExist()
+        compose.runOnIdle { state.updateTopLeftVisible(false); state.updateTopRightVisible(true) }
+        logo.assertDoesNotExist()
+        compose.runOnIdle { state.updateTopRightVisible(false); state.episodeSheetOpen = true }
+        logo.assertDoesNotExist()
+        compose.runOnIdle { state.episodeSheetOpen = false }
+        compose.mainClock.advanceTimeBy((PLAYER_OUT_MS + PLAYER_IN_MS + 64).toLong())
+        assertEquals(original, logo.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test fun controlBarTitleUsesFixedLogoSizeAndFallsBackToText() {
+        val title = "Control bar film"
+        val local = "android.resource://${compose.activity.packageName}/${R.drawable.card_sample_b2}"
+        val candidates = mutableStateOf(listOf("android.resource://missing.example/0", local))
+        display { PlaybackFeatureTitle(title, candidates.value) }
+        compose.waitUntil(5000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            compose.onAllNodesWithContentDescription(title).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription(title).assertIsDisplayed()
+            .assertWidthIsEqualTo(172.dp).assertHeightIsEqualTo(36.dp)
+        compose.onNodeWithText(title).assertDoesNotExist()
+        compose.runOnIdle { candidates.value = emptyList() }
+        compose.onNodeWithContentDescription(title).assertDoesNotExist()
+        compose.onNodeWithText(title).assertIsDisplayed()
     }
 
     @Test fun subtitlesRemainAnchoredOnWidePhone() = checkPlayerViewport("phone")

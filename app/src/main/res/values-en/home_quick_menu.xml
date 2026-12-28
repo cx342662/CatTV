@@ -1,0 +1,20 @@
+<resources>
+    <string name="quick_home_display">Home display</string>
+    <string name="quick_posters">Posters &amp; motion</string>
+    <string name="quick_carousel">Carousel</string>
+    <string name="quick_ratings">Ratings</string>
+    <string name="quick_columns">Posters per row</string>
+    <string name="quick_carousel_count">Poster count</string>
+    <string name="quick_carousel_list">Source</string>
+    <string name="quick_cards">Choose cards</string>
+    <string name="quick_categories">Categories</string>
+    <string name="quick_rating_count">%1$d enabled</string>
+    <string name="quick_history">Show watch history</string>
+    <string name="quick_filter">Show filter button</string>
+    <string name="quick_show_carousel">Show carousel</string>
+    <string name="quick_poster_count">%1$d posters</string>
+    <string name="quick_auto">Automatic</string>
+    <string name="quick_columns_count">%1$d per row</string>
+    <string name="quick_critics">RT critics</string>
+    <string name="quick_audience">RT audience</string>
+</resources>

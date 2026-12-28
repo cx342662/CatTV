@@ -59,6 +59,8 @@ class DanmuSettingsPanelTest {
         matchStatus = { lookup.value },
         sourceLabel = { R.string.dm_builtin },
         onOpenSearch = { searched = true },
+        onVisibilityChanged = { cfg.value = cfg.value.copy(open = it) },
+        onShowInPipChanged = { cfg.value = cfg.value.copy(showInPip = it) },
         onStyleChanged = { cfg.value = cfg.value.copy(style = it) },
         onReset = { cfg.value = cfg.value.copy(style = DanmuStyle()); offset.intValue = 0 },
         onOrderChanged = { cfg.value = cfg.value.copy(autoOrder = it) },
@@ -203,6 +205,22 @@ class DanmuSettingsPanelTest {
         compose.runOnIdle { assertEquals("MIX", cfg.value.style.effects.mode.name) }
         text(R.string.theme_reset).performClick()
         compose.runOnIdle { assertEquals(DanmuStyle(), cfg.value.style); assertFalse(rematched) }
+    }
+
+    @Test fun pictureInPictureOptInIsIndependentOfTheMainSwitch() {
+        display(800, 400)
+        val switches = compose.onAllNodes(isToggleable())
+        text(R.string.dm_later).performScrollTo()
+        text(R.string.danmu_show_in_pip).performScrollTo().assertIsDisplayed()
+        screenshot("pip")
+        switches[1].assertIsOff().performClick().assertIsOn()
+        switches[0].performScrollTo().assertIsOn().performClick().assertIsOff()
+        switches[1].performScrollTo().assertIsOn()
+        compose.runOnIdle {
+            assertFalse(cfg.value.open)
+            assertTrue(cfg.value.showInPip)
+            assertFalse(rematched || searched)
+        }
     }
 
     @Test fun landscapePanelStaysAtEndAndControlsAreIndependent() {

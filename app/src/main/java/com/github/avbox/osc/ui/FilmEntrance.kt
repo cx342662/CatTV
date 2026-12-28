@@ -24,6 +24,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal val PlayerUiState.readyForOpening: Boolean
+    get() = playState == PlayState.PLAYING || playState == PlayState.BUFFERED
+
+internal val PlayerUiState.canShowOpening: Boolean
+    get() = !tipErr && !overlayPanelOpen && playState != PlayState.ERROR &&
+        playState != PlayState.START_ABORT && playState != PlayState.PAUSED && playState != PlayState.COMPLETED
+
 @Composable
 internal fun FilmEntrance(
     entry: DetailEntryPreview, request: Int, state: PlayerUiState, visible: Boolean, settled: Boolean,
@@ -33,9 +40,7 @@ internal fun FilmEntrance(
     if (style == OpeningStyle.Original.id || request <= 0) return
     var finished by rememberSaveable(request) { mutableStateOf(false) }
     if (finished) return
-    val show by rememberUpdatedState(visible && !state.tipErr && !state.overlayPanelOpen &&
-        state.playState != PlayState.ERROR && state.playState != PlayState.START_ABORT &&
-        state.playState != PlayState.PAUSED && state.playState != PlayState.COMPLETED)
+    val show by rememberUpdatedState(visible && state.canShowOpening)
     val inPlace by rememberUpdatedState(settled)
     val progress = remember(request) { Animatable(0f) }
     LaunchedEffect(request, state) {
@@ -43,7 +48,7 @@ internal fun FilmEntrance(
             withFrameNanos { }
             val reveal = launch {
                 withTimeoutOrNull(9000L) {
-                    snapshotFlow { state.playState }.first { it == PlayState.PLAYING || it == PlayState.BUFFERED }
+                    snapshotFlow { state.readyForOpening }.first { it }
                 } ?: return@launch
                 withTimeoutOrNull(2500L) {
                     snapshotFlow { show && inPlace }.first { it }

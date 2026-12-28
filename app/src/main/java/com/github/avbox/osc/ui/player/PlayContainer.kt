@@ -48,6 +48,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import androidx.compose.runtime.snapshotFlow
+import com.github.avbox.osc.util.DanmuSettingsState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -62,6 +64,7 @@ class PlayContainer(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var castWaitJob: Job? = null
+    private var pipDanmuJob: Job? = null
 
     private val trackSelector: TrackSelectorDelegate = TrackSelectorDelegate(object : TrackSelectorDelegate.Host {
         override fun player(): PlayerKernelView? = kernelView
@@ -166,6 +169,12 @@ class PlayContainer(
     }
 
     internal fun setPictureInPictureMode(enabled: Boolean) {
+        pipDanmuJob?.cancel()
+        pipDanmuJob = if (enabled) scope.launch {
+            snapshotFlow { DanmuSettingsState.config.let { it.open && it.showInPip } }
+                .collect { danmuLoadController?.setPictureInPictureMode(true) }
+        } else null
+        if (!enabled) danmuLoadController?.setPictureInPictureMode(false)
         kernelView?.onWindowModeChanged()
         val controller = playerController as? VideoPlayerController ?: return
         controller.controllerView().visibility = if (enabled) View.INVISIBLE else View.VISIBLE
@@ -297,6 +306,8 @@ class PlayContainer(
         subtitles.detachSubtitleOutput()
         if (!handedOver) engine?.detach(this)
         overlays.cancelPreloadToast()
+        pipDanmuJob?.cancel()
+        pipDanmuJob = null
         danmuLoadController?.setVideoView(null)
         danmuLoadController?.destroy()
         danmuLoadController = null
@@ -673,11 +684,12 @@ class PlayContainer(
         return playerController.onBackPressed()
     }
 
-    fun autoVideoOrientation(reset: Boolean = false): Boolean {
-        if (!::playerController.isInitialized) return true
-        val controls = playerController as? VideoPlayerController ?: return true
-        if (reset) controls.config.aspectOrientationAutomatic = true
-        return controls.config.aspectOrientationAutomatic
+    fun watchVideoOrientation(mode: VideoOrientation.Mode, onChange: (Int) -> Unit) {
+        val controls = playerController as? VideoPlayerController ?: return
+        controls.config.aspectOrientationAutomatic = mode == VideoOrientation.Mode.Video
+        videoSizeReadyListener = { portrait ->
+            VideoOrientation.fullscreen(portrait, controls.config.aspectOrientationAutomatic)?.let(onChange)
+        }
     }
 
     fun isPortraitVideo(): Boolean {

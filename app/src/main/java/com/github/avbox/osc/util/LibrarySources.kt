@@ -9,7 +9,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-/** Private sources stay out of subscription exports and aggregated searches. */
 internal object LibrarySources {
     private const val PREFIX = "cattv_private_"
     private const val HOST = "library.cattv.invalid"
@@ -71,7 +70,9 @@ internal object LibrarySources {
 internal class LibrarySpider(private val account: LibraryAccount, key: String, root: List<LibraryItem>? = null) : Spider() {
     val bean = SourceBean().apply {
         this.key = key
-        name = account.note.ifBlank { account.base.toHttpUrl().host }
+        val label = account.note.ifBlank { account.base.toHttpUrl().host }
+        name = if (account.emby && !label.contains("Emby", true)) "Emby · $label" else label
+        searchable = if (account.emby) 1 else 0
         type = 3
         api = "csp_CatTVLibrary"
         playerType = 2
@@ -96,20 +97,30 @@ internal class LibrarySpider(private val account: LibraryAccount, key: String, r
         val base = account.base.toHttpUrl()
         val path = base.newBuilder().encodedPath(raw).build()
         require(path.encodedPath.startsWith(base.encodedPath) && path.encodedPath == raw)
-        return LibraryItem(path.pathSegments.last { it.isNotBlank() },path.toString(),raw.endsWith("/"))
+        val file = LibraryItem(path.pathSegments.last { it.isNotBlank() }, path.toString(), raw.endsWith("/"))
+        return CloudMedia.identify(file, account.base)
     }
     private fun card(item: LibraryItem) = JSONObject().apply {
-        put("vod_id",id(item))
-        put("vod_name",item.title)
-        if (item.folder && item.kind !in listOf("Season","Series")) put("vod_tag","folder")
-        if (account.emby) {
-            val image = account.base.toHttpUrl().newBuilder().addPathSegment("Items").addPathSegment(item.mediaId)
-                .addPathSegment("Images").addPathSegment("Primary").addQueryParameter("MaxWidth","600").build()
-            put("vod_pic", LibrarySources.ticket(this@LibrarySpider,image.toString(),"cover.jpg"))
-        }
-        put("vod_year",item.year)
-        put("vod_remarks",item.rating?.toString() ?: item.year)
-        put("vod_content",item.overview)
+        val meta = item.metadata
+        put("vod_id", id(item))
+        put("vod_name", meta.title.ifBlank { item.title })
+        if (item.folder && item.kind !in listOf("Season", "Series")) put("vod_tag", "folder")
+        val poster = if (account.emby) {
+            account.base.toHttpUrl().newBuilder().addPathSegment("Items").addPathSegment(item.poster ?: item.mediaId)
+                .addPathSegment("Images").addPathSegment("Primary").addQueryParameter("MaxWidth", "600").build().toString()
+        } else item.poster
+        if (poster != null) put("vod_pic", LibrarySources.ticket(this@LibrarySpider, poster, "cover.jpg"))
+        put("vod_year", item.year)
+        put("vod_remarks", listOf(meta.episodeLabel, item.rating?.toString() ?: item.year, meta.quality)
+            .filter(String::isNotBlank).joinToString(" · "))
+        put("vod_content", item.overview)
+        if (meta.original.isNotBlank()) put("vod_en", meta.original)
+        if (meta.genre.isNotBlank()) put("type_name", meta.genre)
+        if (meta.actors.isNotBlank()) put("vod_actor", meta.actors)
+        if (meta.director.isNotBlank()) put("vod_director", meta.director)
+        if (meta.mediaType.isNotBlank()) put("vod_media_type", meta.mediaType)
+        meta.season?.let { put("vod_season", it) }
+        meta.tmdbId?.let { put("vod_tmdb_id", it) }
     }
 
     private fun list(items: List<LibraryItem>, page: Int = 1, more: Boolean = false) = JSONObject()
@@ -153,14 +164,28 @@ internal class LibrarySpider(private val account: LibraryAccount, key: String, r
         return list(result.items,page,result.next != null).toString()
     }
 
+    override fun searchContent(key: String?, quick: Boolean): String = searchContent(key, quick, "1")
+
+    override fun searchContent(key: String?, quick: Boolean, pg: String?): String {
+        val query = key.orEmpty().trim()
+        if (!account.emby || query.isBlank()) return list(emptyList()).toString()
+        val page = pg?.toIntOrNull()?.coerceIn(1, Int.MAX_VALUE / 48) ?: 1
+        val result = PersonalLibrary.page(account, Shelf.SEARCH, query = query, start = (page - 1) * 48)
+        return list(result.items, page, result.next != null).toString()
+    }
+
     override fun detailContent(ids: List<String>?): String {
         val code = requireNotNull(ids?.firstOrNull())
         val cached = synchronized(items) { items[code] }
-        val item = if (account.emby && cached != null) {
-            runCatching { PersonalLibrary.item(account,cached.mediaId) }.getOrDefault(cached)
-        } else resolve(code)
+        val item = when {
+            account.emby && cached != null ->
+                runCatching { PersonalLibrary.item(account, cached.mediaId) }.getOrDefault(cached)
+            cached != null -> cached
+            account.emby -> resolve(code)
+            else -> CloudMedia.restore(account, resolve(code))
+        }
         val episodes = if (item.folder) PersonalLibrary.episodes(account,item) else listOf(item)
-        val detail = card(item)
+        val detail = card(if (account.emby) item else CloudMedia.detail(account, item))
         val label = if (account.emby) "Emby" else "WebDAV"
         detail.put("vod_play_from",label)
         detail.put("vod_play_url",episodes.joinToString("#") {

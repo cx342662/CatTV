@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme.Splash" parent="AppTheme.NoActionBar">
-        <item name="android:windowSplashScreenBackground">@color/window_background</item>
-       <item name="android:windowSplashScreenAnimatedIcon">@drawable/cattv_launcher_foreground</item>
+        <item name="android:windowSplashScreenBackground">#100E1D</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
     </style>
 </resources>

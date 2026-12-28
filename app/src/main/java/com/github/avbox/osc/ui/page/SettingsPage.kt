@@ -353,6 +353,7 @@ fun SettingsPage(
                 }
             }
             8 -> {
+                TvPairSettings(!backupBusy)
                 CloudBackupSettings(backupBusy) { preview=it }
                 SettingsGroup(title = "本地备份") {
                 SettingsCard(SettingsCardPosition.MIDDLE) {

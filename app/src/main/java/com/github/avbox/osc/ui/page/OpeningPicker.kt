@@ -41,7 +41,12 @@ internal fun OpeningStyle.labelRes(): Int = when (this) {
     OpeningStyle.Warp -> R.string.film_warp
     OpeningStyle.Ink -> R.string.film_ink
     OpeningStyle.Shutter -> R.string.film_shutter
+    OpeningStyle.Disc -> R.string.film_disc
+    OpeningStyle.Card -> R.string.film_card
+    OpeningStyle.Reel -> R.string.film_reel
 }
+
+private val posterOpenings = OpeningStyle.entries.filter { it.posterMotion }
 
 @Composable
 internal fun OpeningPicker(
@@ -76,6 +81,7 @@ internal fun OpeningPicker(
                 val choices: @Composable ColumnScope.() -> Unit = {
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                         if (scrollPreview) preview()
+                        StyleGroup(R.string.film_poster_motion, posterOpenings, style, choose)
                         StyleGroup(R.string.film_signature, listOf(OpeningStyle.Cat, OpeningStyle.Aurora,
                             OpeningStyle.Warp, OpeningStyle.Ink, OpeningStyle.Shutter), style, choose)
                         StyleGroup(R.string.film_modern, listOf(OpeningStyle.Cinema, OpeningStyle.Focus,

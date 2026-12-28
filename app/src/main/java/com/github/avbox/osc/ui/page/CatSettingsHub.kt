@@ -123,12 +123,17 @@ internal fun CatSettingsHub(version: String, start: Dp, bottom: Dp, openLibrary:
         BackHandler(!split && selected >= 0) { selected = -1 }
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             if (split || selected < 0) Column(Modifier.weight(if (split) .39f else 1f).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Row(Modifier.fillMaxWidth().clickable { selected = 12 }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Image(painterResource(R.drawable.cattv_logo_clear), null, Modifier.size(48.dp))
-                    Column(Modifier.padding(start = 12.dp)) {
-                        Text("CatTV", style = MaterialTheme.typography.titleLarge)
-                        Text(version, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.weight(1f).clickable { selected = 12 }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Image(painterResource(R.drawable.cattv_logo_clear), null, Modifier.size(48.dp))
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text("CatTV", style = MaterialTheme.typography.titleLarge)
+                            Text(version, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
+                    SupportEntry(prominent = true)
                 }
                 EventCenter()
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,

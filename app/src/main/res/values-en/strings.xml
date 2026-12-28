@@ -637,6 +637,8 @@
     <string name="settings_update_subtitle">Check for and install the latest version</string>
     <string name="settings_update_unavailable">The update service has not been configured yet. It will be available later.</string>
     <string name="mdblist_api_key">MDBList API Key</string>
+    <string name="mdblist_api_key_hint">The ratings bar can show TMDB and Douban ratings without any setup. Sign in at mdblist.com, get a free API key under Preferences and enter it here to also show Trakt, IMDb, Rotten Tomatoes, Popcornmeter and Metacritic ratings. Available ratings vary by title. Your API key is stored only on this device.</string>
+    <string name="mdblist_save_failed">Could not save the MDBList API key. Try again.</string>
     <string name="player_picture_in_picture">Picture-in-picture</string>
     <string name="settings_update_download_progress">Downloading · %1$d%%</string>
     <string name="settings_update_verifying">Download complete. Verifying the APK…</string>

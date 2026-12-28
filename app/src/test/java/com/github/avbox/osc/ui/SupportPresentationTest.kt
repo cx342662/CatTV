@@ -107,6 +107,26 @@ class SupportPresentationTest {
         assertEquals(true, accepted)
     }
 
+    private fun checkHeader(name: String, dark: Boolean) {
+        compose.setContent {
+            MaterialTheme(colorScheme = if (dark) androidx.compose.material3.darkColorScheme() else androidx.compose.material3.lightColorScheme()) {
+                androidx.compose.material3.Surface {
+                    com.github.avbox.osc.ui.page.CatSettingsHub("1.4.8 (290)", 0.dp, 0.dp) { _, _ -> }
+                }
+            }
+        }
+        val entry = compose.onNodeWithText("赞赏").assertIsDisplayed().assertHasClickAction()
+        capture(name)
+        entry.performClick()
+        compose.onNodeWithContentDescription("微信赞赏码").assertIsDisplayed()
+        compose.onNodeWithText("微信扫码，自愿赞赏").assertExists()
+    }
+
+    @Test fun supportAtTopOfSettings() = checkHeader("support-header", false)
+
+    @Test @Config(qualifiers = "zh-rCN-w1024dp-h768dp-land-mdpi")
+    fun supportOnTablet() = checkHeader("support-header-tablet", true)
+
     @Test fun packagedEntry() {
         compose.setContent { MaterialTheme { com.github.avbox.osc.ui.page.SupportEntry() } }
         compose.onNodeWithText("支持开发").performClick()

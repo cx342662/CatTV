@@ -48,6 +48,8 @@ object PictureEffects {
 
     private var openedThisSession = false
 
+    private var restartPending = false
+
     private var comparing = false
 
     private var anime4kOpened = false
@@ -109,6 +111,9 @@ object PictureEffects {
 
     fun onPrepare(player: PictureEffectHost, tunnelingBlocked: Boolean) {
         comparing = false
+        restartPending = false
+        openedThisSession = false
+        anime4kOpened = false
         Anime4kStatus.bypassed = false
         if (KV.get(KVKeys.PLAYER_IS_LIVE, false)) {
             current = null
@@ -136,7 +141,10 @@ object PictureEffects {
     }
 
     fun onPlayerReleased(player: PictureEffectHost) {
-        if (current?.get() === player) current = null
+        if (current?.get() !== player) return
+        current = null
+        comparing = false
+        Anime4kStatus.bypassed = false
     }
 
     fun anime4kUnavailable(): Boolean {
@@ -154,8 +162,10 @@ object PictureEffects {
         }
     }
 
-    fun unavailableReason(): PictureEffectUnavailableReason {
-        val player = current?.get() ?: return PictureEffectUnavailableReason.None
+    fun unavailableReason(player: PictureEffectHost): PictureEffectUnavailableReason {
+        if (current?.get() !== player) return PictureEffectUnavailableReason.DecoderUnsupported
+        player.pictureBlock()?.let { return it }
+        if (player.isPictureHdrSource()) return PictureEffectUnavailableReason.Hdr
         return PictureEffectUnavailableReason.of(
             tunneling = tunneling,
             hdr = player.isPictureHdrSource(),
@@ -165,14 +175,15 @@ object PictureEffects {
         )
     }
 
-    fun consumeRestartNeeded(): Boolean {
-        val player = current?.get() ?: return false
-        if (tunneling || player.isPictureHdrSource()) return false
+    fun consumeRestartNeeded(player: PictureEffectHost): Boolean {
+        if (current?.get() !== player || restartPending || comparing) return false
+        if (tunneling || player.isPictureHdrSource() || player.pictureBlock() != null) return false
         val anime4kWanted = Anime4kSettings.enabled()
-        if (anime4kWanted != anime4kOpened) return true
-        if (anime4kWanted && Anime4kTier.current() != anime4kTierOpened) return true
-        if (anime4kWanted && Anime4kSettings.deblur() != anime4kDeblurOpened) return true
-        return restartNeeded(wanted(), openedThisSession, preset() == PicturePreset.Original)
+        restartPending = anime4kWanted != anime4kOpened ||
+            (anime4kWanted && (Anime4kTier.current() != anime4kTierOpened ||
+                Anime4kSettings.deblur() != anime4kDeblurOpened)) ||
+            restartNeeded(wanted(), openedThisSession, preset() == PicturePreset.Original)
+        return restartPending
     }
 
     internal fun restartNeeded(wantEffects: Boolean, opened: Boolean, presetOriginal: Boolean): Boolean =
@@ -183,15 +194,9 @@ object PictureEffects {
         val profile = applied()
         colorTone.setProfile(profile)
         detail.profile = profile
-        if (tunneling) return
-        if (player.isPictureHdrSource()) return
-        if (openedThisSession) {
-            if (RedrawPolicy.shouldRedrawOnParams(player.isPlaying, player.isPictureEffectsActive())) {
-                player.redrawVideoFrame()
-            }
-            return
+        if (tunneling || !openedThisSession || player.isPictureHdrSource() || player.pictureBlock() != null) return
+        if (RedrawPolicy.shouldRedrawOnParams(player.isPlaying, player.isPictureEffectsActive())) {
+            player.redrawVideoFrame()
         }
-        if (!wanted()) return
-        player.applyVideoEffects(effectsFor(anime4kOpened))
     }
 }

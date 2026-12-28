@@ -381,7 +381,9 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
         engine?.applyVideoEffects(effects)
     }
 
-    override fun isPictureEffectsActive(): Boolean = engine?.isPictureEffectsActive ?: false
+    override fun isPictureEffectsActive(): Boolean = engine?.isPictureProfileActive ?: false
+
+    override fun pictureBlock() = engine?.pictureBlock()
 
     override fun isPictureHdrSource(): Boolean = engine?.isPictureHdrSource ?: false
 

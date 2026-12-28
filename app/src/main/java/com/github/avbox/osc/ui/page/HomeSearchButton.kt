@@ -1,7 +1,7 @@
 package com.github.avbox.osc.ui.page
 
 import com.github.avbox.osc.ui.components.dockSearchGlass
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -19,12 +19,14 @@ import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
 
 @Composable
-internal fun HomeSearchButton(diameter: Dp, iconScale: Float, iconTint: Color = Color.Unspecified, onClick: () -> Unit) {
+internal fun HomeSearchButton(diameter: Dp, iconScale: Float, iconTint: Color = Color.Unspecified,
+    onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     Box(
         modifier = Modifier.size(diameter)
             .dockSearchGlass()
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick),
+            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick,
+                onLongClickLabel = if (onLongClick != null) stringResource(R.string.dock_all) else null),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

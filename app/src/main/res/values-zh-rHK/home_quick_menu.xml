@@ -1,0 +1,20 @@
+<resources>
+    <string name="quick_home_display">主頁顯示</string>
+    <string name="quick_posters">海報與動效</string>
+    <string name="quick_carousel">輪播設定</string>
+    <string name="quick_ratings">評分顯示</string>
+    <string name="quick_columns">每排海報數</string>
+    <string name="quick_carousel_count">輪播張數</string>
+    <string name="quick_carousel_list">輪播列表</string>
+    <string name="quick_cards">選擇卡片</string>
+    <string name="quick_categories">分類設定</string>
+    <string name="quick_rating_count">%1$d 項</string>
+    <string name="quick_history">顯示觀看記錄</string>
+    <string name="quick_filter">顯示篩選按鈕</string>
+    <string name="quick_show_carousel">顯示輪播海報</string>
+    <string name="quick_poster_count">%1$d 張</string>
+    <string name="quick_auto">自動調整</string>
+    <string name="quick_columns_count">每排 %1$d 張</string>
+    <string name="quick_critics">爛番茄 · 影評人</string>
+    <string name="quick_audience">爛番茄 · 觀眾</string>
+</resources>

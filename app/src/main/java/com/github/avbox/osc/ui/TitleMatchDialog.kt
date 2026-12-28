@@ -38,42 +38,6 @@ import com.github.avbox.osc.ui.components.LocalSheetDismiss
 import com.github.avbox.osc.ui.components.LocalSheetDismissThen
 import com.github.avbox.osc.util.TmdbImages
 import kotlinx.coroutines.CancellationException
-import java.util.Locale
-
-@Composable
-internal fun resumeCaption(vm: DetailViewModel): String? {
-    val resume by vm.resumeMs.collectAsState()
-    val snapshot by vm.vodUi.collectAsState()
-    val info = snapshot?.info
-    val list = info?.seriesMap?.get(info.playFlag).orEmpty()
-    val index = info?.playIndex ?: 0
-    val episode = remember(list, index, info?.reverseSort) {
-        if (list.size > 1) episodeLabels(episodeNumbersFor(list), info?.reverseSort == true).getOrNull(index) else null
-    }
-    if (resume <= 0) return null
-    val seconds = resume / 1000
-    val time = if (seconds >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-        else String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
-    return if (episode != null) stringResource(R.string.detail_episode_cover_number, episode) + " · " + time else time
-}
-
-@Composable
-internal fun TabletPlayButton(vm: DetailViewModel, onPlay: () -> Unit) {
-    val label = resumeCaption(vm)
-    val resume = label != null
-    Column(Modifier.width(154.dp).heightIn(min = 48.dp).clip(CircleShape)
-        .background(Color(0xFFE4F0FF)).clickable(onClick = onPlay).padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Icon(painterResource(R.drawable.player_ic_play), null, Modifier.size(18.dp), tint = Color.Black)
-            Text(stringResource(if (resume) R.string.tablet_resume else R.string.common_play), color = Color.Black,
-                fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 1)
-        }
-        if (label != null) {
-            Text(label, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, color = Color(0xFF253344))
-        }
-    }
-}
 
 @Composable
 internal fun TitleMatchDialog(vm: DetailViewModel, title: String, year: Int, dismiss: () -> Unit) {

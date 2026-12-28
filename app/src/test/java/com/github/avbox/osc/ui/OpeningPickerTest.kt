@@ -13,6 +13,7 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.player.state.OpeningStyle
 import com.github.avbox.osc.testing.TestApplication
 import com.github.avbox.osc.ui.page.OpeningPicker
+import com.github.avbox.osc.ui.page.labelRes
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -38,8 +39,12 @@ class OpeningPickerTest {
 
     @Test fun oldPreferencesKeepTheirOriginalMeaning() {
         assertEquals(listOf(OpeningStyle.Original, OpeningStyle.Curtain, OpeningStyle.Tiles, OpeningStyle.Iris,
-            OpeningStyle.Blinds, OpeningStyle.Cinema, OpeningStyle.Focus, OpeningStyle.Leak),
-            (0..7).map(OpeningStyle::stored))
+            OpeningStyle.Blinds, OpeningStyle.Cinema, OpeningStyle.Focus, OpeningStyle.Leak,
+            OpeningStyle.Cat, OpeningStyle.Aurora, OpeningStyle.Warp, OpeningStyle.Ink, OpeningStyle.Shutter),
+            (0..12).map(OpeningStyle::stored))
+        val posters = listOf(OpeningStyle.Disc, OpeningStyle.Card, OpeningStyle.Reel)
+        assertEquals(posters, (13..15).map(OpeningStyle::stored))
+        assertEquals(posters, OpeningStyle.entries.filter { it.posterMotion })
         assertEquals(OpeningStyle.entries.size, OpeningStyle.entries.map { it.id }.distinct().size)
         assertEquals(OpeningStyle.Ink, OpeningStyle.stored(128))
         assertEquals(OpeningStyle.Ink.id, com.github.avbox.osc.player.state.DEFAULT_POSTER_TRANSITION)
@@ -55,14 +60,16 @@ class OpeningPickerTest {
                 OpeningPicker(OpeningStyle.Original, 680, {}) { style, ms -> saved = style to ms }
             }
         }
+        text(R.string.film_poster_motion).assertIsDisplayed()
         val samples = listOf(R.string.film_cat to 8, R.string.film_aurora to 9,
-            R.string.film_warp to 10, R.string.film_ink to 11, R.string.film_shutter to 12)
+            R.string.film_warp to 10, R.string.film_ink to 11, R.string.film_shutter to 12,
+            R.string.film_disc to 13, R.string.film_card to 14, R.string.film_reel to 15)
         for ((label, id) in samples) {
-            text(label).performScrollTo().performClick()
+            text(label).performScrollTo().assertIsDisplayed().performClick()
             text(label).assertIsSelected()
             text(R.string.film_preview).assertIsDisplayed().assertIsEnabled()
             text(R.string.common_confirm).assertIsDisplayed()
-            assertEquals(id, OpeningStyle.stored(id).id)
+            assertEquals(label, OpeningStyle.stored(id).labelRes())
         }
         compose.onNodeWithText("1200").performScrollTo().performClick()
         capture("opening-duration")
@@ -75,7 +82,7 @@ class OpeningPickerTest {
         text(R.string.film_preview).performClick()
         assertNull(saved)
         text(R.string.common_confirm).performClick()
-        assertEquals(OpeningStyle.Shutter to 1200, saved)
+        assertEquals(OpeningStyle.Reel to 1200, saved)
     }
 
     @Test fun selectingAndReplayingOnlySavesOnConfirm() {
@@ -93,15 +100,15 @@ class OpeningPickerTest {
         }
         settle()
         text(R.string.film_curtain).assertIsSelected()
-        text(R.string.film_screen).performClick()
+        text(R.string.film_screen).performScrollTo().performClick()
         settle()
-        compose.onNodeWithText("900").performClick()
+        compose.onNodeWithText("900").performScrollTo().performClick()
         settle()
         text(R.string.film_screen).assertIsSelected()
         capture("opening-picker")
-        text(R.string.film_focus).performClick()
+        text(R.string.film_focus).performScrollTo().performClick()
         settle()
-        text(R.string.film_leak).performClick()
+        text(R.string.film_leak).performScrollTo().performClick()
         settle()
         text(R.string.film_preview).performClick()
         settle()
@@ -141,6 +148,9 @@ class OpeningPickerTest {
             }
         }
         capture("opening-split")
+        for (style in OpeningStyle.entries) {
+            text(style.labelRes()).performScrollTo().assertIsDisplayed()
+        }
         text(R.string.film_ink).performScrollTo().assertIsDisplayed().performClick()
         val duration = compose.onNodeWithText("1200")
         duration.performScrollTo().assertIsDisplayed().performClick()

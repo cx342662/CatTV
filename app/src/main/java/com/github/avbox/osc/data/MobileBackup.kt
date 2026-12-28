@@ -157,13 +157,17 @@ internal object MobileBackup {
             Preview(summary,bytes)
     }
 
-    suspend fun restore(preview:Preview): Unit = lock.withLock {
+    internal suspend fun tvSnapshot() = lock.withLock {
+        withContext(Dispatchers.IO) { WatchProgressStore.submitAndAwait { recover(); snapshot() } }
+    }
+
+    suspend fun restore(preview:Preview, tvSources: Map<String, String>? = null): Unit = lock.withLock {
         withContext(Dispatchers.IO) {
             val bytes=preview.bytes
             val portable=bytes.take(2)==listOf(80.toByte(),75.toByte())
             val snapshot = if(portable) {
                 val file=java.io.File.createTempFile("incoming", ".zip", local("unused").parentFile)
-                try { file.writeBytes(bytes); fromRows(PortableBackup.read(file)) } finally { file.delete() }
+                try { file.writeBytes(bytes); fromRows(PortableBackup.read(file), tvSources) } finally { file.delete() }
             } else requireNotNull(gson.fromJson(bytes.decodeToString(throwOnInvalidSequence=true), Snapshot::class.java))
             require(snapshot.version == VERSION)
             require((if(portable) snapshot.sources.isEmpty() else snapshot.sources.keys == settings) && snapshot.subscriptions.keys == subscriptions)
@@ -211,7 +215,7 @@ internal object MobileBackup {
                 }
             }
             changes.putAll(snapshot.sources.filterValues { it.isNotBlank() })
-            snapshot.subscriptions.forEach { (key, entries) ->
+            if (tvSources == null) snapshot.subscriptions.forEach { (key, entries) ->
                 changes[key] = ArrayList((KV.get(key, arrayListOf<String>()) + entries).distinctBy { it.substringAfter('\t') })
             }
             val previous = changes.keys.associateWith { key ->
@@ -232,7 +236,8 @@ internal object MobileBackup {
                     val history = db.getVodRecordDao()
                     for (record in snapshot.history) {
                         val existing = history.getVodRecord(record.cid, record.sourceKey, record.vodId)
-                        if (existing != null && existing.updateTime > record.updateTime) continue
+                        if (existing != null && (existing.updateTime > record.updateTime ||
+                            (tvSources != null && existing.updateTime == record.updateTime))) continue
                         record.id = existing?.id ?: 0
                         history.insert(record)
                     }
@@ -296,10 +301,15 @@ internal object MobileBackup {
         }
     }
 
-    internal fun toRows(s: Snapshot,device:String):Pair<List<JSONObject>,Int> {
+    internal fun toRows(s: Snapshot,device:String, forTv: Boolean = false):Pair<List<JSONObject>,Int> {
         val out=mutableMapOf<String,JSONObject>()
         var skipped=0
         fun add(type:String,p:JSONObject,time:Long){
+            if (forTv) {
+                if (type == "subscriptions" || type == "follows") return
+                if (com.github.avbox.osc.util.LibrarySources.privateKey(p.optString("site"))) return
+                p.put("url", com.github.avbox.osc.sync.LanPair.source(p.getString("url")))
+            }
             val r=try { PortableBackup.row(type,p,time,device) }
                 catch(_:IllegalArgumentException) { skipped++;return }
             val id=r.getString("recordId")
@@ -318,10 +328,15 @@ internal object MobileBackup {
         for(f in s.favorites) add("favorites",ref(f.cid,f.sourceKey,f.vodId).title(f.name,f.pic),f.updateTime)
         for(f in s.follows.orEmpty()) add("follows",ref(f.cid,f.sourceKey,f.vodId).title(f.name,f.pic)
             .put("days",f.updateDays).put("hour",f.updateHour),f.addedTime)
+        val native = mutableMapOf<String, Pair<String, VodInfo>>()
         val owners=s.history.groupBy { it.sourceKey+"|"+it.vodId }
         for(h in s.history){
             val v=runCatching { gson.fromJson(h.dataJson,VodInfo::class.java) }.getOrNull()
             if(v==null){ skipped++;continue }
+            if (forTv) {
+                val key = TvSync.nativeKey(h.sourceKey.orEmpty(), h.vodId.orEmpty(), v.playFlag.orEmpty(), v.playIndex, v.playNote.orEmpty())
+                native[h.sourceKey + "|" + h.vodId] = key to v
+            }
             add("history",ref(h.cid,h.sourceKey,h.vodId).title(v.name,v.pic).put("flag",v.playFlag.orEmpty())
                 .put("index",v.playIndex).put("reverse",v.reverseSort).put("episode",v.playNote.orEmpty()),h.updateTime)
         }
@@ -330,10 +345,14 @@ internal object MobileBackup {
             val h=owners[owner]?.singleOrNull()
             val entry=WatchProgressIndex.decode(raw) ?: continue
             for(ep in entry.eps){
-                val parts=ep.split('|')
+                val video = native[owner]?.takeIf { it.first == ep }?.second
+                val parts = if (video == null) ep.split('|') else listOf(
+                    h?.sourceKey.orEmpty(), h?.vodId.orEmpty(), video.playFlag.orEmpty(),
+                    video.playIndex.toString(), video.reverseSort.toString(), video.playNote.orEmpty()
+                )
                 val k=MD5.string2MD5(ep) ?: continue
                 val pos=s.positions[k] ?: continue
-                if(h==null || parts.size!=6 || !ep.startsWith(owner+"|") || parts[3].toIntOrNull()==null || parts[4].toBooleanStrictOrNull()==null){skipped++;continue}
+                if(h==null || parts.size!=6 || (video==null && !ep.startsWith(owner+"|")) || parts[3].toIntOrNull()==null || parts[4].toBooleanStrictOrNull()==null){skipped++;continue}
                 add("progress",ref(h.cid,h.sourceKey,h.vodId).put("flag",parts[2]).put("index",parts[3].toInt())
                     .put("reverse",parts[4].toBoolean()).put("episode",parts[5]).put("positionMs",pos)
                     .put("durationMs",s.durations?.get(k) ?: 0L),entry.time(ep))
@@ -342,7 +361,7 @@ internal object MobileBackup {
         return out.values.toList() to skipped
     }
 
-    internal fun fromRows(rows:List<JSONObject>):Snapshot {
+    internal fun fromRows(rows:List<JSONObject>, tvSources: Map<String, String>? = null):Snapshot {
         val lists=subscriptions.associateWith { mutableListOf<String>() }
         val history=mutableListOf<VodRecord>()
         val favorites=mutableListOf<VodCollect>()
@@ -353,7 +372,8 @@ internal object MobileBackup {
         val progressOwners=mutableMapOf<String,String>()
         for(r in rows.sortedBy { it.getLong("updatedAt") }){
             val p=r.getJSONObject("payload")
-            val url=p.getString("url")
+            val source=p.getString("url")
+            val url=tvSources?.getValue(source) ?: source
             val site=p.optString("site")
             val vod=p.optString("vodId")
             val at=r.getLong("updatedAt")
@@ -375,7 +395,8 @@ internal object MobileBackup {
                     val owner=site+"|"+vod
                     require(progressOwners.getOrPut(owner){url}==url)
                     val key=WatchProgressIndex.keyOf(owner)
-                    val ep=listOf(owner,p.getString("flag"),p.getInt("index"),p.getBoolean("reverse"),p.getString("episode")).joinToString("|")
+                    val ep = if (tvSources != null) TvSync.nativeKey(site, vod, p.getString("flag"), p.getInt("index"), p.getString("episode"))
+                        else listOf(owner,p.getString("flag"),p.getInt("index"),p.getBoolean("reverse"),p.getString("episode")).joinToString("|")
                     val hash=requireNotNull(MD5.string2MD5(ep))
                     require(hash !in positions)
                     require(WatchProgressIndex.decode(index[key])?.eps.orEmpty().size<WatchProgressIndex.MAX_EPS_PER_TITLE)

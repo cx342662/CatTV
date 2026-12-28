@@ -1,0 +1,9 @@
+<resources>
+    <string name="tv_qr_title">扫码连接电视</string>
+    <string name="tv_qr_permission">前往设置</string>
+    <string name="tv_qr_denied">未开启相机权限。你也可以从相册导入二维码。</string>
+    <string name="tv_qr_unavailable">相机暂时不可用，请重试或从相册导入二维码。</string>
+    <string name="tv_qr_hint">将电视端 CatTV 的同步二维码对准取景框</string>
+    <string name="tv_qr_import">从相册识别</string>
+    <string name="tv_qr_invalid">未能从图片中识别 CatTV 同步二维码，请重新选择或扫码。</string>
+</resources>

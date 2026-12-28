@@ -1,0 +1,20 @@
+<resources>
+    <string name="quick_home_display">首页显示</string>
+    <string name="quick_posters">海报与动效</string>
+    <string name="quick_carousel">轮播设置</string>
+    <string name="quick_ratings">评分展示</string>
+    <string name="quick_columns">海报排列数</string>
+    <string name="quick_carousel_count">轮播张数</string>
+    <string name="quick_carousel_list">轮播列表</string>
+    <string name="quick_cards">卡片选择</string>
+    <string name="quick_categories">分类设置</string>
+    <string name="quick_rating_count">%1$d 项</string>
+    <string name="quick_history">显示观看历史</string>
+    <string name="quick_filter">显示筛选按钮</string>
+    <string name="quick_show_carousel">显示轮播海报</string>
+    <string name="quick_poster_count">%1$d 张</string>
+    <string name="quick_auto">自动适配</string>
+    <string name="quick_columns_count">每排 %1$d 张</string>
+    <string name="quick_critics">烂番茄 · 影评人</string>
+    <string name="quick_audience">烂番茄 · 观众</string>
+</resources>

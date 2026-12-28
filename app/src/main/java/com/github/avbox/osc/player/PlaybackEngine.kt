@@ -136,6 +136,13 @@ class PlaybackEngine(context: Context) : PlaybackHostApi, VideoCodecObserver {
 
     private fun onPlayStateChanged(playState: PlayState) {
         if (released) return
+        val session = controller.currentSession()
+        if (!liveMode && session?.awaitingRemotePosition == true && controller.webPlayUrl() != null &&
+            controller.isStartedPlayState(playState) && controller.isSameStartedContent()) {
+            session.takeRemotePosition(
+                controller.progressKey(), videoView.duration, playState == PlayState.PLAYING
+            )?.let { videoView.seekTo(it) }
+        }
         progressSampler.onPlayStateChanged(playState)
         if (playState == PlayState.ERROR) {
             AppLog.i(

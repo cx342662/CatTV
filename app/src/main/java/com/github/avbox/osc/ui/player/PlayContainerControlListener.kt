@@ -38,6 +38,7 @@ class PlayContainerControlListener(private val container: PlayContainer) : VodCo
                     display(enabled)
                     if (enabled) container.scheduler.requestDanmuIfMissing()
                 },
+                onShowInPipChanged = DanmuSettingsState::setShowInPip,
                 onLegacySearch = { searchDanmuUi(false) },
                 onLegacyMatch = { searchDanmuUi(true) },
                 onOpenSearch = { container.openDanmuSearchSheet() },

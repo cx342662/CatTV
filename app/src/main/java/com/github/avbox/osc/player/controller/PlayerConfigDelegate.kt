@@ -5,6 +5,8 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.player.PlaybackSpeed
 import com.github.avbox.osc.player.core.DecodeDecision
 import com.github.avbox.osc.player.core.VideoCodecInfo
+import com.github.avbox.osc.player.MpvPlayer
+import com.github.avbox.osc.player.effect.PictureEffectUnavailableReason
 import com.github.avbox.osc.player.effect.PictureEffects
 import com.github.avbox.osc.player.effect.anime4k.Anime4kSettings
 import com.github.avbox.osc.player.effect.anime4k.Anime4kTier
@@ -106,7 +108,8 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
         val playerType = if (cfg.optBoolean("autoKernel", false)) 4 else cfg.optInt("pl", 2)
         val players = sheetPlayerOrder(PlayerCatalog.all())
         val scaleType = cfg.optInt("sc", 0)
-        val disc = (host.playerView?.mediaPlayer as? ExoPlayer)?.activeIsoDisc()
+        val player = host.playerView?.mediaPlayer
+        val disc = (player as? ExoPlayer)?.activeIsoDisc()
         return ParamsSheetState(
             isoSummary = disc?.current?.let(::discSummary),
             onIsoTitle = if (disc != null && disc.titles.size > 1) ({ showDiscTitles(disc) }) else null,
@@ -125,7 +128,12 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
             picture = PictureParamsState(
                 preset = PictureEffects.preset(),
                 tuning = PictureEffects.custom,
-                unavailableReason = PictureEffects.unavailableReason(),
+                mpv = player is MpvPlayer,
+                unavailableReason = when (player) {
+                    is MpvPlayer -> if (player.isPictureHdrSource) PictureEffectUnavailableReason.Hdr else PictureEffectUnavailableReason.None
+                    is ExoPlayer -> PictureEffects.unavailableReason(player)
+                    else -> PictureEffectUnavailableReason.DecoderUnsupported
+                },
                 anime4kTierText = host.context.getString(Anime4kTier.byName(PlaybackSettingsState.config.anime4kTier).labelRes),
                 anime4kEnabled = PlaybackSettingsState.config.anime4kEnabled,
                 anime4kUnavailable = PictureEffects.anime4kUnavailable(),
@@ -133,32 +141,32 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
                 anime4kDeblur = PlaybackSettingsState.config.anime4kDeblur,
                 onAnime4kToggled = {
                     PlaybackSettingsState.anime4kEnabled = it
-                    restartForPictureIfNeeded()
+                    applyPictureChanges()
                     refreshParamsSheet()
                 },
                 onAnime4kSharpenChanged = { PictureEffects.setAnime4kSharpen(it) },
                 onAnime4kDeblurToggled = {
                     PlaybackSettingsState.anime4kDeblur = it
-                    restartForPictureIfNeeded()
+                    applyPictureChanges()
                     refreshParamsSheet()
                 },
                 onPresetSelected = {
                     PictureEffects.selectPreset(it)
-                    restartForPictureIfNeeded()
+                    applyPictureChanges()
                     refreshParamsSheet()
                 },
                 onTuningChanged = {
                     PictureEffects.custom = it
-                    restartForPictureIfNeeded()
+                    applyPictureChanges()
                 },
                 onReset = {
                     PictureEffects.reset()
-                    restartForPictureIfNeeded()
+                    applyPictureChanges()
                     refreshParamsSheet()
                 },
                 onCompareChanged = {
                     PictureEffects.compare(it)
-                    restartForPictureIfNeeded()
+                    (host.playerView?.mediaPlayer as? MpvPlayer)?.applyPictureProfile(PictureEffects.applied())
                 },
             ),
             timeStartText = host.state.timeStartText,
@@ -179,13 +187,18 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
         host.state.openParamsSheet(buildParamsSheet())
     }
 
-    private fun restartForPictureIfNeeded() {
-        if (!PictureEffects.consumeRestartNeeded()) return
-        host.videoView?.let {
-            it.requireKernelRebuild()
-            AppLog.i("echo-picture-effects: rebuild kernel on next start")
+    private fun applyPictureChanges() {
+        val view = host.playerView ?: return
+        val player = view.mediaPlayer
+        if (player is MpvPlayer) {
+            player.applyPictureProfile(PictureEffects.applied())
+            return
         }
-        host.listener?.replay(false)
+        val listener = host.listener ?: return
+        if (player !is ExoPlayer || !PictureEffects.consumeRestartNeeded(player)) return
+        view.requireKernelRebuild()
+        AppLog.i("echo-picture-effects: rebuild kernel on next start")
+        listener.replay(false)
     }
 
     internal fun decodeChoiceFlow(cfg: JSONObject?): Flow<ParamsChoice> =

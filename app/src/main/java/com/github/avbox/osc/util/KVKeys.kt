@@ -99,6 +99,7 @@ object KVKeys {
     const val DANMU_AUTO_ORDER = "danmu_auto_order"
     const val WATCH_DAYS = "watch_days"
     const val DANMU_OPEN = "danmu_open"
+    const val DANMU_SHOW_IN_PIP = "danmu_show_in_pip"
     const val DANMU_MAX_LINE = "danmu_max_line"
     const val DANMU_SPEED = "danmu_speed"
     const val DANMU_SCROLLING = "danmu_scrolling"

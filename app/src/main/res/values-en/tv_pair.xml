@@ -1,0 +1,18 @@
+<resources>
+    <string name="tv_sync_title">Phone and TV sync</string>
+    <string name="tv_sync_scan">Scan to sync</string>
+    <string name="tv_sync_hint">Scan the TV code in System and maintenance on the same local network.</string>
+    <string name="tv_sync_busy">Exchanging watch history…</string>
+    <string name="tv_sync_records">Continue across devices</string>
+    <string name="tv_sync_details">Tap a title to search local sources and resume the matching episode.</string>
+    <string name="tv_sync_confirm">Merge favorites, history and playback progress with TV %1$s. You can resume across different providers. Only sync with a trusted TV.</string>
+    <string name="tv_sync_start">Sync now</string>
+    <string name="tv_sync_empty">No records yet. Scan the sync code on your TV first.</string>
+    <string name="tv_sync_favorite">Favorite</string>
+    <string name="tv_sync_done">Sync complete. Received %1$d TV records.</string>
+    <string name="tv_sync_clear">Clear this list</string>
+    <string name="tv_sync_clear_hint">Only the cross-device list on this device will be cleared. Merged favorites, history and progress will stay.</string>
+    <string name="tv_sync_failed">Sync incomplete. Connect both devices to the same local network and scan a new TV code.</string>
+    <string name="tv_sync_invalid">Scan a valid CatTV sync code.</string>
+    <string name="tv_sync_permission">Allow local network access in system settings and try again.</string>
+</resources>

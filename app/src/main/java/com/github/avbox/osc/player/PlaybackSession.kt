@@ -2,7 +2,22 @@ package com.github.avbox.osc.player
 
 import com.github.avbox.osc.bean.VodInfo
 
-class PlaybackSession(vod: VodInfo, sourceKey: String?, userPickedLine: Boolean) {
+class PlaybackSession internal constructor(
+    vod: VodInfo,
+    sourceKey: String?,
+    userPickedLine: Boolean,
+    private var remoteResume: RemoteResume?,
+) {
+    constructor(vod: VodInfo, sourceKey: String?, userPickedLine: Boolean) : this(vod, sourceKey, userPickedLine, null)
+
+    internal val awaitingRemotePosition get() = remoteResume != null
+
+    internal fun takeRemotePosition(key: String?, duration: Long, playing: Boolean): Long? {
+        val pending = remoteResume ?: return null
+        if (duration <= 0L && !playing) return null
+        remoteResume = null
+        return pending.consume(vod, key, duration)
+    }
 
     private var vod: VodInfo = vod
 

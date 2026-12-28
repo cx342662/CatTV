@@ -38,7 +38,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
-import com.github.avbox.osc.ui.components.SettingsIconBadge
 import com.github.avbox.osc.ui.components.clearFocusOnDrag
 import com.github.avbox.osc.ui.page.ManageActionIcon
 import com.github.avbox.osc.ui.settings.UiSettingsState
@@ -77,8 +76,6 @@ internal fun SearchIdleContent(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SettingsIconBadge(R.drawable.ic_search_history, stringResource(R.string.search_history))
-                Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = stringResource(R.string.search_history),
                     style = MaterialTheme.typography.titleMedium,
@@ -156,18 +153,12 @@ internal fun SearchIdleContent(
             } else {
                 stringResource(R.string.search_suggest)
             }
-            Row(
+            Text(
+                text = suggestTitle,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SettingsIconBadge(R.drawable.ic_hot_search, suggestTitle)
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = suggestTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
+            )
             AnimatedContent(
                 targetState = suggest,
                 contentKey = { it.isEmpty() },

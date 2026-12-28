@@ -1,0 +1,12 @@
+<resources>
+    <string name="dock_all">全部入口</string>
+    <string name="dock_customize">自訂導覽列</string>
+    <string name="dock_replace">更換第 %1$d 個按鈕</string>
+    <string name="dock_help">可顯示 1–5 個按鈕。點上方位置，再選下方功能。已顯示的按鈕會互換。長按右側搜尋鍵可開啟全部入口。</string>
+    <string name="dock_add">新增</string>
+    <string name="dock_remove">移除</string>
+    <string name="dock_left">← 左移</string>
+    <string name="dock_right">右移 →</string>
+    <string name="dock_bold">粗體</string>
+    <string name="dock_size">字級 · %1$d sp</string>
+</resources>

@@ -1,22 +1,54 @@
 package com.github.avbox.osc.player
 
+import android.content.pm.ActivityInfo
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoOrientationTest {
-    @Test fun fullscreenLoadsLandscapeAndRespectsManualRotation() {
-        org.junit.Assert.assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
-            VideoOrientation.fullscreen(null, true))
-        org.junit.Assert.assertNull(VideoOrientation.fullscreen(null, false))
-        org.junit.Assert.assertNull(VideoOrientation.fullscreen(true, false))
-        org.junit.Assert.assertNull(VideoOrientation.fullscreen(false, false))
-        org.junit.Assert.assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
-            VideoOrientation.fullscreen(true, true))
-        org.junit.Assert.assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
-            VideoOrientation.fullscreen(false, true))
+    @Test
+    fun normalPhoneFullscreenStartsAndStaysLandscapeByDefault() {
+        val mode = VideoOrientation.entryMode(phone = true)
+        assertEquals(VideoOrientation.Mode.Landscape, mode)
+        for (portrait in listOf(null, true, false)) {
+            assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+                VideoOrientation.initialFullscreen(mode, portrait))
+            assertNull(VideoOrientation.fullscreen(portrait, automatic = mode == VideoOrientation.Mode.Video))
+        }
     }
 
+    @Test
+    fun phoneFollowsDeviceOnlyWhenEnabled() {
+        val mode = VideoOrientation.entryMode(phone = true, followDevice = true)
+        for (portrait in listOf(null, true, false)) {
+            assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR,
+                VideoOrientation.initialFullscreen(mode, portrait))
+        }
+    }
+
+    @Test
+    fun tabletAndShortDramaKeepVideoOrientationWithLandscapeFallback() {
+        val mode = VideoOrientation.entryMode(phone = false)
+        assertEquals(VideoOrientation.Mode.Video, mode)
+        assertEquals(mode, VideoOrientation.entryMode(phone = true, shortDrama = true))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            VideoOrientation.initialFullscreen(mode, portrait = null))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            VideoOrientation.initialFullscreen(mode, portrait = false))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
+            VideoOrientation.initialFullscreen(mode, portrait = true))
+    }
+
+    @Test
+    fun videoSizeOnlyChangesOrientationInVideoMode() {
+        for (portrait in listOf(null, true, false)) {
+            assertNull(VideoOrientation.fullscreen(portrait, automatic = false))
+        }
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, VideoOrientation.fullscreen(true, true))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, VideoOrientation.fullscreen(false, true))
+    }
 
     @Test
     fun portraitWhenTallerThanWide() {

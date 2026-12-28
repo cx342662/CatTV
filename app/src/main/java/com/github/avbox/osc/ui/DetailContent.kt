@@ -19,8 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
+import coil3.compose.asPainter
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -40,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -60,11 +63,49 @@ internal fun heroScrollProgress(firstVisibleIndex: Int, firstVisibleOffset: Int,
 }
 
 @Composable
+internal fun DetailInlineSummary(data: DetailHeroData, actions: DetailHeroActions, cover: String?, preview: Painter?) {
+    val foreground = LocalContentColor.current
+    val info = data.info
+    val detail = data.detail
+    Row(Modifier.fillMaxWidth().padding(InlinePosterInset), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        AsyncImage(
+            model = cover, contentDescription = null, contentScale = ContentScale.Crop,
+            placeholder = preview, error = preview,
+            modifier = Modifier.width(InlinePosterWidth).aspectRatio(InlinePosterRatio).clip(RoundedCornerShape(InlinePosterCorner)),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(info.name.orEmpty(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            val date = detail?.releaseDate?.takeIf { it.isNotBlank() } ?: info.year.takeIf { it > 0 }?.toString()
+            val type = info.type?.takeIf { it.isNotBlank() }
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                if (date != null) Text(date, Modifier.align(Alignment.CenterVertically),
+                    style = MaterialTheme.typography.labelMedium)
+                AgeCertificationBadge(detail, foreground, Modifier.align(Alignment.CenterVertically))
+                if (type != null) Text(type, Modifier.align(Alignment.CenterVertically),
+                    style = MaterialTheme.typography.labelMedium)
+            }
+            DetailRatingBadges(data.ratings, foreground, detailPage = true)
+            val synopsis = detail?.overview?.takeIf(String::isNotBlank) ?: data.description
+            if (synopsis.isNotBlank()) Text(synopsis, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    DetailActionRow(
+        foreground, data.collected, data.followed, actions,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
 internal fun DetailContent(
     activity: DetailActivity,
     vm: DetailViewModel,
     listState: LazyListState,
     inlinePlayback: Boolean,
+    inlineEntrance: InlineEntrance?,
+    onPlay: () -> Unit,
     onPosterPic: (String) -> Unit,
     onSeed: (Int?) -> Unit,
 ) {
@@ -131,80 +172,51 @@ internal fun DetailContent(
     if (matchOpen) TitleMatchDialog(vm, info.name.orEmpty(), info.year) { matchOpen = false }
     DetailPosterList(listState, layout.split && inlinePlayback, whiteText) {
         item(key = "hero") {
-            if (inlinePlayback) {
-                val foreground = LocalContentColor.current
-                val detail = metadata
-                val epoch by com.github.avbox.osc.util.TmdbImages.configEpoch.collectAsState()
-                val match = remember(info.id, info.sourceKey, epoch) { vm.matchedItem(vm.matchKey(info.name.orEmpty(), info.year)) }
-                val ratings by vm.mdbListRatings.collectAsState()
-                val douban by vm.doubanRating.collectAsState()
-                val inlineRatings = ratings + listOfNotNull(
-                    detail?.rating?.takeIf { it > 0 && it <= 10 }?.let { "tmdb" to it },
-                    douban?.let { "douban" to it },
-                )
-                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    AsyncImage(
-                        model = match?.posterPath?.takeIf(String::isNotBlank)?.let { com.github.avbox.osc.util.TmdbImages.imageUrl(it, true) } ?: info.pic, contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.width(104.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)),
-                    )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(info.name.orEmpty(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        val date = detail?.releaseDate?.takeIf { it.isNotBlank() } ?: info.year.takeIf { it > 0 }?.toString()
-                        val type = info.type?.takeIf { it.isNotBlank() }
-                        androidx.compose.foundation.layout.FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            if (date != null) Text(date, Modifier.align(Alignment.CenterVertically),
-                                style = MaterialTheme.typography.labelMedium)
-                            AgeCertificationBadge(detail, foreground, Modifier.align(Alignment.CenterVertically))
-                            if (type != null) Text(type, Modifier.align(Alignment.CenterVertically),
-                                style = MaterialTheme.typography.labelMedium)
-                        }
-                        DetailRatingBadges(inlineRatings, foreground, alwaysShowDouban = false)
-                        val synopsis = detail?.overview?.takeIf(String::isNotBlank) ?: description
-                        if (synopsis.isNotBlank()) Text(synopsis, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                DetailActionRow(
-                    followed = followRecord != null,
-                    collected = collected,
-                    onCollect = vm::toggleCollect,
-                    onMusic = activity::openMusicPlayer,
-                    onCast = activity::openCast,
-                    onFollow = { followScheduleOpen = true },
-                    onMatch = { matchOpen = true },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            } else DetailHero(
-                title = info.name ?: "TVBox",
-                altTitle = info.en,
-                picture = info.pic,
-                year = info.year,
-                area = info.area,
-                type = info.type,
-                note = info.note,
-                doubanScore = info.doubanScore,
-                doubanId = info.doubanId,
-                description = description,
-                collected = collected,
-                followed = followRecord != null,
-                onPosterPic = { url ->
-                    if (episodeCover.isNullOrBlank() && url.isNotBlank()) episodeCover = url
-                    onPosterPic(url)
-                },
-                onSeed = onSeed,
+            val actions = DetailHeroActions(
                 onBack = { activity.onBackPressedDispatcher.onBackPressed() },
-                onPlay = { vm.onPlayRequested(DetailPlaybackEntry.PlayCapsule, layout.tablet) },
-                onMusic = { activity.openMusicPlayer() },
-                onCast = { activity.openCast() },
-                onCollect = { vm.toggleCollect() },
+                onPlay = onPlay,
+                onMusic = activity::openMusicPlayer,
+                onCast = activity::openCast,
+                onCollect = vm::toggleCollect,
                 onFollow = { followScheduleOpen = true },
                 onMatch = { matchOpen = true },
-                vm = vm,
-                scrollOffset = { listState.firstVisibleItemScrollOffset },
-                rollPaused = heroRollPaused || listState.firstVisibleItemIndex > 0 || listState.isScrollInProgress,
+                onShare = activity::shareCurrentFeature,
             )
+            val ratings by vm.mdbListRatings.collectAsState()
+            val douban by vm.doubanRating.collectAsState()
+            val detailRatings = ratings + listOfNotNull(
+                metadata?.rating?.takeIf { it > 0 && it <= 10 }?.let { "tmdb" to it },
+                (douban ?: info.doubanScore)?.takeIf { it > 0 && it <= 10 }?.let { "douban" to it },
+            )
+            val data = DetailHeroData(info, metadata, detailRatings, description, collected, followRecord != null)
+            val entry = LocalDetailEntry.current
+            val context = LocalContext.current
+            val preview = remember(entry, inlinePlayback, context) {
+                if (inlinePlayback) entry?.image?.asPainter(context) else null
+            }
+            DetailHeaderTransition(
+                inline = inlinePlayback, entrance = inlineEntrance,
+                artworkHeight = detailImageHeight(), poster = preview,
+                expanded = {
+                    DetailHero(
+                        vm = vm,
+                        data = data,
+                        actions = actions,
+                        onPosterPic = { url ->
+                            if (episodeCover.isNullOrBlank() && url.isNotBlank()) episodeCover = url
+                            onPosterPic(url)
+                        },
+                        onSeed = onSeed,
+                        scrollOffset = { listState.firstVisibleItemScrollOffset },
+                        rollPaused = heroRollPaused || inlinePlayback || listState.firstVisibleItemIndex > 0 || listState.isScrollInProgress,
+                    )
+                },
+            ) {
+                val epoch by com.github.avbox.osc.util.TmdbImages.configEpoch.collectAsState()
+                val match = remember(info.id, info.sourceKey, epoch) { vm.matchedItem(vm.matchKey(info.name.orEmpty(), info.year)) }
+                val cover = match?.posterPath?.takeIf(String::isNotBlank)?.let { com.github.avbox.osc.util.TmdbImages.imageUrl(it, true) } ?: info.pic
+                DetailInlineSummary(data, actions, cover, preview)
+            }
         }
 
         if (episodes.isNotEmpty()) {

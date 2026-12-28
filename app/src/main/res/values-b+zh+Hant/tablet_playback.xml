@@ -5,6 +5,10 @@
     <string name="tablet_compact">精簡列表</string>
     <string name="tablet_detailed">圖文列表</string>
     <string name="tablet_jump_missing">此線路沒有該集</string>
+    <string name="detail_runtime_minutes">%1$d分鐘</string>
+    <string name="detail_runtime_hours">%1$d小時</string>
+    <string name="detail_runtime_hours_minutes">%1$d小時%2$d分鐘</string>
+    <string name="detail_last_played_at">上次播放到 %1$s</string>
     <string name="tablet_resume">繼續播放</string>
     <string name="tablet_match_auto">恢復自動匹配</string>
     <string name="tablet_match_no_key">請先在設定中啟用並配置 TMDB</string>

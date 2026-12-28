@@ -113,6 +113,11 @@ import com.github.avbox.osc.ui.components.AVBoxOptionMenuAction
 import com.github.avbox.osc.ui.components.AppTopBarScaffold
 import com.github.avbox.osc.ui.components.HeroSpotlight
 import com.github.avbox.osc.ui.components.HomeBackdrop
+import com.github.avbox.osc.ui.components.homeShelfGap
+import com.github.avbox.osc.ui.components.rememberPosterRowState
+import com.github.avbox.osc.ui.components.shelfPosterMotion
+import com.github.avbox.osc.ui.components.shelfPosterWidth
+import com.github.avbox.osc.ui.HomePosterPreference
 import com.github.avbox.osc.ui.components.LoadState
 import com.github.avbox.osc.ui.components.ProvideTmdbPosterLookup
 import com.github.avbox.osc.ui.components.homeHeroBackdropSupported
@@ -162,10 +167,6 @@ internal fun HomePage(
     val currentSource by vm.currentSource.collectAsStateWithLifecycle()
     val subscriptionIcon by vm.subscriptionIcon.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
-    val dramaOpen by vm.dramaOpen.collectAsStateWithLifecycle()
-    if (dramaOpen) {
-        DramaDialog(vm, sources, currentSource?.key.orEmpty()) { vm.showDrama(false) }
-    }
     val rec by vm.rec.collectAsStateWithLifecycle()
     val tablet = com.github.avbox.osc.ui.adaptive().tablet
     val partitions by vm.partitions.collectAsStateWithLifecycle()
@@ -833,12 +834,12 @@ private fun PartitionSection(
     onCardLongClick: (Movie.Video) -> Unit,
     onOpenAll: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
-    cardWidth: Dp = if (com.github.avbox.osc.ui.adaptive().tablet) com.github.avbox.osc.ui.adaptive().card().dp else ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 68.dp) / 4f).coerceIn(72.dp, 110.dp),
     cardLayout: Int = -1,
     cardProgress: (Movie.Video) -> Int? = { null },
     modifier: Modifier = Modifier,
 ) {
-    val inset = com.github.avbox.osc.ui.adaptive().homeInset.dp
+    val layout = com.github.avbox.osc.ui.adaptive()
+    val inset = layout.homeInset.dp
     Column(modifier = modifier.padding(vertical = 8.dp)) {
         Row(
             modifier = Modifier
@@ -906,26 +907,27 @@ private fun PartitionSection(
 
             HomeViewModel.PartitionState.Ready -> if (cardLayout >= 0) {
                 com.github.avbox.osc.ui.components.HomeCardCollection(cardLayout, videos, cardProgress, onCardClick, onCardLongClick, presentation = presentation, collections = collections, onCollectionClick = onCollectionClick)
-            } else LazyRow(
-                state = com.github.avbox.osc.ui.components.rememberPosterRowState(),
-                contentPadding = PaddingValues(horizontal = inset),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                itemsIndexed(videos) { index, video ->
-                    VodCard(
-                        video = video,
-                        onClick = { onCardClick(video) },
-                        onLongClick = { onCardLongClick(video) },
-                        modifier = Modifier.width(if (com.github.avbox.osc.ui.HomePosterPreference.count == 0) cardWidth
-                            else com.github.avbox.osc.ui.homePosterWidth(
-                                com.github.avbox.osc.ui.adaptive().width.toFloat(), inset.value, 12f,
-                                com.github.avbox.osc.ui.HomePosterPreference.count
-                            ).dp),
-                        style = VodCardStyle.Stacked,
-                    )
-                }
-                item(key = "more_$title") {
-                    LaunchedEffect(videos.size) { onLoadMore() }
+            } else BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val row = rememberPosterRowState()
+                val width = shelfPosterWidth(maxWidth, inset, HomePosterPreference.count,
+                    if (layout.tablet) layout.card().dp else null)
+                LazyRow(
+                    state = row,
+                    contentPadding = PaddingValues(horizontal = inset),
+                    horizontalArrangement = Arrangement.spacedBy(homeShelfGap),
+                ) {
+                    itemsIndexed(videos) { index, video ->
+                        VodCard(
+                            video = video,
+                            onClick = { onCardClick(video) },
+                            onLongClick = { onCardLongClick(video) },
+                            modifier = Modifier.width(width).shelfPosterMotion(row, index),
+                            style = VodCardStyle.Stacked,
+                        )
+                    }
+                    item(key = "more_$title") {
+                        LaunchedEffect(videos.size) { onLoadMore() }
+                    }
                 }
             }
         }

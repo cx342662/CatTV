@@ -232,7 +232,6 @@ fun PlayerTopBar(
                         Column(
                             modifier = Modifier.padding(start = playerDim(R.dimen.vs_10)),
                         ) {
-                            PlayerPinnedLogo(state)
                             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(

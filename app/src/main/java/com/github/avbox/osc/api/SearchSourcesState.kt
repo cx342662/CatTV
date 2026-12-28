@@ -2,6 +2,7 @@ package com.github.avbox.osc.api
 
 import com.github.avbox.osc.api.ApiConfig
 import com.github.avbox.osc.bean.SourceBean
+import com.github.avbox.osc.util.LibrarySources
 import com.github.avbox.osc.util.SearchSettingsState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,7 +13,15 @@ object SearchSourcesState {
     data class Ui(
         val sources: List<SourceBean>,
         val pickedKeys: Set<String>,
-    )
+    ) {
+        internal fun withActiveLibrary(home: SourceBean, selection: Set<String>? = null): Ui {
+            val key = home.key ?: return this
+            if (!LibrarySources.privateKey(key) || !home.isSearchable()) return this
+            val combined = listOf(home) + sources.filterNot { LibrarySources.privateKey(it.key) }
+            val picked = selection?.intersect(combined.mapNotNull { it.key }.toSet()) ?: (pickedKeys + key)
+            return Ui(combined, picked)
+        }
+    }
 
     private val _state = MutableStateFlow(build())
 

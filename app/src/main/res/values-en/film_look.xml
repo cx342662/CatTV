@@ -1,6 +1,13 @@
 <resources>
     <string name="film_logo_pin">Keep TMDB title logo visible</string>
-    <string name="film_logo_hint">Show the title logo at the top left even when controls are hidden</string>
+    <string name="film_logo_hint">Keep the title logo in the selected corner when controls are hidden, if available</string>
+    <string name="film_logo_position">Title logo position</string>
+    <string-array name="film_logo_positions">
+        <item>Top left</item>
+        <item>Top right</item>
+        <item>Bottom left</item>
+        <item>Bottom right</item>
+    </string-array>
     <string name="film_transition">Poster transition on playback</string>
     <string name="film_original">Original</string>
     <string name="film_curtain">Curtain</string>
@@ -34,4 +41,9 @@
     <string name="film_warp">Star flight</string>
     <string name="film_ink">Ink wash</string>
     <string name="film_shutter">Lens aperture</string>
+    <string name="film_poster_motion">Poster animations</string>
+    <string name="film_disc">Spinning record</string>
+    <string name="film_card">3D card flip</string>
+    <string name="film_reel">Filmstrip</string>
+    <string name="player_picture_mpv">MPV supports basic color adjustments and sharpening. Switch to Media3 for color temperature, shadow lift and Anime4K.</string>
 </resources>

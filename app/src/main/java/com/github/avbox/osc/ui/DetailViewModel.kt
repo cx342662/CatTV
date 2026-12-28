@@ -22,6 +22,10 @@ import com.github.avbox.osc.data.VodFollow
 import com.github.avbox.osc.net.SearchHelper
 import com.github.avbox.osc.player.PlaybackService
 import com.github.avbox.osc.player.PlaybackSession
+import com.github.avbox.osc.player.RemoteResume
+import com.github.avbox.osc.player.playerProgressKey
+import com.github.avbox.osc.sync.RemoteWatch
+import com.github.avbox.osc.ui.page.takeRemoteRecord
 import com.github.avbox.osc.sourcedata.SourceViewModel
 import com.github.avbox.osc.util.AppContextHolder
 import com.github.avbox.osc.api.MdbListRatings
@@ -353,6 +357,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             if (index != null && saved != key) KV.put(index, key)
             return it
         }
+        TmdbPoster.libraryHint(vodInfo?.sourceKey ?: firstsourceKey, vodInfo?.skipMetadata, title, year)?.let { return it }
         return if (TmdbPoster.animated(vodInfo?.type, title)) TmdbPoster.cachedAnimation(title, year) else null
     }
 
@@ -581,6 +586,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     private val playbackCommandChannel = Channel<PlaybackCommand>(Channel.BUFFERED)
     val playbackCommands: Flow<PlaybackCommand> = playbackCommandChannel.receiveAsFlow()
 
+    private var pendingRemote: RemoteWatch.Item? = null
+    private var remoteResume: RemoteResume? = null
     var vodInfo: VodInfo? = null; private set
     var vodId = ""; private set
     var sourceKey = ""; private set
@@ -721,13 +728,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             backgroundPlaybackRestored = true
             return
         }
-        applyTarget(target)
+        applyTarget(target, intent?.takeRemoteRecord(target.title))
     }
 
     fun pushTargetFromIntent(intent: Intent?) {
         val target = parseTarget(intent) ?: return
         if (!navStack.push(target)) return
-        applyTarget(target)
+        applyTarget(target, intent?.takeRemoteRecord(target.title))
     }
 
     fun backToPreviousTarget(): Boolean {
@@ -751,9 +758,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         )
     }
 
-    private fun applyTarget(target: DetailNavStack.Target) {
+    private fun applyTarget(target: DetailNavStack.Target, remoteRecord: String? = null) {
         cancelInFlightContent()
         resetContentState()
+        pendingRemote = remoteRecord?.let(RemoteWatch::parseItem)
         sendCommand(PlaybackCommand.StopForContentSwitch)
         sendCommand(PlaybackCommand.SetEpisodeSheetOpen(false))
         fromCollect = target.fromCollect
@@ -836,7 +844,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         _vodUi.update { it?.copy(info = info, rev = it.rev + 1) }
     }
 
-    private fun publishVodInfo(info: VodInfo?) {
+    private fun publishVodInfo(info: VodInfo?, resume: RemoteResume? = null) {
+        remoteResume = resume
         vodInfo = info
         refreshDoubanRating()
         _vodUi.value = info?.let { VodUiSnapshot(0, it) }
@@ -1053,12 +1062,22 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 info = info.copy(playIndex = EpisodeMatcher.restoredIndex(selection, info.seriesMap?.get(flag)))
                 val restored = restoredSelection(info)
                 info = info.copy(playFlag = restored.first, playIndex = restored.second)
+                val choice = pendingRemote
+                val resume = if (choice != null && keep == null) {
+                    val pending = withContext(Dispatchers.IO) {
+                        RemoteResume.forDetail(choice, info, record?.updateTime ?: 0L)
+                    }
+                    if (detailToken != detailBuildToken || sourceKey != recordKey || vodId != recordId) return@launch
+                    if (pending != null || !info.seriesMap.isNullOrEmpty()) pendingRemote = null
+                    pending?.takeUnless { HistoryHelper.isIncognito() }
+                } else null
+                if (resume != null) info = info.copy(playFlag = resume.flag, playIndex = resume.index)
                 resetEngineState(keepChips = true)
                 val playingList = info.seriesMap?.get(info.playFlag)
                 if (!playingList.isNullOrEmpty()) {
                     info = info.copy(playIndex = info.playIndex.coerceIn(0, playingList.size - 1))
                 }
-                publishVodInfo(info)
+                publishVodInfo(info, resume)
                 if (searchTitle.isEmpty() && !info.name.isNullOrEmpty()) {
                     searchTitle = info.name.orEmpty().trim()
                     startSourceSearch()
@@ -1123,12 +1142,18 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         _episodeProgress.value = emptyMap()
         _resumeMs.value = 0L
         if (HistoryHelper.isIncognito()) return
+        val imported = remoteResume?.takeIf { it.active(info) }?.item
         episodeProgressJob = viewModelScope.launch {
             var resume = 0L
             val values = withContext(Dispatchers.IO) {
                 val entries = info.seriesMap?.get(info.playFlag).orEmpty()
                 entries.mapIndexedNotNull { index, entry ->
-                    fun hashAt(i: Int) = com.github.avbox.osc.util.MD5.string2MD5(info.sourceKey + info.id + info.playFlag + i + entry.name)
+                    if (index == info.playIndex && imported != null) {
+                        resume = imported.positionMs
+                        if (imported.durationMs <= 0) return@mapIndexedNotNull null
+                        return@mapIndexedNotNull index to (resume.toFloat() / imported.durationMs).coerceIn(0f, 1f)
+                    }
+                    fun hashAt(i: Int) = com.github.avbox.osc.util.MD5.string2MD5(info.playerProgressKey(info.playFlag, i, entry.name))
                     var hash = hashAt(index)
                     var saved = AppGraph.cacheRepository.get(hash) as? Long
                     if (saved == null && info.reverseSort && entry.name != entries[entries.lastIndex - index].name) {
@@ -1637,7 +1662,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             seriesFlags = copySeriesFlags(info.seriesFlags),
             seriesMap = copySeriesMap(info.seriesMap),
         )
-        return PlaybackSession(preview, sourceKey, consumeManualLineSwitch())
+        return PlaybackSession(preview, sourceKey, consumeManualLineSwitch(), remoteResume)
     }
 
     private fun copySeriesFlags(flags: ArrayList<VodInfo.VodSeriesFlag>?): ArrayList<VodInfo.VodSeriesFlag>? {

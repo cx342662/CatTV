@@ -3,7 +3,6 @@ package com.github.avbox.osc.player.effect
 import android.content.Context
 import android.os.SystemClock
 import androidx.media3.common.C
-import androidx.media3.common.ColorInfo
 import androidx.media3.common.Effect
 import androidx.media3.common.Format
 import androidx.media3.common.VideoFrameProcessor
@@ -36,7 +35,10 @@ class ReplayableCacheVideoRenderer(
     private var interlace: InterlaceEffect? = null
     private var userEffects = emptyList<Effect>()
     private var inputReady = false
-    private var allowEffects = false
+    @Volatile internal var pictureBlock: PictureEffectUnavailableReason? = null
+        private set
+    @Volatile internal var pictureActive = false
+        private set
     @Volatile internal var filtersActive = false
         private set
 
@@ -58,11 +60,8 @@ class ReplayableCacheVideoRenderer(
         interlace?.permitted = false
         interlace = null
         // Keep secure video and HDR on the platform path, even if the SDR user profile is enabled.
-        allowEffects = !tunnel && formats.isNotEmpty() && formats.none {
-            it.drmInitData != null || ColorInfo.isTransferHdr(it.colorInfo) ||
-                it.sampleMimeType == "video/dolby-vision" || it.codecs?.startsWith("dv", ignoreCase = true) == true
-        }
-        if (allowEffects && formats.size <= 16 && KV.get(KVKeys.AUTO_DEINTERLACE, false)) {
+        pictureBlock = pictureInputBlock(formats, tunnel)
+        if (pictureBlock == null && formats.size <= 16 && KV.get(KVKeys.AUTO_DEINTERLACE, false)) {
             val memory = displayContext.getSystemService(android.app.ActivityManager::class.java)
             val candidate = InterlaceEffect(load, memory?.isLowRamDevice == true)
             if (formats.all(candidate::accepts)) {
@@ -89,7 +88,7 @@ class ReplayableCacheVideoRenderer(
     private fun applyFilters() {
         val first = interlace
         val effects = when {
-            !allowEffects -> emptyList()
+            pictureBlock != null -> emptyList()
             first == null -> userEffects
             else -> listOf(first) + userEffects
         }
@@ -172,11 +171,14 @@ class ReplayableCacheVideoRenderer(
 
     override fun onEnabled(joining: Boolean, mayRenderFirstFrame: Boolean) {
         super.onEnabled(joining, mayRenderFirstFrame)
+        pictureActive = pictureBlock == null && userEffects.isNotEmpty()
         AppLog.i("echo-exo-renderer: enabled joining=$joining firstFrame=$mayRenderFirstFrame")
     }
 
     override fun onDisabled() {
         inputReady = false
+        pictureActive = false
+        pictureBlock = null
         interlace?.permitted = false
         AppLog.i("echo-exo-renderer: disabled")
         super.onDisabled()

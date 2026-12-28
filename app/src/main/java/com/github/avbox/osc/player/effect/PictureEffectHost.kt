@@ -10,6 +10,8 @@ interface PictureEffectHost {
 
     fun isPictureHdrSource(): Boolean
 
+    fun pictureBlock(): PictureEffectUnavailableReason? = null
+
     fun redrawVideoFrame()
 
     fun applyVideoEffects(effects: List<Effect>)

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -29,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +53,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.github.avbox.osc.R
 import com.github.avbox.osc.util.TmdbImages
+import com.github.avbox.osc.player.state.PlayerLogoPosition
 import com.github.avbox.osc.player.state.PlayerUiState
 import com.github.avbox.osc.player.state.PlaybackSettingsState
 import com.github.avbox.osc.ui.player.CastSheet
@@ -149,6 +150,7 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     val titleInfo = vodUi?.info
     val logoPath by vm.tmdbLogoPath.collectAsState()
     val logoEpoch by TmdbImages.configEpoch.collectAsState()
+    val playerLogos = remember(logoPath, logoEpoch) { TmdbImages.logoCandidates(logoPath.orEmpty()) }
     LaunchedEffect(vm, titleInfo?.name, titleInfo?.en, titleInfo?.year, logoEpoch) {
         if (titleInfo != null) vm.ensureTmdbLogo(titleInfo.name, titleInfo.en, titleInfo.year)
     }
@@ -158,6 +160,14 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     
     val scope = rememberCoroutineScope()
     val target by vm.entry.collectAsState()
+    val inlineEntrance = key(target) {
+        rememberInlineEntrance(
+            inline = inlinePlayer,
+            eligible = pageState is DetailViewModel.PageState.Ready && !isLandscapeNow && !layout.split &&
+                !full && !fullBox && !inTransition && !rotating && !inPictureInPicture,
+            list = listState,
+        )
+    }
     val wideEntry = layout.tablet || isLandscapeNow
     val sizes = com.github.avbox.osc.ui.components.rememberHeroImageSizes()
     val matchedUrl = remember(target, logoEpoch, wideEntry, sizes, pageState) {
@@ -166,6 +176,8 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         }
     }
     val entry = remember(target, matchedUrl) { DetailEntryPreview(target, matchedUrl) }
+    var disc by remember(target) { mutableStateOf<DiscLaunch?>(null) }
+    var discSignal by remember(target) { mutableStateOf(-1) }
     var backdropPic by remember(target, matchedUrl) { mutableStateOf("") }
     var backdropSeed by remember(target, matchedUrl) { mutableStateOf<Int?>(null) }
     val pendingPic = vm.pendingPicture.ifBlank { matchedUrl.orEmpty() }
@@ -194,8 +206,8 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         }
     }
 
-    LaunchedEffect(full, playSignal) {
-        if (activity.playContainer == null && (full || playSignal > 0)) activity.ensurePlayContainer()
+    LaunchedEffect(full) {
+        if (full && activity.playContainer == null) activity.ensurePlayContainer()
     }
 
     LaunchedEffect(vm) {
@@ -211,16 +223,13 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         }
     }
 
-    LaunchedEffect(playSignal) {
-        if (playSignal > 0) activity.playCurrent()
-    }
-
     var musicWatch by remember { mutableStateOf(false) }
     var musicArmed by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { musicWatch = true }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { musicWatch = false }
-    LaunchedEffect(playSignal) {
-        if (playSignal > 0) musicArmed = true
+    DetailPlayRequest(playSignal, opening = inlineEntrance != null, active = inlinePlayback || full) {
+        activity.playCurrent()
+        musicArmed = true
     }
     LaunchedEffect(musicWatch, musicArmed) {
         if (!musicWatch || !musicArmed) return@LaunchedEffect
@@ -386,17 +395,27 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                         is DetailViewModel.PageState.Ready -> {
                             CompositionLocalProvider(LocalTopBarGlassBackdrop provides pageBackdrop) {
                                 Column(Modifier.padding(start = if (splitPlayer) configuration.screenWidthDp.dp * .62f else 0.dp)) {
-                                if (inlinePlayer && !splitPlayer) {
-                                    Box(Modifier.fillMaxWidth().background(Color.Black).statusBarsPadding().aspectRatio(16f / 9f))
-                                }
-                                DetailContent(
-                                    activity = activity,
-                                    vm = vm,
-                                    listState = listState,
-                                    inlinePlayback = inlinePlayer,
-                                    onPosterPic = { backdropPic = it },
-                                    onSeed = { argb -> if (argb != null) backdropSeed = argb },
-                                )
+                                    if (inlinePlayer && !splitPlayer) InlinePlayerSpace(inlineEntrance)
+                                    DetailContent(
+                                        activity = activity,
+                                        vm = vm,
+                                        listState = listState,
+                                        inlinePlayback = inlinePlayer,
+                                        inlineEntrance = inlineEntrance,
+                                        onPlay = {
+                                            if (disc == null) {
+                                                val playable = titleInfo?.let { !it.seriesMap?.get(it.playFlag).isNullOrEmpty() } == true
+                                                if (playable && !inlinePlayback && !full && !inTransition && !inPictureInPicture) {
+                                                    disc = entry.discLaunch(PlaybackSettingsState.config,
+                                                        playSignal, layout.tablet, isLandscapeNow,
+                                                        phone = WindowSize.shouldLockPortrait(configuration.smallestScreenWidthDp))
+                                                }
+                                                if (disc == null) vm.onPlayRequested(DetailPlaybackEntry.PlayCapsule, layout.tablet)
+                                            }
+                                        },
+                                        onPosterPic = { backdropPic = it },
+                                        onSeed = { argb -> if (argb != null) backdropSeed = argb },
+                                    )
                                 }
                             }
                         }
@@ -412,14 +431,15 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
             }
 
             val playerContainer = container
+            val showInlinePlayer = inlinePlayer && inlineEntrance == null
             if (playerContainer != null) {
                 Box(
                     modifier = Modifier
-                        .then(if (inlinePlayer && !inPictureInPicture) {
-                            if (splitPlayer) Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.Black).statusBarsPadding() else Modifier.fillMaxWidth().background(Color.Black).statusBarsPadding().aspectRatio(16f / 9f)
+                        .then(if (showInlinePlayer && !inPictureInPicture) {
+                            if (splitPlayer) Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.Black).statusBarsPadding() else Modifier.inlineVideoFrame()
                         } else Modifier.fillMaxSize())
                         .offset {
-                            IntOffset(if (inPictureInPicture || inlinePlayer) 0 else ((1f - slideProgress()) * slideWidthPx).toInt(), 0)
+                            IntOffset(if (inPictureInPicture || showInlinePlayer) 0 else ((1f - slideProgress()) * slideWidthPx).toInt(), 0)
                         },
                 ) {
                     AndroidView(
@@ -434,13 +454,13 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                                         episode.name.orEmpty().contains("集") || episode.name.orEmpty().contains(Regex("(?i)E[P]?\\d+"))) }
                                         ?: (info.playIndex + 1).takeIf { episodes.size > 1 }
                                 }
-                                state.featureLogoUrl = logoPath?.takeIf { it.isNotBlank() }?.let(TmdbImages::logoUrl)
+                                state.featureLogoUrls = if (titleInfo == null) emptyList() else playerLogos
                             }
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
                     FilmEntrance(
-                        entry, playSignal, playerContainer.uiState(),
+                        entry, if (inlineEntrance == null && playSignal != discSignal) playSignal else 0, playerContainer.uiState(),
                         visible = !inPictureInPicture && !exitingFullscreen && (inlinePlayer || full || fullBox || enteringFullscreen),
                         settled = !inTransition && !rotating,
                         title = titleInfo?.name ?: target?.title.orEmpty(),
@@ -456,11 +476,14 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                     if (!inPictureInPicture && PlaybackRatings.enabled) {
                         val metadata by vm.tmdbDetail.collectAsState()
                         val state = playerContainer.uiState()
+                        val corner = PlaybackSettingsState.config.corner
                         PlaybackRatingOverlay(
                             listOf(titleInfo?.sourceKey, titleInfo?.id, titleInfo?.playFlag, titleInfo?.playIndex),
                             state.playState, vodRating(metadata?.certifications.orEmpty(),
                                 metadata?.ageHint, metadata?.genres.orEmpty()),
-                            state.controlsVisible
+                            state.controlsVisible,
+                            avoidRight = corner.persistentLogo && state.featureLogoUrls.isNotEmpty() &&
+                                corner.logoPosition == PlayerLogoPosition.BottomRight,
                         )
                     }
                     if (inlinePlayback || full || fullBox || inTransition) {
@@ -481,7 +504,31 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
             }
             if (!inPictureInPicture) container?.uiState()?.let { PlayerCastOverlay(it) }
 
-            if (!inPictureInPicture && inTransition) {
+            disc?.let { current ->
+                key(current) {
+                    DetailDiscOverlay(
+                        current, playSignal,
+                        visible = musicWatch && !inPictureInPicture && !exitingFullscreen &&
+                            (playSignal == current.previousSignal || full) && pageState is DetailViewModel.PageState.Ready,
+                        settled = full && !inTransition && !rotating && (!current.expectLandscape || isLandscapeNow),
+                        state = container?.uiState(),
+                        onPlay = {
+                            if (disc !== current || !musicWatch || vm.entry.value != target ||
+                                vm.playSignal.value != current.previousSignal || vm.fullScreen.value) {
+                                false
+                            } else {
+                                vm.onPlayRequested(DetailPlaybackEntry.PlayCapsule, layout.tablet)
+                                val accepted = vm.fullScreen.value && vm.playSignal.value == current.previousSignal + 1
+                                if (accepted) discSignal = vm.playSignal.value
+                                accepted
+                            }
+                        },
+                        onFinished = { disc = null },
+                    )
+                }
+            }
+
+            if (!inPictureInPicture && (inTransition || inlineEntrance != null || disc?.previousSignal == playSignal)) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

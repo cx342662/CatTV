@@ -43,7 +43,7 @@ import com.github.avbox.osc.player.core.SlowOpenSignal
 import com.github.avbox.osc.player.core.TrackInfo
 import com.github.avbox.osc.player.core.TrackInfoBean
 import com.github.avbox.osc.player.core.VideoCodecObserver
-import com.github.avbox.osc.player.effect.PictureEffects
+import com.github.avbox.osc.player.effect.isHdrPicture
 import com.github.avbox.osc.player.effect.ReplayableCacheVideoRenderer
 import com.github.avbox.osc.player.engine.iso.IsoPlaylistState
 import com.github.avbox.osc.player.engine.iso.IsoSeekAction
@@ -128,9 +128,6 @@ class PlayerEngine(
 
     @Volatile
     private var isoSourceBuilt = false
-
-    @Volatile
-    private var videoEffectsOpen = false
 
     private var tunnelingEnabled = false
 
@@ -433,10 +430,6 @@ class PlayerEngine(
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
-            if (videoEffectsOpen && videoSize.width > 0 && videoSize.height > 0) {
-                videoEffectsOpen = false
-                AppLog.i("echo-picture-effects inactive: kernel reported video size")
-            }
             videoSizeListener?.onVideoSizeChanged(videoSize.width, videoSize.height, videoSize.unappliedRotationDegrees)
         }
 
@@ -679,7 +672,6 @@ class PlayerEngine(
         videoRecoveryPositionMs = null
         retriedAsHls = false
         retriedAsBdav = false
-        videoEffectsOpen = false
         pictureHdrSource = false
         lastErrorKindValue = ERROR_KIND_UNKNOWN
         lastErrorTrackKindValue = ERROR_TRACK_UNKNOWN
@@ -1164,15 +1156,18 @@ class PlayerEngine(
         val exo = internalPlayer ?: return
         try {
             exo.setVideoEffects(effects)
-            videoEffectsOpen = true
         } catch (th: Throwable) {
-            videoEffectsOpen = false
             AppLog.e("PlayerEngine", "echo-picture-effects apply failed", th)
         }
     }
 
     val isPictureEffectsActive: Boolean
-        get() = videoEffectsOpen || videoRenderers.any { it is ReplayableCacheVideoRenderer && it.filtersActive }
+        get() = videoRenderers.any { it is ReplayableCacheVideoRenderer && it.state != Renderer.STATE_DISABLED && it.filtersActive }
+
+    val isPictureProfileActive: Boolean
+        get() = videoRenderers.any { it is ReplayableCacheVideoRenderer && it.pictureActive }
+
+    fun pictureBlock() = videoRenderers.firstNotNullOfOrNull { (it as? ReplayableCacheVideoRenderer)?.pictureBlock }
 
     val isPictureHdrSource: Boolean
         get() = pictureHdrSource
@@ -1186,7 +1181,7 @@ class PlayerEngine(
         lastOutputHeight = height
         AppLog.i(
             "echo-output-size: ${width}x$height changed=$sizeChanged" +
-                " renderers=" + videoRenderers.size + " effects=" + videoEffectsOpen +
+                " renderers=" + videoRenderers.size + " effects=" + isPictureEffectsActive +
                 " outputInvalid=" + videoOutputInvalid + " surfacePresent=" + outputSurfacePresent,
         )
         if (!outputSurfacePresent) {
@@ -1340,7 +1335,7 @@ class PlayerEngine(
             for (i in 0 until group.length) {
                 if (!group.isTrackSelected(i)) continue
                 val format = group.getTrackFormat(i)
-                pictureHdrSource = ColorInfo.isTransferHdr(format.colorInfo)
+                pictureHdrSource = format.isHdrPicture()
                 if (!isPictureEffectsActive) {
                     if (pictureHdrSource) {
                         AppLog.i("echo-picture-hdr: source=true")

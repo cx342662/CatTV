@@ -109,7 +109,12 @@ fun DanmuSettingSheet(sheet: DanmuSettingSheetState, onSubtitle: (() -> Unit)? =
                                 else R.string.toast_danmu_not_found
                             Text(stringResource(failure), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (tab == 0) TimingControls(sheet) else DanmuSources(sheet)
+                        if (tab == 0) {
+                            DanmuRow(stringResource(R.string.danmu_show_in_pip)) {
+                                Switch(checked = sheet.config().showInPip, onCheckedChange = sheet.onShowInPipChanged)
+                            }
+                            TimingControls(sheet)
+                        } else DanmuSources(sheet)
                     }
                 }
             }

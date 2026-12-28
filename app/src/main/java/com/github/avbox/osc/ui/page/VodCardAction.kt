@@ -61,12 +61,12 @@ private fun Context.openTarget(video: Movie.Video, target: VodCardTarget, onActi
     }
 }
 
-fun Context.openVodCardOrDetail(video: Movie.Video) {
+fun Context.openVodCardOrDetail(video: Movie.Video, remoteRecord: String? = null) {
     if (video.isFolderCard()) {
         openVodFolder(video)
         return
     }
-    jumpToDetail(video.id, video.sourceKey, video.name, video.pic, doubanScore = video.doubanScore, doubanId = video.doubanId, year = video.year, altTitle = video.en)
+    jumpToDetail(video.id, video.sourceKey, video.name, video.pic, doubanScore = video.doubanScore, doubanId = video.doubanId, year = video.year, altTitle = video.en, remoteRecord = remoteRecord)
 }
 
 private fun Context.openVodFolder(video: Movie.Video) {

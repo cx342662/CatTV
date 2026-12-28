@@ -100,6 +100,7 @@ class App : Application() {
                     AppLog.i("echo-process-exit process=${it.processName} reason=${it.reason} status=${it.status} pssKb=${it.pss} time=${it.timestamp}")
                 }
             }
+            KV.migrateRatingKey()
             FileUtils.ensureNoMediaMarker()
             Probe.trace("boot:cleanPlayerCache") { FileUtils.cleanPlayerCache() }
         }, "exo-cache-boot").start()

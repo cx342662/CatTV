@@ -150,15 +150,30 @@ object TmdbPoster {
         return cachedHits(title)?.let { cardHit(it, title, year, true) }
     }
 
+    internal fun libraryHint(
+        source: String?, metadata: com.github.avbox.osc.bean.SkipMetadata?, title: String?, year: Int,
+    ): TmdbSearchHit? {
+        if (!com.github.avbox.osc.util.LibrarySources.privateKey(source)) return null
+        val id = metadata?.tmdb?.takeIf { it > 0 } ?: return null
+        val type = metadata.mediaType?.takeIf { it == "tv" || it == "movie" } ?: return null
+        return TmdbSearchHit(id, type, title.orEmpty(), "", year, "", selectedSeason = metadata.season)
+    }
+
     internal suspend fun cardPath(video: com.github.avbox.osc.bean.Movie.Video, wide: Boolean, hero: Boolean, type: String?): String? {
         if (!isActive()) return null
         val title = video.name.orEmpty()
+        val library = com.github.avbox.osc.util.LibrarySources.privateKey(video.sourceKey)
+        if (library && video.tag == "folder" && video.year <= 0 && video.skipMetadata?.tmdb == null) return null
         val manual = cardBinding(video.sourceKey, video.id, title, video.year)
+            ?: libraryHint(video.sourceKey, video.skipMetadata, title, video.year)
         val anime = animated(type, title)
-        if (manual == null && (video.id.orEmpty().startsWith("msearch:tmdb:") || (hero && !anime))) return null
+        if (manual == null && (video.id.orEmpty().startsWith("msearch:tmdb:") || (hero && !anime && !library))) return null
         val hit = manual ?: nameCandidates(title, video.en).firstNotNullOfOrNull { candidate ->
-            val hits = ensureHits(candidate) ?: return@firstNotNullOfOrNull null
-            val best = cardHit(hits, candidate, video.year, anime) ?: if (anime) null else cachedAliasHit(candidate)
+            val raw = ensureHits(candidate) ?: return@firstNotNullOfOrNull null
+            val kind = video.skipMetadata?.mediaType.takeIf { library }
+            val hits = if (kind == null) raw else raw.filter { it.mediaType == kind }
+            val best = cardHit(hits, candidate, video.year, anime) ?: if (anime) null else
+                cachedAliasHit(candidate)?.takeIf { kind == null || it.mediaType == kind }
             // A bare title alone cannot disambiguate animation and live action.
             if (!anime && type.isNullOrBlank() && best != null &&
                 hits.any { it.animation != best.animation && it.title == best.title } &&
@@ -169,6 +184,10 @@ object TmdbPoster {
         if (wide) {
             custom(true).takeIf { it.isNotBlank() }?.let { return it }
             cachedBackdrops(title, video.year, video.en, hit)?.firstOrNull { it.startsWith("/") }?.let { return it }
+        }
+        if (library && hit.posterPath.isBlank()) {
+            if (wide) resolveBackdrops(title, video.year, video.en, hit).firstOrNull()?.let { return it }
+            return custom(false).ifBlank { ensureImages(hit.mediaType, hit.id).firstOrNull().orEmpty() }
         }
         return custom(false).ifBlank { hit.posterPath }
     }

@@ -2,6 +2,7 @@ package com.github.avbox.osc.ui.player
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,6 +19,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,7 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import com.github.avbox.osc.R
 import com.github.avbox.osc.player.SkipLookup
@@ -39,6 +44,7 @@ import com.github.avbox.osc.util.SmartSkipSettings
 import com.github.avbox.osc.player.state.ParamsSheetState
 import com.github.avbox.osc.player.state.ParamsTab
 import com.github.avbox.osc.player.state.PlayerCorner
+import com.github.avbox.osc.player.state.PlayerLogoPosition
 import com.github.avbox.osc.ui.components.CapsuleSegmentedButton
 import com.github.avbox.osc.ui.components.SegmentOption
 import com.github.avbox.osc.ui.components.SegmentStyle
@@ -115,24 +121,43 @@ internal fun PlayerParamsSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScreenSettings(corner: PlayerCorner, change: (PlayerCorner) -> Unit) {
     ParamsGroupHeader(R.string.player_corner_title, valueText = stringResource(R.string.player_corner_hint))
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         SheetButton(stringResource(R.string.player_corner_clock), { change(corner.copy(clock = !corner.clock)) },
             Modifier.weight(1f), selected = corner.clock)
         SheetButton(stringResource(R.string.player_corner_battery), { change(corner.copy(battery = !corner.battery)) },
             Modifier.weight(1f), selected = corner.battery)
+        SheetButton(stringResource(R.string.player_corner_progress), { change(corner.copy(progress = !corner.progress)) },
+            Modifier.weight(1.55f), selected = corner.progress)
     }
     Spacer(Modifier.height(6.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SheetButton(stringResource(R.string.player_corner_progress), { change(corner.copy(progress = !corner.progress)) },
-            Modifier.weight(1f), selected = corner.progress)
-        SheetButton(stringResource(R.string.player_locked_speed_hint),
-        { change(corner.copy(lockedSpeed = !corner.lockedSpeed)) },
-        Modifier.weight(1f), selected = corner.lockedSpeed)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(corner.persistentLogo, role = Role.Switch) {
+            change(corner.copy(persistentLogo = it))
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.film_logo_pin), Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = corner.persistentLogo, onCheckedChange = null)
+    }
+    if (corner.persistentLogo) {
+        val labels = stringArrayResource(R.array.film_logo_positions)
+        for (pair in PlayerLogoPosition.entries.chunked(2)) {
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (position in pair) {
+                    SheetButton(
+                        text = labels[position.id],
+                        onClick = { change(corner.copy(logoPosition = position)) },
+                        modifier = Modifier.weight(1f),
+                        selected = corner.logoPosition == position,
+                    )
+                }
+            }
+        }
     }
 }
 

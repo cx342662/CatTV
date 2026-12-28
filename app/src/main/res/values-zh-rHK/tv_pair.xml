@@ -1,0 +1,18 @@
+<resources>
+    <string name="tv_sync_title">手機與電視同步</string>
+    <string name="tv_sync_scan">掃碼同步</string>
+    <string name="tv_sync_hint">同一區域網路下，掃描電視「系統與維護」裡的同步 QR 碼。</string>
+    <string name="tv_sync_busy">正在交換觀看紀錄…</string>
+    <string name="tv_sync_records">跨裝置續看</string>
+    <string name="tv_sync_details">點片名搜尋本機片源，配對到同一集後繼續觀看。</string>
+    <string name="tv_sync_confirm">與電視 %1$s 雙向合併收藏、觀看紀錄和進度。不同站點的內容可在「跨裝置續看」中選擇。只同步你信任的電視。</string>
+    <string name="tv_sync_start">確認同步</string>
+    <string name="tv_sync_empty">還沒有跨裝置紀錄，請先掃描電視上的同步 QR 碼。</string>
+    <string name="tv_sync_favorite">收藏</string>
+    <string name="tv_sync_done">同步完成，收到電視端 %1$d 筆紀錄。</string>
+    <string name="tv_sync_clear">清空跨裝置清單</string>
+    <string name="tv_sync_clear_hint">只清空本機的跨裝置清單，保留已合併的收藏、歷史和進度。</string>
+    <string name="tv_sync_failed">同步未完成。請確認兩台裝置在同一區域網路，重新開啟電視端 QR 碼再試。</string>
+    <string name="tv_sync_invalid">請掃描 CatTV 電視端的有效同步碼。</string>
+    <string name="tv_sync_permission">同步需要本機網路權限，請在系統設定中允許後再試。</string>
+</resources>

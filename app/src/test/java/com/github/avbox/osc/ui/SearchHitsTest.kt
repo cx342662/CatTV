@@ -24,6 +24,14 @@ class SearchHitsTest {
         )
 
     @Test
+    fun privateMatchesComeBeforeSitesWithoutDroppingSiteResults() {
+        val emby = result("cattv_private_test", 3, 1)
+        val first = result("a", 1, 1)
+        val second = result("b", 2, 1)
+        assertEquals(listOf(emby, first, second), SearchHits.sources(listOf(second, emby, first)))
+    }
+
+    @Test
     fun sources_keepsOnlySourcesWithHits() {
         val sources = SearchHits.sources(listOf(result("a", 1, 2), result("b", 2, 0), result("c", 3, 1)))
         assertEquals(listOf("a", "c"), sources.map { it.sourceKey })

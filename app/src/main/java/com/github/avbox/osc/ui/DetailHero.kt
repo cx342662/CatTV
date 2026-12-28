@@ -1,20 +1,15 @@
 package com.github.avbox.osc.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,8 +23,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -39,14 +32,8 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,17 +45,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import com.github.avbox.osc.ui.components.posterParallax
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -78,6 +66,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -87,23 +76,18 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import com.github.avbox.osc.R
-import com.github.avbox.osc.ui.player.PLAYER_PRESS_SCALE
+import com.github.avbox.osc.bean.TmdbDetail
+import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.ui.player.playerPressEffect
 import com.github.avbox.osc.ui.components.HeroImageSizes
 import com.github.avbox.osc.ui.components.awaitHeroTurn
 import com.github.avbox.osc.ui.components.ImagePalette
 import com.github.avbox.osc.ui.components.LocalTopBarGlassBackdrop
 import com.github.avbox.osc.ui.components.PosterSize
-import com.github.avbox.osc.ui.components.PressMorphButtonShapes
-import com.github.avbox.osc.ui.components.TopBarActionBox
 import com.github.avbox.osc.ui.components.VodPoster
-import com.github.avbox.osc.ui.components.isRatingNote
-import com.github.avbox.osc.ui.components.pressScale
 import com.github.avbox.osc.ui.components.rememberHeroImageSizes
-import com.github.avbox.osc.ui.components.heroPosterSize
 import com.github.avbox.osc.ui.components.tmdbUrlOf
 import com.github.avbox.osc.ui.page.TmdbPosterStyle
-import com.github.avbox.osc.ui.theme.AppThemeState
 import com.github.avbox.osc.util.TmdbImages
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -115,9 +99,8 @@ import kotlinx.coroutines.withContext
 
 private const val DetailTopScrimAlpha = 0.32f
 
-private const val HeroCircleAlpha = 0.6f
-
-private const val HERO_IMAGE_HEIGHT_RATIO = 0.53f
+private const val PhonePortraitHeroRatio = .49f
+private const val PhoneLandscapeHeroRatio = .4f
 
 private val DetailHeroFadeStops = arrayOf(
     0.60f to 0.05f,
@@ -168,49 +151,13 @@ private const val HeroLogoWidthFraction = 0.62f
 
 private const val HeroFlatLogoWidthFraction = 0.42f
 
-private const val HeroFlatDescriptionWidthFraction = 0.55f
-
-private val HeroFlatBottomPadding = 28.dp
-
 private val DetailTopScrimExtra = 24.dp
 
 private val HeroImageMinHeight = 280.dp
 
-private val HeroImageMaxHeight = 428.dp
+private val HeroImageMaxHeight = 480.dp
 
-private val HeroContentHorizontalPadding = 16.dp
-
-private val HeroContentTopPadding = 10.dp
-
-private val HeroContentBottomPadding = 4.dp
-
-private val HeroLogoBottomPadding = 16.dp
-
-private val HeroPlayCapsuleHeight = 52.dp
-
-private val HeroPlayCapsuleMinWidth = 180.dp
-
-private val HeroPlayCapsuleHorizontalPadding = 32.dp
-
-private val HeroCircleButtonSize = 50.dp
-
-private val HeroCircleButtonSpacing = 24.dp
-
-private val HeroActionSpacing = 9.dp
-
-private val HeroButtonRowSpacing = 16.dp
-
-private val HeroLogoHeight = 72.dp
-
-private val HeroDescriptionSpacing = 10.dp
-
-private const val HeroDescriptionAlpha = 0.82f
-
-private const val HeroDescriptionCollapsedLines = 2
-
-private val MetaSeparator = " · "
-
-private val TypeSeparators = Regex("[,，、/|;；]+")
+private val HeroLogoHeight = 68.dp
 
 @Composable
 internal fun DetailTopScrim(modifier: Modifier = Modifier, alpha: Float = 1f) {
@@ -232,6 +179,11 @@ internal class DetailEntryPreview(target: DetailNavStack.Target?, val matchedUrl
     private val card = com.github.avbox.osc.ui.components.DisplayedPosters.get(target?.title, target?.picture)
     private var last by mutableStateOf(java.lang.ref.WeakReference<Image>(null))
     val image: Image? get() = last.get() ?: card
+    var artworkBounds: Rect? = null
+        private set
+
+    fun recordArtwork(bounds: Rect) { artworkBounds = bounds }
+
     private var titleArt by mutableStateOf<Pair<String, java.lang.ref.WeakReference<Image>>?>(null)
 
     fun displayedLogo(path: String, image: Image) {
@@ -251,13 +203,11 @@ internal class DetailEntryPreview(target: DetailNavStack.Target?, val matchedUrl
 internal val LocalDetailEntry = androidx.compose.runtime.staticCompositionLocalOf<DetailEntryPreview?> { null }
 
 @Composable
-private fun detailImageHeight(): androidx.compose.ui.unit.Dp {
+internal fun detailImageHeight(): androidx.compose.ui.unit.Dp {
     val layout = adaptive()
-    val configuration = LocalConfiguration.current
     if (layout.tablet) return layout.hero.dp
-    val portraitInset = if (configuration.screenHeightDp > configuration.screenWidthDp) 30.dp else 0.dp
-    return ((configuration.screenHeightDp * HERO_IMAGE_HEIGHT_RATIO).dp.coerceAtMost(HeroImageMaxHeight) - portraitInset)
-        .coerceAtLeast(HeroImageMinHeight)
+    val ratio = if (layout.height > layout.width) PhonePortraitHeroRatio else PhoneLandscapeHeroRatio
+    return (layout.height * ratio).dp.coerceIn(HeroImageMinHeight, HeroImageMaxHeight)
 }
 
 @Composable
@@ -310,135 +260,38 @@ internal fun DetailEntryHero(
 
 @Composable
 internal fun DetailHero(
-    title: String,
-    altTitle: String?,
-    picture: String?,
-    year: Int,
-    area: String?,
-    type: String?,
-    note: String?,
-    doubanScore: Double?,
-    doubanId: String?,
-    description: String?,
-    collected: Boolean,
-    followed: Boolean,
+    vm: DetailViewModel,
+    data: DetailHeroData,
+    actions: DetailHeroActions,
     onPosterPic: (String) -> Unit,
     onSeed: (Int?) -> Unit,
-    onBack: () -> Unit,
-    onPlay: () -> Unit,
-    onMusic: () -> Unit,
-    onCast: () -> Unit,
-    onCollect: () -> Unit,
-    onFollow: () -> Unit,
-    onMatch: () -> Unit,
-    vm: DetailViewModel,
     scrollOffset: () -> Int = { 0 },
     rollPaused: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val glassBackdrop = rememberLayerBackdrop(onDraw = { drawContent() })
-    val circleColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = HeroCircleAlpha)
-    val detail = rememberTmdbDetail(vm, title, altTitle, year)
-    val mdbListRatings by vm.mdbListRatings.collectAsState()
-    val fetchedDoubanRating by vm.doubanRating.collectAsState()
-    val ratings = mdbListRatings + listOfNotNull(
-        detail?.rating?.takeIf { it > 0.0 && it <= 10.0 }?.let { "tmdb" to it },
-        fetchedDoubanRating?.let { "douban" to it },
-    )
-    val types = type.orEmpty()
-        .split(TypeSeparators)
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-        .joinToString(MetaSeparator)
-    val date = detail?.releaseDate?.takeIf { it.isNotBlank() }
-        ?: year.takeIf { it > 0 }?.toString()
-    val genres = detail?.genres.orEmpty().filter { it.isNotBlank() }.take(2)
-    val metaTail = if (genres.isNotEmpty()) {
-        (listOfNotNull(date, area?.trim()?.takeIf { it.isNotEmpty() }) + genres).joinToString(MetaSeparator)
-    } else {
-        listOfNotNull(
-            date,
-            types.takeIf { it.isNotEmpty() },
-            area?.takeIf { it.isNotBlank() },
-            note?.trim()?.takeIf { it.isNotEmpty() && !isRatingNote(it) },
-        ).joinToString(MetaSeparator)
-    }
-    val descriptionText = detail?.overview?.takeIf { it.isNotBlank() }
-        ?: description?.takeIf { it.isNotBlank() }
-    var descriptionExpanded by rememberSaveable(title) { mutableStateOf(false) }
-    val configuration = LocalConfiguration.current
+    val info = data.info
+    val title = info.name ?: "TVBox"
     val layout = adaptive()
-    val imageHeight = detailImageHeight()
-    val flat = !layout.tablet && flatHeroLayout(
-        configuration.smallestScreenWidthDp,
-        configuration.screenWidthDp,
-        configuration.screenHeightDp,
-    )
+    val flat = !layout.tablet && flatHeroLayout(LocalConfiguration.current.smallestScreenWidthDp, layout.width, layout.height)
     val dual by com.github.avbox.osc.util.HomeSettings.dualAtmosphere.collectAsState()
     val whiteText by com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState()
-    val captionColor = if (whiteText) Color.White else Color.Black
-    if (flat) {
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .heightIn(min = configuration.screenHeightDp.dp)
-                .clipToBounds(),
-        ) {
-            DetailHeroTopActions(
-                collected = collected,
-                onBack = onBack,
-                onCollect = onCollect,
-                fallbackColor = circleColor,
-            )
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                    .padding(
-                        start = HeroContentHorizontalPadding,
-                        end = HeroContentHorizontalPadding,
-                        bottom = HeroFlatBottomPadding,
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                DetailHeroTitle(
-                    vm = vm,
-                    title = title,
-                    altTitle = altTitle,
-                    year = year,
-                    widthFraction = HeroFlatLogoWidthFraction,
-                    color = captionColor,
-                )
-                DetailHeroInfoBlock(vm,
-                    certifications = detail,
-                    ratings = ratings,
-                    metaTail = metaTail,
-                    descriptionText = descriptionText,
-                    descriptionExpanded = descriptionExpanded,
-                    onToggleDescription = { descriptionExpanded = !descriptionExpanded },
-                    onPlay = onPlay,
-                    collected = collected,
-                    onCollect = onCollect,
-                    followed = followed,
-                    onMusic = onMusic,
-                    onCast = onCast,
-                    onFollow = onFollow,
-                    onMatch = onMatch,
-                    captionColor = captionColor,
-                    flat = true,
-                    modifier = Modifier.padding(top = HeroContentTopPadding),
-                )
-            }
-        }
-        return
+    val ink = if (whiteText) Color.White else Color.Black
+    val resume by vm.resumeMs.collectAsState()
+    val progress by vm.episodeProgress.collectAsState()
+    val logoWidth = when {
+        layout.split -> .54f
+        flat -> HeroFlatLogoWidthFraction
+        else -> HeroLogoWidthFraction
     }
-    Column(modifier = modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (layout.split) Modifier.heightIn(min = tabletDetailHeight(layout.width, layout.height).dp) else Modifier.height(imageHeight)),
+    CompositionLocalProvider(LocalTopBarGlassBackdrop provides if (flat) LocalTopBarGlassBackdrop.current else glassBackdrop) {
+        DetailHeroBody(
+            data, actions, ink, layout, flat,
+            caption = resumeCaption(info, resume),
+            progress = progress[info.playIndex],
+            modifier = modifier,
+            title = { DetailHeroTitle(vm, title, info.en, info.year, logoWidth, ink, startAligned = layout.split) },
         ) {
             Box(
                 modifier = Modifier
@@ -460,9 +313,9 @@ internal fun DetailHero(
                     DetailHeroPoster(
                         vm = vm,
                         title = title,
-                        altTitle = altTitle,
-                        picture = picture,
-                        year = year,
+                        altTitle = info.en,
+                        picture = info.pic,
+                        year = info.year,
                         onImage = { image ->
                             scope.launch {
                                 val seed = withContext(Dispatchers.Default) { ImagePalette.seedOf(image) }
@@ -475,244 +328,107 @@ internal fun DetailHero(
                     )
                 }
             }
-            CompositionLocalProvider(LocalTopBarGlassBackdrop provides glassBackdrop) {
-                DetailHeroTopActions(
-                    collected = collected,
-                    onBack = onBack,
-                    onCollect = onCollect,
-                    fallbackColor = circleColor,
-                )
-            }
-            if (layout.split) {
-                Row(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .padding(start = 18.dp, end = 18.dp, bottom = 8.dp, top = 72.dp),
-                    verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        DetailHeroTitle(vm, title, altTitle, year, .48f, captionColor, startAligned = true)
-                        DetailRatingBadges(ratings, captionColor, compact = true, startAligned = true)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            AgeCertificationBadge(detail, captionColor)
-                            if (metaTail.isNotEmpty()) Text(metaTail, color = captionColor.copy(.9f),
-                                fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (!descriptionText.isNullOrBlank()) Text(descriptionText,
-                            Modifier.widthIn(max = 580.dp).clickable { descriptionExpanded = !descriptionExpanded },
-                            color = captionColor, fontSize = 14.sp, lineHeight = 20.sp,
-                            maxLines = if (descriptionExpanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    TabletPlayButton(vm, onPlay)
-                    DetailActionRow(collected = collected, followed = followed, onCollect = onCollect, onFollow = onFollow,
-                        onMusic = onMusic, onCast = onCast, onMatch = onMatch,
-                        modifier = Modifier.width(194.dp).background(captionColor.copy(.14f), CircleShape))
-                }
-            } else Column(
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(start = HeroContentHorizontalPadding, end = HeroContentHorizontalPadding, bottom = HeroLogoBottomPadding),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                DetailHeroTitle(
-                    vm = vm,
-                    title = title,
-                    altTitle = altTitle,
-                    year = year,
-                    widthFraction = HeroLogoWidthFraction,
-                    color = captionColor,
-                )
-            }
         }
-        if (!layout.split) DetailHeroInfoBlock(vm,
-            certifications = detail,
-            ratings = ratings,
-            metaTail = metaTail,
-            descriptionText = descriptionText,
-            descriptionExpanded = descriptionExpanded,
-            onToggleDescription = { descriptionExpanded = !descriptionExpanded },
-            onPlay = onPlay,
-            collected = collected,
-            onCollect = onCollect,
-            followed = followed,
-            onMusic = onMusic,
-            onCast = onCast,
-            onFollow = onFollow,
-            onMatch = onMatch,
-            captionColor = captionColor,
-            modifier = Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = if (layout.tablet) 740.dp else androidx.compose.ui.unit.Dp.Infinity).padding(
-                start = HeroContentHorizontalPadding,
-                end = HeroContentHorizontalPadding,
-                top = HeroContentTopPadding,
-                bottom = HeroContentBottomPadding,
-            ),
-        )
     }
 }
 
-@Composable
-private fun DetailHeroTopActions(
-    collected: Boolean,
-    onBack: () -> Unit,
-    onCollect: () -> Unit,
-    fallbackColor: Color,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (adaptive().split) {
-            androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.background(Color.Black.copy(.25f), CircleShape)) {
-                Icon(painterResource(R.drawable.ic_arrow_left), stringResource(R.string.common_back), tint = Color.White, modifier = Modifier.size(22.dp))
-            }
-        }
-        com.github.avbox.osc.ui.components.PosterSoundButton()
-        Spacer(Modifier.weight(1f))
-        com.github.avbox.osc.ui.components.PosterModeSelector()
+internal data class DetailHeroData(
+    val info: VodInfo,
+    val detail: TmdbDetail?,
+    val ratings: Map<String, Double>,
+    val description: String,
+    val collected: Boolean,
+    val followed: Boolean,
+)
 
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DetailHeroInfoBlock(vm: DetailViewModel,
-    certifications: com.github.avbox.osc.bean.TmdbDetail?,
-    ratings: Map<String, Double>,
-    metaTail: String,
-    descriptionText: String?,
-    descriptionExpanded: Boolean,
-    onToggleDescription: () -> Unit,
-    onPlay: () -> Unit,
-    collected: Boolean,
-    onCollect: () -> Unit,
-    followed: Boolean,
-    onMusic: () -> Unit,
-    onCast: () -> Unit,
-    onFollow: () -> Unit,
-    onMatch: () -> Unit,
-    captionColor: Color,
-    flat: Boolean = false,
+internal fun DetailHeroBody(
+    data: DetailHeroData,
+    actions: DetailHeroActions,
+    ink: Color,
+    layout: Adaptive,
+    flat: Boolean,
+    caption: String?,
+    progress: Float?,
     modifier: Modifier = Modifier,
+    title: @Composable () -> Unit,
+    artwork: @Composable BoxScope.() -> Unit,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .animateContentSize()
-            .clipToBounds(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        @Composable fun information() {
-        if (metaTail.isNotEmpty()) {
-            Text(
-                text = metaTail,
-                color = captionColor,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                textAlign = TextAlign.Center,
-            )
+    val split = layout.split
+    val synopsis = data.detail?.overview?.takeIf(String::isNotBlank) ?: data.description
+    var expanded by rememberSaveable(data.info.id, data.info.sourceKey, data.info.name) { mutableStateOf(false) }
+    val metadata = @Composable {
+        DetailMetadata(data.info, data.detail, data.ratings, ink, startAligned = split)
+    }
+    val badges = @Composable {
+        DetailRatingBadges(data.ratings, ink, detailPage = true, startAligned = split)
+    }
+    val play = @Composable { controlsModifier: Modifier ->
+        DetailPlayControls(actions, data.collected, data.followed, caption, progress, ink, split, controlsModifier)
+    }
+    val description = @Composable {
+        if (synopsis.isNotBlank()) {
+            DetailHeroDescription(synopsis, expanded, { expanded = !expanded }, ink, split)
         }
-        DetailRatingBadges(ratings, captionColor, alwaysShowDouban = false, compact = true)
-        AgeCertificationBadge(certifications, captionColor)
-        if (!descriptionText.isNullOrEmpty()) {
-            DetailHeroDescription(
-                text = descriptionText,
-                expanded = descriptionExpanded,
-                onToggle = onToggleDescription,
-                color = captionColor,
-                flat = flat,
-            )
-        }
-        }
-        @Composable fun actions() {
-            val tablet = adaptive().tablet
-            @Composable fun play(playModifier: Modifier) {
-        val playInteraction = remember { MutableInteractionSource() }
-        Button(
-            onClick = onPlay,
-            modifier = playModifier.height(48.dp)
-                .pressScale(playInteraction, PLAYER_PRESS_SCALE),
-            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-            elevation = ButtonDefaults.buttonElevation(),
-            shapes = PressMorphButtonShapes,
-            contentPadding = PaddingValues(horizontal = 4.dp),
-            interactionSource = playInteraction,
+    }
+    val centeredInfo = @Composable {
+        Column(
+            Modifier.widthIn(max = 680.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
+                .animateContentSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Image(
-                painter = painterResource(R.drawable.player_ic_play),
-                contentDescription = null,
-                colorFilter = ColorFilter.tint(Color.Black),
-                modifier = Modifier.size(22.dp),
-            )
-            val caption = resumeCaption(vm)
-            if (caption != null) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.tablet_resume), maxLines = 1, style = MaterialTheme.typography.labelLarge)
-                    Text(caption, maxLines = 1, style = MaterialTheme.typography.labelSmall)
-                }
-            } else Text(
-                text = stringResource(R.string.common_play),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.Black,
-                modifier = Modifier.padding(start = 6.dp),
-            )
+            metadata()
+            play(Modifier.padding(top = 3.dp).widthIn(max = 380.dp).fillMaxWidth(.84f))
+            description()
+            badges()
         }
-            }
-            @Composable fun shortcuts(buttonModifier: Modifier) {
-                DetailActionRow(
-                    followed = followed,
-                    collected = collected,
-                    onCollect = onCollect,
-                    onMusic = onMusic,
-                    onCast = onCast,
-                    onFollow = onFollow,
-                    onMatch = onMatch,
-                    modifier = buttonModifier,
-                )
-            }
-            val container = Modifier.fillMaxWidth().padding(top = HeroActionSpacing)
-            if (tablet) {
-                Column(container, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    play(Modifier.fillMaxWidth())
-                    shortcuts(Modifier.fillMaxWidth())
+    }
+    val height = when {
+        split -> tabletDetailHeight(layout.width, layout.height).dp
+        flat -> layout.height.dp
+        else -> detailImageHeight()
+    }
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().heightIn(min = height)) {
+            if (!flat) artwork()
+            if (split) {
+                Row(
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, top = 84.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                ) {
+                    Column(
+                        Modifier.weight(1f).padding(bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            title()
+                            metadata()
+                            badges()
+                        }
+                        description()
+                    }
+                    play(Modifier.width((layout.width * .27f).coerceIn(224f, 330f).dp))
                 }
             } else {
-                Row(container, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    play(Modifier.weight(.82f))
-                    shortcuts(Modifier.weight(1f))
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .then(if (flat) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                            else Modifier)
+                        .padding(top = 100.dp, bottom = if (flat) 28.dp else 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                        title()
+                    }
+                    if (flat) centeredInfo()
                 }
             }
+            DetailHeroTopActions(actions.onBack)
         }
-        information()
-        actions()
-    }
-}
-
-@Composable
-internal fun DetailActionRow(
-    collected: Boolean,
-    onCollect: () -> Unit,
-    followed: Boolean,
-    onMusic: () -> Unit,
-    onCast: () -> Unit,
-    onFollow: () -> Unit,
-    onMatch: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val labels = listOf(R.string.tablet_match_search, R.string.detail_short_music, if (collected) R.string.detail_uncollect else R.string.detail_collect, R.string.tab_following)
-    val icons = listOf(R.drawable.ic_home_search, R.drawable.ic_detail_music_player, if (collected) R.drawable.ic_tab_collect_filled else R.drawable.ic_tab_collect, R.drawable.ic_tab_following)
-    val actions = listOf(onMatch, onMusic, onCollect, onFollow)
-    val ink = if (com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState().value) Color.White else Color.Black
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        labels.forEachIndexed { index, label ->
-            Box(
-                Modifier.weight(1f).height(48.dp)
-                    .playerPressEffect(onTap = actions[index]),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(painterResource(icons[index]), stringResource(label), tint = if ((index == 2 && collected) || (index == 3 && followed)) Color(0xFFFFB648) else ink, modifier = Modifier.size(22.dp))
-            }
-        }
+        if (!split && !flat) centeredInfo()
     }
 }
 
@@ -741,29 +457,6 @@ internal fun DetailPlaybackShortcuts(
                     fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 5.dp))
             }
         }
-    }
-}
-
-@Composable
-private fun HeroCircleButton(
-    iconRes: Int,
-    contentDescription: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(HeroCircleButtonSize)
-            .playerPressEffect(onTap = onClick)
-            .detailFrostedSurface(CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = contentDescription,
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(24.dp),
-        )
     }
 }
 
@@ -835,7 +528,9 @@ private fun DetailHeroTitleText(title: String, color: Color, startAligned: Boole
     Text(
         text = title,
         style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight(800),
+        fontSize = if (startAligned) 24.sp else 21.sp,
+        lineHeight = if (startAligned) 30.sp else 27.sp,
+        fontWeight = FontWeight.SemiBold,
         color = color,
         textAlign = if (startAligned) TextAlign.Start else TextAlign.Center,
         maxLines = 2,
@@ -850,33 +545,23 @@ private fun DetailHeroDescription(
     expanded: Boolean,
     onToggle: () -> Unit,
     color: Color,
-    flat: Boolean,
+    split: Boolean,
 ) {
     Text(
         text = text,
-        style = MaterialTheme.typography.bodyMedium,
-        fontSize = 13.sp,
-        lineHeight = 20.sp,
+        style = MaterialTheme.typography.bodySmall,
+        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+        letterSpacing = 0.sp,
         fontWeight = FontWeight.Normal,
-        color = color.copy(alpha = HeroDescriptionAlpha),
-        textAlign = if (flat) TextAlign.Center else TextAlign.Start,
-        maxLines = if (expanded) Int.MAX_VALUE else HeroDescriptionCollapsedLines,
+        color = color.copy(alpha = .91f),
+        textAlign = TextAlign.Start,
+        maxLines = if (expanded) Int.MAX_VALUE else if (split) 2 else 3,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .fillMaxWidth(if (flat) HeroFlatDescriptionWidthFraction else 1f)
-            .padding(top = HeroDescriptionSpacing)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onToggle),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onToggle),
     )
 }
-
-@Composable
-private fun heroCaptionColor(): Color =
-    if (AppThemeState.isDark(isSystemInDarkTheme())) {
-        Color.White
-    } else {
-        Color.Black
-    }
 
 @Composable
 internal fun DetailHeroPoster(
@@ -900,7 +585,9 @@ internal fun DetailHeroPoster(
         val landscape = adaptive().tablet || config.screenWidthDp > config.screenHeightDp
         ArtworkPicker(vm, detail, landscape, onDismiss = { entry.pick(false) })
     }
-    Box(modifier) {
+    Box(modifier.onGloballyPositioned {
+        entry?.recordArtwork(Rect(it.positionInRoot(), it.size.toSize()))
+    }) {
         if (videoPoster && !paused && !inline) {
             com.github.avbox.osc.ui.components.DetailVideoPoster(vm, Modifier.fillMaxSize()) { videoReady = it }
         }

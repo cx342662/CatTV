@@ -70,6 +70,7 @@ class DanmuLoadController(
     private var placeholderRetryCount: Int = 0
 
     private var overlayHidden: Boolean = false
+    private var inPictureInPicture = false
     private var loadCallback: LoadCallback? = null
 
     init {
@@ -236,6 +237,11 @@ class DanmuLoadController(
         pendingPrepare = !TextUtils.isEmpty(danmuText) && DanmuSettingsState.config.open
     }
 
+    fun setPictureInPictureMode(enabled: Boolean) {
+        inPictureInPicture = enabled
+        applyVisibility()
+    }
+
     fun setOverlayHidden(hidden: Boolean) {
         if (overlayHidden == hidden) return
         overlayHidden = hidden
@@ -249,11 +255,7 @@ class DanmuLoadController(
 
     private fun applyVisibility() {
         if (danmuView == null) return
-        setViewVisible(
-            DanmuSettingsState.config.open
-                && !temporarilyClosed
-                && (!TextUtils.isEmpty(danmuText) || pendingPrepare || danmuView.isPrepared)
-        )
+        setViewVisible(!TextUtils.isEmpty(danmuText) || pendingPrepare || danmuView.isPrepared)
     }
 
     private fun setViewVisible(visible: Boolean) {
@@ -263,7 +265,8 @@ class DanmuLoadController(
             view.alpha = 1f
         }
         // Keep the displayer measured while the buffering overlay is covering the video.
-        view.visibility = if (visible && !overlayHidden) View.VISIBLE else View.INVISIBLE
+        val show = visible && DanmuSettingsState.config.canDisplay(inPictureInPicture, temporarilyClosed, overlayHidden)
+        view.visibility = if (show) View.VISIBLE else View.INVISIBLE
     }
 
     fun destroy() {

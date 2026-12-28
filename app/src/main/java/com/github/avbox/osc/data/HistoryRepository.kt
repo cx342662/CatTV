@@ -65,7 +65,7 @@ internal class RoomHistoryRepository(
             if (record != null && record.dataJson != null && !TextUtils.isEmpty(record.dataJson)) {
                 val vodInfo = vodInfoGson().fromJson<VodInfo>(record.dataJson, vodInfoType())
                 if (vodInfo.name == null) return null
-                return vodInfo
+                return vodInfo.copy(updateTime = record.updateTime)
             }
         } catch (e: Exception) {
             AppLog.e("RoomHistoryRepository", e)

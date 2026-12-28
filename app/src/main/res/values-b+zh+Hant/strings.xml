@@ -637,6 +637,8 @@
     <string name="settings_update_subtitle">檢查並安裝最新版本</string>
     <string name="settings_update_unavailable">線上更新服務尚未設定，後續開放。</string>
     <string name="mdblist_api_key">MDBList API Key</string>
+    <string name="mdblist_api_key_hint">評分列無須設定即可顯示 TMDB 和豆瓣評分。登入 mdblist.com，在 Preferences 中免費申請 API Key 並填在這裡，還可顯示 Trakt、IMDb、爛番茄、爆米花和 Metacritic 評分。實際顯示的評分依影片可用資料而定。API Key 只儲存在本機。</string>
+    <string name="mdblist_save_failed">無法儲存 MDBList API Key，請重試</string>
     <string name="player_picture_in_picture">子母畫面</string>
     <string name="settings_update_download_progress">正在下載 · %1$d%%</string>
     <string name="settings_update_verifying">下載完成，正在驗證安裝套件…</string>

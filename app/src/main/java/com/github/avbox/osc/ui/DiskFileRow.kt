@@ -21,7 +21,9 @@ import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.ui.page.isFolderCard
 
 internal fun isDiskFileList(videos: List<Movie.Video>, folder: Boolean): Boolean =
-    videos.take(12).any { video ->
+    if (videos.any { com.github.avbox.osc.util.LibrarySources.privateKey(it.sourceKey) &&
+            (!it.isFolderCard() || !it.pic.isNullOrBlank() || it.year > 0) }) false
+    else videos.take(12).any { video ->
         video.tag == "file" || DiskFileLabel.isVideo(video.name) ||
             (folder && (video.isFolderCard() || video.pic.isNullOrBlank() ||
                 DiskFileLabel.parse(video.name.orEmpty(), video.note).episode != null))

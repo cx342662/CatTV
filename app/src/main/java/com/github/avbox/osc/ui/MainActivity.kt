@@ -19,6 +19,23 @@ private const val PREWARM_ON_RESUME_DELAY_MS = 2000L
 
 class MainActivity : BaseActivity() {
 
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.action == android.content.Intent.ACTION_MAIN) {
+            CatLaunchView.show(this)
+        }
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        CatLaunchView.dismiss(this)
+    }
+
+    override fun onStop() {
+        CatLaunchView.dismiss(this)
+        super.onStop()
+    }
+
     override fun shouldRefreshAutoSize(): Boolean = true
 
     override fun hideSysBar() {

@@ -41,10 +41,9 @@ internal fun HomeCardCollection(layout: Int, videos: List<Movie.Video>, progress
         in 20..37 -> ShowcaseCards(layout, videos, edgePadding, onClick, onLongClick, onActiveVideo)
         0, 1, 6, 7, 10, 11, 12 -> BoxWithConstraints(Modifier.fillMaxWidth()) {
             val available = (maxWidth - edgePadding * 2).coerceAtLeast(1.dp)
-            val count = com.github.avbox.osc.ui.HomePosterPreference.count
             val preferred = when (layout) {
-                0 -> if (count > 0) com.github.avbox.osc.ui.homePosterWidth(maxWidth.value,
-                    edgePadding.value, 12f, count).dp else 118.dp
+                0 -> shelfPosterWidth(maxWidth, edgePadding, com.github.avbox.osc.ui.HomePosterPreference.count,
+                    if (com.github.avbox.osc.ui.adaptive().tablet) 118.dp else null)
                 7 -> 126.dp
                 10 -> 320.dp
                 11 -> 304.dp
@@ -53,8 +52,9 @@ internal fun HomeCardCollection(layout: Int, videos: List<Movie.Video>, progress
             }
             val width = (preferred * presentation.scale).coerceAtMost(available)
             val groups = remember(videos, layout) { videos.chunked(if (layout == 10) 3 else 1) }
-            LazyRow(state = rememberPosterRowState(), contentPadding = PaddingValues(horizontal = edgePadding),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val row = rememberPosterRowState()
+            LazyRow(state = row, contentPadding = PaddingValues(horizontal = edgePadding),
+                horizontalArrangement = Arrangement.spacedBy(homeShelfGap)) {
                 itemsIndexed(groups, key = { i, _ -> "$layout:" + itemKeys[if (layout == 10) i*3 else i] }) { i, group ->
                     @Composable
                     fun tile(video: Movie.Video, modifier: Modifier) {
@@ -68,7 +68,10 @@ internal fun HomeCardCollection(layout: Int, videos: List<Movie.Video>, progress
                                 group.drop(1).forEach { tile(it, Modifier.weight(1f).fillMaxWidth()) }
                             }
                         }
-                    } else tile(group.first(), Modifier.width(width))
+                    } else {
+                        val card = Modifier.width(width)
+                        tile(group.first(), if (layout == 0) card.shelfPosterMotion(row, i) else card)
+                    }
                 }
             }
         }

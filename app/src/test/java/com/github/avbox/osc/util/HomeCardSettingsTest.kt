@@ -5,6 +5,32 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class HomeCardSettingsTest {
+    @Test fun freshHomeOmitsChartsAndPlatformsWithOrWithoutSources() {
+        val hidden = setOf(HomeShelf.PLATFORMS, HomeShelf.POPULAR, HomeShelf.STREAMING)
+        val settings = homeShelves("{}")
+        assertEquals(hidden, settings.filterValues { !it.visible }.keys)
+        assertEquals(emptyMap<Int, List<HomeShelf>>(), discoverySlots(settings, 0, 0))
+        val grid = homeShelves("{}", "main", horizontal = false)
+        assertEquals(emptyMap<Int, List<HomeShelf>>(), discoverySlots(grid, 10, 2, includeCategories = true))
+        val defaults = defaultHomeRows(listOf(HomeRow("category:1", "1", "Movies")))
+        assertEquals(hidden, defaults.filterNot { it.visible }.mapNotNull { it.shelf }.toSet())
+        assertEquals(defaults, orderedHomeRows("{}", "main", defaults))
+        assertEquals(listOf(HomeRow.shelf(HomeShelf.CATEGORIES).key, HomeRow.RECOMMENDED, "category:1", HomeRow.BRANDS),
+            defaults.filter { it.visible }.map { it.key })
+    }
+
+    @Test fun savedLayoutsKeepDiscoveryRowsUntilSwitchedOffOrReset() {
+        val old = """{"@rows:main":[{"key":"shelf_POPULAR","visible":true},{"key":"shelf_PLATFORMS","visible":false}]}"""
+        val defaults = defaultHomeRows(emptyList())
+        val active = homeShelves(old, "main")
+        assertEquals(listOf(HomeShelf.POPULAR), discoverySlots(active, 8, 2)[2])
+        assertEquals(false, homeShelves(old, "other").getValue(HomeShelf.POPULAR).visible)
+        val switched = updateHomeShelf(old, HomeShelf.POPULAR, ShelfPlacement(visible = false))
+        assertEquals(false, homeShelves(switched, "main").getValue(HomeShelf.POPULAR).visible)
+        val reset = saveHomeRows(old, "main", defaults, reset = true)
+        assertEquals(defaults, orderedHomeRows(reset, "main", defaults))
+    }
+
     @Test fun categoryStripRespectsOldStylesAndNavigationUntilTheUserChangesIt() {
         val shelf = HomeShelf.CATEGORIES
         val navigation = updateHomeCardLayout("{}", "main", "@navigation", 16)
@@ -67,7 +93,7 @@ class HomeCardSettingsTest {
     @Test fun layoutSwitchRestoresFullyHiddenFeedsAndPreservesPartialChoices() {
         val shelf = HomeShelf.PLATFORMS
         val placement = ShelfPlacement(visible = false, order = ChartFeed.platforms.reversed())
-        val rows = defaultHomeRows(emptyList())
+        val rows = defaultHomeRows(emptyList()).map { if (it.shelf == shelf) it.copy(visible = true) else it }
         fun show(hidden: Set<ChartFeed>): ShelfPlacement {
             val config = updateHomeShelf("{}", shelf, placement.copy(hidden = hidden))
             return homeShelves(saveHomeRows(config, "site", rows, reset = false)).getValue(shelf)
@@ -183,8 +209,9 @@ class HomeCardSettingsTest {
         val platforms = HomeShelf.PLATFORMS
         val latest = initial.getValue(platforms)
         val feeds = latest.feeds(platforms)
-        val custom = latest.move(platforms, 3, -1).copy(after = 0, hidden = setOf(feeds.first()))
-        val saved = updateHomeShelf("{}", platforms, custom)
+        val custom = latest.move(platforms, 3, -1).copy(visible = true, after = 0, hidden = setOf(feeds.first()))
+        val streaming = updateHomeShelf("{}", HomeShelf.STREAMING, ShelfPlacement(visible = true))
+        val saved = updateHomeShelf(streaming, platforms, custom)
         val decoded = homeShelves(saved)
         assertEquals(false, homeCardsEnabled(saved))
         assertEquals(feeds.drop(1).toMutableList().apply { add(1, removeAt(2)) }, decoded.getValue(platforms).feeds(platforms))

@@ -1,0 +1,9 @@
+<resources>
+    <string name="tv_qr_title">Connect to TV</string>
+    <string name="tv_qr_permission">Open settings</string>
+    <string name="tv_qr_denied">Camera permission is off. You can still choose a QR code from your photos.</string>
+    <string name="tv_qr_unavailable">Camera unavailable. Retry or choose a QR code from your photos.</string>
+    <string name="tv_qr_hint">Center the sync QR code from CatTV on your TV in the frame.</string>
+    <string name="tv_qr_import">Choose from photos</string>
+    <string name="tv_qr_invalid">No CatTV sync QR code found. Choose another photo or scan again.</string>
+</resources>

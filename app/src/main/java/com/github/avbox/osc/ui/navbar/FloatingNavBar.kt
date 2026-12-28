@@ -28,11 +28,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -80,7 +78,8 @@ enum class NavAxis { Horizontal, Vertical }
 
 data class GlassTabItem(
     val iconRes: Int,
-    val label: String
+    val label: String,
+    val isAction: Boolean = false,
 )
 
 private val LocalNavTabScale = staticCompositionLocalOf { { 1f } }
@@ -137,9 +136,9 @@ fun FloatingNavBar(
     actionItem: GlassTabItem? = null,
     onActionClick: () -> Unit = {},
 ) {
-    val searchScale = if (tabs.size == 1) com.github.avbox.osc.ui.theme.ControlSizeState.scale(4) else 1f
+    val searchScale = if (tabs.singleOrNull()?.iconRes == com.github.avbox.osc.R.drawable.ic_home_search) com.github.avbox.osc.ui.theme.ControlSizeState.scale(4) else 1f
     val tabsCount = tabs.size
-    val actionSlot = actionItem?.let { if (tabsCount == 4) com.github.avbox.osc.ui.page.DockStyle.order.indexOf(4) else NavMetrics.actionSlotFor(tabsCount) }
+    val actionSlot = actionItem?.let { NavMetrics.actionSlotFor(tabsCount) }
     val slotCount = tabsCount + if (actionItem != null) 1 else 0
     val isLightTheme = !isSystemInDarkTheme()
     val isBlurEnabled = config.navbarEnabled
@@ -182,7 +181,8 @@ fun FloatingNavBar(
             }
         }
 
-        var currentIndex by remember(selectedTabIndex) { mutableIntStateOf(selectedTabIndex()) }
+        val currentSelection by rememberUpdatedState(selectedTabIndex)
+        val currentTabs by rememberUpdatedState(tabs)
 
         val currentOnTabSelected by rememberUpdatedState(onTabSelected)
         val currentOnReselected by rememberUpdatedState(onReselected)
@@ -198,7 +198,7 @@ fun FloatingNavBar(
         ) {
             DampedDragAnimation(
                 animationScope = animationScope,
-                initialValue = NavMetrics.slotIndexOfTab(selectedTabIndex(), actionSlot).toFloat(),
+                initialValue = NavMetrics.slotIndexOfTab(selectedTabIndex().coerceAtLeast(0), actionSlot).toFloat(),
                 valueRange = 0f..maxOf(slotCount - 1, 0).toFloat(),
                 visibilityThreshold = 0.001f,
                 initialScale = 1f,
@@ -220,9 +220,10 @@ fun FloatingNavBar(
                 onDragStopped = {
                     val slot = targetValue.fastRoundToInt().fastCoerceIn(0, slotCount - 1)
                     val page = NavMetrics.tabIndexOfSlot(slot, actionSlot)
-                    currentIndex = page
-                    animateToValue(NavMetrics.slotIndexOfTab(page, actionSlot).toFloat())
-                    if (page != selectedTabIndex()) {
+                    val selected = currentSelection()
+                    val target = if (currentTabs.getOrNull(page)?.isAction == true) selected else page
+                    animateToValue(NavMetrics.slotIndexOfTab(target.coerceAtLeast(0), actionSlot).toFloat())
+                    if (page != selected) {
                         currentOnTabSelected(page)
                     } else {
                         currentOnReselected(page)
@@ -250,7 +251,7 @@ fun FloatingNavBar(
 
         LaunchedEffect(selectedTabIndex, dampedDragAnimation) {
             snapshotFlow { selectedTabIndex() }.collectLatest { index ->
-                currentIndex = index
+                if (index !in tabs.indices) return@collectLatest
                 dampedDragAnimation.animateToValue(
                     NavMetrics.slotIndexOfTab(index, actionSlot).toFloat()
                 )
@@ -429,7 +430,7 @@ fun FloatingNavBar(
             )
         }
 
-        if (slotStridePx > 0f) {
+        if (slotStridePx > 0f && selectedTabIndex() in tabs.indices) {
         Box(
             Modifier
                 .mainAxisPadding(axis, 4.dp)
@@ -531,6 +532,7 @@ private fun RowScope.NavSlotsRow(
             NavTabItem(
                 tab = tabs[index],
                 selected = index == currentIndex,
+                role = if (tabs[index].isAction) Role.Button else Role.Tab,
                 enabled = enabled,
                 onClick = { onTabSelected(index) },
                 modifier = Modifier.fillMaxHeight().weight(1f),
@@ -566,6 +568,7 @@ private fun ColumnScope.NavSlotsColumn(
             NavTabItem(
                 tab = tabs[index],
                 selected = index == currentIndex,
+                role = if (tabs[index].isAction) Role.Button else Role.Tab,
                 enabled = enabled,
                 onClick = { onTabSelected(index) },
                 modifier = Modifier.fillMaxWidth().height(NavMetrics.SLOT_MAIN_DP.dp),
@@ -610,7 +613,7 @@ private fun NavTabItem(
     ) {
         Icon(
             painter = painterResource(tab.iconRes),
-            contentDescription = null,
+            contentDescription = if (selected) null else tab.label,
             tint = com.github.avbox.osc.ui.page.DockStyle.tint.takeUnless { it == androidx.compose.ui.graphics.Color.Unspecified } ?: iconColor,
             modifier = Modifier.size(minOf(24.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(3) * iconScale, (64.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(2) * searchScale - 26.dp).coerceAtLeast(12.dp)))
         )

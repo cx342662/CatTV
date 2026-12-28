@@ -345,6 +345,10 @@ object TmdbApi {
                     ?: root.get("external_ids")?.takeIf { it.isJsonObject }?.asJsonObject?.stringOrNull("imdb_id")
             ),
             originalLanguage = root.stringOrNull("original_language"),
+            runtimeMinutes = root.intOrNull("runtime")?.takeIf { it > 0 }
+                ?: root.arrayOrNull("episode_run_time")?.mapNotNull { element ->
+                    element.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()?.takeIf { it > 0 }
+                }?.distinct()?.singleOrNull(),
             overview = root.stringOrNull("overview").orEmpty(),
             releaseDate = root.stringOrNull("release_date")?.takeIf { it.isNotBlank() }
                 ?: root.stringOrNull("first_air_date"),

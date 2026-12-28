@@ -182,6 +182,15 @@ internal fun PersonalMedia(emby: Boolean, connected: (LibraryAccount,List<Librar
                         OutlinedButton(onClick = { mount = true; address = ""; name = ""; password = ""; note = ""; error = ""; form = true },
                             modifier = Modifier.fillMaxWidth()) { Text("＋ AList / OpenList · WebDAV") }
                     }
+                    item {
+                        val hint = when {
+                            emby -> R.string.emby_search_scope
+                            com.github.avbox.osc.util.TmdbImages.isActive() -> R.string.library_metadata_online
+                            else -> R.string.library_metadata_local
+                        }
+                        Text(stringResource(hint), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     items(accounts) { saved ->
                         ElevatedCard(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp)) {
