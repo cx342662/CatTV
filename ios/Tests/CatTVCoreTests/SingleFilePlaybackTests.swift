@@ -143,6 +143,20 @@ final class SingleFilePlaybackTests: XCTestCase {
         XCTAssertEqual(try listReply(files, episode: "第3集", line: "第2季").choices.first?.address, "./three.mp4")
     }
 
+    func testSingleCatPawFileRejectsConflictingFieldsAndKeepsTheShare() throws {
+        for field in [#""season":1"#, #""seasonNumber":"1""#, #""season_number":1"#,
+                      #""episode":4"#, #""episodeNumber":"4""#, #""episode_number":4"#] {
+            let reply = try listReply(#"{"name":"S02E03",\#(field),"url":"./part.mp4"}"#)
+            XCTAssertTrue(reply.choices.isEmpty, field)
+            XCTAssertEqual(reply.shares.count, 1, field)
+        }
+        let entry = #"{"name":"S02E03","season":2,"episode_number":3,"url":"./part.mp4"}"#
+        XCTAssertEqual(try listReply(entry).choices.map(\.address), ["./part.mp4"])
+        XCTAssertTrue(try listReply(entry, line: "第1季").choices.isEmpty)
+        let movie = #"{"name":"正片","url":"./movie.mp4"}"#
+        XCTAssertEqual(try listReply(movie, episode: "正片").choices.map(\.address), ["./movie.mp4"])
+    }
+
     func testDuplicateOrConflictingCatPawFilesRemainManual() throws {
         let first = #"{"name":"S02E04","url":"./other.mp4"},"#
         for invalid in [

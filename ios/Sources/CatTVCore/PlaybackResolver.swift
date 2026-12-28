@@ -181,18 +181,32 @@ public struct PlaybackDescriptor: Decodable, Sendable {
         return true
     }
 
+    private static func matchesEpisodeFields(_ file: [String: JSONValue], target: CloudEpisodeTarget) -> Bool {
+        for key in ["episode", "episodeNumber", "episode_number"] where file[key] != nil {
+            guard Int(file[key]?.text ?? "") == target.part else { return false }
+        }
+        for key in ["season", "seasonNumber", "season_number"] where file[key] != nil {
+            guard let n = Int(file[key]?.text ?? ""), n == target.season else { return false }
+        }
+        return true
+    }
+
     // A supported HTTP player response may identify an episode inside an explicit file
     // list. Match by labels, never by array order or the numeric CDN asset ID.
     private static func catPawFile(_ record: [String: JSONValue], episode: String, line: String) -> JSONValue? {
         let keys = fileFields.filter { record[$0] != nil }
         guard keys.count == 1, let key = keys.first, let raw = record[key],
               case .array(let files) = unpack(raw), (1...512).contains(files.count) else { return nil }
+        let lineSeason = MediaSeason.number(line)
+        if let lineSeason, let partSeason = MediaSeason.number(episode), lineSeason != partSeason { return nil }
+        let target = CloudEpisodeTarget(episode: episode, season: lineSeason)
         if files.count == 1 {
             guard case .object(let file) = unpack(files[0]), allowsCatPawList(file),
                   !["html", "aac", "mp3"].contains(hint(file) ?? "") else { return nil }
+            if let target, !matchesEpisodeFields(file, target: target) { return nil }
             return singleFile(record, episode: episode, line: line)
         }
-        guard let target = CloudEpisodeTarget(episode: episode, season: MediaSeason.number(line)) else { return nil }
+        guard let target else { return nil }
         var selected: JSONValue?
         for value in files {
             guard case .object(let file) = unpack(value) else { return nil }
@@ -204,12 +218,7 @@ public struct PlaybackDescriptor: Decodable, Sendable {
             guard matches else { continue }
             guard selected == nil, allowsCatPawList(file),
                   !["html", "aac", "mp3"].contains(hint(file) ?? "") else { return nil }
-            for key in ["episode", "episodeNumber", "episode_number"] where file[key] != nil {
-                guard Int(file[key]?.text ?? "") == target.part else { return nil }
-            }
-            for key in ["season", "seasonNumber", "season_number"] where file[key] != nil {
-                guard let n = Int(file[key]?.text ?? ""), n == target.season else { return nil }
-            }
+            guard matchesEpisodeFields(file, target: target) else { return nil }
             selected = .object(file)
         }
         guard let selected else { return nil }
