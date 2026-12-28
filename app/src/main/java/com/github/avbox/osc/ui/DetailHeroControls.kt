@@ -1,6 +1,8 @@
 package com.github.avbox.osc.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -44,19 +46,31 @@ internal class DetailHeroActions(
 )
 
 @Composable
+internal fun DetailBackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.requiredSize(40.dp).clip(CircleShape)
+                .border(.8.dp, Color.White.copy(alpha = .28f), CircleShape)
+                .glassTopBarSurface(CircleShape, Color.Black.copy(.44f), pressEffect = false,
+                    surfaceTint = Color.Black.copy(.24f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(R.drawable.ic_arrow_left), stringResource(R.string.common_back), Modifier.size(21.dp), Color.White)
+        }
+    }
+}
+
+@Composable
 internal fun DetailHeroTopActions(onBack: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(start = 12.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(40.dp).glassTopBarSurface(
-            CircleShape, Color.Black.copy(.44f), surfaceTint = Color.Black.copy(.24f),
-        )) {
-            IconButton(onBack, Modifier.fillMaxSize()) {
-                Icon(painterResource(R.drawable.ic_arrow_left), stringResource(R.string.common_back), Modifier.size(21.dp), Color.White)
-            }
-        }
+        DetailBackButton(onBack)
         PosterSoundButton()
         Spacer(Modifier.weight(1f))
         PosterModeSelector()

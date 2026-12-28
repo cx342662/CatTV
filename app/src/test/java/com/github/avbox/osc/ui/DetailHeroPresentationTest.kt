@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.avbox.osc.R
@@ -92,7 +93,8 @@ class DetailHeroPresentationTest {
     private fun button(id: Int) = compose.onNodeWithContentDescription(label(id))
     private fun assertOriginalHeaderAndShortcuts() {
         val center = compose.onRoot().fetchSemanticsNode().boundsInRoot.center.x
-        val back = button(R.string.common_back).fetchSemanticsNode().boundsInRoot
+        val back = button(R.string.common_back).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+            .fetchSemanticsNode().boundsInRoot
         val poster = bounds(label(R.string.poster_mode_image))
         val video = bounds(label(R.string.poster_mode_video))
         assertTrue(back.right < center && poster.left > center && poster.right <= video.left)
@@ -110,6 +112,32 @@ class DetailHeroPresentationTest {
         java.io.File(path, "detail-$name.png").outputStream().use {
             compose.onRoot().captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
+    }
+
+    @Test fun backSurfaceIsCircularInsideTheLargerTouchTarget() {
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.fillMaxSize().background(Color.White)) {
+                    DetailBackButton(actions.onBack)
+                }
+            }
+        }
+        val button = button(R.string.common_back)
+        val pixels = button.captureToImage().asAndroidBitmap()
+        assertEquals(pixels.width, pixels.height)
+        val center = pixels.width / 2f
+        val dp = pixels.width / 48f
+        for (angle in 0 until 360 step 5) {
+            val radians = Math.toRadians(angle.toDouble())
+            fun red(radius: Float) = android.graphics.Color.red(pixels.getPixel(
+                (center + radius * dp * kotlin.math.cos(radians)).toInt(),
+                (center + radius * dp * kotlin.math.sin(radians)).toInt(),
+            ))
+            assertTrue("missing inner edge at $angle", red(18f) < 220)
+            assertTrue("outside circle at $angle", red(21.5f) > 245)
+        }
+        button.performClick()
+        assertEquals(listOf("back"), clicks)
     }
 
     @Test fun phoneKeepsOriginalCertificationAndRoutesControls() {

@@ -235,16 +235,11 @@ internal fun DetailEntryHero(
                     .detailArtworkFade(layout.tablet, layout.split, white),
             )
         }
-        androidx.compose.material3.FilledIconButton(
-            onClick = onBack,
-            modifier = Modifier.align(Alignment.TopStart)
-                .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility).padding(12.dp),
-            colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                containerColor = Color.Black.copy(alpha = .42f), contentColor = Color.White),
-        ) {
-            androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_arrow_left),
-                contentDescription = stringResource(R.string.common_back))
-        }
+        DetailBackButton(
+            onBack,
+            Modifier.align(Alignment.TopStart).windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+                .padding(start = 12.dp, top = 2.dp),
+        )
         Column(Modifier.align(if (layout.split) Alignment.BottomStart else Alignment.BottomCenter)
             .padding(horizontal = 20.dp, vertical = if (flat) 56.dp else 18.dp),
             horizontalAlignment = if (layout.split) Alignment.Start else Alignment.CenterHorizontally) {
