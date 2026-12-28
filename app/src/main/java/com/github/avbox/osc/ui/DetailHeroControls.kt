@@ -47,6 +47,7 @@ internal class DetailHeroActions(
 
 @Composable
 internal fun DetailBackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {
+    if (!adaptive().tablet) return
     Box(
         modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack),
         contentAlignment = Alignment.Center,
@@ -67,7 +68,7 @@ internal fun DetailBackButton(onBack: () -> Unit, modifier: Modifier = Modifier)
 internal fun DetailHeroTopActions(onBack: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
-            .padding(start = 12.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = 12.dp, end = 16.dp, top = 2.dp, bottom = 2.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         DetailBackButton(onBack)

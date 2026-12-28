@@ -91,19 +91,24 @@ class DetailHeroPresentationTest {
     private fun label(id: Int) = compose.activity.getString(id)
     private fun bounds(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
     private fun button(id: Int) = compose.onNodeWithContentDescription(label(id))
-    private fun assertOriginalHeaderAndShortcuts() {
+    private fun assertOriginalHeaderAndShortcuts(tablet: Boolean) {
         val center = compose.onRoot().fetchSemanticsNode().boundsInRoot.center.x
-        val back = button(R.string.common_back).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
-            .fetchSemanticsNode().boundsInRoot
         val poster = bounds(label(R.string.poster_mode_image))
         val video = bounds(label(R.string.poster_mode_video))
-        assertTrue(back.right < center && poster.left > center && poster.right <= video.left)
-        assertEquals(back.center.y, poster.center.y, 3f)
+        assertTrue(poster.left > center && poster.right <= video.left)
+        if (tablet) {
+            val back = button(R.string.common_back).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+                .fetchSemanticsNode().boundsInRoot
+            assertTrue(back.right < center)
+            assertEquals(back.center.y, poster.center.y, 3f)
+        } else {
+            button(R.string.common_back).assertDoesNotExist()
+        }
         button(R.string.player_menu_more).assertDoesNotExist()
         button(R.string.detail_share).assertDoesNotExist()
         val icons = listOf(R.string.tablet_match_search, R.string.detail_short_music,
             R.string.detail_collect, R.string.tab_following).map { button(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
-        assertTrue(icons.first().top > back.bottom)
+        assertTrue(icons.first().top > poster.bottom)
         assertTrue(icons.zipWithNext().all { (a, b) -> a.right <= b.left && a.center.y == b.center.y })
     }
 
@@ -114,7 +119,8 @@ class DetailHeroPresentationTest {
         }
     }
 
-    @Test fun backSurfaceIsCircularInsideTheLargerTouchTarget() {
+    @Test @Config(qualifiers = "zh-rCN-w800dp-h1200dp-mdpi")
+    fun backSurfaceIsCircularInsideTheLargerTouchTarget() {
         compose.setContent {
             MaterialTheme {
                 Column(Modifier.fillMaxSize().background(Color.White)) {
@@ -149,7 +155,7 @@ class DetailHeroPresentationTest {
         assertTrue(bounds("2026/12/11").bottom < bounds(label(R.string.tablet_resume)).top)
         assertTrue(bounds("IMDb").top > bounds(label(R.string.tablet_resume)).bottom)
         assertTrue(kotlin.math.abs(bounds("IMDb").center.y - bounds("86%").center.y) < 6)
-        assertOriginalHeaderAndShortcuts()
+        assertOriginalHeaderAndShortcuts(tablet = false)
         capture("phone")
         val play = compose.onNodeWithText(label(R.string.tablet_resume))
         play.performClick()
@@ -162,8 +168,8 @@ class DetailHeroPresentationTest {
         compose.onNodeWithText(label(R.string.common_cast)).performClick()
         play.performTouchInput { longClick() }
         compose.onNodeWithText(label(R.string.detail_share)).performClick()
-        button(R.string.common_back).performClick()
-        assertEquals(listOf("play", "match", "music", "collect", "follow", "cast", "share", "back"), clicks)
+        button(R.string.common_back).assertDoesNotExist()
+        assertEquals(listOf("play", "match", "music", "collect", "follow", "cast", "share"), clicks)
     }
 
     @Test @Config(qualifiers = "zh-rCN-w1200dp-h800dp-land-mdpi")
@@ -173,14 +179,15 @@ class DetailHeroPresentationTest {
         assertTrue(bounds("IMDb").left < bounds("2026/12/11").left)
         val synopsis = compose.onNodeWithText("一名男子", substring = true).fetchSemanticsNode().boundsInRoot
         assertTrue(synopsis.top > bounds("IMDb").bottom)
-        assertOriginalHeaderAndShortcuts()
+        assertOriginalHeaderAndShortcuts(tablet = true)
         val search = button(R.string.tablet_match_search).fetchSemanticsNode().boundsInRoot
         val play = bounds(label(R.string.tablet_resume))
         assertTrue(synopsis.right < search.left && play.bottom < search.top)
         assertEquals(synopsis.center.y, search.center.y, 3f)
         capture("tablet")
         button(R.string.tablet_match_search).performClick()
-        assertEquals(listOf("match"), clicks)
+        button(R.string.common_back).performClick()
+        assertEquals(listOf("match", "back"), clicks)
     }
 
     @Test @Config(qualifiers = "zh-rCN-w800dp-h540dp-land-mdpi")
@@ -206,6 +213,7 @@ class DetailHeroPresentationTest {
         assertTrue(play.top > bounds("限制級").bottom)
         assertTrue(kotlin.math.abs(play.center.x - compose.onRoot().fetchSemanticsNode().boundsInRoot.center.x) < 24)
         assertTrue(synopsis.top > play.bottom && synopsis.bottom < bounds("IMDb").top)
+        button(R.string.common_back).assertIsDisplayed()
         capture("tablet-portrait")
     }
 
@@ -229,6 +237,7 @@ class DetailHeroPresentationTest {
         assertTrue(bounds("限制級").right <= compose.onRoot().fetchSemanticsNode().boundsInRoot.right)
         assertTrue(bounds("8.4").bottom < bounds("8.2").top)
         assertTrue(kotlin.math.abs(bounds("8.2").center.y - bounds("86%").center.y) < 6)
+        button(R.string.common_back).assertDoesNotExist()
         capture("narrow")
         try {
             compose.runOnIdle { AgeBadgeSettings.select("US") }
