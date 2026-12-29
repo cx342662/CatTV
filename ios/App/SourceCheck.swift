@@ -25,6 +25,7 @@ final class SourceCheck: ObservableObject {
     }
 
     @Published private(set) var results: [String: Result] = [:]
+    @Published private(set) var durations: [String: Int] = [:]
     @Published private(set) var busy = false
     @Published private(set) var total = 0
     private let repository = CatalogRepository()
@@ -35,28 +36,30 @@ final class SourceCheck: ObservableObject {
         cancel()
         let sources = sites.filter { $0.canLoadCatalog || $0.nativePlugin }
         results = [:]
+        durations = [:]
         total = sources.count
         guard total > 0 else { return }
         busy = true
         let expected = generation
         let catalog = repository
         job = Task { [weak self] in
-            await withTaskGroup(of: (String, Result).self) { group in
+            await withTaskGroup(of: (String, Result, Int).self) { group in
                 let limit = min(2, sources.count)
                 for site in sources.prefix(limit) {
-                    group.addTask { await Self.inspect(site, catalog) }
+                    group.addTask { await Self.measure(site, catalog) }
                 }
                 var next = limit
-                for await (key, result) in group {
+                for await (key, result, milliseconds) in group {
                     guard !Task.isCancelled, let self, self.generation == expected else {
                         group.cancelAll()
                         break
                     }
+                    self.durations[key] = milliseconds
                     self.results[key] = result
                     if next < sources.count {
                         let site = sources[next]
                         next += 1
-                        group.addTask { await Self.inspect(site, catalog) }
+                        group.addTask { await Self.measure(site, catalog) }
                     }
                 }
             }
@@ -67,6 +70,7 @@ final class SourceCheck: ObservableObject {
     func reset() {
         cancel()
         results = [:]
+        durations = [:]
         total = 0
     }
 
@@ -75,6 +79,13 @@ final class SourceCheck: ObservableObject {
         job?.cancel()
         job = nil
         busy = false
+    }
+
+    nonisolated private static func measure(_ site: SourceSite, _ catalog: CatalogRepository) async -> (String, Result, Int) {
+        let started = ProcessInfo.processInfo.systemUptime
+        let (key, result) = await inspect(site, catalog)
+        let elapsed = ProcessInfo.processInfo.systemUptime - started
+        return (key, result, max(1, Int((elapsed * 1000).rounded())))
     }
 
     nonisolated private static func inspect(_ site: SourceSite, _ catalog: CatalogRepository) async -> (String, Result) {

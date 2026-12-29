@@ -15,6 +15,7 @@ extension CatPawDirectory {
         guard let manifest, !manifest.isEmpty else { return native }
         var result = [[String: Any]]()
         var used = Set<String>()
+        var declarations = Set<String>()
         let byKey = Dictionary(native.compactMap { row -> (String, [String: Any])? in
             guard let key = row["key"] as? String else { return nil }
             return (key, row)
@@ -26,6 +27,7 @@ extension CatPawDirectory {
         }
 
         for entry in manifest {
+            guard declarations.insert(entry.key).inserted else { continue }
             let module = entry.key.lowercased()
             let kind = CatPawSite.matching("catpaw:" + module)
             let identifier = module == "baseset" ? "panconfig" : (kind?.rawValue ?? (Self.localModules[module] == nil ? entry.key : module))
@@ -43,6 +45,16 @@ extension CatPawDirectory {
                 // This identifies a module for an explicit endpoint binding.
                 // It is deliberately not an HTTP URL or an executable script.
                 row = ["key": key, "type": 3, "api": "catpaw:" + identifier, "searchable": 1]
+            }
+            // A native adapter is not a site identity. A subscription can
+            // register multiple distinct aliases for the same adapter. Keep
+            // the first saved key stable and give later aliases their own
+            // selection/history key, without cloning drive actions.
+            if let previous = row["key"] as? String, used.contains(previous), Self.localModules[module] == nil {
+                row["key"] = "catpaw.module." + entry.key
+                if (row["api"] as? String)?.hasPrefix("catpaw:") == true {
+                    row["api"] = "catpaw:" + entry.key
+                }
             }
             row["name"] = entry.name
             row["catpawDeclared"] = true

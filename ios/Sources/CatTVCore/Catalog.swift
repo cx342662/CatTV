@@ -201,12 +201,14 @@ public actor CatalogRepository {
         let key: String
         let endpoint: String
         let headers: [String: String]
+        let initialization: String
 
         init(_ site: SourceSite) {
             document = site.catPawScope
             key = site.key
             endpoint = site.api
             headers = site.headers
+            initialization = CatPawAPI.initializationExtension(site)
         }
 
         // Only a configured directory origin may share its session with a
@@ -218,6 +220,7 @@ public actor CatalogRepository {
             key = site.key
             endpoint = home.absoluteString
             headers = [:]
+            initialization = ""
         }
     }
     private var initializedCatPaw = Set<ModuleKey>()
@@ -344,7 +347,10 @@ public actor CatalogRepository {
         for home in homes {
             try Task.checkCancellation()
             do {
-                let catalog = HuBanCatalog(home: home, kind: kind)
+                var catalog = HuBanCatalog(home: home, kind: kind)
+                if kind == .wexduboku, case .object(let fields) = site.ext {
+                    catalog.moduleRoutes = fields["catpawCatalog"] == .bool(true)
+                }
                 let data = try await directoryPage(catalog.request(parameters), site: site)
                 try Task.checkCancellation()
                 let response = try catalog.decode(data, parameters: parameters)

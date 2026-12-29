@@ -193,7 +193,8 @@ struct DriveCenter: View {
                 Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
             }
         }
-        .navigationTitle(panel == .configuration ? "站源配置" : "我的网盘").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(panel == .configuration ? (library.showsCatPawSettings ? "配置中心" : "本机网盘设置") : "我的网盘")
+        .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showScope) { SearchSources(sites: library.searchSites) }
         .fullScreenCover(item: $visit, onDismiss: { revision = UUID() }) { DrivePortal(visit: $0) }
         .fullScreenCover(isPresented: $playing, onDismiss: { playback.stop() }) { ExpandedPlayer() }
@@ -379,10 +380,19 @@ private struct StationHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("配置中心").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text(library.showsCatPawSettings ? "配置中心" : "本机配置").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
             Text("CatTV 本机配置 · \(library.configuration?.sites.count ?? 0) 个站点")
                 .font(.subheadline).foregroundStyle(.secondary)
-            if let url = library.stationSettingsURL {
+            if library.catPawSettings == .scriptIndex {
+                if let status = library.catPawStatus {
+                    Text(status).font(.subheadline).accessibilityIdentifier("catpaw-catalog-counts")
+                }
+                Text("当前版本读取了猫源目录，未运行该脚本的本地配置服务。下方设置仅在 CatTV 生效。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if library.catPawSettings == .serviceWithoutPage {
+                Text("接口没有提供可打开的同源配置页。下方设置仅在 CatTV 生效。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if let url = library.stationSettingsURL {
                 NavigationLink {
                     CatPawSettingsPage(url: url)
                 } label: {

@@ -12,6 +12,20 @@ final class CatPawServiceTests: XCTestCase {
         try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
     }
 
+    func testMissingKeyIsStableAcrossReorderingAndLimitedToServiceModules() throws {
+        let wrapped = try imported(#"""
+        {"video":{"sites":[{"name":"A","api":"/spider/alpha/3"},
+                           {"name":"B","api":"/spider/beta/3"},
+                           {"name":"No route"},{"name":"Off site","api":"https://other.invalid/spider/beta/3"}]}}
+        """#)
+        let reordered = try imported(#"{"video":{"sites":[{"name":"B","api":"/spider/beta/3"},{"name":"A","api":"/spider/alpha/3"}]}}"#)
+        XCTAssertEqual(wrapped.map(\.name), ["A", "B"])
+        XCTAssertEqual(wrapped.map(\.key), reordered.reversed().map(\.key))
+        XCTAssertTrue(wrapped.allSatisfy(\.isCatPawServer))
+        let old = try imported(#"{"sites":[{"name":"A","api":"/spider/alpha/3"}]}"#)
+        XCTAssertEqual(old.first?.key, "site-1-A")
+    }
+
     func testNestedVideoTakesPrecedenceAndRetainsOrderAndIndexSources() throws {
         let rows = try imported(#"""
         {"sites":[{"key":"old","type":1,"api":"/old"}],"video":{"sites":[

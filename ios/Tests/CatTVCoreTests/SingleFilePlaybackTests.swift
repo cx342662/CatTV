@@ -108,8 +108,8 @@ final class SingleFilePlaybackTests: XCTestCase {
             case "/spider/films/3/detail":
                 return Data(#"{"data":{"vod_name":"Show","vod_play_from":"HD","vod_play_url":"S02E03$episode-key"}}"#.utf8)
             case "/spider/films/3/play":
-                let parameters = try JSONDecoder().decode([String:String].self, from: XCTUnwrap(request.httpBody))
-                XCTAssertEqual(parameters, ["id":"episode-key", "flag":"HD"])
+                let parameters = try JSONDecoder().decode([String:JSONValue].self, from: XCTUnwrap(request.httpBody))
+                XCTAssertEqual(parameters, ["id":.string("episode-key"), "flag":.string("HD"), "vipFlags":.array([])])
                 return Data(#"""
                 {"headers":{"Cookie":"folder=fixture","Authorization":"fixture","X-Other":"folder"},
                  "data":{"fileList":[

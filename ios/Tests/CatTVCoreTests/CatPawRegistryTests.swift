@@ -3,6 +3,34 @@ import XCTest
 @testable import CatTVCore
 
 final class CatPawRegistryTests: XCTestCase {
+    func testMixedRegistrationKeepsLiteralGroupsInOrderWithoutInvokingDynamicMembers() {
+        let script = #"""
+        function unrelated(){return {meta:{key:"unrelated",name:"Unused",type:3}}}
+        function fast(){return {meta:{key:"fast",name:"Fast",type:3}}}
+        const control = {meta:{key:"baseset",name:"Settings",type:3,searchable:0}}
+        const group = [fast(), {meta:{key:"films",name:"Films",type:3}}]
+        function all(user) { return [control,...group,...user.accounts(),{meta:{key:"books",name:"Books",type:3}}] }
+        """#
+        let items = CatPawManifest.entries(in: script)
+        XCTAssertEqual(items.map(\.key), ["baseset", "fast", "films", "books"])
+        XCTAssertEqual(items.first?.searchable, false)
+    }
+
+    func testControlRegexAndRecursiveSpreadDoNotPoisonOtherModules() {
+        let script = #"""
+        function unused(){return {meta:{key:"notListed",name:"Not listed",type:3}}}
+        function one(){return {meta:{key:"first",name:"First",type:3}}}
+        function two(){return {meta:{key:"second",name:"Second",type:3}}}
+        function register(xs) {
+            for (const x of xs) /\(/.test(x)
+            const ratio=one()/2
+            const cycle=[...cycle]
+            return [one(),...cycle,maybe && unused(),two()]
+        }
+        """#
+        XCTAssertEqual(CatPawManifest.entries(in: script).map(\.key), ["first", "second"])
+    }
+
     func testOnlyRegisteredFactoriesInRegistrationOrder() throws {
         let script = #"""
         function unused() { return {meta:{key:"unused",name:"Outside",type:3}} }

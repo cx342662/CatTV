@@ -332,8 +332,8 @@ final class CatPawTests: XCTestCase {
             case "/spider/films/3/detail":
                 return Data(#"{"data":{"list":[{"vod_name":"Series","vod_play_from":"HD","vod_play_url":"01$ep1"}]}}"#.utf8)
             case "/spider/films/3/play":
-                let body = try JSONDecoder().decode([String:String].self, from: XCTUnwrap(req.httpBody))
-                XCTAssertEqual(body, ["id":"ep1", "flag":"HD"])
+                let body = try JSONDecoder().decode([String:JSONValue].self, from: XCTUnwrap(req.httpBody))
+                XCTAssertEqual(body, ["id":.string("ep1"), "flag":.string("HD"), "vipFlags":.array([])])
                 return Data(#"{"parse":0,"url":"","data":{"url":"https://media.invalid/current.m3u8"}}"#.utf8)
             default: throw SourceError.invalidURL
             }
@@ -400,6 +400,7 @@ final class CatPawTests: XCTestCase {
         XCTAssertEqual((body["filters"] as? [String: String])?["year"], "2026")
         let play = try CatPawAPI.request(site: site, parameters: ["play":"episode&1","flag":"line"])
         XCTAssertEqual(play.url?.path, "/spider/test/3/play")
-        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: XCTUnwrap(play.httpBody)), ["flag":"line","id":"episode&1"])
+        let playBody = try JSONDecoder().decode([String: JSONValue].self, from: XCTUnwrap(play.httpBody))
+        XCTAssertEqual(playBody, ["flag":.string("line"), "id":.string("episode&1"), "vipFlags":.array([])])
     }
 }

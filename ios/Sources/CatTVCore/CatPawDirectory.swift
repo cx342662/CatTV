@@ -135,7 +135,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
     let homes: [String: [URL]]
     let hasCharts: Bool
     let hasDrives: Bool
-    public static let currentSchema = 7
+    public static let currentSchema = 8
     var verifiedCatalogs: [String]? = nil
     public var schema: Int? = nil
     var feeds: [URL]? = nil
@@ -370,7 +370,8 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         let candidates = matches(feedPattern, in: script, limit: 20).compactMap(\.first)
         let feeds = try await discoverFeeds(candidates, read: read)
         try Task.checkCancellation()
-        let manifest = CatPawManifest.entries(in: script)
+        let registration = CatPawManifest.inspect(script)
+        let manifest = registration.entries
         try Task.checkCancellation()
         guard !groups.isEmpty || !feeds.isEmpty || !manifest.isEmpty else {
             throw SourceError.invalidConfiguration("已识别猫爪脚本，但未读到可用的公开站点地址。可以导入猫爪服务的 /config。")
@@ -381,6 +382,19 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         let drives = manifest.isEmpty ? actions.contains("mypan") : manifest.contains { $0.key.lowercased() == "mypan" }
         // Keep the browser entry unless the declared host actually supplied a native catalogue.
         var verified = [String]()
+        let htmlModule = CatPawSite.wexduboku.rawValue
+        if groups[htmlModule] == nil, let home = registration.catalogHome {
+            do {
+                let catalog = HuBanCatalog(home: home, kind: .wexduboku, moduleRoutes: true)
+                if let page = try catalog.request([:]).url {
+                    let html = try await get(page, 2_000_000)
+                    if try !catalog.decode(html, parameters: [:]).videos.isEmpty {
+                        groups[htmlModule] = [home]
+                        verified.append(htmlModule)
+                    }
+                }
+            } catch { try Task.checkCancellation() }
+        }
         for site in CatPawSite.allCases where site.hasPublicCatalog {
             guard let homes = groups[site.rawValue] else { continue }
             for home in homes.prefix(2) {

@@ -337,14 +337,14 @@ final class NavigationTests: XCTestCase {
         waitForSpotlight(app)
         capture(app, name: "ipad-landscape-home")
         app.buttons["source-picker"].tap()
-        let station = app.descendants(matching: .any).matching(identifier: "catpaw-station-settings").firstMatch
+        let station = app.descendants(matching: .any).matching(identifier: "local-drive-settings").firstMatch
         XCTAssertTrue(station.waitForExistence(timeout: 12))
         station.tap()
         XCTAssertTrue(app.buttons["pan-refresh"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["pan-tab-站源设置"].isHittable)
         XCTAssertTrue(app.buttons["pan-tab-备份数据"].isHittable)
         capture(app, name: "ipad-station-settings")
-        app.navigationBars["站源配置"].buttons.element(boundBy: 0).tap()
+        app.navigationBars["本机网盘设置"].buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["source-close"].waitForExistence(timeout: 10))
         app.buttons["source-close"].tap()
         waitForSpotlight(app)

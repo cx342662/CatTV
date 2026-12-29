@@ -23,16 +23,21 @@ enum CatPawManifest {
     }
 
     static func entries(in script: String) -> [Entry] {
-        guard script.utf8.count <= 16 * 1024 * 1024, script.contains("meta") else { return [] }
+        inspect(script).entries
+    }
+
+    static func inspect(_ script: String) -> (entries: [Entry], catalogHome: URL?) {
+        guard script.utf8.count <= 16 * 1024 * 1024, script.contains("meta") else { return ([], nil) }
         let reader = Reader(script)
-        guard reader.scan() else { return [] }
+        guard reader.scan() else { return ([], nil) }
         var order: [String] = []
         var seen: [String: Entry] = [:]
         for entry in reader.registered() {
             if seen[entry.key] == nil { order.append(entry.key) }
             seen[entry.key] = entry
         }
-        return order.compactMap { seen[$0] }
+        let entries = order.compactMap { seen[$0] }
+        return (entries, reader.catalogHome(entries))
     }
 
     /// Compact token offsets keep large bundled dependencies out of the symbol table.
@@ -48,6 +53,7 @@ enum CatPawManifest {
         var tokens: [Token] = []
         var metadata: [Int] = []
         var arrays: [Int] = []
+        private var statementEnd = -1
         var bindings: [String: Int] = [:]
         var factories: [String: Range<Int>] = [:]
 
@@ -140,6 +146,9 @@ enum CatPawManifest {
                     let expected: UInt8 = b == 41 ? 40 : b - 2
                     if let open = stack.last, head(open) == expected {
                         tokens[open].close = Int32(i)
+                        if b == 41, ["if", "while", "for", "with"].contains(text(open - 1)) {
+                            statementEnd = i
+                        }
                         stack.removeLast()
                     }
                 default: break
@@ -150,6 +159,9 @@ enum CatPawManifest {
 
         func startsPattern() -> Bool {
             let i = tokens.count - 1
+            // A regex can be the unbraced statement of a control clause.
+            // A slash after an ordinary function call can instead be division.
+            if i == statementEnd { return true }
             switch head(i) {
             case 0, 33, 37, 38, 40, 42, 43, 44, 45, 58, 59, 61, 62, 63, 91, 123, 124: return true
             case 114, 116, 99: return ["return", "throw", "case"].contains(text(i))
@@ -167,7 +179,11 @@ enum CatPawManifest {
                         metadata.append(i + 1)
                     }
                 case 91:
-                    if head(i + 2) == 40 || head(i + 1) == 46 { arrays.append(i) }
+                    if head(i + 2) == 40 || head(i + 1) == 46 ||
+                        (head(i + 1) == 123 && field(i + 2) == "meta") ||
+                        (isWord(head(i + 1)) && [44, 93].contains(head(i + 2))) {
+                        arrays.append(i)
+                    }
                 case 40:
                     if head(i - 2) == 102, text(i - 2) == "function", close(i) > i {
                         bindFactory(i - 1, close(i) + 1)
@@ -177,7 +193,9 @@ enum CatPawManifest {
                     let rhs = i + 1
                     if [34, 39, 96, 91, 123].contains(head(rhs)) {
                         let name = text(i - 1)
-                        if name.count > 1 || head(rhs) == 91 { bindings[name] = rhs }
+                        if name.count > 1 || head(rhs) == 91 || (head(rhs) == 123 && field(rhs + 1) == "meta") {
+                            bindings[name] = rhs
+                        }
                     } else if isWord(head(rhs)), head(rhs + 1) == 40, head(rhs + 2) == 123 {
                         bindFactory(i - 1, rhs + 1)
                     } else {
@@ -228,36 +246,92 @@ enum CatPawManifest {
             var cache: [Int: [Entry]] = [:]
             var budget = 8_000_000
             for open in arrays {
-                let size = close(open) - open
-                guard size > 0, size <= 16_384 else { continue }
-                budget -= size
-                if budget < 0 { break }
-                let calls = children(open)
-                guard !calls.isEmpty, calls.allSatisfy({ call in
-                    let i = head(call) == 46 ? call + 3 : call
-                    return isWord(head(i)) && head(i + 1) == 40 &&
-                        [44, 93].contains(head(close(i + 1) + 1))
-                }) else { continue }
-                var result: [Entry] = []
-                for call in calls {
-                    let spread = head(call) == 46
-                    let key = text(spread ? call + 3 : call)
-                    guard let body = factories[key] else { continue }
-                    let id = spread ? -body.lowerBound : body.lowerBound
-                    if cache[id] == nil {
-                        budget -= body.count
-                        if budget < 0 { return best }
-                        cache[id] = spread ? expanded(body) : factory(body)
-                    }
-                    if let entries = cache[id], result.count + entries.count <= 512 {
-                        result.append(contentsOf: entries)
-                    }
-                }
+                if Task.isCancelled || budget <= 0 { break }
+                let result = registry(open, depth: 0, cache: &cache, budget: &budget)
                 if result.count > best.count { best = result }
             }
             if !best.isEmpty { return best }
             // Small unbundled sources can declare literal metadata inline.
             return metadata.prefix(512).compactMap { entry(fields($0)) }
+        }
+
+        // A registry may mix factories, named exports, literal metadata and
+        // spreads. Ignore a dynamic member without dropping its siblings or
+        // treating unrelated metadata elsewhere in the bundle as registered.
+        func registry(_ open: Int, depth: Int, cache: inout [Int: [Entry]], budget: inout Int) -> [Entry] {
+            let size = close(open) - open
+            guard depth <= 3, (1...16_384).contains(size), head(open) == 91 else { return [] }
+            budget -= size
+            guard budget > 0 else { return [] }
+            var result: [Entry] = []
+            for member in children(open) {
+                if budget <= 0 || result.count >= 512 || Task.isCancelled { break }
+                let spread = head(member) == 46 && head(member + 1) == 46 && head(member + 2) == 46
+                let i = spread ? member + 3 : member
+                let named = isWord(head(i))
+                let end = named ? i : close(i)
+                let items: [Entry]
+                if named && head(i + 1) == 40 {
+                    guard close(i + 1) > i, [44, 93].contains(head(close(i + 1) + 1)),
+                          let body = factories[text(i)] else { continue }
+                    let id = spread ? -body.lowerBound : body.lowerBound
+                    if cache[id] == nil {
+                        budget -= body.count
+                        guard budget > 0 else { break }
+                        cache[id] = spread ? expanded(body) : factory(body)
+                    }
+                    items = cache[id] ?? []
+                } else {
+                    guard end >= i, [44, 93].contains(head(end + 1)) else { continue }
+                    let source = named ? (bindings[text(i)] ?? -1) : i
+                    if spread {
+                        items = registry(source, depth: depth + 1, cache: &cache, budget: &budget)
+                    } else {
+                        guard head(source) == 123, close(source) > source else { continue }
+                        budget -= close(source) - source
+                        guard budget > 0, let meta = fields(source)["meta"], head(meta) == 123,
+                              [44, 125].contains(head(close(meta) + 1)), let item = entry(fields(meta)) else { continue }
+                        items = [item]
+                    }
+                }
+                result.append(contentsOf: items.prefix(512 - result.count))
+            }
+            return result
+        }
+
+        // Some public HTML modules keep a literal default on their own config
+        // rather than in the common address list. Require the registered key,
+        // a single unambiguous origin and the supported home and search routes.
+        func catalogHome(_ entries: [Entry]) -> URL? {
+            let supported = entries.filter { $0.type == 3 && !$0.isHidden && $0.key.lowercased() == "wexduboku" }
+            guard supported.count == 1, let key = supported.first?.key else { return nil }
+            let candidates = metadata.filter { p in
+                guard head(p) == 123, close(p) > p, close(p) - p <= 256 else { return false }
+                return entry(fields(p))?.key == key
+            }
+            guard candidates.count == 1, let p = candidates.first else { return nil }
+            let scopes = factories.values.filter { $0.contains(p) && $0.count <= 8192 }
+            guard let body = scopes.min(by: { $0.count < $1.count }),
+                  body.contains(where: { value($0) == "/home" }),
+                  body.contains(where: { value($0) == "/vodsearch" }) else { return nil }
+            let uses = body.prefix(96).filter { i in
+                guard i < p, text(i) == "config", head(i - 1) == 46, isWord(head(i - 2)),
+                      head(i - 3) == 40, close(i - 3) == i + 10, isWord(head(i - 4)),
+                      head(i + 1) == 63, head(i + 2) == 46, text(i + 3) == key,
+                      head(i + 4) == 63, head(i + 5) == 46, text(i + 6) == "url",
+                      head(i + 7) == 124, head(i + 8) == 124, isWord(head(i + 9)) else { return false }
+                return true
+            }
+            guard uses.count == 1, let i = uses.first else { return nil }
+            let symbol = text(i + 9)
+            guard !symbol.isEmpty, let index = bindings[symbol], index < body.lowerBound,
+                  [44, 59].contains(head(index + 1)), let literal = value(index),
+                  literal.range(of: #"^https://[a-zA-Z0-9.-]{3,200}/?$"#, options: .regularExpression) != nil,
+                  let home = HuBanCatalog.home(literal), CatPawDirectory.external(home) else { return nil }
+            for j in tokens.indices where head(j) == 61 && j != index - 1 && head(j - 1) == head(i + 9) {
+                if text(j - 1) == symbol && head(j - 2) != 46 { return nil }
+            }
+            return home
         }
 
         func binding(_ name: String, before index: Int, in body: Range<Int>) -> Int? {

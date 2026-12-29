@@ -105,8 +105,11 @@ final class FixtureServer: @unchecked Sendable {
                 send(connection, data: Data(json.utf8), mime: "application/json",
                      extra: ["Set-Cookie":"stage=play; Path=/; HttpOnly"], headOnly: false)
             case "/cat/config":
-                let json = #"{"video":{"sites":[{"key":"movies","name":"Test","type":3,"api":"/spider/movies/3"}]}}"#
+                let json = #"{"video":{"website":"./website","sites":[{"key":"movies","name":"Test","type":3,"api":"/spider/movies/3"}]}}"#
                 send(connection, data: Data(json.utf8), mime: "application/json", headOnly: false)
+            case "/cat/website":
+                let page = "<!doctype html><html><body><h1>Fixture service settings</h1></body></html>"
+                send(connection, data: Data(page.utf8), mime: "text/html", headOnly: false)
             case let path where path.hasPrefix("/spider/movies/3/") && method == "POST":
                 let json: String
                 switch String(path.split(separator: "/").last ?? "") {

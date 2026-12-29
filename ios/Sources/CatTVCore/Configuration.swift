@@ -115,6 +115,17 @@ public struct SourceConfiguration: Codable, Equatable, Sendable {
                 configuration.sites[index].catpawDeclared = original.catpawDeclared
             }
             let resolved = configuration.sites[index]
+            if resolved.isCatPawServer, case .object(var runtime) = resolved.ext,
+               runtime["initExt"] != nil || runtime["initEndpoint"] != nil {
+                let trusted = baseURL.flatMap { origin in
+                    URL(string: resolved.api).map { sameServer($0, as: origin) && origin.user == nil && origin.password == nil }
+                } ?? false
+                if !trusted || CatPawAPI.initializationExtension(resolved).isEmpty {
+                    runtime.removeValue(forKey: "initExt")
+                    runtime.removeValue(forKey: "initEndpoint")
+                    configuration.sites[index].ext = .object(runtime)
+                }
+            }
             // Recheck the service boundary on saved manifests as well as new
             // imports. A copied declaration cannot nominate a different host.
             if resolved.isCatPawServer, resolved.drivePanel == .configuration,

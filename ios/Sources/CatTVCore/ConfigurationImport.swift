@@ -144,13 +144,18 @@ public enum ConfigurationImport {
         guard var root = strict ?? fallback else {
             throw SourceError.invalidConfiguration("未识别到 JSON 配置、采集接口或直播列表。请检查地址是否为直链，或配置是否加密")
         }
-        let settings = CatPawWebSettings.declaredURL(in: root, origin: origin)
+        var settings = CatPawWebSettings.declaredURL(in: root, origin: origin)
+        var suppliedPage = CatPawWebSettings.hasPageField(root)
         // Some CatPaw /config services wrap the video manifest in a response
         // envelope. Validate it before extracting anything from the child.
         if (root["sites"] as? [Any])?.isEmpty != false, root["video"] == nil,
            let nested = root["data"] as? [String: Any],
-           let video = nested["video"] as? [String: Any], video["sites"] is [Any] {
+           (nested["video"] as? [String: Any])?["sites"] is [Any] ||
+            (origin?.lastPathComponent == "config" && nested["sites"] is [Any]) {
             try CatPawAPI.checkEnvelope(root)
+            try CatPawAPI.checkEnvelope(nested)
+            suppliedPage = suppliedPage || CatPawWebSettings.hasPageField(nested)
+            settings = settings ?? CatPawWebSettings.declaredURL(in: nested, origin: origin)
             let lives = root["lives"]
             root = nested
             if root["lives"] == nil { root["lives"] = lives }
@@ -162,6 +167,8 @@ public enum ConfigurationImport {
            let entries = video["sites"] as? [Any], !entries.isEmpty || root["sites"] == nil {
             try CatPawAPI.checkEnvelope(root)
             try CatPawAPI.checkEnvelope(video)
+            suppliedPage = suppliedPage || CatPawWebSettings.hasPageField(video)
+            settings = settings ?? CatPawWebSettings.declaredURL(in: video, origin: origin)
             let flags = (video["vipFlags"] ?? video["flags"] ?? root["vipFlags"] ?? root["flags"]) as? [String]
             root["sites"] = try CatPawAPI.sites(entries, origin: origin, flags: flags)
             root.removeValue(forKey: "video")
@@ -169,6 +176,8 @@ public enum ConfigurationImport {
         } else { wrappedVideo = false }
         if root["sites"] == nil, root["lives"] == nil, let nested = root["data"] as? [String: Any], nested["sites"] != nil || nested["urls"] != nil || nested["lives"] != nil {
             try CatPawAPI.checkEnvelope(root)
+            suppliedPage = suppliedPage || CatPawWebSettings.hasPageField(nested)
+            settings = settings ?? CatPawWebSettings.declaredURL(in: nested, origin: origin)
             root = nested
         }
         if root["sites"] == nil, root["lives"] == nil {
@@ -199,9 +208,9 @@ public enum ConfigurationImport {
                 return (try direct(1, widget: true), [])
             }
         }
+        var hasModules = false
         if !wrappedVideo, let sites = root["sites"] as? [Any] {
             let flags = (root["vipFlags"] ?? root["flags"]) as? [String]
-            var hasModules = false
             let prepared = sites.enumerated().map { index, value -> Any in
                 guard var site = value as? [String: Any], let raw = site["api"] as? String else { return value }
                 let api = clean(raw)
@@ -233,7 +242,13 @@ public enum ConfigurationImport {
                 root["sites"] = CatPawAPI.unique(prepared.compactMap { $0 as? [String: Any] })
             } else { root["sites"] = prepared }
         }
-        if let settings { root["website"] = settings.absoluteString }
+        // A rejected declaration must not survive as an alternate URL after
+        // saving or get promoted from an unrelated data branch on reopen.
+        if origin?.lastPathComponent == "config", wrappedVideo || hasModules {
+            if !suppliedPage { settings = CatPawWebSettings.standardPage(root, origin: origin) }
+            for field in CatPawWebSettings.pageKeys { root.removeValue(forKey: field) }
+            if let settings { root["website"] = settings.absoluteString }
+        }
         return (try JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes]), [])
     }
 }

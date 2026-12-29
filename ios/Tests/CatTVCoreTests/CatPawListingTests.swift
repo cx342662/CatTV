@@ -2,6 +2,22 @@ import XCTest
 @testable import CatTVCore
 
 final class CatPawListingTests: XCTestCase {
+    func testSeparateDeclaredKeysSharingAnAdapterKeepTheirOwnVisibility() throws {
+        let home = try XCTUnwrap(URL(string: "https://catalog.invalid/"))
+        var directory = CatPawDirectory(homes: ["pianku":[home]], hasCharts: false, hasDrives: false)
+        directory.manifest = [
+            .init(key: "pianku", name: "Hidden", isHidden: true),
+            .init(key: "panku", name: "Visible"),
+            .init(key: "baseset", name: "Settings"),
+            .init(key: "panconfig", name: "Same settings")
+        ]
+        let sites = try SourceConfiguration.decode(directory.configurationData()).sites
+        XCTAssertEqual(sites.map(\.key), ["catpaw.pianku", "catpaw.module.panku", "catpaw.panconfig"])
+        XCTAssertEqual(sites.filter { !$0.isHidden }.map(\.name), ["Visible", "Settings"])
+        XCTAssertEqual(sites[1].catPawHomes, [home])
+        XCTAssertEqual(sites.compactMap(\.drivePanel), [.configuration])
+    }
+
     func testScriptChecksumToSavedConfigDoesNotTruncateAtNativeModules() async throws {
         let origin = try XCTUnwrap(URL(string: "https://source.invalid/index.js.md5"))
         let functions = (0..<103).map { i in

@@ -45,7 +45,12 @@ final class LibraryModel: ObservableObject {
         guard let paired else { return false }
         return paired.document == collection.active
     }
-    private(set) var stationSettingsURL: URL?
+    @Published private(set) var catPawSettings: CatPawSettingsAvailability = .unavailable
+    var stationSettingsURL: URL? {
+        if case let .web(url) = catPawSettings { return url }
+        return nil
+    }
+    var showsCatPawSettings: Bool { !activeIsPaired && catPawSettings != .unavailable }
     var pairedCount: Int {
         guard let paired, paired.document == collection.active else { return 0 }
         return paired.linkedKeys.count
@@ -646,7 +651,7 @@ final class LibraryModel: ObservableObject {
 
     private func restoreSource() {
         pluginToInspect = nil
-        stationSettingsURL = activeIsPaired ? nil : collection.active?.catPawSettingsURL
+        catPawSettings = activeIsPaired ? .unavailable : (collection.active?.catPawSettingsAvailability ?? .unavailable)
         if indexDocument != collection.active || activeIsPaired {
             indexTask?.cancel()
             indexTask = nil

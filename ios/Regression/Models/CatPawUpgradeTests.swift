@@ -23,6 +23,7 @@ final class CatPawUpgradeTests: XCTestCase {
 
         let model = LibraryModel(storage: file)
         XCTAssertEqual(model.site?.key, "films")
+        XCTAssertTrue(model.showsCatPawSettings)
         XCTAssertEqual(model.stationSettingsURL?.absoluteString, "https://service.invalid/settings")
         XCTAssertEqual(model.searchSites.map(\.key), ["films"])
         let control = try XCTUnwrap(model.configuration?.sites.first)
@@ -31,6 +32,30 @@ final class CatPawUpgradeTests: XCTestCase {
         XCTAssertEqual(model.site?.key, "films")
         XCTAssertEqual(model.collection, saved)
         XCTAssertEqual(try Data(contentsOf: file), bytes)
+    }
+
+    @MainActor
+    func testSwitchingToAnOrdinarySubscriptionDropsTheCatSettingsRoute() throws {
+        let origin = try XCTUnwrap(URL(string: "https://service.invalid/config"))
+        let payload = #"{"website":"/website","video":{"sites":[{"key":"settings","api":"/spider/baseset/3"}]}}"#
+        let imported = try ConfigurationImport.prepare(Data(payload.utf8), origin: origin)
+        let service = try ConfigurationDocument(name: "Service", origin: origin, data: imported.data)
+        let plain = try ConfigurationDocument(name: "Plain", origin: nil,
+            data: Data(#"{"sites":[{"key":"menu","name":"配置中心","api":"csp_PanConfigGuard","type":3}]}"#.utf8))
+        var saved = ConfigurationCollection()
+        try saved.upsert(plain)
+        try saved.upsert(service)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try JSONEncoder().encode(saved).write(to: file)
+        let model = LibraryModel(storage: file)
+        XCTAssertEqual(model.stationSettingsURL?.path, "/website")
+        model.activate(plain.id)
+        XCTAssertFalse(model.showsCatPawSettings)
+        XCTAssertNil(model.stationSettingsURL)
+        model.activate(service.id)
+        XCTAssertTrue(model.showsCatPawSettings)
+        XCTAssertEqual(model.stationSettingsURL?.path, "/website")
     }
 
     @MainActor
@@ -70,6 +95,8 @@ final class CatPawUpgradeTests: XCTestCase {
         })
         XCTAssertFalse(reopen.updatingCatPaw)
         XCTAssertEqual(reopen.configuration?.sites.count, 3)
+        XCTAssertTrue(reopen.showsCatPawSettings)
+        XCTAssertEqual(reopen.catPawSettings, .scriptIndex)
         XCTAssertEqual(reopen.site?.key, "catpaw.guazi")
     }
 

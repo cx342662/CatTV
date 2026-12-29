@@ -50,13 +50,13 @@ private struct SourcePicker: View {
     @StateObject private var check = SourceCheck()
     @State private var browsing: SourceSite?
 
-    private func status(_ site: SourceSite) -> String {
+    static func status(_ site: SourceSite, updatingCatPaw: Bool, origin: URL?) -> String {
         if site.isCompanion { return site.canLoadCatalog ? "安卓助手" : "待配对" }
         if let platform = site.platform { return platform.rawValue }
         if site.drivePanel == .configuration { return "站源配置" }
         if site.isPythonSource {
             if site.isPythonCatalog { return site.executionMode }
-            return site.pythonScriptURL(origin: library.collection.active?.origin) == nil ? "PY · 需兼容接口" : "PY · 待读取"
+            return site.pythonScriptURL(origin: origin) == nil ? "PY · 需兼容接口" : "PY · 待读取"
         }
         if let action = site.localAction { return action.rawValue }
         if updatingCatPaw && site.isCatPawCandidate { return "正在读取猫源…" }
@@ -99,6 +99,10 @@ private struct SourcePicker: View {
         }
     }
 
+    private func status(_ site: SourceSite) -> String {
+        Self.status(site, updatingCatPaw: updatingCatPaw, origin: library.collection.active?.origin)
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -106,11 +110,9 @@ private struct SourcePicker: View {
                     DriveCenter(panel: .configuration)
                 } label: {
                     HStack {
-                        Label("站源配置", systemImage: "slider.horizontal.3")
-                        Spacer()
-                        Text("配置中心").font(.subheadline).foregroundStyle(.secondary)
+                        Label("本机网盘设置", systemImage: "slider.horizontal.3")
                     }
-                }.accessibilityIdentifier("catpaw-station-settings")
+                }.accessibilityIdentifier("local-drive-settings")
                 LibraryShortcuts()
                 if scope != .focused && !library.cspSources.isEmpty {
                     NavigationLink("CSP 站点") { CSPCenter() }.accessibilityIdentifier("source-csp-center")
@@ -192,6 +194,7 @@ struct RootView: View {
     @State private var libraryShortcut: LibraryShortcut?
     @State private var pendingSite: SourceSite?
     @State private var configureSite: SourceSite?
+    @State private var manageAfterPicker = false
     @AppStorage("CatTV.immersivePosters") private var immersive = true
     @AppStorage("CatTV.heroCount") private var heroCount = 7
     @State private var backdrop: UIImage?
@@ -353,17 +356,28 @@ struct RootView: View {
         .sheet(isPresented: $showSearch) { GlobalSearchView(initialQuery: search, sites: library.searchSites) }
         .sheet(item: $libraryShortcut) { LibraryShortcutView(item: $0) }
         .sheet(isPresented: $showSources, onDismiss: {
-            if let inspected = configureSite { configureSite = nil; library.pluginToInspect = inspected }
+            if manageAfterPicker { manageAfterPicker = false; selectedTab = 3 }
+            else if let inspected = configureSite { configureSite = nil; library.pluginToInspect = inspected }
             else if let selected = pendingSite { pendingSite = nil; library.select(selected) }
         }) {
-            SourcePicker(sites: library.configuration?.sites ?? [], current: library.site?.key,
-                         updatingCatPaw: library.updatingCatPaw, inspect: { configureSite = $0 }) { pendingSite = $0 }
+            if library.showsCatPawSettings || library.usesCatPaw {
+                CatPawResourceSwitch(manage: { manageAfterPicker = true }, inspect: { configureSite = $0 },
+                                     select: { pendingSite = $0 }) {
+                    SourcePicker.status($0, updatingCatPaw: library.updatingCatPaw, origin: library.collection.active?.origin)
+                }
+            } else {
+                SourcePicker(sites: library.configuration?.sites ?? [], current: library.site?.key,
+                             updatingCatPaw: library.updatingCatPaw, inspect: { configureSite = $0 }) { pendingSite = $0 }
+            }
         }
         .sheet(item: $library.pluginToInspect) { site in
             if let panel = site.drivePanel {
                 NavigationStack {
-                    DriveCenter(panel: panel)
-                        .toolbar { Button("关闭") { library.pluginToInspect = nil } }
+                    Group {
+                        if panel == .configuration && library.showsCatPawSettings {
+                            CatPawSettingsDestination()
+                        } else { DriveCenter(panel: panel) }
+                    }.toolbar { Button("关闭") { library.pluginToInspect = nil } }
                 }
             } else if let action = site.localAction {
                 LocalSourceView(site: site, action: action)
@@ -423,7 +437,7 @@ struct RootView: View {
             } else {
                 Menu {
                     Button("配置中心") { selectedTab = 3 }
-                    Button("站源配置") { libraryShortcut = .settings }
+                    Button("本机网盘设置") { libraryShortcut = .settings }
                     Button("我的网盘") { libraryShortcut = .cloud }
                     Button("添加 Emby") { libraryShortcut = .emby }
                 } label: { sourceLabel("配置中心") }.accessibilityIdentifier("source-picker")
@@ -507,13 +521,13 @@ struct ConfigurationView: View {
                     }
                 }.disabled(library.importing)
                 Button("扫描二维码") { showScanner = true }
-                NavigationLink {
-                    DriveCenter(panel: .configuration)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("站源配置", systemImage: "slider.horizontal.3")
-                        Text("网盘授权与我的文件").font(.caption).foregroundStyle(.secondary)
-                    }
+                if library.showsCatPawSettings {
+                    NavigationLink { CatPawSettingsDestination() } label: {
+                        Label("猫源配置", systemImage: "slider.horizontal.3")
+                    }.accessibilityIdentifier("settings-catpaw")
+                }
+                NavigationLink { DriveCenter(panel: .configuration) } label: {
+                    Label("网盘授权与我的文件", systemImage: "icloud")
                 }.accessibilityIdentifier("configuration-drive-center")
                 if library.collection.active?.origin != nil { Button("配置二维码") { showQRCode = true } }
             }

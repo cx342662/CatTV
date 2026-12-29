@@ -46,6 +46,60 @@ enum CatPawAPI {
         return url
     }
 
+    // Android passes the module's ext as a string to /init. Restrict it to
+    // short profile identifiers and flat, non-credential catalog options.
+    // Reject an entire unsupported value instead of forwarding part of it.
+    private static let optionNames: Set<String> = [
+        "config", "mode", "type", "channel", "category", "area", "region", "lang",
+        "language", "year", "sort", "filter", "quality", "pageSize", "limit", "line"
+    ]
+
+    private static func profileValue(_ value: Any) -> Bool {
+        if let number = value as? NSNumber {
+            let n = number.doubleValue
+            return (0...9999).contains(n) && n.rounded() == n
+        }
+        guard let text = value as? String, text.utf8.count <= 48,
+              text.range(of: #"^(?:[0-9]{1,4}|\p{L}[\p{L}0-9_-]{0,15})\z"#, options: .regularExpression) != nil
+        else { return false }
+        let lower = text.lowercased()
+        return !["token", "secret", "bearer", "cookie", "auth", "pass", "key", "credential",
+                 "localhost", "script", "session", "eyj"].contains(where: { lower.contains($0) })
+            && lower.range(of: #"^[0-9a-f]{12,}$"#, options: .regularExpression) == nil
+    }
+
+    private static func initValue(_ input: Any?) -> String? {
+        guard var value = input else { return nil }
+        if let text = value as? String {
+            guard text.utf8.count <= 1024 else { return nil }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if profileValue(trimmed) { return trimmed }
+            guard trimmed.hasPrefix("{"),
+                  let decoded = try? JSONSerialization.jsonObject(with: Data(trimmed.utf8)) else { return nil }
+            value = decoded
+        }
+        if let options = value as? [String: Any] {
+            guard (1...12).contains(options.count),
+                  options.allSatisfy({ optionNames.contains($0.key) && profileValue($0.value) }) else { return nil }
+        } else if !profileValue(value) { return nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed]),
+              data.count <= 1024 else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func acceptsInit(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && CatPawDirectory.external(url) &&
+            declaredBase(url) && !settingsModule(url)
+    }
+
+    static func initializationExtension(_ site: SourceSite) -> String {
+        guard site.isCatPawServer, site.isCatPawDeclared,
+              case .object(let fields) = site.ext,
+              fields["initEndpoint"] == .string(site.api), case .string(let value)? = fields["initExt"],
+              let endpoint = URL(string: site.api), acceptsInit(endpoint) else { return "" }
+        return initValue(value) ?? ""
+    }
+
     // Local actions are identified by a reserved same-origin module, never
     // by site name. Do not forward the module's header or ext to a drive.
     static func localAction(_ row: [String: Any], origin: URL?) -> [String: Any]? {
@@ -64,7 +118,14 @@ enum CatPawAPI {
     }
 
     static func module(_ row: [String: Any], origin: URL?, flags: [String]?) -> [String: Any]? {
-        guard let origin, let id = row["key"] as? String, let url = endpoint(row, origin: origin) else { return nil }
+        guard let origin, let url = endpoint(row, origin: origin) else { return nil }
+        // A service may supply a module route and display name without a key.
+        // Use the validated same-origin route, not the name or array position.
+        var row = row
+        if row["key"] == nil || row["key"] is NSNull {
+            row["key"] = "catpaw.http." + url.path.split(separator: "/").joined(separator: "/")
+        }
+        guard let id = row["key"] as? String else { return nil }
         let key = ConfigurationImport.clean(id)
         guard !key.isEmpty else { return nil }
         if let action = localAction(row, origin: origin) { return action }
@@ -73,6 +134,20 @@ enum CatPawAPI {
         let utility = settings || (base(url) && module == "mypan")
         var runtime: [String: Any] = ["format":"catpaw-http"]
         let previous = row["ext"] as? [String: Any]
+        if acceptsInit(url), origin.user == nil, origin.password == nil {
+            // Reimporting a normalized manifest must not send the runtime
+            // metadata itself or move a previous profile to another module.
+            let input: Any?
+            if previous?["format"] as? String == "catpaw-http" {
+                input = previous?["initEndpoint"] as? String == url.absoluteString ? previous?["initExt"] : nil
+            } else {
+                input = row["ext"]
+            }
+            if let value = initValue(input) {
+                runtime["initExt"] = value
+                runtime["initEndpoint"] = url.absoluteString
+            }
+        }
         if let declared = row["vipFlags"] as? [String] ?? flags ?? previous?["vipFlags"] as? [String] {
             runtime["vipFlags"] = declared
         }
@@ -146,8 +221,11 @@ enum CatPawAPI {
             if let key = p["play"] {
                 route = "play"
                 body = ["id":key, "flag":p["flag"] ?? ""]
-                if case .object(let runtime) = site.ext, case .array(let flags) = runtime["vipFlags"] {
-                    body["vipFlags"] = flags.compactMap(\.text)
+                if site.isCatPawDeclared {
+                    body["vipFlags"] = [String]()
+                    if case .object(let runtime) = site.ext, case .array(let flags) = runtime["vipFlags"] {
+                        body["vipFlags"] = flags.compactMap(\.text)
+                    }
                 }
             } else if let id = p["ids"] {
                 route = "detail"
@@ -171,7 +249,7 @@ enum CatPawAPI {
             }
         } else {
             route = "init"
-            body["ext"] = ""
+            body["ext"] = initializationExtension(site)
         }
         var request = URLRequest(url: baseURL.appendingPathComponent(route), timeoutInterval: TimeInterval(site.timeout ?? 15))
         request.httpShouldHandleCookies = false

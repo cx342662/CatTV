@@ -34,8 +34,9 @@ final class SpotlightTests: XCTestCase {
         XCTAssertTrue(app.buttons["source-picker"].isHittable)
         capture(app, "chart-immersive-cold-start")
         app.buttons["source-picker"].tap()
-        let settings = app.descendants(matching: .any).matching(identifier: "catpaw-station-settings").firstMatch
+        let settings = app.descendants(matching: .any).matching(identifier: "local-drive-settings").firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "catpaw-station-settings").firstMatch.exists)
         settings.tap()
         XCTAssertTrue(app.buttons["pan-refresh"].waitForExistence(timeout: 12))
         capture(app, "station-configuration")
@@ -47,7 +48,7 @@ final class SpotlightTests: XCTestCase {
         XCTAssertTrue(app.buttons["pan-backup-save"].waitForExistence(timeout: 10))
         app.buttons["pan-tab-网盘登录"].tap()
         XCTAssertTrue(app.buttons["pan-refresh"].waitForExistence(timeout: 10))
-        app.navigationBars["站源配置"].buttons.element(boundBy: 0).tap()
+        app.navigationBars["本机网盘设置"].buttons.element(boundBy: 0).tap()
         let drives = app.buttons["shortcut-cloud"]
         XCTAssertTrue(drives.waitForExistence(timeout: 15), app.debugDescription)
         drives.tap()
@@ -276,5 +277,35 @@ final class SpotlightTests: XCTestCase {
         app.buttons["取消追剧"].tap()
         XCTAssertTrue(app.buttons["追剧"].waitForExistence(timeout: 15))
         verifyChartRelaunch(app, server: server)
+        verifyCatSettings(app, server: server)
+    }
+
+    private func verifyCatSettings(_ app: XCUIApplication, server: FixtureServer) {
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["nav-settings"].waitForExistence(timeout: 30))
+        app.buttons["nav-settings"].tap()
+        let field = app.textFields["配置地址"]
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap()
+        field.typeText(server.baseURL + "/cat/config")
+        app.buttons["导入配置"].tap()
+        let settings = app.descendants(matching: .any).matching(identifier: "settings-catpaw").firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 20))
+        app.buttons["nav-home"].tap()
+        XCTAssertTrue(app.buttons["source-picker"].waitForExistence(timeout: 15))
+        app.buttons["source-picker"].tap()
+        let entry = app.descendants(matching: .any).matching(identifier: "catpaw-station-settings").firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["catpaw-interfaces"].exists)
+        XCTAssertTrue(app.buttons["source-row-movies"].waitForExistence(timeout: 15))
+        capture(app, "catpaw-resource-switch")
+        entry.tap()
+        XCTAssertTrue(app.webViews.firstMatch.staticTexts["Fixture service settings"].waitForExistence(timeout: 25))
+        XCTAssertTrue(app.buttons["catpaw-settings-reload"].exists)
+        XCTAssertTrue(app.buttons["catpaw-settings-external"].exists)
+        app.buttons["catpaw-settings-back"].tap()
+        XCTAssertTrue(app.buttons["source-close"].waitForExistence(timeout: 10))
+        app.buttons["source-close"].tap()
     }
 }

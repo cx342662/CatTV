@@ -2,28 +2,52 @@ import CatTVCore
 import SwiftUI
 import WebKit
 
+/// Follow the active subscription, never a URL from a catalogue item or a
+/// previous account. A standalone index does not run a web service on iOS.
+struct CatPawSettingsDestination: View {
+    @EnvironmentObject private var library: LibraryModel
+
+    var body: some View {
+        Group {
+            switch library.catPawSettings {
+            case .web(let page) where library.showsCatPawSettings:
+                CatPawSettingsPage(url: page)
+            case .scriptIndex, .serviceWithoutPage:
+                DriveCenter(panel: .configuration)
+            default:
+                Text("当前接口未提供猫源配置。")
+            }
+        }
+        .toolbar(.visible, for: .navigationBar)
+    }
+}
+
 struct CatPawSettingsPage: View {
     let url: URL
 
     var body: some View {
         CatPawSettingsBrowser(url: url).id(url)
-            .navigationTitle("站源配置").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("配置中心").navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(true)
     }
 }
 
+@MainActor
 private struct CatPawSettingsBrowser: View {
     let url: URL
     @StateObject private var session = SettingsWebSession()
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Label((url.host ?? "") + (url.port.map { ":\($0)" } ?? ""), systemImage: "globe")
-                    .font(.footnote).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                Button { session.open(url) } label: { Image(systemName: "arrow.clockwise") }
-                    .accessibilityLabel("重新加载站源配置")
-            }.padding(.horizontal).padding(.vertical, 10)
+            ViewThatFits(in: .horizontal) {
+                HStack { controls }
+                VStack { controls }
+            }.buttonStyle(.bordered).padding(.top, 8)
+            Label((url.host ?? "") + (url.port.map { ":\($0)" } ?? ""), systemImage: "globe")
+                .font(.footnote).lineLimit(1).truncationMode(.middle)
+                .padding(.horizontal).padding(.vertical, 8)
             Divider()
             if let issue = session.issue {
                 Text(issue).font(.footnote).foregroundStyle(.secondary).padding(10)
@@ -35,6 +59,15 @@ private struct CatPawSettingsBrowser: View {
         }
         .onAppear { session.open(url) }
         .onDisappear { session.stop() }
+    }
+
+    @ViewBuilder private var controls: some View {
+        Button("返回") { dismiss() }.accessibilityIdentifier("catpaw-settings-back")
+        Button("重新加载") { session.open(url) }.accessibilityIdentifier("catpaw-settings-reload")
+        Button("浏览器打开") {
+            // Never pass along a login redirect, fragment, cookies or request headers.
+            if CatPawWebSettings.allows(url, from: url) { openURL(url) }
+        }.accessibilityIdentifier("catpaw-settings-external")
     }
 }
 
