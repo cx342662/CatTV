@@ -58,4 +58,45 @@ final class CatPawFeedBindingTests: XCTestCase {
             XCTAssertTrue(CatPawFeedBinding.matches(in: changed, verified: [url]).isEmpty)
         }
     }
+
+    private var conditional: String {
+        script.replacingOccurrences(of: "https://", with: "http://")
+            .replacingOccurrences(of: "return await query(`?ac=detail&t=${id}&pg=1`)", with:
+                "const base=id?`?ac=detail&t=${encodeURIComponent(id)}&pg=${page}`:`?ac=detail&pg=${page}`, result=await query(base);return result")
+    }
+
+    func testConditionalCategoryIsBoundOnlyToTheVerifiedTLSCollector() throws {
+        let endpoint = try XCTUnwrap(URL(string: address))
+        XCTAssertEqual(CatPawFeedBinding.matches(in: conditional, verified: [endpoint]), ["animemodu": endpoint])
+        for (fragment, changed) in [("query(base)", "query(other)"), ("query(base)", "unrelated(base)"),
+                                    ("encodeURIComponent(id)", "encodeURIComponent(other)"),
+                                    ("?ac=detail&pg=${page}", "?ac=detail&pg=${other}")] {
+            let invalid = conditional.replacingOccurrences(of: fragment, with: changed)
+            XCTAssertNotEqual(conditional, invalid)
+            XCTAssertTrue(CatPawFeedBinding.matches(in: invalid, verified: [endpoint]).isEmpty, fragment)
+        }
+        let other = try XCTUnwrap(URL(string: "https://other.invalid/api.php/provide/vod"))
+        XCTAssertTrue(CatPawFeedBinding.matches(in: conditional, verified: [other]).isEmpty)
+    }
+
+    func testConditionalCollectorPreservesRegisteredNameAfterRealResponseCheck() async throws {
+        let source = try XCTUnwrap(URL(string: "https://source.invalid/cat/index.js"))
+        let code = conditional + #";const registry=[anime()];const urls=['/spider/','/config'];"#
+        let input = Data(code.utf8)
+        let catalog = try await CatPawDirectory.resolve(source, input: input) { url, _ in
+            XCTAssertEqual(url.absoluteString, "https://catalog.invalid/api.php/provide/vod?ac=detail&pg=1")
+            return Data(#"{"list":[{"vod_id":"1","vod_name":"Test","vod_play_from":"video","vod_play_url":"1$https://media.invalid/test.mp4"}]}"#.utf8)
+        }
+        let sites = try SourceConfiguration.decode(catalog.configurationData()).sites
+        XCTAssertEqual(sites.map(\.name), ["测试动漫"])
+        XCTAssertTrue(sites.first?.isDirectoryFeed == true)
+        XCTAssertTrue(sites.first?.isCatPawDeclared == true)
+        let blocked = try await CatPawDirectory.resolve(source, input: input) { url, _ in
+            XCTAssertEqual(url.scheme, "https")
+            throw URLError(.secureConnectionFailed)
+        }
+        let unavailable = try SourceConfiguration.decode(blocked.configurationData()).sites
+        XCTAssertEqual(unavailable.map(\.name), ["测试动漫"])
+        XCTAssertFalse(try XCTUnwrap(unavailable.first).canLoadCatalog)
+    }
 }

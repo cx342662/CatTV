@@ -153,7 +153,8 @@ final class CatPawServiceTests: XCTestCase {
         let site = try XCTUnwrap(imported(#"{"sites":[{"key":"a","api":"/spider/name/3"}]}"#).first)
         let repository = CatalogRepository(directoryReader: { request in
             switch request.url?.lastPathComponent {
-            case "init","homeVod": throw SourceError.httpStatus(404)
+            case "init": throw SourceError.httpStatus(404)
+            case "homeVod": throw SourceError.httpStatus(405)
             case "home": return Data(#"{"class":[{"type_id":"tv","type_name":"Shows"}]}"#.utf8)
             case "homeVideo": return Data(#"{"list":[{"vod_id":"1","vod_name":"Program"}]}"#.utf8)
             default: throw SourceError.invalidURL
@@ -174,6 +175,74 @@ final class CatPawServiceTests: XCTestCase {
             } catch SourceError.httpStatus(let code) {
                 XCTAssertEqual(code, status)
             }
+        }
+    }
+
+    func testUnavailableRecommendationsPreserveCategoriesAndFilters() async throws {
+        let site = try XCTUnwrap(imported(#"{"sites":[{"key":"a","api":"/spider/name/3"}]}"#).first)
+        let home = Data(#"{"class":[{"type_id":"tv","type_name":"Shows"}],"filters":{"tv":[{"key":"year","name":"Year","value":[{"n":"All","v":"all"}]}]}}"#.utf8)
+        enum Failure: CaseIterable, Equatable, Sendable { case unsupported, timeout, html, unavailable }
+        for failure in Failure.allCases {
+            let repository = CatalogRepository(directoryReader: { request in
+                switch request.url?.lastPathComponent {
+                case "init": return Data("{}".utf8)
+                case "home": return home
+                case "homeVod":
+                    switch failure {
+                    case .unsupported: throw SourceError.httpStatus(404)
+                    case .timeout: throw URLError(.timedOut)
+                    case .html: return Data("<html>Maintenance</html>".utf8)
+                    case .unavailable: throw SourceError.httpStatus(503)
+                    }
+                case "homeVideo":
+                    XCTAssertEqual(failure, .unsupported)
+                    throw SourceError.httpStatus(405)
+                case "category":
+                    return Data(#"{"list":[{"vod_id":"show1","vod_name":"Example"}]}"#.utf8)
+                default: throw SourceError.invalidURL
+                }
+            })
+            let page = try await repository.request(site: site, query: CatalogQuery())
+            let category = try XCTUnwrap(page.categories.first)
+            XCTAssertTrue(page.videos.isEmpty)
+            XCTAssertEqual(category.id, "tv")
+            XCTAssertEqual(page.filters[category.id]?.first?.key, "year")
+            let next = try await repository.request(site: site, query: CatalogQuery(category: category.id))
+            XCTAssertEqual(next.videos.first?.id, "show1")
+        }
+    }
+
+    func testOptionalRecommendationsDoNotMaskRejectionCancellationOrMissingHome() async throws {
+        let site = try XCTUnwrap(imported(#"{"sites":[{"key":"a","api":"/spider/name/3"}]}"#).first)
+        enum Failure: CaseIterable, Equatable, Sendable { case denied, rejected, cancelled, noCategories, homeUnavailable }
+        for failure in Failure.allCases {
+            let repository = CatalogRepository(directoryReader: { request in
+                switch request.url?.lastPathComponent {
+                case "init": return Data("{}".utf8)
+                case "home":
+                    if failure == .homeUnavailable { throw SourceError.httpStatus(503) }
+                    if failure == .noCategories { return Data(#"{"list":[]}"#.utf8) }
+                    return Data(#"{"class":[{"type_id":"tv","type_name":"Shows"}]}"#.utf8)
+                case "homeVod":
+                    switch failure {
+                    case .denied: throw SourceError.httpStatus(403)
+                    case .rejected: return Data(#"{"success":false}"#.utf8)
+                    case .cancelled: throw CancellationError()
+                    case .noCategories: throw URLError(.timedOut)
+                    case .homeUnavailable: XCTFail("A failed /home must not start optional requests")
+                    }
+                default: XCTFail("Never retry a denied or interrupted request")
+                }
+                throw SourceError.invalidURL
+            })
+            do {
+                _ = try await repository.request(site: site, query: CatalogQuery())
+                XCTFail("Expected the original failure")
+            } catch SourceError.httpStatus(403) { XCTAssertEqual(failure, .denied) }
+            catch SourceError.invalidConfiguration { XCTAssertEqual(failure, .rejected) }
+            catch is CancellationError { XCTAssertEqual(failure, .cancelled) }
+            catch let error as URLError where error.code == .timedOut { XCTAssertEqual(failure, .noCategories) }
+            catch SourceError.httpStatus(503) { XCTAssertEqual(failure, .homeUnavailable) }
         }
     }
 

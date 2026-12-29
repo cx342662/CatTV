@@ -806,7 +806,7 @@ public actor PlaybackResolver {
             trace?.set("返回结构", "网页 " + String(data.count) + " B")
             try Task.checkCancellation()
             do {
-                let result = try CatPawPlayer.decode(data, page: page, trace: trace)
+                let result = try CatPawPlayer.decode(data, page: page, kind: site.catPawKind, trace: trace)
                 trace?.mark("网页匹配本集公开直链")
                 return result
             } catch let request as DrivePlaybackRequest {

@@ -381,8 +381,10 @@ private struct StationHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(library.showsCatPawSettings ? "配置中心" : "本机配置").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            Text("CatTV 本机配置 · \(library.configuration?.sites.count ?? 0) 个站点")
-                .font(.subheadline).foregroundStyle(.secondary)
+            if !library.usesCatPaw {
+                Text("CatTV 本机配置 · \(library.configuration?.sites.count ?? 0) 个站点")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
             if library.catPawSettings == .scriptIndex {
                 if let status = library.catPawStatus {
                     Text(status).font(.subheadline).accessibilityIdentifier("catpaw-catalog-counts")

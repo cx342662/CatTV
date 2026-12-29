@@ -20,12 +20,13 @@ final class FeatureRoutes: ObservableObject {
         selected = result
     }
 
-    func find(_ item: Video, source: SourceSite? = nil, library: LibraryModel, playback: PlaybackModel, episodesOnly: Bool = false) async {
+    func find(_ item: Video, source: SourceSite? = nil, library: LibraryModel, playback: PlaybackModel,
+              episodesOnly: Bool = false, excluding key: String? = nil) async {
         let token = attempt
         guard completed != token else { return }
         let document = library.collection.active
         let companion = library.companionProfile
-        total = library.matchTargets(episodesOnly: episodesOnly).count
+        total = library.matchTargets(episodesOnly: episodesOnly, excluding: key).count
         checked = 0
         failures = 0
         searching = true
@@ -42,8 +43,8 @@ final class FeatureRoutes: ObservableObject {
             await library.waitForCatPaw()
             try Task.checkCancellation()
             guard attempt == token, library.sameSubscription(as: document, companion: companion) else { return }
-            total = library.matchTargets(episodesOnly: episodesOnly).count
-            _ = try await library.matchingSources(target, episodesOnly: episodesOnly) { [weak self] result in
+            total = library.matchTargets(episodesOnly: episodesOnly, excluding: key).count
+            _ = try await library.matchingSources(target, episodesOnly: episodesOnly, excluding: key) { [weak self] result in
                 guard let self, !Task.isCancelled, self.attempt == token else { return }
                 self.checked += 1
                 self.total = max(self.total, self.checked)
@@ -89,7 +90,7 @@ struct DetailView: View {
     var body: some View {
         if source?.isDouban == true || source?.isIndexSource == true || (source?.isWidgetFeed == true && summary.lines.isEmpty) {
             FeatureResults(item: summary, chart: source, routes: routes)
-        } else if let source, source.isDirectoryFeed || source.catPawHasEpisodes {
+        } else if let source, source.isCatPawCatalog {
             DirectoryFeature(summary: summary, source: source, routes: routes)
         } else {
             VideoDetails(summary: summary, source: source)
@@ -105,34 +106,71 @@ private struct DirectoryFeature: View {
     @State private var detail: Video?
     @State private var message: String?
     @State private var revision = 0
+    @State private var lookElsewhere = false
+
+    private func retryOriginal() {
+        routes.retry()
+        detail = nil
+        message = nil
+        lookElsewhere = false
+        revision += 1
+    }
 
     var body: some View {
         Group {
-            if let detail {
-                if detail.firstFeature != nil {
+            if lookElsewhere {
+                FeatureResults(item: detail ?? summary, chart: source, routes: routes, retryOriginal: retryOriginal)
+            } else if let detail {
+                if detail.firstFeature != nil, detail.cloudShares.isEmpty, source.isDirectoryFeed || source.catPawHasEpisodes {
                     EditionDetail(item: detail, site: source, routes: routes)
                 } else {
-                    VideoDetails(summary: detail, source: source)
+                    // The detail request already completed. A second request
+                    // could replace valid shares or one-use episode addresses.
+                    VideoDetails(summary: detail, source: source, matched: true)
                 }
             } else if let message {
                 VStack(spacing: 14) {
                     Text(message).foregroundStyle(.secondary)
-                    Button("重新加载选集") { revision += 1 }
+                    Button("重新加载选集") { retryOriginal() }
                 }.padding()
             } else {
                 ProgressView("正在获取选集")
             }
         }.task(id: revision) {
-            guard detail == nil else { return }
+            guard detail == nil, !lookElsewhere else { return }
             message = nil
+            let document = library.collection.active
+            let companion = library.companionProfile
             do {
                 let result = try await library.detail(summary, source: source)
                 try Task.checkCancellation()
-                detail = result.firstFeature == nil && summary.firstFeature != nil ? summary : result
+                guard library.sameSubscription(as: document, companion: companion) else {
+                    message = "接口已切换，请返回重新选片。"
+                    return
+                }
+                if result.firstFeature == nil, result.cloudShares.isEmpty, summary.firstFeature != nil {
+                    detail = summary
+                } else {
+                    detail = result
+                }
             } catch {
                 guard !Task.isCancelled else { return }
-                if summary.firstFeature != nil { detail = summary }
-                else { message = error.localizedDescription }
+                guard !(error is CancellationError), library.sameSubscription(as: document, companion: companion) else {
+                    message = "接口已切换，请返回重新选片。"
+                    return
+                }
+                if summary.hasDirectoryOptions { detail = summary }
+                else {
+                    message = error.localizedDescription
+                    if case SourceError.httpStatus(let code) = error, [401, 403].contains(code) { return }
+                }
+            }
+            // Reuse exact-title/year verification and the user's existing
+            // search scope. Keep original shares, previews and manual choices.
+            let target = detail ?? summary
+            if !target.hasDirectoryOptions, !target.name.isEmpty,
+               !library.matchTargets(episodesOnly: false, excluding: source.key).isEmpty {
+                lookElsewhere = true
             }
         }
     }

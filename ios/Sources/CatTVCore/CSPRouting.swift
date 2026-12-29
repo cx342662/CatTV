@@ -53,9 +53,12 @@ public extension SourceSite {
                 guard value != "wexappv7" else { return nil }
                 return Self.directoryModule(Self.cspModule(value))
             }
-            return Self.appV7Modules[module] ?? Self.directoryModule(module)
+            return Self.directoryModule(module)
         }
-        if api.hasPrefix("catpaw:"), isCatPawDirectory || isCatPawModule { return String(api.dropFirst(7)).lowercased() }
+        if api.hasPrefix("catpaw:"), isCatPawDirectory || isCatPawModule {
+            let module = String(api.dropFirst(7)).lowercased()
+            return Self.appV7Modules[module] ?? module
+        }
         guard isCSP else { return nil }
         var value = String(api.dropFirst(4)).lowercased()
         if value.hasSuffix("guard") { value.removeLast(5) }
@@ -73,6 +76,9 @@ public extension SourceSite {
     }
 
     static func directoryModule(_ value: String) -> String {
+        // A service may publish /spider/csp_AppV7DsxGuard/3 or the short
+        // /spider/AppV7Dsx/3. Resolve only the six known config codes.
+        if let canonical = appV7Modules[value] { return canonical }
         switch value {
         case "qiwei", "aiqwmkv": return "qwmkv"
         case "panku": return "pianku"
@@ -114,10 +120,14 @@ public enum CSPRouting {
         let counts = Dictionary(grouping: sources.filter(\.supportsEndpointBinding), by: { $0.moduleKey ?? "" })
         var result = [CSPMatch]()
         for site in sources where site.supportsEndpointBinding {
+            // An exact key/name match cannot disambiguate AppV7 services.
+            let api = site.api.lowercased()
+            let appV7 = api == "csp_wexappv7guard" || api == "csp_wexappv7" ||
+                SourceSite.appV7Modules.values.contains(site.moduleKey ?? "")
             if let options = keys[site.key], options.count == 1, let remote = options.first,
                remote.name == site.name,
                 !site.isCatPawModule || site.moduleKey == remote.moduleKey,
-               !remote.isCatPawServer || site.api.lowercased() != "csp_wexappv7guard" ||
+               !remote.isCatPawServer || !appV7 ||
                    (site.moduleKey != nil && site.moduleKey == remote.moduleKey) {
                 result.append(CSPMatch(source: site, target: remote))
                 continue

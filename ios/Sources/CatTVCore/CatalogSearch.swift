@@ -40,6 +40,13 @@ public struct SearchSourceResult: Identifiable, Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // Search cards may carry "第1集$null" until the detail request fills in
+    // the episodes. A real trailer alone still must not qualify for playback.
+    private func canCheckEdition(_ video: Video) -> Bool {
+        if site.isCatPawCatalog ? !video.hasDirectoryOptions : video.lines.isEmpty { return true }
+        return video.firstFeature != nil || !video.cloudShares.isEmpty
+    }
+
     public func editions(for item: Video) -> [Video] {
         guard !site.isDouban, !site.isWidgetFeed else { return [] }
         func base(_ text: String) -> String {
@@ -57,7 +64,7 @@ public struct SearchSourceResult: Identifiable, Sendable {
         return videos.filter { video in
             guard !video.id.isEmpty, base(video.name) == name else { return false }
             if let a = year(video.year), let b = year(item.year), a != b { return false }
-            guard video.lines.isEmpty || video.firstFeature != nil || !video.cloudShares.isEmpty else { return false }
+            guard canCheckEdition(video) else { return false }
             return seen.insert(video.id).inserted
         }
     }
@@ -129,7 +136,7 @@ public struct SearchSourceResult: Identifiable, Sendable {
         let matches = videos.filter { result in
             guard normalized(result.name) == title else { return false }
             if let a = year(result.year), let b = year(item.year), a != b { return false }
-            return result.lines.isEmpty || result.firstFeature != nil || !result.cloudShares.isEmpty
+            return canCheckEdition(result)
         }
         if let target = year(item.year) {
             let exact = matches.filter { year($0.year) == target }

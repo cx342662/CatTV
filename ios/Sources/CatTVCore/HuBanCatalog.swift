@@ -32,6 +32,7 @@ struct HuBanCatalog {
     let home: URL
     var kind: CatPawSite? = nil
     var moduleRoutes = false
+    private static let fengYeLabels: Set<String> = ["qq", "youku", "bli", "duanju"]
 
     static func home(_ raw: String) -> URL? {
         let value = ConfigurationImport.clean(raw)
@@ -127,6 +128,8 @@ struct HuBanCatalog {
             default:
                 target = localURL("/index.php/vod/search/page/\(page)/wd/\(encoded).html")
             }
+        } else if let category = parameters["t"], kind == .wexfengye4k, Self.fengYeLabels.contains(category) {
+            target = localURL(page == 1 ? "/label/\(category).html" : "/label/\(category)/page/\(page).html")
         } else if let category = parameters["t"] {
             guard category.range(of: #"\A[0-9]{1,6}\z"#, options: .regularExpression) != nil else { throw SourceError.invalidURL }
             if kind == .qwmkv {
@@ -156,7 +159,7 @@ struct HuBanCatalog {
         return request
     }
 
-    private func categories(_ document: Document) throws -> [[String: String]] {
+    private func categories(_ document: Document, page: URL) throws -> [[String: String]] {
         var seen = Set<String>()
         var result = [[String: String]]()
         let pattern: String
@@ -168,13 +171,18 @@ struct HuBanCatalog {
         default: pattern = #"\A/(?:index\.php/)?(?:vod/(?:show|type)/id/|vodtype/)[0-9]{1,6}(?:\.html)?/?\z"#
         }
         for anchor in try document.select("a[href]").array().prefix(500) {
-            guard let path = localURL(try anchor.attr("href"))?.path,
-                  path.range(of: pattern, options: .regularExpression) != nil,
-                  let value = path.split(separator: "/").last?.split(separator: ".").first else { continue }
-            let id = value.prefix(while: { $0.isNumber })
+            guard let link = try anchorURL(anchor, relativeTo: page), link.query == nil,
+                  let value = link.path.split(separator: "/").last?.split(separator: ".").first else { continue }
+            let id: String
+            if kind == .wexfengye4k, link.path == "/label/\(value).html", Self.fengYeLabels.contains(String(value)) {
+                id = String(value)
+            } else {
+                guard link.path.range(of: pattern, options: .regularExpression) != nil else { continue }
+                id = String(value.prefix(while: { $0.isNumber }))
+            }
             let name = try anchor.text()
-            guard !name.isEmpty, name.count < 24, seen.insert(String(id)).inserted else { continue }
-            result.append(["type_id": String(id), "type_name": name])
+            guard !name.isEmpty, name.count < 24, seen.insert(id).inserted else { continue }
+            result.append(["type_id": id, "type_name": name])
         }
         return result
     }
@@ -212,7 +220,7 @@ struct HuBanCatalog {
         return nil
     }
 
-    private func cards(_ doc: Document) throws -> [[String: String]] {
+    private func cards(_ doc: Document, page: URL) throws -> [[String: String]] {
         let useAnchors = kind == .jutou || kind == .pan123ziyuan || kind == .leijing || moduleRoutes
             || kind?.hasPublicCatalog == true || kind == .woniu4k || kind == .wexfengye4k
         var selector = useAnchors ? "a[href]" : ".module-item, .module-search-item, .module-card-item, .module-item-pic, .vod-item, .stui-vodlist__box, .myui-vodlist__box"
@@ -227,7 +235,7 @@ struct HuBanCatalog {
             let anchors = try node.tagName() == "a" ? [node] : node.select("a[href]").array()
             var match: (Element, URL)?
             for anchor in anchors {
-                guard let link = try anchorURL(anchor, relativeTo: home),
+                guard let link = try anchorURL(anchor, relativeTo: page),
                       let url = detailURL(link.absoluteString) else { continue }
                 match = (anchor, url)
                 break
@@ -236,14 +244,15 @@ struct HuBanCatalog {
             if let index = indices[url] {
                 // Some lists split the title and poster across two anchors.
                 if rows[index]["vod_pic"] == "", let image = try node.select("img").first(),
-                   let address = try poster(image, base: home) { rows[index]["vod_pic"] = address }
+                   let address = try poster(image, base: page) { rows[index]["vod_pic"] = address }
                 continue
             }
             let image = try node.select("img").first()
+            let spanTitle = kind == .wexfengye4k ? try anchor.select("span").first()?.text() : nil
             let names = try [anchor.attr("title"), image?.attr("alt") ?? "",
                              node.select(".module-card-item-title, .module-item-title, .module-poster-item-title, .vod-title, .video-title, .video-info-header h3, h3 a").first()?.text() ?? "",
-                             anchor.text()]
-            let imageAddress = try image.flatMap { try poster($0, base: home) }
+                             spanTitle ?? "", anchor.text()]
+            let imageAddress = try image.flatMap { try poster($0, base: page) }
             guard let name = names.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty && $0.count < 250 }) else {
                 if pendingPictures[url] == nil { pendingPictures[url] = imageAddress }
                 continue
@@ -312,12 +321,16 @@ struct HuBanCatalog {
 
     private func detail(_ doc: Document, address: String) throws -> [String: String] {
         guard let url = detailURL(address) else { throw SourceError.invalidURL }
-        let heading = try doc.select(".module-info-heading h1, .video-info-header h1, h1").first()
-            ?? doc.select(".slide-info-title").first()
+        let slide = try doc.select(".slide-info-title").first()
+        let standard = try doc.select(".module-info-heading h1, .video-info-header h1, h1").first()
+        let heading = kind == .wexfengye4k ? (slide ?? standard) : (standard ?? slide)
         let ownTitle = try heading?.ownText() ?? ""
         let fullTitle = try heading?.text() ?? ""
         let title = cleanTitle(kind?.episodePages == true && !ownTitle.isEmpty ? ownTitle : fullTitle)
-        let intro = try doc.select(".module-info-introduction-content, .video-info-content, .movie-introduce").first()?.text() ?? ""
+        var intro = try doc.select(".module-info-introduction-content, .video-info-content, .movie-introduce").first()?.text() ?? ""
+        if kind == .wexfengye4k, let text = try doc.select("#height_limit").first()?.text(), !text.isEmpty {
+            intro = text.replacingOccurrences(of: #"^简介[:：]?\s*"#, with: "", options: .regularExpression)
+        }
         // A drive directory can also advertise public episode pages. Keep both.
         let groups: [(String, String)] = kind == nil ? [] : try episodeGroups(doc, detail: url)
         var shares: [CloudShare] = []
@@ -388,13 +401,16 @@ struct HuBanCatalog {
         }
         let html = try LiveCatalog.decodeText(data)
         let doc = try SwiftSoup.parse(html)
+        // Resolve relative links against the requested route. A nested
+        // /index.php/vod/... search path is different from the site's root.
+        guard let page = try request(parameters).url else { throw SourceError.invalidURL }
         let number = min(1000, max(1, Int(parameters["pg"] ?? "") ?? 1))
         let rows: [[String: String]]
         var more = false
         if let id = parameters["ids"] {
             rows = [try detail(doc, address: id)]
         } else {
-            rows = try cards(doc)
+            rows = try cards(doc, page: page)
             if parameters["wd"] == nil && parameters["t"] == nil {
                 let heading = try doc.select("title, header .logo, .brand, .logo a").text()
                 let logo = try doc.select(".logo img").first()?.attr("alt") ?? ""
@@ -405,14 +421,18 @@ struct HuBanCatalog {
                 } else if rows.isEmpty {
                     throw SourceError.invalidConfiguration("猫源页面没有返回有效片单。")
                 }
-            } else if !rows.isEmpty {
+            } else if !rows.isEmpty, number < 1000 {
                 var next = parameters
                 next["pg"] = String(number + 1)
-                let nextPage = number < 1000 ? try request(next).url : nil
+                let nextPage = try request(next).url
                 more = try doc.select("a[href]").array().contains { node in
-                    guard let link = try anchorURL(node, relativeTo: home), link.query == nil else { return false }
-                    let path = link.path
+                    guard let nextPage, nextPage != page,
+                          let link = try anchorURL(node, relativeTo: page) else { return false }
+                    // Some providers encode the entire next-page route in
+                    // the query. Only accept the exact request we would send.
                     if link == nextPage { return true }
+                    guard link.query == nil, nextPage.query == nil else { return false }
+                    let path = link.path
                     if kind == .qwmkv, let id = parameters["t"] { return path == "/vt/\(id)-\(number + 1).html" }
                     if kind == .woniu4k {
                         if let id = parameters["t"] { return path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "vodtype/\(id)-\(number + 1)" }
@@ -423,7 +443,7 @@ struct HuBanCatalog {
                 }
             }
         }
-        let result: [String: Any] = ["list": rows, "class": try categories(doc), "page": number, "pagecount": more ? number + 1 : number]
+        let result: [String: Any] = ["list": rows, "class": try categories(doc, page: page), "page": number, "pagecount": more ? number + 1 : number]
         return try JSONDecoder().decode(CatalogResponse.self, from: JSONSerialization.data(withJSONObject: result))
     }
 }

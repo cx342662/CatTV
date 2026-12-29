@@ -3,6 +3,52 @@ import CatTVCore
 @testable import CatTV
 
 final class CatPawUpgradeTests: XCTestCase {
+    func testDirectoryRecoveryDistinguishesPlaceholdersFromManualChoices() throws {
+        func video(_ address: String) throws -> Video {
+            let fields = ["vod_id": "a", "vod_name": "Series", "vod_play_url": address]
+            return try JSONDecoder().decode(Video.self, from: JSONSerialization.data(withJSONObject: fields))
+        }
+        for address in ["", "#", "正片$", "第1集$ NULL #第2集$undefined", "HD$about:blank$$$#"] {
+            XCTAssertFalse(try video(address).hasDirectoryOptions, address)
+        }
+        for address in ["预告$https://media.invalid/trailer.mp4", "第1集$null#第2集$opaque-id",
+                        "分享$https://pan.quark.cn/s/123456789abc"] {
+            XCTAssertTrue(try video(address).hasDirectoryOptions, address)
+        }
+    }
+
+    @MainActor
+    func testEmptyDetailRecoveryExcludesFailedSiteAndRejectsWrongYear() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let raw = #"""
+        {"catpawSchema":9,"sites":[
+            {"key":"catpaw.guazi","type":3,"api":"catpaw:guazi","catpawDeclared":true,"ext":{"catpawHomes":["https://failed.invalid/"]}},
+            {"key":"catpaw.feed.other.invalid","type":1,"api":"https://other.invalid/api.php/provide/vod","catpawDeclared":true},
+            {"key":"disabled","type":1,"api":"https://disabled.invalid/api","catpawDeclared":true,"searchable":0}
+        ]}
+        """#
+        _ = try saveIndex(raw, at: file)
+        let repository = CatalogRepository(directoryReader: { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.host, "other.invalid")
+            let params = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            if params.contains(where: { $0.name == "wd" && $0.value == "Series" }) {
+                return Data(#"{"list":[{"vod_id":"wrong","vod_name":"Series","vod_year":"2001"},{"vod_id":"right","vod_name":"Series","vod_year":"2025","vod_play_url":"EP1$null"}]}"#.utf8)
+            }
+            XCTAssertTrue(params.contains(where: { $0.name == "ids" && $0.value == "right" }))
+            return Data(#"{"list":[{"vod_id":"right","vod_name":"Series","vod_year":"2025","vod_play_from":"HD","vod_play_url":"EP1$https://media.invalid/one.mp4"}]}"#.utf8)
+        })
+        let model = LibraryModel(storage: file, catalog: repository)
+        let item = try JSONDecoder().decode(Video.self, from: Data(#"{"vod_id":"old","vod_name":"Series","vod_year":"2025"}"#.utf8))
+        let routes = FeatureRoutes()
+        await routes.find(item, source: model.site, library: model, playback: PlaybackModel(), excluding: "catpaw.guazi")
+        XCTAssertEqual(routes.total, 1)
+        XCTAssertEqual(routes.choices.map(\.id), ["catpaw.feed.other.invalid"])
+        XCTAssertEqual(routes.selected?.videos.map(\.id), ["right"])
+        XCTAssertEqual(model.site?.key, "catpaw.guazi")
+    }
+
     private func saveIndex(_ raw: String, at file: URL) throws -> ConfigurationDocument {
         let origin = try XCTUnwrap(URL(string: "https://source.invalid/index.js.md5"))
         let doc = try ConfigurationDocument(name: "Catalog", origin: origin, data: Data(raw.utf8))

@@ -22,6 +22,7 @@ struct CatPawResourceSwitch: View {
     @State private var scope = Scope.all
     @State private var query = ""
     @State private var onlyReturned = false
+    @State private var checkedKeys = Set<String>()
     @State private var confirm = false
 
     private enum Destination: Hashable { case settings, subscriptions, plugins }
@@ -48,8 +49,15 @@ struct CatPawResourceSwitch: View {
         }
     }
 
+    private var filtered: [SourceSite] {
+        sites.filter { site in
+            if onlyReturned && check.results[site.key]?.returnedItems != true { return false }
+            return index.matches(site, query: query)
+        }
+    }
+
     private var testable: [SourceSite] {
-        sites.filter {
+        filtered.filter {
             includes($0, in: scope) && $0.drivePanel == nil && !$0.isCompanion && ($0.canLoadCatalog || $0.nativePlugin)
         }
     }
@@ -75,7 +83,12 @@ struct CatPawResourceSwitch: View {
                     }
                 }
                 .confirmationDialog("检查当前范围的站点首页？", isPresented: $confirm, titleVisibility: .visible) {
-                    Button("开始检查") { onlyReturned = false; check.start(testable) }
+                    Button("开始检查") {
+                        let targets = testable
+                        checkedKeys = Set(targets.map(\.key))
+                        onlyReturned = false
+                        check.start(targets)
+                    }
                     Button("取消", role: .cancel) {}
                 } message: {
                     Text("只访问能独立读取的站点。耗时指首页请求，不代表影片能播放。")
@@ -104,15 +117,13 @@ struct CatPawResourceSwitch: View {
 
     private func resetChecks() {
         check.reset()
+        checkedKeys.removeAll()
         onlyReturned = false
     }
 
     private var picker: some View {
-        let filtered = sites.filter { site in
-            if onlyReturned && check.results[site.key]?.returnedItems != true { return false }
-            return index.matches(site, query: query)
-        }
-        let shown = filtered.filter { includes($0, in: scope) }
+        let candidates = filtered
+        let shown = candidates.filter { includes($0, in: scope) }
         return VStack(spacing: 0) {
             Text("选择首页").font(.headline.bold())
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -126,7 +137,7 @@ struct CatPawResourceSwitch: View {
             }.pickerStyle(.segmented).padding(.horizontal, 4)
                 .accessibilityIdentifier("catpaw-tabs")
             search.padding(.top, 22).padding(.bottom, 12)
-            filters(filtered)
+            filters(candidates)
             ScrollView {
                 VStack(alignment: .leading, spacing: 9) {
                     progress
@@ -228,7 +239,7 @@ struct CatPawResourceSwitch: View {
                 }
                 Button(check.busy ? "停止检查" : "检查站点首页") {
                     if check.busy { check.cancel() } else { confirm = true }
-                }.disabled(testable.isEmpty || library.updatingCatPaw).accessibilityIdentifier("catpaw-check")
+                }.disabled(!check.busy && (testable.isEmpty || library.updatingCatPaw)).accessibilityIdentifier("catpaw-check")
                 if library.catPawURL != nil {
                     Button("更新猫源目录") { library.refreshCatPaw() }
                         .disabled(library.updatingCatPaw || library.importing)
@@ -306,7 +317,7 @@ struct CatPawResourceSwitch: View {
             if result.returnedItems, let ms = check.durations[site.key] { return "首页 \(ms) ms" }
             return result.label
         }
-        if check.busy && site.drivePanel == nil && !site.isCompanion && (site.canLoadCatalog || site.nativePlugin) {
+        if check.busy && checkedKeys.contains(site.key) {
             return "检查中"
         }
         return status(site)

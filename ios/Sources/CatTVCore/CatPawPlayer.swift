@@ -42,7 +42,7 @@ enum CatPawPlayer {
         return request
     }
 
-    private static func media(_ raw: String, page: URL) -> ResolvedPlayback? {
+    private static func media(_ raw: String, page: URL, referer: URL? = nil) -> ResolvedPlayback? {
         guard let parsed = try? MediaAddress.marked(raw) else { return nil }
         let parts = parsed.address.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
         guard let address = parts.first, !address.isEmpty, address.utf8.count <= 2048, !address.contains("\\"),
@@ -50,7 +50,7 @@ enum CatPawPlayer {
               !PlaybackLine.isPreview(url.lastPathComponent) else { return nil }
         if url.pathExtension.isEmpty, !address.hasPrefix("/"),
            !address.lowercased().hasPrefix("https://"), !address.lowercased().hasPrefix("http://") { return nil }
-        var headers = ["Referer": page.absoluteString, "User-Agent": "CatTV/0.1.0 (iOS)"]
+        var headers = ["Referer": (referer ?? page).absoluteString, "User-Agent": "CatTV/0.1.0 (iOS)"]
         // A public page cannot provide credentials or change its own origin.
         func include(_ name: String, _ value: String) {
             let key = name.lowercased()
@@ -216,7 +216,7 @@ enum CatPawPlayer {
         return try labelsMatch(original[0])
     }
 
-    static func decode(_ data: Data, page: URL, trace: PlaybackTrace? = nil) throws -> ResolvedPlayback {
+    static func decode(_ data: Data, page: URL, kind: CatPawSite? = nil, trace: PlaybackTrace? = nil) throws -> ResolvedPlayback {
         guard data.count <= 1_500_000, let parts = identity(page) else { throw SourceError.invalidURL }
         let text = try LiveCatalog.decodeText(data)
         // Accept formatted JSON and multiple player blocks, never execute page scripts.
@@ -265,6 +265,15 @@ enum CatPawPlayer {
                 trace?.mark(parser ? "分集页要求额外解析" : "分集页未通过访问或内容校验")
                 throw SourceError.invalidConfiguration(parser ? "该线路需要站点解析服务，未返回可直接播放的媒体。" : "该页未提供可访问的完整视频。")
             }
+            // 枫叶 uses the catalogue root as the media Referer. Change only
+            // that header after validating the episode. Relative media URLs
+            // still resolve against the actual player page.
+            var referer: URL?
+            if kind == .wexfengye4k, page.path.hasPrefix("/play/"), actual == parts,
+               let assignment = Range(hit.range, in: text),
+               text[assignment].prefix(while: { $0 != "=" }).trimmingCharacters(in: .whitespacesAndNewlines) == "player_aaaa" {
+                referer = URL(string: "/", relativeTo: page)?.absoluteURL
+            }
             // Only addresses of the validated episode. Never follow url_next,
             // parser scripts, metadata URLs or arbitrary nested fields.
             var candidates = [ResolvedPlayback]()
@@ -276,7 +285,8 @@ enum CatPawPlayer {
                         CloudShare.include(share, in: &shares)
                         continue
                     }
-                    guard let item = media(value, page: page), seen.insert(item.url).inserted else { continue }
+                    guard let item = media(value, page: page, referer: referer),
+                          seen.insert(item.url).inserted else { continue }
                     candidates.append(item)
                 }
             }

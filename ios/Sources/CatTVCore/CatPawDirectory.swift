@@ -368,10 +368,14 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
         for (key, address) in declaredHomeDefaults(in: script) { append(key, address) }
         let feedPattern = #"['"](https://[a-z0-9.-]{3,180}/api\.php/provide/vod/?)['"]"#
         let candidates = matches(feedPattern, in: script, limit: 20).compactMap(\.first)
-        let feeds = try await discoverFeeds(candidates, read: read)
         try Task.checkCancellation()
         let registration = CatPawManifest.inspect(script)
         let manifest = registration.entries
+        let declared = CatPawFeedBinding.candidates(in: script)
+        let collectors: [String] = manifest.compactMap { entry in
+            entry.isHidden ? nil : declared[entry.key.lowercased()]?.absoluteString
+        }
+        let feeds = try await discoverFeeds(collectors + candidates, read: read)
         try Task.checkCancellation()
         guard !groups.isEmpty || !feeds.isEmpty || !manifest.isEmpty else {
             throw SourceError.invalidConfiguration("已识别猫爪脚本，但未读到可用的公开站点地址。可以导入猫爪服务的 /config。")
@@ -408,7 +412,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
                 } catch { try Task.checkCancellation() }
             }
         }
-        let bindings = CatPawFeedBinding.matches(in: script, verified: feeds)
+        let bindings = declared.filter { feeds.contains($0.value) }
         return Self(homes: groups, hasCharts: charts, hasDrives: drives, verifiedCatalogs: verified,
                     schema: Self.currentSchema, feeds: feeds, manifest: manifest.isEmpty ? nil : manifest,
                     feedBindings: bindings.isEmpty ? nil : bindings)

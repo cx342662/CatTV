@@ -5,6 +5,7 @@ struct FeatureResults: View {
     let item: Video
     let chart: SourceSite?
     @ObservedObject var routes: FeatureRoutes
+    var retryOriginal: (() -> Void)? = nil
     @EnvironmentObject private var chrome: NavigationChrome
     @EnvironmentObject private var library: LibraryModel
     @EnvironmentObject private var playback: PlaybackModel
@@ -31,7 +32,8 @@ struct FeatureResults: View {
         searchTask?.cancel()
         attempt = routes.attempt
         selection = nil
-        searchTask = Task { await routes.find(item, source: chart, library: library, playback: playback) }
+        let excluded = retryOriginal == nil ? nil : chart?.key
+        searchTask = Task { await routes.find(item, source: chart, library: library, playback: playback, excluding: excluded) }
     }
 
     var body: some View {
@@ -48,14 +50,19 @@ struct FeatureResults: View {
             }.padding(.horizontal, 12).padding(.bottom, 8)
             HStack(spacing: 6) {
                 if routes.searching { ProgressView().controlSize(.small) }
-                Text("已查 \(routes.checked)/\(routes.total) · \(routes.choices.count) 个站点")
+                Text((retryOriginal == nil ? "" : "原站未返回选集 · ") + "已查 \(routes.checked)/\(routes.total) · \(routes.choices.count) 个站点")
                     .foregroundStyle(.secondary)
                 Spacer()
-                NavigationLink {
-                    VideoDetails(summary: routes.metadata ?? item, source: chart,
-                                 chooser: FilmSources(item: routes.metadata ?? item, routes: routes))
-                } label: { Text("资料与预告") }
-                .accessibilityIdentifier("chart-info-link")
+                if let retryOriginal {
+                    Button("重试原站") { searchTask?.cancel(); retryOriginal() }
+                        .accessibilityIdentifier("retry-original-site")
+                } else {
+                    NavigationLink {
+                        VideoDetails(summary: routes.metadata ?? item, source: chart,
+                                     chooser: FilmSources(item: routes.metadata ?? item, routes: routes))
+                    } label: { Text("资料与预告") }
+                    .accessibilityIdentifier("chart-info-link")
+                }
             }.font(.subheadline).padding(.horizontal, 16).padding(.bottom, 10)
             QuickPlayButton(routes: routes, siteKey: selection)
                 .padding(.horizontal, 12)

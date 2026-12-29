@@ -56,6 +56,16 @@ public struct Video: Codable, Identifiable, Equatable, Sendable {
             return PlaybackLine(id: index, name: index < names.count ? names[index] : "线路\(index + 1)", episodes: episodes)
         }
     }
+    // Separators and labelled nulls do not make a usable playlist. Keep
+    // previews, drive shares and opaque IDs for the site's player endpoint.
+    public var hasDirectoryOptions: Bool {
+        lines.contains { line in
+            line.episodes.contains { episode in
+                let value = episode.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return !["", "null", "undefined", "about:blank"].contains(value)
+            }
+        }
+    }
     public func withMetadata(from summary: Video) throws -> Video {
         guard id == summary.id else { return self }
         let encoder = JSONEncoder()
@@ -138,19 +148,22 @@ public actor CatalogRepository {
         var outcome = "使用已有详情"
         defer { CatalogTimings.shared.record(site, videoID: video.id, since: started, result: outcome) }
         if site.isWidgetFeed || site.platform == .douyu || site.platform == .huya { return video }
+        func hasOptions(_ item: Video) -> Bool {
+            site.isCatPawCatalog ? item.hasDirectoryOptions : !item.lines.isEmpty
+        }
         do {
             let response = try await request(site: site, query: CatalogQuery(ids: video.id))
             let match = response.videos.first(where: { $0.id == video.id })
                 ?? (response.videos.count == 1 ? response.videos.first(where: { $0.name == video.name }) : nil)
             guard let match else { throw SourceError.invalidConfiguration("接口没有返回所选影片的详情。") }
-            if !site.isDouban && site.canLoadCatalog && match.lines.isEmpty && !video.lines.isEmpty { return video }
+            if !site.isDouban && site.canLoadCatalog && !hasOptions(match) && hasOptions(video) { return video }
             let detailed = try match.withMetadata(from: video)
             outcome = "成功，线路 " + String(detailed.lines.count)
             return detailed
         } catch {
             outcome = "详情失败 · " + PlaybackTrace.failureCode(error)
             try Task.checkCancellation()
-            if site.canLoadCatalog && !video.lines.isEmpty { outcome += "，沿用已有选集"; return video }
+            if site.canLoadCatalog && hasOptions(video) { outcome += "，沿用已有选集"; return video }
             throw error
         }
     }
@@ -440,13 +453,20 @@ public actor CatalogRepository {
         var page = try decode(data, type: site.type)
         if page.videos.isEmpty, site.isCatPawServer, site.isCatPawDeclared,
            SourceOperation(parameters: parameters) == .homeContent {
+            let expected = generation
             do {
                 let extra = try await invoke(.homeVideoContent, site: site, parameters: [:], trace: nil)
                 page.videos = try decode(extra, type: site.type).videos
-            } catch CatPawFailure.noHomeVideos {
-                guard !page.categories.isEmpty else {
+            } catch {
+                try Task.checkCancellation()
+                guard expected == generation else { throw CancellationError() }
+                // The first real category is a usable home even when the
+                // optional recommendations endpoint is missing or offline.
+                guard page.categories.contains(where: { !$0.id.isEmpty }) else {
+                    guard case CatPawFailure.noHomeVideos = error else { throw error }
                     throw SourceError.invalidConfiguration("猫源没有返回首页影片或分类，且未提供首页推荐接口。")
                 }
+                guard Self.canKeepCategories(after: error) else { throw error }
             }
         } else if page.videos.isEmpty, site.pythonHomeVideos,
            SourceOperation(parameters: parameters) == .homeContent {
@@ -492,6 +512,20 @@ public actor CatalogRepository {
 
     private enum CatPawFailure: Error { case noHomeVideos }
 
+    // Keep denials, cancellation and configuration errors visible. In
+    // particular a service-level failure must not trigger a second request.
+    private static func canKeepCategories(after error: Error) -> Bool {
+        switch error {
+        case CatPawFailure.noHomeVideos, is DecodingError: return true
+        case let failure as CocoaError: return failure.code == .propertyListReadCorrupt
+        case let failure as URLError:
+            return [.timedOut, .networkConnectionLost, .cannotParseResponse, .cannotDecodeContentData,
+                    .cannotDecodeRawData, .badServerResponse].contains(failure.code)
+        case SourceError.httpStatus(let code): return [408, 500, 502, 503, 504].contains(code)
+        default: return false
+        }
+    }
+
     func catPawReply(site: SourceSite, parameters: [String: String], homeVideos: Bool = false,
                      trace: PlaybackTrace?) async throws -> RuntimeReply {
         let key = ModuleKey(site)
@@ -513,9 +547,11 @@ public actor CatalogRepository {
         let reply: RuntimeReply
         do {
             reply = try await fetch(homeVideos ? .homeVod : .standard)
-        } catch SourceError.httpStatus(404) where homeVideos {
+        } catch SourceError.httpStatus(let status) where homeVideos && [404, 405].contains(status) {
             do { reply = try await fetch(.homeVideo) }
-            catch SourceError.httpStatus(404) { throw CatPawFailure.noHomeVideos }
+            catch SourceError.httpStatus(let other) where [404, 405].contains(other) {
+                throw CatPawFailure.noHomeVideos
+            }
         } catch SourceError.httpStatus(let status) where parameters["ids"] != nil && [400,422].contains(status) {
             // A schema rejection on /detail is the only reason to try the
             // other ID shape. Never replay /play or a denied request.

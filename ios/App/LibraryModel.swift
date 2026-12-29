@@ -131,10 +131,10 @@ final class LibraryModel: ObservableObject {
             return rank(first) < rank(second)
         }
     }
-    func matchTargets(episodesOnly: Bool) -> [SourceSite] {
+    func matchTargets(episodesOnly: Bool, excluding key: String? = nil) -> [SourceSite] {
         automaticFeatureSources.filter { site in
             // Directory pages can carry both SID/NID episodes and drive links.
-            !episodesOnly || site.isCatPawDirectory || !site.isHuBan
+            site.key != key && (!episodesOnly || site.isCatPawDirectory || !site.isHuBan)
         }
     }
     func sameSubscription(as document: ConfigurationDocument?, companion: String?) -> Bool {
@@ -149,11 +149,11 @@ final class LibraryModel: ObservableObject {
 
     func makeSearch() -> CatalogSearch { CatalogSearch(repository: catalog) }
 
-    func matchingSources(_ video: Video, episodesOnly: Bool = false,
+    func matchingSources(_ video: Video, episodesOnly: Bool = false, excluding key: String? = nil,
                          onResult: (@MainActor @Sendable (SearchSourceResult) -> Void)? = nil) async throws -> [SearchSourceResult] {
         let generation = catalogGeneration
         let pending = indexTask
-        let sources = matchTargets(episodesOnly: episodesOnly)
+        let sources = matchTargets(episodesOnly: episodesOnly, excluding: key)
         let search = makeSearch()
         let publish: @MainActor @Sendable (SearchSourceResult) -> Void = { [weak self] result in
             guard self?.catalogGeneration == generation, !Task.isCancelled else { return }
@@ -168,7 +168,7 @@ final class LibraryModel: ObservableObject {
             try Task.checkCancellation()
             guard catalogGeneration == generation else { throw CancellationError() }
             let queried = Set(sources.map(\.key))
-            let added = matchTargets(episodesOnly: episodesOnly).filter {
+            let added = matchTargets(episodesOnly: episodesOnly, excluding: key).filter {
                 verifiedSites[$0.key]?.target == $0 && !queried.contains($0.key)
             }
             if !added.isEmpty {

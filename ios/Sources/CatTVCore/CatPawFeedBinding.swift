@@ -1,17 +1,28 @@
 import Foundation
 
-// Give a feed already verified by discoverFeeds its module's display name.
-// Never evaluate the bundle, fetch another URL or adopt its request options.
+// Identify literal collector endpoints without evaluating the script. Only
+// discoverFeeds can promote a candidate to a native catalog.
 enum CatPawFeedBinding {
-    private static let declaration = #"(?:^|[;}])\s*(?:var|let|const)\s+([A-Za-z_$][\w$]{0,39})\s*=\s*(["'])(https://[A-Za-z0-9.-]{3,180}/api\.php/provide/vod/?)\2\s*(?:,\s*[\w$]{1,40}\s*=\s*["'][^"'\r\n]{1,384}["']\s*)?;\s*function\s+[\w$]{1,40}\s*\([^)]{0,64}\)\s*\{[^;]{0,180}?;?\s*return\s*\{\s*meta\s*:\s*\{\s*key\s*:\s*(["'])([a-zA-Z0-9_-]{1,64})\4\s*,\s*name\s*:\s*["'][^"'\r\n]{1,150}["']\s*,\s*type\s*:\s*3\s*[,}]"#
+    // A category request can select between filtered and unfiltered pages.
+    // Require the same page variable and an immediate call with the selected
+    // query. A template somewhere else in the module is not evidence.
+    private static let conditionalCategory = #"(?:\b(?:let|const|var)\s+|,)\s*([A-Za-z_$][\w$]{0,39})\s*=\s*([A-Za-z_$][\w$]{0,39})\s*\?\s*`\?ac=detail&t=\$\{encodeURIComponent\(\2\)\}&pg=\$\{([A-Za-z_$][\w$]{0,39})\}`\s*:\s*`\?ac=detail&pg=\$\{\3\}`\s*[,;]\s*(?:(?:let|const|var)\s+)?[\w$]{1,40}\s*=\s*await\s+([A-Za-z_$][\w$]{0,39})\s*\(\s*\1\s*\)"#
+
+    private static let declaration = #"(?:^|[;}])\s*(?:var|let|const)\s+([A-Za-z_$][\w$]{0,39})\s*=\s*(["'])(https?://[A-Za-z0-9.-]{3,180}/api\.php/provide/vod/?)\2\s*(?:,\s*[\w$]{1,40}\s*=\s*["'][^"'\r\n]{1,384}["']\s*)?;\s*function\s+[\w$]{1,40}\s*\([^)]{0,64}\)\s*\{[^;]{0,180}?;?\s*return\s*\{\s*meta\s*:\s*\{\s*key\s*:\s*(["'])([a-zA-Z0-9_-]{1,64})\4\s*,\s*name\s*:\s*["'][^"'\r\n]{1,150}["']\s*,\s*type\s*:\s*3\s*[,}]"#
     private static let query = #"\bawait\s+([A-Za-z_$][\w$]{0,39})\s*\(\s*`\?ac=detail&([^`]{1,240})`\s*\)"#
     private static let get = #"\bfunction\s+([\w$]{1,40})\s*\(\s*([\w$]{1,40})\s*\)\s*\{\s*return\s*\(?\s*(?:await\s+)?(?:[\w$]{1,40}\.get|fetch)\s*\(\s*`\$\{([\w$]{1,40})\}\$\{\2\}`\s*[,)]"#
 
     static func matches(in script: String, verified: [URL]) -> [String: URL] {
-        let allowed = Set(verified.filter(CatPawDirectory.acceptsFeed).map(\.absoluteString))
-        guard !allowed.isEmpty, script.utf8.count <= 16 * 1024 * 1024,
+        let allowed = Set(verified.filter(CatPawDirectory.acceptsFeed))
+        guard !allowed.isEmpty else { return [:] }
+        return candidates(in: script).filter { allowed.contains($0.value) }
+    }
+
+    static func candidates(in script: String) -> [String: URL] {
+        guard script.utf8.count <= 16 * 1024 * 1024,
               let declarations = try? NSRegularExpression(pattern: declaration),
               let queries = try? NSRegularExpression(pattern: query),
+              let category = try? NSRegularExpression(pattern: conditionalCategory),
               let getters = try? NSRegularExpression(pattern: get),
               let metadata = try? NSRegularExpression(pattern: #"\bmeta\s*:\s*\{\s*key\s*:\s*["']([a-zA-Z0-9_-]{1,64})["']"#)
         else { return [:] }
@@ -26,7 +37,11 @@ enum CatPawFeedBinding {
             inspected += 1
             guard inspected <= 24 else { stop.pointee = true; return }
             let literal = text.substring(with: match.range(at: 3))
-            guard allowed.contains(literal), let endpoint = URL(string: literal) else { return }
+            // Legacy HTTP literals can only nominate the same host and path
+            // over TLS. Never retry a failed verification in cleartext.
+            guard var parts = URLComponents(string: literal) else { return }
+            parts.scheme = "https"
+            guard let endpoint = parts.url, CatPawDirectory.acceptsFeed(endpoint) else { return }
             let variable = text.substring(with: match.range(at: 1))
             let module = text.substring(with: match.range(at: 5)).lowercased()
             let start = NSMaxRange(match.range)
@@ -47,8 +62,14 @@ enum CatPawFeedBinding {
                 let selectors = Set(keys).intersection(["t", "wd", "ids"])
                 if selectors.count == 1 { fields.formUnion(selectors) }
             }
-            guard names.count == 1, let helper = names.first,
-                  fields.count == 3 else { return }
+            guard names.count == 1, let helper = names.first else { return }
+            if !fields.contains("t") {
+                let alternatives = category.matches(in: script, range: scope)
+                guard alternatives.count == 1, let item = alternatives.first,
+                      text.substring(with: item.range(at: 4)) == helper else { return }
+                fields.insert("t")
+            }
+            guard fields.count == 3 else { return }
             let requests = getters.matches(in: script, range: scope).filter {
                 text.substring(with: $0.range(at: 1)) == helper
             }
