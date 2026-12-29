@@ -1,5 +1,6 @@
 """CatTV's local, synchronous Spider adapter for CPython on WebAssembly."""
 import base64
+import html as html_text
 import inspect
 import json
 import sys
@@ -9,7 +10,7 @@ from io import BytesIO
 from urllib.error import HTTPError
 from email.message import Message
 from urllib.response import addinfourl
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin, urlsplit
 from js import prompt
 
 class TransportError(Exception):
@@ -48,6 +49,15 @@ class Session:
     def __init__(self):
         self.headers = {}
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    def close(self):
+        self.headers.clear()
+
     def request(self, method, url, *, params=None, data=None, headers=None, **options):
         if params:
             url += ("&" if "?" in url else "?") + urlencode(params, doseq=True)
@@ -74,14 +84,88 @@ class Session:
         return self.request("POST", url, data=data, **options)
 
 class Spider:
-    def fetch(self, url, **options):
-        return requests.get(url, **options)
+    def init(self, extend=""):
+        self.extend = extend
 
-    def post(self, url, **options):
-        return requests.post(url, **options)
+    def getName(self):
+        return getattr(self, "name", type(self).__name__)
+
+    # Accept common positional arguments without widening the native
+    # request policy. No imported cookies, redirects, or TLS overrides.
+    def fetch(self, url, params=None, cookies=None, headers=None, timeout=None,
+              verify=True, stream=False, allow_redirects=False, **options):
+        return requests.get(url, params=params, headers=headers, **options)
+
+    def post(self, url, params=None, data=None, json=None, cookies=None,
+             headers=None, timeout=None, verify=True, stream=False, allow_redirects=False, **options):
+        return requests.post(url, params=params, data=data, json=json, headers=headers, **options)
+
+    def html(self, text=""):
+        from lxml import etree
+        return etree.HTML(text or "<html></html>", parser=etree.HTMLParser(no_network=True))
+
+    def cleanText(self, content):
+        return " ".join(html_text.unescape(content or "").split())
+
+    def removeHtmlTags(self, content):
+        document = self.html(content)
+        if document is None:
+            return ""
+        from lxml import etree
+        etree.strip_elements(document, "style", "script", with_tail=False)
+        return self.cleanText("".join(document.itertext()))
+
+    def removeHtmlTag(self, content, tag):
+        from lxml import etree, html
+        root = html.fragment_fromstring(content or "", create_parent="div",
+                                       parser=html.HTMLParser(no_network=True))
+        etree.strip_elements(root, tag, with_tail=False)
+        return html.tostring(root, encoding="unicode")[5:-6]
+
+    def str2json(self, content):
+        return content if isinstance(content, (list, dict)) else json.loads(content)
+
+    def json2str(self, obj):
+        return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+    def joinUrl(self, base, sub):
+        return urljoin(base, sub)
+
+    def fixUrl(self, url, base):
+        return self.joinUrl(base, url)
+
+    def isVideoFormat(self, url):
+        return urlsplit(url).path.lower().endswith((".m3u8", ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".ts"))
+
+    def manualVideoCheck(self):
+        return False
+
+    @staticmethod
+    def page(items, pg, limit, total=None):
+        number, size = max(1, int(pg)), max(1, int(limit))
+        if total is None:
+            total = (number - 1) * size + len(items) + int(len(items) == size)
+        count = max(0, int(total))
+        return {"list": items, "page": number, "limit": size, "total": count,
+                "pagecount": max(number, (count + size - 1) // size)}
+
+    # Instance-local only, including when a subclass skips super().__init__.
+    def setCache(self, key, value):
+        cache = vars(self).setdefault("_cat_cache", {})
+        if key not in cache and len(cache) >= 256:
+            cache.pop(next(iter(cache)))
+        cache[key] = value
+
+    def getCache(self, key):
+        return vars(self).get("_cat_cache", {}).get(key)
+
+    def delCache(self, key):
+        vars(self).get("_cat_cache", {}).pop(key, None)
 
     def log(self, *args):
         pass
+
+    error = log
 
 base = sys.modules["base"] = types.ModuleType("base")
 base.spider = sys.modules["base.spider"] = types.ModuleType("base.spider")
@@ -89,6 +173,10 @@ base.spider.Spider = Spider
 requests = sys.modules["requests"] = types.ModuleType("requests")
 requests.Session = requests.session = Session
 requests.get, requests.post = Session().get, Session().post
+requests.request = Session().request
+requests.exceptions = sys.modules["requests.exceptions"] = types.ModuleType("requests.exceptions")
+requests.exceptions.RequestException = requests.exceptions.HTTPError = TransportError
+requests.RequestException = TransportError
 
 # Keep standard urllib reads on the same native, user-approved transport.
 # No native file or cookie store is exposed to the interpreter.

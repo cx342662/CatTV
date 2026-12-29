@@ -65,6 +65,28 @@ class Spider(Base):
         return {"flag":flag, "id":id}
 `;
 
+const htmlSpider = String.raw`
+from base.spider import Spider as Base
+from requests.exceptions import RequestException
+class Spider(Base):
+    def homeContent(self, flag):
+        el = self.html('<a href="../vod/42">  视频 &amp; 测试 </a>').xpath('//a')[0]
+        url = self.fixUrl(el.get('href'), 'https://media.invalid/s/list')
+        assert url == self.joinUrl('https://media.invalid', '/vod/42')
+        assert self.isVideoFormat(url + '.M3U8?ts=2') and not self.manualVideoCheck()
+        title = self.cleanText(el.text)
+        assert self.removeHtmlTags('<b>视频</b> &amp; <i>测试</i><script>noise</script>') == title
+        assert self.removeHtmlTag('<b>片名</b><i>去掉</i>尾', 'i') == '<b>片名</b>尾'
+        self.setCache('site', self.json2str({'vod_id':url, 'vod_name':title}))
+        assert Base().getCache('site') is None
+        return self.page([self.str2json(self.getCache('site'))], '1', 20, 21)
+    def detailContent(self, ids):
+        name = self.str2json(self.getCache('site'))['vod_name']
+        self.delCache('site')
+        assert self.getCache('site') is None
+        return {'name':name}
+`;
+
 const encode = value => Buffer.from(JSON.stringify(value)).toString('base64');
 const card = { vod_id: '影片一', vod_name: '中文首页' };
 const detail = { ...card, vod_play_from: '主线', vod_play_url: '正片$片段+1' };
@@ -166,6 +188,10 @@ async function main() {
         await load("import ssl, Crypto, cryptography, lxml.etree, bs4, urllib.request, urllib.error\nclass Spider:\n def homeContent(self):\n  try: urllib.request.urlopen('https://bridge.invalid/blocked')\n  except urllib.error.HTTPError as exc: return {'status':exc.code}");
         await call('homeContent', {}, { status: 403 });
         assert.equal(calls.at(-1), 'GET /blocked');
+        await load(htmlSpider);
+        await call('homeContent', {}, { page: 1, pagecount: 2, limit: 20, total: 21,
+            list: [{ vod_id: 'https://media.invalid/vod/42', vod_name: '视频 & 测试' }] });
+        await call('detailContent', { ids: '42' }, { name: '视频 & 测试' });
         await load(shortSignatures);
         await call('homeContent', {}, { name: '新站' });
         await call('homeVideoContent', {}, { list: [] });
@@ -182,7 +208,8 @@ async function main() {
         assert.equal(external, 0);
         console.log('PASS: WebKit ' + browser.version() + ', local Python Spider ' + bytes +
             ' bytes, init once, home/homeVideo/category/search/detail/player, GET + form/JSON POST,' +
-            ' error redaction, dependency/syntax, reload and 2 MiB boundary checks. Zero outbound HTTP requests.');
+            ' HTML/XPath, text, URL, JSON, pagination, isolated cache, error redaction, dependency/syntax,' +
+            ' reload and 2 MiB boundary checks. Zero outbound HTTP requests.');
     } finally {
         clearTimeout(timeout);
         await browser.close();
