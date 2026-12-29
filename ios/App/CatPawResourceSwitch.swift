@@ -16,7 +16,8 @@ struct CatPawResourceSwitch: View {
     @StateObject private var check = SourceCheck()
     @State private var browsing: SourceSite?
     @State private var shortcut: LibraryShortcut?
-    @State private var path: [Destination] = []
+    @State private var panel: Panel?
+    @State private var afterPanel: NextAction?
     @State private var index = CatPawHomeIndex(sites: [])
     @State private var tab = Tab.homes
     @State private var scope = Scope.all
@@ -26,7 +27,11 @@ struct CatPawResourceSwitch: View {
     @State private var checkedKeys = Set<String>()
     @State private var confirm = false
 
-    private enum Destination: Hashable { case settings, subscriptions, plugins }
+    private enum Panel: String, Identifiable {
+        case settings, options
+        var id: String { rawValue }
+    }
+    private enum NextAction { case manage, check }
     private enum Tab: Hashable { case homes, modules }
     private enum Scope: String, Hashable {
         case all = "全部", cat = "猫源", searchable = "可搜片", local = "无需助手", unresolved = "需接口"
@@ -63,52 +68,59 @@ struct CatPawResourceSwitch: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            picker
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(for: Destination.self) { destination in
-                    switch destination {
-                    case .settings: CatPawSettingsDestination()
-                    case .subscriptions: CatPawSubscriptions()
-                    case .plugins: CSPCenter().toolbar(.visible, for: .navigationBar)
+        // The grid owns its header. Keep system navigation bars in a separate
+        // presentation so a popped bar cannot cover the first row of controls.
+        picker
+            .sheet(item: $panel, onDismiss: finishPanel) { current in
+                NavigationStack {
+                    switch current {
+                    case .settings:
+                        CatPawSettingsDestination(close: { panel = nil })
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    if library.stationSettingsURL == nil { Button("完成") { panel = nil } }
+                                }
+                            }
+                    case .options:
+                        optionsList
                     }
                 }
-                .sheet(item: $shortcut) { LibraryShortcutView(item: $0) }
-                .sheet(item: $browsing) { site in
-                    if let url = site.cspBrowseHome {
-                        NavigationStack {
-                            CSPWebsite(home: url, title: site.name)
-                                .toolbar { Button("关闭") { browsing = nil } }
-                        }
+            }
+            .sheet(item: $browsing) { site in
+                if let url = site.cspBrowseHome {
+                    NavigationStack {
+                        CSPWebsite(home: url, title: site.name)
+                            .toolbar { Button("关闭") { browsing = nil } }
                     }
                 }
-                .confirmationDialog("检查当前范围的站点首页？", isPresented: $confirm, titleVisibility: .visible) {
-                    Button("开始检查") {
-                        let targets = testable
-                        checkedKeys = Set(targets.map(\.key))
-                        onlyReturned = false
-                        check.start(targets)
-                    }
-                    Button("取消", role: .cancel) {}
-                } message: {
-                    Text("只访问能独立读取的站点。耗时指首页请求，不代表影片能播放。")
+            }
+            .confirmationDialog("检查当前范围的站点首页？", isPresented: $confirm, titleVisibility: .visible) {
+                Button("开始检查") {
+                    let targets = testable
+                    checkedKeys = Set(targets.map(\.key))
+                    onlyReturned = false
+                    check.start(targets)
                 }
-        }
-        .presentationDragIndicator(.visible)
-        .onAppear { rebuildIndex() }
-        .onChange(of: library.configuration?.sites) { _ in rebuildIndex() }
-        .onChange(of: library.collection.activeID) { _ in
-            path = []
-            query = ""
-            scope = .all
-            tab = .homes
-            rebuildIndex()
-        }
-        .onChange(of: tab) { _ in searchFocused = false; scope = .all; query = ""; resetChecks() }
-        .onChange(of: scope) { _ in searchFocused = false; resetChecks() }
-        .onChange(of: query) { _ in onlyReturned = false }
-        .onChange(of: library.updatingCatPaw) { _ in resetChecks() }
-        .onDisappear { check.cancel() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("只访问能独立读取的站点。耗时指首页请求，不代表影片能播放。")
+            }
+            .presentationDragIndicator(.visible)
+            .onAppear { rebuildIndex() }
+            .onChange(of: library.configuration?.sites) { _ in rebuildIndex() }
+            .onChange(of: library.collection.activeID) { _ in
+                afterPanel = nil
+                panel = nil
+                query = ""
+                scope = .all
+                tab = .homes
+                rebuildIndex()
+            }
+            .onChange(of: tab) { _ in searchFocused = false; scope = .all; query = ""; resetChecks() }
+            .onChange(of: scope) { _ in searchFocused = false; resetChecks() }
+            .onChange(of: query) { _ in onlyReturned = false }
+            .onChange(of: library.updatingCatPaw) { _ in resetChecks() }
+            .onDisappear { check.cancel() }
     }
 
     private func rebuildIndex() {
@@ -203,7 +215,10 @@ struct CatPawResourceSwitch: View {
                     }.disabled(library.updatingCatPaw || library.importing)
                         .accessibilityLabel("刷新猫源目录").accessibilityIdentifier("catpaw-refresh")
                 }
-                actions
+                Button { navigate(to: .options) } label: {
+                    Image(systemName: "gearshape").font(.title3.weight(.medium))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("首页设置").accessibilityIdentifier("catpaw-options")
                 if library.showsCatPawSettings {
                     Button { dismiss() } label: {
                         Image(systemName: "xmark").frame(width: 44, height: 44)
@@ -251,49 +266,62 @@ struct CatPawResourceSwitch: View {
         }.background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private var actions: some View {
-        Menu {
-            if library.showsCatPawSettings {
-                Button { navigate(to: .settings) } label: {
-                    Label("猫源配置", systemImage: "slider.horizontal.3")
-                }.accessibilityIdentifier("catpaw-station-settings")
-            } else {
-                Button("本机网盘设置") { shortcut = .settings }.accessibilityIdentifier("local-drive-settings")
+    private var optionsList: some View {
+        List {
+            Section {
+                if library.showsCatPawSettings {
+                    NavigationLink { CatPawSettingsDestination() } label: {
+                        Label("猫源配置", systemImage: "slider.horizontal.3")
+                    }.accessibilityIdentifier("catpaw-station-settings")
+                } else {
+                    NavigationLink("本机网盘设置") { DriveCenter(panel: .configuration) }
+                        .accessibilityIdentifier("local-drive-settings")
+                }
+                NavigationLink { CatPawSubscriptions() } label: {
+                    Label("切换接口", systemImage: "arrow.left.arrow.right")
+                }.accessibilityIdentifier("catpaw-interfaces")
+                Button("管理") { afterPanel = .manage; panel = nil }
             }
-            Button("切换接口") { navigate(to: .subscriptions) }.accessibilityIdentifier("catpaw-interfaces")
-            Button("管理") { manage(); dismiss() }
             Section {
                 Button("我的网盘") { shortcut = .cloud }.accessibilityIdentifier("shortcut-cloud")
                 Button("添加 Emby") { shortcut = .emby }.accessibilityIdentifier("shortcut-emby")
                 Button("搜索来源") { shortcut = .scope }.accessibilityIdentifier("shortcut-scope")
                 if !library.cspSources.isEmpty {
-                    Button("CSP 站点") { navigate(to: .plugins) }.accessibilityIdentifier("source-csp-center")
+                    NavigationLink("CSP 站点") { CSPCenter() }.accessibilityIdentifier("source-csp-center")
                 }
             }
             Section {
-                Menu("显示范围") {
-                    Picker("显示范围", selection: $scope) {
-                        Text("全部").tag(Scope.all)
-                        if tab == .homes { Text("猫源").tag(Scope.cat) }
-                        Text("可搜片").tag(Scope.searchable)
-                        Text("无需助手").tag(Scope.local)
-                        Text("已识别但需要接口").tag(Scope.unresolved)
-                    }
-                    if check.total > 0 { Toggle("只看返回内容的站点", isOn: $onlyReturned) }
+                Picker("显示范围", selection: $scope) {
+                    Text("全部").tag(Scope.all)
+                    if tab == .homes { Text("猫源").tag(Scope.cat) }
+                    Text("可搜片").tag(Scope.searchable)
+                    Text("无需助手").tag(Scope.local)
+                    Text("已识别但需要接口").tag(Scope.unresolved)
                 }
+                if check.total > 0 { Toggle("只看返回内容的站点", isOn: $onlyReturned) }
                 Button(check.busy ? "停止检查" : "检查站点首页") {
-                    requestCheck()
+                    if check.busy { check.cancel() }
+                    else { afterPanel = .check; panel = nil }
                 }.disabled(!check.busy && (testable.isEmpty || library.updatingCatPaw)).accessibilityIdentifier("catpaw-check")
                 if library.catPawURL != nil {
                     Button("更新猫源目录") { library.refreshCatPaw() }
                         .disabled(library.updatingCatPaw || library.importing)
                 }
             }
-            Button("关闭") { dismiss() }.accessibilityIdentifier("source-close")
-        } label: {
-            Image(systemName: "gearshape").font(.title3.weight(.medium))
-                .frame(width: 44, height: 44).contentShape(Rectangle())
-        }.accessibilityLabel("首页设置").accessibilityIdentifier("catpaw-options")
+        }
+        .navigationTitle("首页设置").navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("关闭") { panel = nil }.accessibilityIdentifier("catpaw-options-close") }
+        .sheet(item: $shortcut) { LibraryShortcutView(item: $0) }
+    }
+
+    private func finishPanel() {
+        let action = afterPanel
+        afterPanel = nil
+        switch action {
+        case .manage: manage(); dismiss()
+        case .check: requestCheck()
+        case nil: break
+        }
     }
 
     @ViewBuilder private var progress: some View {
@@ -317,9 +345,9 @@ struct CatPawResourceSwitch: View {
         if check.busy { check.cancel() } else { confirm = true }
     }
 
-    private func navigate(to destination: Destination) {
+    private func navigate(to destination: Panel) {
         searchFocused = false
-        path.append(destination)
+        panel = destination
     }
 
     private func open(_ site: SourceSite) {

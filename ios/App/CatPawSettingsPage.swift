@@ -6,12 +6,13 @@ import WebKit
 /// previous account. A standalone index does not run a web service on iOS.
 struct CatPawSettingsDestination: View {
     @EnvironmentObject private var library: LibraryModel
+    var close: (() -> Void)? = nil
 
     var body: some View {
         Group {
             switch library.catPawSettings {
             case .web(let page) where library.showsCatPawSettings:
-                CatPawSettingsPage(url: page)
+                CatPawSettingsPage(url: page, close: close)
             case .scriptIndex, .serviceWithoutPage:
                 DriveCenter(panel: .configuration)
             default:
@@ -24,9 +25,10 @@ struct CatPawSettingsDestination: View {
 
 struct CatPawSettingsPage: View {
     let url: URL
+    var close: (() -> Void)? = nil
 
     var body: some View {
-        CatPawSettingsBrowser(url: url).id(url)
+        CatPawSettingsBrowser(url: url, close: close).id(url)
             .navigationTitle("配置中心").navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
     }
@@ -35,6 +37,7 @@ struct CatPawSettingsPage: View {
 @MainActor
 private struct CatPawSettingsBrowser: View {
     let url: URL
+    let close: (() -> Void)?
     @StateObject private var session = SettingsWebSession()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -62,7 +65,9 @@ private struct CatPawSettingsBrowser: View {
     }
 
     @ViewBuilder private var controls: some View {
-        Button("返回") { dismiss() }.accessibilityIdentifier("catpaw-settings-back")
+        Button("返回") {
+            if let close { close() } else { dismiss() }
+        }.accessibilityIdentifier("catpaw-settings-back")
         Button("重新加载") { session.open(url) }.accessibilityIdentifier("catpaw-settings-reload")
         Button("浏览器打开") {
             // Never pass along a login redirect, fragment, cookies or request headers.
