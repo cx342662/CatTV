@@ -107,7 +107,16 @@ final class FixtureServer: @unchecked Sendable {
             case "/cat/config":
                 let json = #"{"video":{"website":"./website","sites":[{"key":"movies","name":"Test","type":3,"api":"/spider/movies/3"}]}}"#
                 send(connection, data: Data(json.utf8), mime: "application/json", headOnly: false)
-            case "/cat/website":
+            case "/picker/config":
+                let json = #"""
+                {"video":{"website":"./website","sites":[
+                    {"key":"movies","name":"韩剧|秒播","type":3,"api":"/spider/movies/3"},
+                    {"key":"settings","name":"配置|中心","type":3,"api":"/spider/baseset/3","searchable":0},
+                    {"key":"mypan","name":"我的|网盘","type":3,"api":"/spider/mypan/3","indexs":1,"searchable":0}
+                ]}}
+                """#
+                send(connection, data: Data(json.utf8), mime: "application/json", headOnly: false)
+            case "/cat/website", "/picker/website":
                 let page = "<!doctype html><html><body><h1>Fixture service settings</h1></body></html>"
                 send(connection, data: Data(page.utf8), mime: "text/html", headOnly: false)
             case let path where path.hasPrefix("/spider/movies/3/") && method == "POST":

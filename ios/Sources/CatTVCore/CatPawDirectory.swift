@@ -135,7 +135,7 @@ public struct CatPawDirectory: Codable, Sendable, Equatable {
     let homes: [String: [URL]]
     let hasCharts: Bool
     let hasDrives: Bool
-    public static let currentSchema = 8
+    public static let currentSchema = 9
     var verifiedCatalogs: [String]? = nil
     public var schema: Int? = nil
     var feeds: [URL]? = nil

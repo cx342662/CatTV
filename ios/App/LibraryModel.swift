@@ -459,6 +459,9 @@ final class LibraryModel: ObservableObject {
         let existing = origin.flatMap { url in collection.documents.first { $0.origin == url } }
         var document = try ConfigurationDocument(id: editing ?? existing?.id ?? UUID(), name: manual ? name : (existing?.name ?? name), origin: origin, data: result.data)
         if let previous = collection.documents.first(where: { $0.id == document.id }) {
+            if !manual, let origin, previous.origin == origin, CatPawDirectory.recognizes(origin) {
+                try Self.checkRegistration(previous.configuration().sites, replacingWith: document.configuration().sites)
+            }
             try document.retainHomeBindings(from: previous)
         }
         try save(document)
@@ -466,8 +469,7 @@ final class LibraryModel: ObservableObject {
         let usable = configuration?.sites.filter(\.canLoadCatalog).count ?? 0
         let live = configuration?.lives?.count ?? 0
         if focusedSources {
-            let visible = configuration?.sites.filter { !$0.isHidden || $0.key == site?.key }.count ?? 0
-            importMessage = updatingCatPaw ? "已保存，正在读取猫源目录" : "已保存 · 站点 \(visible) 个 · 可搜片 \(focusedSearchSites.count) 个 · 直播 \(live) 个"
+            importMessage = updatingCatPaw ? "已保存，正在读取猫源目录" : "已保存 · \(sourceCounts) · 直播 \(live) 个"
         } else if site?.isWidgetFeed == true && total == 1 {
             importMessage = "已保存模块片单。只有明确提供视频直链的条目可直接播放。"
         } else if usable == 0 && site?.nativePlugin == true {
@@ -567,8 +569,14 @@ final class LibraryModel: ObservableObject {
         if standalone, let object = try? JSONSerialization.jsonObject(with: document.data) as? [String: Any] {
             standaloneVersion = object["catpawSchema"] as? Int ?? 0
         } else { standaloneVersion = 0 }
-        let oldIndex = standalone && standaloneVersion < CatPawDirectory.currentSchema
-        let stale = document.catPawDirectory.map { ($0.schema ?? 0) < CatPawDirectory.currentSchema } ?? false
+        // Schema 9 retries only a standalone v8 fallback that cached native
+        // homes without the registry. Complete and sibling v8 indexes can
+        // reopen offline. A successful native-only read also gets stamped v9.
+        let current = CatPawDirectory.currentSchema
+        let needsRegistry = standalone && configuration?.sites.contains(where: \.isCatPawDeclared) != true
+        let minimum = current == 9 && !needsRegistry ? 8 : current
+        let oldIndex = standalone && standaloneVersion < minimum
+        let stale = document.catPawDirectory.map { ($0.schema ?? 0) < minimum } ?? false
         if oldIndex || (!standalone && (document.catPawDirectory == nil || stale)) {
             refreshCatPaw(preserveSelection: oldIndex || stale)
         } else {
@@ -576,10 +584,32 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    private var sourceCounts: String {
+        let sites = configuration?.sites ?? []
+        let sections = CatPawHomeIndex.split(sites)
+        let selected = collection.active.flatMap { collection.sourceKeys[$0.id.uuidString] }
+        func visible(_ item: SourceSite) -> Bool { !item.isHidden || item.key == selected }
+        let homes = sections.homes.filter(visible).count
+        let modules = sections.modules.filter(visible).count
+        let searchable = focusedSearchSites.filter(visible).count
+        guard usesCatPaw else { return "站点 \(homes + modules) 个 · 可搜片 \(searchable) 个" }
+        let extra = modules > 0 ? " · 模块首页 \(modules) 个" : ""
+        let pending = sections.homes.filter {
+            visible($0) && $0.isCatPawModule && !$0.canLoadCatalog && $0.publicCSPHome == nil
+        }.count
+        return "猫源首页 \(homes) 个\(extra) · 可搜片 \(searchable) 个 · 需接口 \(pending) 个"
+    }
+
     private func showCatPawCount() {
-        let sites = (configuration?.sites ?? []).filter { !$0.isHidden || $0.key == site?.key }
-        let pending = sites.filter { $0.isCatPawModule && !$0.canLoadCatalog && $0.publicCSPHome == nil }.count
-        catPawStatus = "站点 \(sites.count) 个 · 可搜片 \(focusedSearchSites.count) 个 · 需接口 \(pending) 个"
+        catPawStatus = sourceCounts
+    }
+
+    private static func checkRegistration(_ previous: [SourceSite], replacingWith next: [SourceSite]) throws {
+        // A smaller registry can be valid. A native-only fallback must not
+        // silently replace all previously registered homes and actions.
+        if previous.contains(where: \.isCatPawDeclared), !next.contains(where: \.isCatPawDeclared) {
+            throw SourceError.invalidConfiguration("未读到猫源注册列表，已保留上次的目录。")
+        }
     }
 
     func refreshCatPaw() { refreshCatPaw(preserveSelection: false) }
@@ -608,6 +638,9 @@ final class LibraryModel: ObservableObject {
                 // A partial download may still have module names but no
                 // executable routes. Do not replace working offline routes.
                 let nextSites = try updated.configuration().sites
+                if document.origin == url {
+                    try Self.checkRegistration(self.configuration?.sites ?? [], replacingWith: nextSites)
+                }
                 if self.configuration?.sites.contains(where: { $0.isCatPawCatalog && $0.canLoadCatalog }) == true,
                    !nextSites.contains(where: { $0.isCatPawCatalog && $0.canLoadCatalog }) {
                     throw SourceError.invalidConfiguration("新目录未返回原有的可用接口。")

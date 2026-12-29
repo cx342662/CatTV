@@ -288,24 +288,40 @@ final class SpotlightTests: XCTestCase {
         let field = app.textFields["配置地址"]
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.tap()
-        field.typeText(server.baseURL + "/cat/config")
+        field.typeText(server.baseURL + "/picker/config")
         app.buttons["导入配置"].tap()
         let settings = app.descendants(matching: .any).matching(identifier: "settings-catpaw").firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 20))
         app.buttons["nav-home"].tap()
         XCTAssertTrue(app.buttons["source-picker"].waitForExistence(timeout: 15))
         app.buttons["source-picker"].tap()
-        let entry = app.descendants(matching: .any).matching(identifier: "catpaw-station-settings").firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["catpaw-interfaces"].exists)
-        XCTAssertTrue(app.buttons["source-row-movies"].waitForExistence(timeout: 15))
-        capture(app, "catpaw-resource-switch")
-        entry.tap()
+        let movie = app.buttons["source-row-movies"]
+        let center = app.buttons["source-row-settings"]
+        let options = app.buttons["catpaw-options"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 15))
+        XCTAssertTrue(center.exists)
+        XCTAssertTrue(app.buttons["source-row-mypan"].exists)
+        XCTAssertTrue(app.buttons["catpaw-count-全部"].label.contains("3"))
+        XCTAssertTrue(app.buttons["catpaw-count-猫源"].label.contains("3"))
+        XCTAssertLessThan(movie.frame.midX, center.frame.midX)
+        capture(app, "catpaw-home-grid")
+        let search = app.textFields["catpaw-search"]
+        search.tap()
+        search.typeText("pzzx")
+        XCTAssertTrue(center.waitForExistence(timeout: 5))
+        XCTAssertFalse(movie.exists)
+        XCTAssertTrue(app.buttons["catpaw-count-全部"].label.contains("1"))
+        app.buttons["catpaw-clear"].tap()
+        XCTAssertTrue(movie.waitForExistence(timeout: 5))
+        center.tap()
         XCTAssertTrue(app.webViews.firstMatch.staticTexts["Fixture service settings"].waitForExistence(timeout: 25))
         XCTAssertTrue(app.buttons["catpaw-settings-reload"].exists)
         XCTAssertTrue(app.buttons["catpaw-settings-external"].exists)
         app.buttons["catpaw-settings-back"].tap()
-        XCTAssertTrue(app.buttons["source-close"].waitForExistence(timeout: 10))
-        app.buttons["source-close"].tap()
+        XCTAssertTrue(options.waitForExistence(timeout: 10))
+        options.tap()
+        XCTAssertTrue(app.buttons["猫源配置"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["切换接口"].exists)
+        app.buttons["关闭"].firstMatch.tap()
     }
 }
