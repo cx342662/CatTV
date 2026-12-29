@@ -28,7 +28,7 @@ public enum ConfigurationImport {
         let source = clean(decoded).replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         guard !source.isEmpty else { throw SourceError.invalidConfiguration("PY 文件为空。") }
         guard !source.hasPrefix("{"), !source.hasPrefix("["), PythonSpiderPlan.recognizes(source) else {
-            throw SourceError.invalidConfiguration("已读取 PY 文件，未找到可识别的 Spider 类。仅支持简单的 HTTPS 接口转发规则。")
+            throw SourceError.invalidConfiguration("已读取 PY 文件，未找到可识别的 Spider 类。请确认选择的是完整的站点脚本。")
         }
         return source
     }

@@ -157,6 +157,9 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
     public var api: String
     // Ephemeral transport namespace. Never serialize account/session state.
     var catPawScope: UUID? = nil
+    // Only an app-created document can bind this capability. It is deliberately
+    // absent from CodingKeys and must never be taken from a subscription.
+    public internal(set) var localPython: LocalPythonReference? = nil
     // Derived from the original subscription on every load, never trusted
     // as a user-supplied capability flag.
     var pythonOrigin = false
@@ -216,6 +219,7 @@ public struct SourceSite: Codable, Equatable, Identifiable, Sendable {
         parsers = try? c.decode([ParserEndpoint].self, forKey: .parsers)
     }
     public var canLoadCatalog: Bool {
+        if localPython != nil { return validLocalPython }
         if isCatPawServer { return isCatPawCatalog }
         if isCatPawDirectory { return true }
         if isHuBan { return huBanHome != nil }

@@ -16,6 +16,9 @@ targets:
     platform: iOS
     sources:
       - path: App
+      - path: build/PythonRuntime
+        type: folder
+        buildPhase: resources
       - path: build/PlayerLicenses
         type: folder
         buildPhase: resources

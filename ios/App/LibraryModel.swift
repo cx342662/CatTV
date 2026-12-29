@@ -16,7 +16,12 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var importing = false
     @Published private(set) var collection = ConfigurationCollection() {
         didSet {
-            if oldValue.active != collection.active { catalogGeneration = UUID() }
+            if oldValue.active != collection.active {
+                catalogGeneration = UUID()
+                if let ref = oldValue.active?.localPython, ref != collection.active?.localPython {
+                    LocalPythonRuntime.shared.discard(ref)
+                }
+            }
         }
     }
     private(set) var catalogGeneration = UUID()
@@ -61,6 +66,7 @@ final class LibraryModel: ObservableObject {
     }
     @Published private(set) var subscriptionChoices: [SubscriptionChoice] = []
     @Published private(set) var importMessage: String?
+    @Published var pythonReview: PythonReview?
     @Published private var pythonClient: PythonClientRequired?
     var pythonAlternative: SourceSite? {
         guard !activeIsPaired, let pythonClient else { return nil }
@@ -218,7 +224,7 @@ final class LibraryModel: ObservableObject {
             }
         } catch { self.error = "本地配置读取失败：\(error.localizedDescription)" }
     }
-    func importConfiguration() async {
+    func importConfiguration(reviewLocal: Bool = false) async {
         guard !importing else { return }
         pythonClient = nil
         let field = configurationURL
@@ -236,7 +242,7 @@ final class LibraryModel: ObservableObject {
                 guard original == collection.active else { throw SourceError.invalidConfiguration("配置已切换，请重新扫码。") }
                 try installCompanion(offer)
             } else {
-                try await accept(inputField: field) {
+                try await accept(inputField: field, reviewLocal: reviewLocal) {
                     if input.hasPrefix("{") || input.hasPrefix("[") || ConfigurationImport.recognizesPythonText(input) {
                         return ("粘贴的配置", nil, Data(field.utf8))
                     }
@@ -244,6 +250,8 @@ final class LibraryModel: ObservableObject {
                     return (url.host ?? "配置", url, nil)
                 }
             }
+        } catch let review as PythonReview {
+            pythonReview = review
         } catch is CancellationError {} catch { reportImportFailure(error) }
     }
     var cspSources: [SourceSite] {
@@ -403,11 +411,11 @@ final class LibraryModel: ObservableObject {
         fetch(append: false, validatedHome: home)
         importMessage = "已打开原订阅中的「\(candidate.name)」。本次未导入或运行 PY。"
     }
-    func saveEditor(id: UUID?, name: String, origin: String, text: String) async throws {
+    func saveEditor(id: UUID?, name: String, origin: String, text: String, reviewLocal: Bool = false) async throws {
         guard !importing else { throw SourceError.invalidConfiguration("正在导入其他配置，请稍后再保存。") }
         importing = true
         defer { importing = false }
-        try await accept(editing: id, manual: true) {
+        try await accept(editing: id, manual: true, reviewLocal: reviewLocal && id == nil) {
             try ConfigurationImport.editorInput(name: name, origin: origin, text: text)
         }
     }
@@ -415,7 +423,7 @@ final class LibraryModel: ObservableObject {
     // Reading a file, inspecting a large paste and compiling a static PY
     // plan can be expensive. Keep all three off the UI actor. Only commit
     // the result if it still belongs to the same selection and editor.
-    private func accept(editing: UUID? = nil, manual: Bool = false, inputField: String? = nil,
+    private func accept(editing: UUID? = nil, manual: Bool = false, inputField: String? = nil, reviewLocal: Bool = false,
                         read: @escaping @Sendable () throws -> (name: String, url: URL?, inline: Data?)) async throws {
         pythonClient = nil
         let snapshot = collection
@@ -442,7 +450,13 @@ final class LibraryModel: ObservableObject {
             origin = input.url
             name = input.name
             result = try await Task.detached(priority: .userInitiated) {
-                try ConfigurationImport.prepare(data, origin: origin)
+                do { return try ConfigurationImport.prepare(data, origin: origin) }
+                catch {
+                    // Never turn a downloaded subscription or JSON into executable code.
+                    guard reviewLocal, origin == nil, input.inline != nil,
+                          let source = try? ConfigurationImport.pythonText(data) else { throw error }
+                    throw PythonReview(name: name, source: source, generation: generation)
+                }
             }.value
         } catch {
             // Treat cancellation or a changed address as stale even when a
@@ -482,17 +496,48 @@ final class LibraryModel: ObservableObject {
             importMessage = "已保存 · 点播 \(total) 个，支持 \(usable) 个 · 直播 \(live) 个" + (total > usable ? "\n部分站点依赖插件或缺少可用的 HTTP 接口，已保留配置。" : "")
         }
     }
-    func importFile(_ url: URL) async {
+    func importFile(_ url: URL, reviewLocal: Bool = false) async {
         guard !importing else { return }
         subscriptionChoices = []
         importMessage = nil
         importing = true
         defer { importing = false }
         do {
-            try await accept {
-                (url.deletingPathExtension().lastPathComponent, nil, try ConfigurationFileReader.data(at: url))
+            let local = reviewLocal && url.pathExtension.lowercased() == "py"
+            try await accept(reviewLocal: local) {
+                let data: Data
+                if local { data = Data(try ConfigurationFileReader.pythonText(at: url).utf8) }
+                else { data = try ConfigurationFileReader.data(at: url) }
+                return (url.deletingPathExtension().lastPathComponent, nil, data)
             }
+        } catch let review as PythonReview {
+            pythonReview = review
         } catch is CancellationError {} catch { reportImportFailure(error) }
+    }
+
+    func installLocalPython(_ review: PythonReview, domains: Set<String>) async throws {
+        guard !importing, review.generation == catalogGeneration else { throw CancellationError() }
+        let snapshot = collection
+        importing = true
+        defer { importing = false }
+        let reference = try await Task.detached {
+            try LocalPythonStorage.store(review, approved: domains)
+        }.value
+        do {
+            try Task.checkCancellation()
+            guard snapshot == collection, review.generation == catalogGeneration else { throw CancellationError() }
+            let doc = try ConfigurationDocument.localPythonDocument(name: review.title, reference: reference)
+            // Syntax errors and missing dependencies must not replace a working subscription.
+            _ = try await LocalPythonRuntime.shared.invoke(reference, method: "load", parameters: [:])
+            try Task.checkCancellation()
+            guard snapshot == collection, review.generation == catalogGeneration else { throw CancellationError() }
+            try save(doc)
+            importMessage = "已载入本地 PY · " + doc.name
+        } catch {
+            LocalPythonRuntime.shared.discard(reference)
+            LocalPythonStorage.remove(reference)
+            throw error
+        }
     }
     func save(_ document: ConfigurationDocument) throws {
         var next = collection
@@ -525,6 +570,11 @@ final class LibraryModel: ObservableObject {
             self.paired = nil
             CompanionLink.shared.install(nil)
             companionProfile = nil
+        }
+        let retained = Set(next.documents.compactMap(\.localPython))
+        for ref in collection.documents.compactMap(\.localPython) where !retained.contains(ref) {
+            LocalPythonRuntime.shared.discard(ref)
+            LocalPythonStorage.remove(ref)
         }
         collection = next
         pythonClient = nil
@@ -612,6 +662,26 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    // Older indexes stored the chosen direct collector outside the registry.
+    // If its probe times out during migration, keep that choice as a supplemental
+    // module. Never give its address to a newly declared entry or copy secrets.
+    private static func retainingLegacyFeed(_ feed: SourceSite, in data: Data) throws -> Data {
+        guard feed.isDirectoryFeed, !feed.isCatPawDeclared,
+              let host = URL(string: feed.api)?.host?.lowercased(), feed.key == "catpaw.feed." + host,
+              var root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var rows = root["sites"] as? [[String: Any]],
+              rows.contains(where: { $0["catpawDeclared"] as? Bool == true }),
+              !rows.contains(where: { $0["key"] as? String == feed.key || $0["api"] as? String == feed.api })
+        else { return data }
+        var row: [String: Any] = ["key": feed.key, "type": 1, "name": "猫源直连 · " + host,
+                                  "api": feed.api, "timeout": 10, "searchable": feed.permitsSearch ? 1 : 0]
+        if feed.isIndexSource { row["indexs"] = 1 }
+        if feed.isHidden { row["hide"] = 1 }
+        rows.append(row)
+        root["sites"] = rows
+        return try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+
     func refreshCatPaw() { refreshCatPaw(preserveSelection: false) }
 
     private func refreshCatPaw(preserveSelection: Bool) {
@@ -629,12 +699,16 @@ final class LibraryModel: ObservableObject {
                 if directory.schema == nil { directory.schema = CatPawDirectory.currentSchema }
                 guard let self, self.collection.active == document, !self.activeIsPaired else { return }
                 var updated = document
+                let previous = self.site
                 if document.origin == url {
                     updated.data = try directory.configurationData()
+                    if preserveSelection, let previous,
+                       previous.key == self.collection.sourceKeys[document.id.uuidString] {
+                        updated.data = try Self.retainingLegacyFeed(previous, in: updated.data)
+                    }
                 } else {
                     updated.catPawDirectory = directory
                 }
-                let previous = self.site
                 // A partial download may still have module names but no
                 // executable routes. Do not replace working offline routes.
                 let nextSites = try updated.configuration().sites

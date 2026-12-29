@@ -28,7 +28,7 @@ final class SourceCheck: ObservableObject {
     @Published private(set) var durations: [String: Int] = [:]
     @Published private(set) var busy = false
     @Published private(set) var total = 0
-    private let repository = CatalogRepository()
+    private let repository = CatalogRepository(localPython: LocalPythonRuntime.shared)
     private var job: Task<Void, Never>?
     private var generation = UUID()
 

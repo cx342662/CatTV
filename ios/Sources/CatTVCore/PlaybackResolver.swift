@@ -212,6 +212,28 @@ public struct PlaybackDescriptor: Decodable, Sendable {
         return true
     }
 
+    // Local code cannot request a parser, attach credentials, hand off to
+    // WebKit or expose a proxy. Require one explicit media URL.
+    static func localPythonMedia(_ data: Data) throws -> URL {
+        guard data.count <= 64 * 1024,
+              let row = try? JSONDecoder().decode([String: JSONValue].self, from: data),
+              allowsCatPawContent(row), hint(row) != "html", scalarHeaders(row).isEmpty,
+              ["header", "headers", "playUrl", "play_url"].allSatisfy({ key in
+                  guard let value = row[key] else { return true }
+                  return value == .null || value == .string("") || unpack(value) == .object([:])
+              }),
+              row["proxy"].map({ ["0", "false"].contains($0.text?.lowercased() ?? "") }) ?? true,
+              case .string(let address)? = row["url"], !address.contains("|"), !address.contains("\\"),
+              !address.lowercased().contains("@headers="), address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              let url = URL(string: address), url.scheme?.lowercased() == "https", CatPawDirectory.external(url),
+              MediaAddress.extensions.contains(url.pathExtension.lowercased()),
+              !PlaybackLine.isPreview(url.lastPathComponent),
+              !CloudShare.Provider.allCases.contains(where: { CloudShare.allowsPage(url, provider: $0) }) else {
+            throw SourceError.invalidConfiguration("本地 PY 未返回可直接播放的 HTTPS 媒体地址。")
+        }
+        return url
+    }
+
     private static func matchesEpisodeFields(_ file: [String: JSONValue], target: CloudEpisodeTarget) -> Bool {
         for key in ["episode", "episodeNumber", "episode_number"] where file[key] != nil {
             guard Int(file[key]?.text ?? "") == target.part else { return false }
@@ -789,6 +811,13 @@ public actor PlaybackResolver {
 
     private func candidates(site: SourceSite, episode: Episode, line: String, parser: ParserEndpoint?, trace: PlaybackTrace?) async throws -> ResolvedPlayback {
         trace?.set("playerContent", "不需要独立请求")
+        if site.localPython != nil {
+            guard site.validLocalPython, parser == nil else { throw SourceError.invalidURL }
+            let reply = try await repository.response(.playerContent, site: site,
+                parameters: ["play": episode.address, "flag": line], trace: trace)
+            guard let url = reply.localMedia else { throw SourceError.invalidURL }
+            return ResolvedPlayback(url: url, headers: [:])
+        }
         if site.isDirectoryFeed {
             guard let base = URL(string: site.api), let media = MediaAddress.feed(episode.address, base: base) else {
                 throw SourceError.invalidConfiguration("本集没有返回直连视频，请更换线路。")

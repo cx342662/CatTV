@@ -12,6 +12,8 @@ struct ConfigurationEditor: View {
     @State private var showError = false
     @State private var saving: Task<Void, Never>?
     @State private var choosingPython = false
+    @State private var loaded = false
+    @State private var review: PythonReview?
     @FocusState private var editorFocused: Bool
     var body: some View {
         NavigationStack {
@@ -21,7 +23,7 @@ struct ConfigurationEditor: View {
                 Text("有接口链接时，填入地址后直接保存即可。下方可留空，名称默认使用域名。").font(.footnote).foregroundStyle(.secondary)
                 if saving != nil { ProgressView("正在识别配置") }
                 Section("JSON 或 PY 文本（可选）") {
-                    Text("可粘贴 JSON 或受信任的 PY 文本。PY 仅识别简单的 HTTPS 转发规则。填写文本时优先使用文本，清空后从上方地址更新。").font(.footnote).foregroundStyle(.secondary)
+                    Text("可粘贴 JSON 或 PY，最大 PY 文件为 2 MB。新增本地 Spider 时，若需要执行代码，会先请你确认。远程 PY 仅支持静态规则。").font(.footnote).foregroundStyle(.secondary)
                     if document == nil && text.isEmpty && origin.isEmpty {
                         Button("从文件导入 PY") { choosingPython = true }
                     }
@@ -39,8 +41,10 @@ struct ConfigurationEditor: View {
                             saving = Task { @MainActor in
                                 defer { saving = nil }
                                 do {
-                                    try await library.saveEditor(id: document?.id, name: name, origin: origin, text: text)
+                                    try await library.saveEditor(id: document?.id, name: name, origin: origin, text: text, reviewLocal: true)
                                     dismiss()
+                                } catch let item as PythonReview {
+                                    review = item
                                 } catch {
                                     guard !Task.isCancelled else { return }
                                     self.error = ConfigurationImport.errorMessage(error)
@@ -72,8 +76,13 @@ struct ConfigurationEditor: View {
                         }
                     }
                 }
+                .sheet(item: $review) { item in
+                    LocalPythonReviewSheet(review: item) { review = nil; dismiss() }
+                }
                 .onDisappear { saving?.cancel() }
                 .onAppear {
+                    guard !loaded else { return }
+                    loaded = true
                     name = document?.name ?? ""
                     origin = document?.origin?.absoluteString ?? ""
                     text = document.map { String(decoding: $0.data, as: UTF8.self) } ?? ""

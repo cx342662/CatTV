@@ -29,7 +29,7 @@ public extension SourceSite {
     var supportsEndpointBinding: Bool { isCSP || isCatPawModule }
 
     var isCSPEndpoint: Bool {
-        guard [0,1,4].contains(type), canLoadCatalog, !isCompanion, !isWidgetFeed, !hasPythonPlan,
+        guard [0,1,4].contains(type), canLoadCatalog, !isCompanion, !isWidgetFeed, !hasPythonPlan, localPython == nil,
               let url = URL(string: api), url.user == nil, url.password == nil, url.fragment == nil else { return false }
         return !isCatPawServer || CatPawAPI.base(url)
     }

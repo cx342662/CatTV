@@ -9,12 +9,22 @@ public struct ConfigurationDocument: Codable, Identifiable, Equatable, Sendable 
     public var catPawDirectory: CatPawDirectory?
     var cspRoutes: [String: CSPRoute]?
     var pythonBindings: [String: PythonBinding]?
+    public internal(set) var localPython: LocalPythonReference?
     public init(id: UUID = UUID(), name: String, origin: URL?, data: Data) throws {
         _ = try SourceConfiguration.decode(data, baseURL: origin)
         self.id = id; self.name = name; self.origin = origin; self.data = data
     }
     public func configuration() throws -> SourceConfiguration {
         var config = try SourceConfiguration.decode(data, baseURL: origin)
+        if let reference = localPython {
+            guard origin == nil, reference.id == id, config.sites.count == 1,
+                  data == (try Self.localPythonData(name: name, reference: reference)) else {
+                throw SourceError.invalidConfiguration("本地 PY 引用与所选配置不一致。")
+            }
+            config.sites[0].localPython = reference
+            config.sites[0].catPawScope = id
+            return config
+        }
         if let huBanHomes {
             for i in config.sites.indices where config.sites[i].isHuBan {
                 if let home = huBanHomes[config.sites[i].key] {

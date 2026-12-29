@@ -1,4 +1,5 @@
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -6,6 +7,23 @@ import plistlib
 import struct
 import zipfile
 from pathlib import Path
+
+
+def verify_python(archive, root):
+    host = Path(__file__).resolve().parents[1] / 'PythonHost'
+    prefix = root + 'PythonRuntime/'
+    for name in ['index.html', 'runtime.js']:
+        if archive.read(prefix + name) != (host / name).read_bytes():
+            raise ValueError('Outdated local Python host: ' + name)
+    for name in ['pyodide.js', 'pyodide.asm.js']:
+        if archive.getinfo(prefix + name).file_size < 10000:
+            raise ValueError('Missing Python loader: ' + name)
+    assets = archive.read(prefix + 'assets.js')
+    if len(assets) < 20_000_000 or base64.b64encode((host / 'bridge.py').read_bytes()) not in assets:
+        raise ValueError('Incomplete Python runtime or outdated Spider bridge')
+    for notice in ['Pyodide', 'CPython', 'PythonModules', 'Python-OpenSSL']:
+        if archive.getinfo(root + 'PlayerLicenses/' + notice + '.txt').file_size == 0:
+            raise ValueError('Missing Python notice: ' + notice)
 
 
 def verify(path, expected_build=None):
@@ -62,6 +80,8 @@ def verify(path, expected_build=None):
         for license_name in ['IJK-LGPL-3.0.txt', 'VLC-LGPL-2.1.txt', 'Players.txt', 'GPL-3.0.txt', 'ThirdPartyNotices.txt']:
             if root + 'PlayerLicenses/' + license_name not in names:
                 raise ValueError('Missing playback notice ' + license_name)
+        if int(plist['CFBundleVersion']) >= 40:
+            verify_python(archive, root)
         with path.open('rb') as stream:
             digest = hashlib.sha256()
             for block in iter(lambda: stream.read(1024 * 1024), b''):

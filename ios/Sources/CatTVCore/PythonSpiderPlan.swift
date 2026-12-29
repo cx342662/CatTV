@@ -5,7 +5,7 @@ import JavaScriptCore
 
 public extension SourceSite {
     var isPythonSource: Bool {
-        if pythonOrigin || hasPythonPlan { return true }
+        if localPython != nil || pythonOrigin || hasPythonPlan { return true }
         guard type == 3, let path = URLComponents(string: api)?.path else { return false }
         return (path as NSString).pathExtension.lowercased() == "py"
     }
@@ -34,6 +34,7 @@ extension SourceSite {
     }
 
     var pythonHomeVideos: Bool {
+        if localPython != nil { return true }
         guard hasPythonPlan, case .object(let fields) = ext,
               case .object(let routes) = fields["routes"] else { return false }
         return routes["homeVideoContent"] != nil
@@ -48,7 +49,7 @@ public struct PythonClientRequired: LocalizedError, Sendable {
     init(hint: String) { module = CatPawSite(rawValue: hint) }
 
     public var errorDescription: String? {
-        "此 PY 的首页和详情依赖自定义 Python 客户端，当前版本无法执行。文件未运行，原配置已保留。"
+        "此 PY 依赖自定义 Python 客户端，静态导入无法执行。可通过「导入配置文件」选择受信任的本地 .py 文件。文件未运行，原配置已保留。"
     }
 
     public func alternative(in sites: [SourceSite]) -> SourceSite? {

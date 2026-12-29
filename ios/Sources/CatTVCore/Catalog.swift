@@ -138,6 +138,7 @@ public struct CatalogResponse: Decodable, Sendable {
 }
 public actor CatalogRepository {
     private let session: URLSession
+    private let localPython: (any LocalPythonExecuting)?
     private let useIsolatedSessions: Bool
     private var extensionCache: [String: String] = [:]
     private var ruleCache: [URL: HTMLRuleCatalog] = [:]
@@ -163,6 +164,9 @@ public actor CatalogRepository {
         } catch {
             outcome = "详情失败 · " + PlaybackTrace.failureCode(error)
             try Task.checkCancellation()
+            // A failed executor or invalidated local document cannot
+            // authorize reuse of an episode from a previous session.
+            if site.localPython != nil { throw error }
             if site.canLoadCatalog && hasOptions(video) { outcome += "，沿用已有选集"; return video }
             throw error
         }
@@ -297,7 +301,7 @@ public actor CatalogRepository {
         return data ?? Data()
     }
 
-    func dispose() {
+    public func dispose() async {
         generation = UUID()
         for task in startingCatPaw.values { task.cancel() }
         startingCatPaw.removeAll()
@@ -307,6 +311,7 @@ public actor CatalogRepository {
         preferredHomes.removeAll()
         ruleCache.removeAll()
         extensionCache.removeAll()
+        await localPython?.dispose()
     }
 
     func mediaCookies(site: SourceSite, url: URL) -> [HTTPCookie] {
@@ -326,8 +331,10 @@ public actor CatalogRepository {
     nonisolated let playlistReader: (@Sendable (URLRequest) async throws -> Data)?
     private let directoryReader: @Sendable (URLRequest) async throws -> Data
 
-    public init(session: URLSession = .shared, directoryReader: (@Sendable (URLRequest) async throws -> Data)? = nil) {
+    public init(session: URLSession = .shared, localPython: (any LocalPythonExecuting)? = nil,
+                directoryReader: (@Sendable (URLRequest) async throws -> Data)? = nil) {
         self.session = session
+        self.localPython = localPython
         self.useIsolatedSessions = session === URLSession.shared
         self.playlistReader = directoryReader
         self.directoryReader = directoryReader ?? { try await FileLibrary.fetch($0, limit: 4_000_000) }
@@ -383,6 +390,7 @@ public actor CatalogRepository {
         throw failure
     }
     public func request(site: SourceSite, parameters: [String: String] = [:]) async throws -> CatalogResponse {
+        if site.localPython != nil && !site.validLocalPython { throw SourceError.invalidURL }
         if let kind = site.catPawKind, site.isCatPawDirectory {
             return try await directoryCatalog(site, kind: kind, parameters: parameters)
         }
@@ -470,8 +478,16 @@ public actor CatalogRepository {
             }
         } else if page.videos.isEmpty, site.pythonHomeVideos,
            SourceOperation(parameters: parameters) == .homeContent {
-            let extra = try await invoke(.homeVideoContent, site: site, parameters: [:], trace: nil)
-            page.videos = try decode(extra, type: site.type).videos
+            let expected = generation
+            do {
+                let extra = try await invoke(.homeVideoContent, site: site, parameters: [:], trace: nil)
+                page.videos = try decode(extra, type: site.type).videos
+            } catch {
+                try Task.checkCancellation()
+                guard expected == generation else { throw CancellationError() }
+                guard site.localPython != nil, page.categories.contains(where: { !$0.id.isEmpty }),
+                      Self.canKeepCategories(after: error) else { throw error }
+            }
         }
         return page
     }
@@ -484,6 +500,33 @@ public actor CatalogRepository {
     }
     public func requestData(site: SourceSite, parameters: [String: String]) async throws -> Data {
         try await invoke(SourceOperation(parameters: parameters), site: site, parameters: parameters, trace: nil)
+    }
+
+    func localPythonReply(_ operation: SourceOperation, site: SourceSite, parameters: [String: String]) async throws -> RuntimeReply {
+        try Task.checkCancellation()
+        guard site.validLocalPython, let reference = site.localPython, let localPython else {
+            throw SourceError.invalidConfiguration("本地 PY 未绑定到可用的执行环境。")
+        }
+        let epoch = generation
+        let arguments = try operation.localParameters(parameters)
+        let data: Data
+        do {
+            data = try await localPython.invoke(reference, method: operation.rawValue, parameters: arguments)
+        } catch {
+            try Task.checkCancellation()
+            guard epoch == generation else { throw CancellationError() }
+            throw error
+        }
+        try Task.checkCancellation()
+        guard epoch == generation else { throw CancellationError() }
+        guard data.count <= 4_000_000 else { throw SourceError.invalidConfiguration("本地 PY 响应过大。") }
+        try CatPawAPI.checkStatus(data)
+        if operation == .playerContent {
+            let url = try PlaybackDescriptor.localPythonMedia(data)
+            let direct = try JSONSerialization.data(withJSONObject: ["url": url.absoluteString, "parse": 0] as [String: Any])
+            return RuntimeReply(data: direct, responseURL: nil, localMedia: url)
+        }
+        return RuntimeReply(data: try CatPawAPI.response(data, parameters: arguments), responseURL: nil)
     }
 
     func pythonReply(_ operation: SourceOperation, site: SourceSite, parameters: [String:String],
@@ -565,6 +608,10 @@ public actor CatalogRepository {
     }
 
     func transport(site: SourceSite, parameters: [String: String], trace: PlaybackTrace?) async throws -> RuntimeReply {
+        if site.localPython != nil {
+            return try await localPythonReply(SourceOperation(parameters: parameters), site: site, parameters: parameters)
+        }
+        guard !site.api.hasPrefix("cattv-local-python:") else { throw SourceError.invalidURL }
         if site.hasPythonPlan {
             return try await pythonReply(SourceOperation(parameters: parameters), site: site, parameters: parameters, trace: trace)
         }

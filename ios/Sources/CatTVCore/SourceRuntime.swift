@@ -15,6 +15,8 @@ public enum SourceOperation: String, Sendable {
 struct RuntimeReply: Sendable {
     let data: Data
     let responseURL: URL?
+    // A validated player result from the local executor, never a network base.
+    var localMedia: URL? = nil
 }
 
 // A plugin stream is a capability issued by the paired service, never a raw
@@ -38,7 +40,7 @@ extension SourceSite {
     // Only ask the site's own playback endpoint for a share it supplied.
     // Never forward extraction codes, account cookies or links from another site.
     public func canResolveShare(_ share: CloudShare) -> Bool {
-        guard type == 4, drivePanel == nil, !isHuBan, !isDirectoryFeed, !isCatPawDirectory, share.url.query == nil else { return false }
+        guard type == 4, localPython == nil, drivePanel == nil, !isHuBan, !isDirectoryFeed, !isCatPawDirectory, share.url.query == nil else { return false }
         return isCompanion || (URL(string: api)?.scheme?.lowercased() == "https")
     }
 
@@ -47,10 +49,11 @@ extension SourceSite {
     }
 
     public var supportsDriveEpisodes: Bool {
-        isCatPawDirectory || (isCatPawServer && drivePanel == nil) || (isPythonCatalog && usesPlayerEndpoint)
+        isCatPawDirectory || (isCatPawServer && drivePanel == nil) || (localPython == nil && isPythonCatalog && usesPlayerEndpoint)
     }
 
     public var executionMode: String {
+        if validLocalPython { return "PY · 本机执行" }
         if isCompanion { return "已配对助手" }
         if drivePanel == .configuration { return "本机网盘授权" }
         if drivePanel == .files { return "本机网盘入口" }
@@ -83,10 +86,14 @@ extension CatalogRepository: SourceRuntime {
 
     func response(_ operation: SourceOperation, site: SourceSite, parameters: [String:String], trace: PlaybackTrace?) async throws -> RuntimeReply {
         try Task.checkCancellation()
+        if site.localPython != nil && !site.validLocalPython { throw SourceError.invalidURL }
         if operation == .proxyLocal {
             throw SourceError.invalidConfiguration("此站点要求插件的 proxyLocal，通用 HTTP 代理不能代替插件运行时。")
         }
         if operation == .homeVideoContent {
+            if site.localPython != nil {
+                return try await localPythonReply(operation, site: site, parameters: [:])
+            }
             if site.isCatPawServer {
                 return try await catPawReply(site: site, parameters: [:], homeVideos: true, trace: trace)
             }

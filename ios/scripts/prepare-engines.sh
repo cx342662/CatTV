@@ -1,6 +1,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/archives build/PlayerLicenses
+python3 scripts/prepare-python.py
 work=$(mktemp -d "$PWD/build/prepare.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 fetch() {

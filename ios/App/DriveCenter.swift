@@ -149,8 +149,11 @@ struct DriveCenter: View {
     @State private var logout: CloudShare.Provider?
     @State private var login: DriveVisit?
 
-    private func open(_ provider: CloudShare.Provider, desktop: Bool) {
-        let destination = DriveVisit(provider: provider, desktop: desktop)
+    private func open(_ provider: CloudShare.Provider, purpose: DriveVisit.Purpose) {
+        let destination = DriveVisit(provider: provider, purpose: purpose)
+        if panel == .configuration && purpose == .login {
+            accounts.set(true, for: provider)
+        }
         if accounts.enabled(provider) { visit = destination }
         else { login = destination }
     }
@@ -253,7 +256,7 @@ struct DriveCenter: View {
         var states: [CloudShare.Provider: Bool] = [:]
         for provider in accounts.displayOrder where accounts.enabled(provider) {
             let store = accounts.store(for: provider)
-            guard let host = DriveVisit(provider: provider, desktop: true).origin.host?.lowercased() else { continue }
+            guard let host = DriveVisit(provider: provider, purpose: .login).origin.host?.lowercased() else { continue }
             let found: Bool = await withCheckedContinuation { continuation in
                 store.fetchDataRecords(ofTypes: [WKWebsiteDataTypeCookies]) { records in
                     continuation.resume(returning: records.contains { record in
@@ -339,17 +342,12 @@ struct DriveCenter: View {
             }
             Divider()
             HStack(spacing: 10) {
-                Button {
-                    if panel == .configuration {
-                        accounts.set(true, for: provider)
-                        visit = DriveVisit(provider: provider, desktop: true)
-                    } else { open(provider, desktop: true) }
-                } label: {
+                Button { open(provider, purpose: .login) } label: {
                     Label(active ? "查看登录页" : (panel == .configuration ? "扫码登录并共用" : "登录 / 扫码"), systemImage: "qrcode")
                         .frame(maxWidth: .infinity, minHeight: 32)
                 }.buttonStyle(.bordered).buttonBorderShape(.capsule)
                     .accessibilityIdentifier("drive-login-" + provider.rawValue)
-                Button { open(provider, desktop: false) } label: {
+                Button { open(provider, purpose: .files) } label: {
                     Label("我的文件", systemImage: "folder").frame(maxWidth: .infinity, minHeight: 32)
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
             }.font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)

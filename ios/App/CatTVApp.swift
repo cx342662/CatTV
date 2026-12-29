@@ -10,7 +10,7 @@ struct CatTVApp: App {
     @StateObject private var playback: PlaybackModel
 
     init() {
-        let catalog = CatalogRepository()
+        let catalog = CatalogRepository(localPython: LocalPythonRuntime.shared)
         _library = StateObject(wrappedValue: LibraryModel(catalog: catalog))
         _playback = StateObject(wrappedValue: PlaybackModel(resolver: PlaybackResolver(repository: catalog)))
     }
@@ -28,6 +28,7 @@ struct CatTVApp: App {
                             .opacity(0.001).allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
+                .background { LocalPythonHost(runtime: .shared) }
                 .onReceive(playback.$failure) { if let message = $0 { library.error = message } }
                 .alert("提示", isPresented: Binding(get: { library.error != nil }, set: { if !$0 { library.error = nil } })) {
                     Button("确定") { library.error = nil }
@@ -479,7 +480,7 @@ struct ConfigurationView: View {
             Section("配置中心") {
                 TextField("配置地址", text: $library.configurationURL).focused($addressFocused).keyboardType(.URL)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("导入配置") { addressFocused = false; Task { await library.importConfiguration() } }.disabled(library.importing)
+                Button("导入配置") { addressFocused = false; Task { await library.importConfiguration(reviewLocal: true) } }.disabled(library.importing)
                 if library.importing { ProgressView(openingAlternative == nil ? "正在识别接口" : "正在验证已保存的猫源") }
                 if let message = library.importMessage {
                     Text(message).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("import-status")
@@ -517,7 +518,7 @@ struct ConfigurationView: View {
                     HStack {
                         Text("导入配置文件")
                         Spacer()
-                        Text("JSON / PY").font(.caption).foregroundStyle(.secondary)
+                        Text("JSON / PY（2 MB）").font(.caption).foregroundStyle(.secondary)
                     }
                 }.disabled(library.importing)
                 Button("扫描二维码") { showScanner = true }
@@ -539,6 +540,8 @@ struct ConfigurationView: View {
                         Spacer()
                         if (try? document.configuration().sites.first?.isCompanion) == true {
                             Text("扫码更新").font(.caption).foregroundStyle(.secondary)
+                        } else if document.localPython != nil {
+                            Text("本地 PY").font(.caption).foregroundStyle(.secondary)
                         } else { Button("编辑") { editor = document; showEditor = true } }
                     }.swipeActions { Button("删除", role: .destructive) { library.removeConfiguration(document.id) } }
                 }
@@ -621,10 +624,16 @@ struct ConfigurationView: View {
             }
             .sheet(isPresented: $showFileImporter) {
                 ConfigurationFilePicker(presented: $showFileImporter) { url in
-                    Task { await library.importFile(url) }
+                    Task { await library.importFile(url, reviewLocal: true) }
                 }
             }
             .sheet(isPresented: $showEditor) { ConfigurationEditor(document: editor) }
+            .sheet(item: $library.pythonReview) { review in
+                LocalPythonReviewSheet(review: review) {
+                    if ConfigurationImport.recognizesPythonText(library.configurationURL) { library.configurationURL = "" }
+                    library.pythonReview = nil
+                }
+            }
             .sheet(isPresented: $showScanner) {
                 QRScannerSheet { code in
                     library.configurationURL = code
