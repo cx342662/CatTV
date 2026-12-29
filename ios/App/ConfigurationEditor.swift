@@ -14,20 +14,22 @@ struct ConfigurationEditor: View {
     @State private var choosingPython = false
     @State private var loaded = false
     @State private var review: PythonReview?
-    @FocusState private var editorFocused: Bool
+    private enum Field: Hashable { case name, origin, text }
+    @FocusState private var editorFocused: Field?
     var body: some View {
         NavigationStack {
             Form {
-                TextField("配置名称", text: $name)
-                TextField("接口地址", text: $origin).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("配置名称", text: $name).focused($editorFocused, equals: .name)
+                TextField("接口地址", text: $origin).focused($editorFocused, equals: .origin)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 Text("有接口链接时，填入地址后直接保存即可。下方可留空，名称默认使用域名。").font(.footnote).foregroundStyle(.secondary)
                 if saving != nil { ProgressView("正在识别配置") }
                 Section("JSON 或 PY 文本（可选）") {
                     Text("可粘贴 JSON 或 PY，最大 PY 文件为 2 MB。新增本地 Spider 时，若需要执行代码，会先请你确认。远程 PY 仅支持静态规则。").font(.footnote).foregroundStyle(.secondary)
                     if document == nil && text.isEmpty && origin.isEmpty {
-                        Button("从文件导入 PY") { choosingPython = true }
+                        Button("从文件导入 PY") { editorFocused = nil; choosingPython = true }
                     }
-                    TextEditor(text: $text).focused($editorFocused).font(.system(.caption, design: .monospaced)).frame(minHeight: 180)
+                    TextEditor(text: $text).focused($editorFocused, equals: .text).font(.system(.caption, design: .monospaced)).frame(minHeight: 180)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 if let error { Text(error).foregroundStyle(.red) }
@@ -36,7 +38,7 @@ struct ConfigurationEditor: View {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { saving?.cancel(); dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") {
-                            editorFocused = false
+                            editorFocused = nil
                             error = nil
                             saving = Task { @MainActor in
                                 defer { saving = nil }

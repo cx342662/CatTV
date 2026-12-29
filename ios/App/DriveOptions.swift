@@ -41,22 +41,18 @@ struct DriveOptions: View {
         return accounts.ordered(video.siteShareRoutes(for: source, links: links), by: { $0.share.provider })
     }
 
-    private func canStartShare(_ link: CloudShare) -> Bool {
-        guard accounts.enabled(link.provider), links.contains(link) else { return false }
-        // Manually pasted shares have no episode metadata. In that case
-        // only a single non-episode video can auto-open after the play tap.
+    private func canRequestPlayback(_ link: CloudShare) -> Bool {
+        guard links.contains(link) else { return false }
         guard let video else { return source == nil }
-        guard let selected = video.shareEpisode(link) else { return false }
-        return SharePlayAttempt.permits(video: video, line: selected.line, episode: selected.episode,
-                                        target: video.target(for: link))
+        return DrivePresentation.canPlay(link, in: video)
     }
 
     private func openShare(_ link: CloudShare, play: Bool) {
         playback.stop()
         let target = video?.target(for: link)
-        let attempt = play && canStartShare(link)
-        if attempt { playback.beginSharePlayback(link.provider) }
-        selected = DrivePresentation(share: link, shares: links, target: target, play: attempt, video: video)
+        let requested = play && canRequestPlayback(link)
+        if requested && accounts.enabled(link.provider) { playback.beginSharePlayback(link.provider) }
+        selected = DrivePresentation(share: link, shares: links, target: target, play: requested, video: video)
     }
 
     private func siteLabel(_ route: CloudPlaybackRoute) -> String {
@@ -89,7 +85,7 @@ struct DriveOptions: View {
                     let identical = links.filter { $0.provider == link.provider }
                     let index = (identical.firstIndex(of: link) ?? 0) + 1
                     let route = routes.uniqueRoute(for: link)
-                    let play = route != nil || canStartShare(link)
+                    let play = route != nil || canRequestPlayback(link)
                     Button {
                         if let route, let resolve { resolve(route) }
                         else { openShare(link, play: play) }
@@ -106,7 +102,7 @@ struct DriveOptions: View {
                 }
             }
             if !links.isEmpty {
-                Text("点播放线路优先由本站解析。已共用登录的网盘会尝试打开匹配视频。长按线路可浏览原分享。")
+                Text("点播放线路优先由本站解析。首次登录网盘后可继续播放原集。长按线路可浏览原分享。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Button { showFiles = true } label: { Label("从「文件」选集播放", systemImage: "folder") }
@@ -483,6 +479,18 @@ struct DrivePresentation: Identifiable {
     let play: Bool
     let sameEpisode: [CloudShare]
 
+    // Keep the user's explicit play request across the first login. A shared
+    // provider profile gates the attempt separately in DriveSheet.
+    static func canPlay(_ link: CloudShare, in video: Video) -> Bool {
+        guard let selected = video.shareEpisode(link) else { return false }
+        return SharePlayAttempt.permits(video: video, line: selected.line, episode: selected.episode,
+                                        target: video.target(for: link))
+    }
+
+    func hasPlayRequest(for link: CloudShare) -> Bool {
+        play && (link == share || sameEpisode.contains(link))
+    }
+
     init(share: CloudShare, shares: [CloudShare], target: CloudEpisodeTarget?, play: Bool = false, video: Video? = nil) {
         self.share = share
         self.shares = shares
@@ -499,11 +507,7 @@ struct DrivePresentation: Identifiable {
 }
 
 struct DriveSheet: View {
-    let share: CloudShare
-    let choices: [CloudShare]
-    let target: CloudEpisodeTarget?
-    let play: Bool
-    let sameEpisode: [CloudShare]
+    let route: DrivePresentation
     @EnvironmentObject private var playback: PlaybackModel
     @State private var consumed = false
     @State private var selection: CloudShare?
@@ -513,11 +517,7 @@ struct DriveSheet: View {
     @State private var temporaryStore = WKWebsiteDataStore.nonPersistent()
 
     init(route: DrivePresentation) {
-        share = route.share
-        choices = route.shares
-        target = route.target
-        play = route.play
-        sameEpisode = route.sameEpisode
+        self.route = route
     }
 
     init(share: CloudShare, choices: [CloudShare], play: Bool) {
@@ -525,16 +525,16 @@ struct DriveSheet: View {
     }
 
     var body: some View {
-        let active = selection ?? share
+        let active = selection ?? route.share
         let retained = accounts.enabled(active.provider)
         let desktop = desktopOverride ?? retained
-        let matches = active == share || sameEpisode.contains(active)
-        DriveSession(share: active, choices: accounts.ordered(choices), target: matches ? target : nil,
-                     desktop: desktop, retained: retained, temporaryStore: temporaryStore, canResume: play && matches && retained,
+        let requested = route.hasPlayRequest(for: active)
+        DriveSession(share: active, choices: accounts.ordered(route.shares), target: requested || active == route.share ? route.target : nil,
+                     desktop: desktop, retained: retained, temporaryStore: temporaryStore, canResume: requested,
                      takePlayTrace: {
                          guard !consumed else { return nil }
                          consumed = true
-                         return play && matches && retained ? playback.trace : nil
+                         return requested && retained ? playback.trace : nil
                      },
                      loginFirst: $loginFirst,
                      changeMode: { desktopOverride = !desktop },
@@ -542,8 +542,8 @@ struct DriveSheet: View {
                          if next.provider != active.provider { temporaryStore = .nonPersistent() }
                          desktopOverride = nil
                          loginFirst = false
-                         let returning = next == share && target?.season != nil
-                         if play, returning || sameEpisode.contains(next), accounts.enabled(next.provider) {
+                         let returning = next == route.share && route.target?.season != nil
+                         if route.play, returning || route.sameEpisode.contains(next), accounts.enabled(next.provider) {
                              playback.beginSharePlayback(next.provider)
                              consumed = false
                          }
@@ -614,6 +614,12 @@ private struct DriveSession: View {
                 if browser.visitingAccount {
                     Button("登录完成，返回原分享") { browser.open(share) }
                         .buttonStyle(.borderedProminent).padding(8)
+                } else if canResume && !retained && !browser.unavailable && browser.status == nil {
+                    Button { confirmSession = true } label: {
+                        Label("登录并共用，继续播放", systemImage: "qrcode")
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                    }.buttonStyle(.borderedProminent).padding(.horizontal).padding(.vertical, 8)
+                        .accessibilityIdentifier("drive-first-login")
                 }
                 if browser.unavailable {
                     ScrollView {

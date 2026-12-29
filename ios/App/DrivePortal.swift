@@ -163,7 +163,7 @@ private final class FilePortal: NSObject, ObservableObject, WKNavigationDelegate
     func toggleFocus() {
         if focused {
             clearFocus()
-            focusAvailable = true
+            lookForSignIn(automatic: false)
         } else {
             lookForSignIn()
         }
@@ -181,17 +181,16 @@ private final class FilePortal: NSObject, ObservableObject, WKNavigationDelegate
         focused = false
     }
 
-    private func lookForSignIn() {
+    private func lookForSignIn(automatic: Bool = true) {
         guard let page = view.url, visit.allowsLoginFocus(page) else { return }
         focusTask?.cancel()
-        focusAvailable = true
         // Dialogs and child frames may be created after didFinish. Recheck
         // only while this visit is visible. Never click or submit anything.
         focusTask = Task { [weak self] in
             var attempts = 0
             var misses = 0
             while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: self?.focused == true ? 1_000_000_000 : 400_000_000) }
+                do { try await Task.sleep(nanoseconds: !automatic || self?.focused == true ? 1_000_000_000 : 400_000_000) }
                 catch { return }
                 guard let self else { return }
                 guard let url = self.view.url, self.visit.allowsLoginFocus(url) else {
@@ -216,11 +215,17 @@ private final class FilePortal: NSObject, ObservableObject, WKNavigationDelegate
                 attempts += 1
                 if let target = DriveLoginFocus.target(box, viewport: scroll.bounds.size, offset: scroll.contentOffset,
                                                        scale: scroll.zoomScale, maximum: scroll.maximumZoomScale) {
+                    if !self.focusAvailable { self.focusAvailable = true }
+                    if !automatic {
+                        attempts = 0
+                        continue
+                    }
                     self.original = (scroll.zoomScale, scroll.contentOffset)
                     self.focused = true
                     scroll.zoom(to: target, animated: !UIAccessibility.isReduceMotionEnabled)
-                } else if attempts >= 35 {
-                    return
+                } else {
+                    if self.focusAvailable { self.focusAvailable = false }
+                    if attempts >= 35 { return }
                 }
             }
         }

@@ -21,6 +21,7 @@ struct CatPawResourceSwitch: View {
     @State private var tab = Tab.homes
     @State private var scope = Scope.all
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
     @State private var onlyReturned = false
     @State private var checkedKeys = Set<String>()
     @State private var confirm = false
@@ -28,7 +29,7 @@ struct CatPawResourceSwitch: View {
     private enum Destination: Hashable { case settings, subscriptions, plugins }
     private enum Tab: Hashable { case homes, modules }
     private enum Scope: String, Hashable {
-        case all = "全部", cat = "猫源", local = "无需助手", unresolved = "需接口"
+        case all = "全部", cat = "猫源", searchable = "可搜片", local = "无需助手", unresolved = "需接口"
     }
     private var columns: [GridItem] {
         let count = textSize.isAccessibilitySize ? 1 : (width == .regular ? 3 : 2)
@@ -43,6 +44,7 @@ struct CatPawResourceSwitch: View {
         switch filter {
         case .all: return true
         case .cat: return site.isFocusedSource && (!site.isPythonSource || site.isCatPawDeclared)
+        case .searchable: return site.canFindEpisodes
         case .local: return !site.isCompanion && (site.canLoadCatalog || site.nativePlugin ||
             site.localAction != nil || site.publicCSPHome != nil)
         case .unresolved: return site.isCatPawModule && !site.canLoadCatalog && site.publicCSPHome == nil
@@ -51,11 +53,6 @@ struct CatPawResourceSwitch: View {
 
     private var queried: [SourceSite] {
         sites.filter { index.matches($0, query: query) }
-    }
-
-    private var filtered: [SourceSite] {
-        guard onlyReturned else { return queried }
-        return queried.filter { $0.drivePanel != nil || check.results[$0.key]?.returnedItems == true }
     }
 
     private var testable: [SourceSite] {
@@ -107,8 +104,9 @@ struct CatPawResourceSwitch: View {
             tab = .homes
             rebuildIndex()
         }
-        .onChange(of: tab) { _ in scope = .all; query = ""; resetChecks() }
-        .onChange(of: scope) { _ in resetChecks() }
+        .onChange(of: tab) { _ in searchFocused = false; scope = .all; query = ""; resetChecks() }
+        .onChange(of: scope) { _ in searchFocused = false; resetChecks() }
+        .onChange(of: query) { _ in onlyReturned = false }
         .onChange(of: library.updatingCatPaw) { _ in resetChecks() }
         .onDisappear { check.cancel() }
     }
@@ -125,8 +123,10 @@ struct CatPawResourceSwitch: View {
     }
 
     private var picker: some View {
-        let candidates = filtered
-        let shown = candidates.filter { includes($0, in: scope) }
+        let candidates = queried
+        let shown = candidates.filter {
+            includes($0, in: scope) && (!onlyReturned || check.results[$0.key]?.returnedItems == true)
+        }
         return VStack(spacing: 0) {
             header
             Picker("首页类型", selection: $tab) {
@@ -139,22 +139,35 @@ struct CatPawResourceSwitch: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 9) {
                     progress
-                    if !shown.isEmpty {
+                    HStack {
                         Text(tab == .homes ? "VIDEO" : "MODULE")
                             .font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.62))
                             .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if check.total > 0 {
+                            Button(onlyReturned ? "显示全部" : "只看有内容") { onlyReturned.toggle() }
+                                .frame(minHeight: 44)
+                        }
+                        if check.busy || !testable.isEmpty {
+                            Button(check.busy ? "停止检查" : "检查首页") { requestCheck() }
+                                .frame(minHeight: 44)
+                                .disabled(!check.busy && library.updatingCatPaw)
+                                .accessibilityIdentifier("catpaw-check-direct")
+                        }
+                    }.font(.subheadline.weight(.medium))
+                    if !shown.isEmpty {
                         LazyVGrid(columns: columns, spacing: 6) {
                             ForEach(shown) { site in card(site) }
                         }
                     } else if !library.updatingCatPaw {
-                        Text(sites.isEmpty && tab == .modules ? "当前接口没有额外模块" : "没有匹配的首页")
+                        Text(onlyReturned ? "暂时没有返回内容的站点" : (sites.isEmpty && tab == .modules ? "当前接口没有额外模块" : "没有匹配的首页"))
                             .font(.subheadline).foregroundStyle(.white.opacity(0.75))
                     }
                     if let note = library.catPawStatus, tab == .homes, !library.catPawRefreshFailed {
                         Text(note).font(.footnote).foregroundStyle(.white.opacity(0.72)).padding(.top, 8)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 20).padding(.bottom, 16)
+                    .padding(.top, 4).padding(.bottom, 16)
             }
             .scrollDismissesKeyboard(.immediately)
             .id(tab)
@@ -173,7 +186,7 @@ struct CatPawResourceSwitch: View {
     private var header: some View {
         HStack(spacing: 4) {
             if library.showsCatPawSettings {
-                Button("猫源配置") { path.append(.settings) }
+                Button("猫源配置") { navigate(to: .settings) }
                     .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                     .frame(minHeight: 44).accessibilityIdentifier("catpaw-settings-direct")
             } else {
@@ -191,6 +204,11 @@ struct CatPawResourceSwitch: View {
                         .accessibilityLabel("刷新猫源目录").accessibilityIdentifier("catpaw-refresh")
                 }
                 actions
+                if library.showsCatPawSettings {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44)
+                    }.accessibilityLabel("关闭").accessibilityIdentifier("catpaw-close-direct")
+                }
             }
         }.padding(.top, 12).padding(.bottom, 10)
     }
@@ -201,6 +219,7 @@ struct CatPawResourceSwitch: View {
             TextField("搜索名称、拼音或首字母", text: $query,
                       prompt: Text("搜索名称、拼音或首字母").foregroundColor(.white.opacity(0.58)))
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .focused($searchFocused).onSubmit { searchFocused = false }
                 .submitLabel(.search).tint(.white).accessibilityIdentifier("catpaw-search")
             if !query.isEmpty {
                 Button { query = "" } label: {
@@ -213,7 +232,8 @@ struct CatPawResourceSwitch: View {
 
     private func filters(_ candidates: [SourceSite]) -> some View {
         let primary: Scope = tab == .homes ? .cat : .local
-        let groups: [Scope] = scope == .all || scope == primary ? [.all, primary] : [.all, primary, scope]
+        let standard: [Scope] = [.all, primary, .searchable]
+        let groups = standard.contains(scope) ? standard : standard + [scope]
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
                 ForEach(groups, id: \.self) { group in
@@ -234,20 +254,20 @@ struct CatPawResourceSwitch: View {
     private var actions: some View {
         Menu {
             if library.showsCatPawSettings {
-                Button { path.append(.settings) } label: {
+                Button { navigate(to: .settings) } label: {
                     Label("猫源配置", systemImage: "slider.horizontal.3")
                 }.accessibilityIdentifier("catpaw-station-settings")
             } else {
                 Button("本机网盘设置") { shortcut = .settings }.accessibilityIdentifier("local-drive-settings")
             }
-            Button("切换接口") { path.append(.subscriptions) }.accessibilityIdentifier("catpaw-interfaces")
+            Button("切换接口") { navigate(to: .subscriptions) }.accessibilityIdentifier("catpaw-interfaces")
             Button("管理") { manage(); dismiss() }
             Section {
                 Button("我的网盘") { shortcut = .cloud }.accessibilityIdentifier("shortcut-cloud")
                 Button("添加 Emby") { shortcut = .emby }.accessibilityIdentifier("shortcut-emby")
                 Button("搜索来源") { shortcut = .scope }.accessibilityIdentifier("shortcut-scope")
                 if !library.cspSources.isEmpty {
-                    Button("CSP 站点") { path.append(.plugins) }.accessibilityIdentifier("source-csp-center")
+                    Button("CSP 站点") { navigate(to: .plugins) }.accessibilityIdentifier("source-csp-center")
                 }
             }
             Section {
@@ -255,13 +275,14 @@ struct CatPawResourceSwitch: View {
                     Picker("显示范围", selection: $scope) {
                         Text("全部").tag(Scope.all)
                         if tab == .homes { Text("猫源").tag(Scope.cat) }
+                        Text("可搜片").tag(Scope.searchable)
                         Text("无需助手").tag(Scope.local)
                         Text("已识别但需要接口").tag(Scope.unresolved)
                     }
                     if check.total > 0 { Toggle("只看返回内容的站点", isOn: $onlyReturned) }
                 }
                 Button(check.busy ? "停止检查" : "检查站点首页") {
-                    if check.busy { check.cancel() } else { confirm = true }
+                    requestCheck()
                 }.disabled(!check.busy && (testable.isEmpty || library.updatingCatPaw)).accessibilityIdentifier("catpaw-check")
                 if library.catPawURL != nil {
                     Button("更新猫源目录") { library.refreshCatPaw() }
@@ -288,13 +309,23 @@ struct CatPawResourceSwitch: View {
             Text("首页已检查 \(check.results.count)/\(check.total) · 返回内容 \(check.results.values.filter(\.returnedItems).count) 个")
                 .font(.caption).foregroundStyle(.white.opacity(0.8))
             if check.busy { ProgressView(value: Double(check.results.count), total: Double(check.total)) }
-            if onlyReturned { Button("取消仅看返回内容的站点") { onlyReturned = false } }
         }
     }
 
+    private func requestCheck() {
+        searchFocused = false
+        if check.busy { check.cancel() } else { confirm = true }
+    }
+
+    private func navigate(to destination: Destination) {
+        searchFocused = false
+        path.append(destination)
+    }
+
     private func open(_ site: SourceSite) {
+        searchFocused = false
         if site.drivePanel == .configuration && library.showsCatPawSettings {
-            path.append(.settings)
+            navigate(to: .settings)
         } else if site.drivePanel != nil {
             inspect(site)
             dismiss()
@@ -315,7 +346,7 @@ struct CatPawResourceSwitch: View {
                     Text(verbatim: site.name).font(.footnote).lineLimit(2).multilineTextAlignment(.leading)
                     if check.total > 0 || includes(site, in: .unresolved) || site.publicCSPHome != nil {
                         Text(information).font(.caption2.monospacedDigit()).lineLimit(2)
-                            .foregroundStyle(.white.opacity(0.74))
+                            .foregroundStyle(statusColor(site))
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if selected { Image(systemName: "checkmark").font(.subheadline.bold()).accessibilityHidden(true) }
@@ -340,6 +371,12 @@ struct CatPawResourceSwitch: View {
             if site.isHuBan { Button("虎斑网页入口") { inspect(site); dismiss() } }
             Button("打开") { open(site) }
         }
+    }
+
+    private func statusColor(_ site: SourceSite) -> Color {
+        guard let result = check.results[site.key] else { return .white.opacity(0.74) }
+        guard result.returnedItems, let ms = check.durations[site.key] else { return .orange }
+        return ms < 500 ? .mint : (ms < 1_500 ? .yellow : .orange)
     }
 
     private func detail(_ site: SourceSite) -> String {

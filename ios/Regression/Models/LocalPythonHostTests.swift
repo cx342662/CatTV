@@ -35,7 +35,7 @@ final class LocalPythonHostTests: XCTestCase {
         let item = try XCTUnwrap(model.pythonReview)
         XCTAssertEqual(item.title, "本地测试 (1)")
         XCTAssertEqual(item.source, src)
-        XCTAssertEqual(item.domains, ["api.example.invalid"])
+        XCTAssertEqual(item.domains, ["api.example.invalid", "media.invalid"])
         model.pythonReview = nil
         model.configurationURL = src
         await model.importConfiguration(reviewLocal: true)

@@ -304,6 +304,8 @@ final class SpotlightTests: XCTestCase {
         XCTAssertTrue(app.buttons["catpaw-count-全部"].label.contains("3"))
         XCTAssertTrue(app.buttons["catpaw-count-猫源"].label.contains("3"))
         XCTAssertTrue(app.buttons["catpaw-settings-direct"].isHittable)
+        XCTAssertTrue(app.buttons["catpaw-close-direct"].isHittable)
+        XCTAssertTrue(app.buttons["catpaw-count-可搜片"].exists)
         XCTAssertLessThan(movie.frame.midX, center.frame.midX)
         capture(app, "catpaw-home-grid")
         let search = app.textFields["catpaw-search"]
@@ -318,11 +320,18 @@ final class SpotlightTests: XCTestCase {
         XCTAssertTrue(app.webViews.firstMatch.staticTexts["Fixture service settings"].waitForExistence(timeout: 25))
         XCTAssertTrue(app.buttons["catpaw-settings-reload"].exists)
         XCTAssertTrue(app.buttons["catpaw-settings-external"].exists)
-        app.buttons["catpaw-settings-back"].tap()
-        XCTAssertTrue(options.waitForExistence(timeout: 10))
+        let back = app.buttons["catpaw-settings-back"]
+        back.tap()
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !back.exists && !app.navigationBars["配置中心"].exists && !app.keyboards.firstMatch.exists &&
+                options.exists && options.isHittable
+        }, object: app)
+        guard XCTWaiter.wait(for: [returned], timeout: 15) == .completed else {
+            return XCTFail("返回后首页设置按钮不可用")
+        }
         options.tap()
-        XCTAssertTrue(app.buttons["猫源配置"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["切换接口"].exists)
+        XCTAssertTrue(app.buttons["切换接口"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", "猫源配置")).firstMatch.exists)
         app.buttons["关闭"].firstMatch.tap()
     }
 }

@@ -319,7 +319,19 @@ final class NavigationTests: XCTestCase {
                 (app.activityIndicators["正在识别配置"].exists ? "still loading" : "activation not visible")
             return XCTFail("Plugin subscription import: \(phase)")
         }
-        app.buttons["nav-home"].tap()
+        let home = app.buttons["nav-home"]
+        let editorClosed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !address.exists && !app.keyboards.firstMatch.exists && home.exists && home.isHittable &&
+                home.frame.midY > app.frame.maxY - 150
+        }, object: app)
+        guard XCTWaiter.wait(for: [editorClosed], timeout: 20) == .completed else {
+            return XCTFail("保存配置后首页按钮没有回到底部")
+        }
+        home.tap()
+        let switched = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "已选中"), object: home)
+        guard XCTWaiter.wait(for: [switched], timeout: 10) == .completed else {
+            return XCTFail("保存配置后无法切换到首页")
+        }
         // The plugin's same-origin config must resolve without a user tap.
         let tile = app.buttons["video-fixture-1"]
         XCTAssertTrue(tile.waitForExistence(timeout: 20))

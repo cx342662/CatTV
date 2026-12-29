@@ -298,6 +298,29 @@ final class DriveConfigurationTests: XCTestCase {
         XCTAssertEqual(accounts.preferredSiteShare(for: movie, site: site)?.line.name, "baidu")
     }
 
+    func testFirstSignInKeepsExplicitPlayButNeverPromotesBrowseOrAmbiguousLinks() throws {
+        let original = "https://pan.quark.cn/s/selected"
+        let duplicate = "https://pan.baidu.com/s/repeated"
+        let preview = "https://drive.uc.cn/s/trailer"
+        let fields = [
+            "vod_id":"v", "vod_name":"Title", "type_name":"电视剧", "vod_play_from":"a$$$b$$$c",
+            "vod_play_url":"S02E03$\(original)$$$S02E03$\(duplicate)#S02E04$\(duplicate)$$$预告$\(preview)"
+        ]
+        let item = try JSONDecoder().decode(Video.self, from: JSONSerialization.data(withJSONObject: fields))
+        let selected = try XCTUnwrap(CloudShare(original))
+        XCTAssertTrue(DrivePresentation.canPlay(selected, in: item))
+        let target = try XCTUnwrap(item.target(for: selected))
+        let request = DrivePresentation(share: selected, shares: item.cloudShares, target: target, play: true, video: item)
+        let browse = DrivePresentation(share: selected, shares: item.cloudShares, target: target, video: item)
+        XCTAssertTrue(request.hasPlayRequest(for: selected))
+        XCTAssertFalse(browse.hasPlayRequest(for: selected))
+        for url in [duplicate, preview, "https://pan.quark.cn/s/unlisted"] {
+            let link = try XCTUnwrap(CloudShare(url))
+            XCTAssertFalse(DrivePresentation.canPlay(link, in: item))
+            XCTAssertFalse(request.hasPlayRequest(for: link))
+        }
+    }
+
     func testSwitchKeepsOnlyVerifiedSameSeasonAndEpisode() throws {
         let base = "https://pan.baidu.com/s/original"
         let same = "https://pan.quark.cn/s/matching"
@@ -313,6 +336,7 @@ final class DriveConfigurationTests: XCTestCase {
         let target = try XCTUnwrap(item.target(for: selected))
         let route = DrivePresentation(share: selected, shares: item.cloudShares, target: target, play: true, video: item)
         XCTAssertEqual(route.sameEpisode, [try XCTUnwrap(CloudShare(same))])
+        XCTAssertTrue(route.hasPlayRequest(for: try XCTUnwrap(CloudShare(same))))
         let unknown = DrivePresentation(share: selected, shares: item.cloudShares, target: nil, play: true, video: item)
         XCTAssertTrue(unknown.sameEpisode.isEmpty)
         XCTAssertEqual(unknown.shares.count, 4)

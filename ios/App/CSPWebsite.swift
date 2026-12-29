@@ -165,16 +165,15 @@ struct CSPWebsite: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
                         ForEach(accounts.ordered(session.links)) { link in
-                            let canPlay = accounts.enabled(link.provider)
                             Button {
                                 guard session.links.contains(link) else { return }
-                                if canPlay {
-                                    playback.stop()
+                                playback.stop()
+                                if accounts.enabled(link.provider) {
                                     playback.beginSharePlayback(link.provider)
                                 }
-                                session.choose(link, play: canPlay)
+                                session.choose(link, play: true)
                             } label: {
-                                Label(link.lineLabel(in: session.links), systemImage: canPlay ? "play.fill" : "icloud")
+                                Label(link.lineLabel(in: session.links), systemImage: "play.fill")
                             }.buttonStyle(.borderedProminent)
                                 .contextMenu {
                                     Button("在网盘官网查看") { session.choose(link) }
