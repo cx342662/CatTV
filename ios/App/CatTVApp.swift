@@ -474,6 +474,7 @@ struct ConfigurationView: View {
     @State private var showScanner = false
     @State private var showQRCode = false
     @State private var showFileImporter = false
+    @State private var pendingImport: URL?
     @FocusState private var addressFocused: Bool
     var body: some View {
         Form {
@@ -622,10 +623,13 @@ struct ConfigurationView: View {
                     }.accessibilityIdentifier("app-build")
                 }
             }
-            .sheet(isPresented: $showFileImporter) {
-                ConfigurationFilePicker(presented: $showFileImporter) { url in
-                    Task { await library.importFile(url, reviewLocal: true) }
-                }
+            .sheet(isPresented: $showFileImporter, onDismiss: {
+                // Present the trust sheet only after Files has finished dismissing.
+                guard let url = pendingImport else { return }
+                pendingImport = nil
+                Task { await library.importFile(url, reviewLocal: true) }
+            }) {
+                ConfigurationFilePicker(presented: $showFileImporter) { pendingImport = $0 }
             }
             .sheet(isPresented: $showEditor) { ConfigurationEditor(document: editor) }
             .sheet(item: $library.pythonReview) { review in

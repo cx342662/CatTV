@@ -50,6 +50,16 @@ final class CatPawFeedBindingTests: XCTestCase {
         XCTAssertTrue(CatPawFeedBinding.matches(in: duplicate, verified: [url]).isEmpty)
     }
 
+    func testBrokenSiblingCannotGiveItsEndpointToAnotherModule() throws {
+        let url = try XCTUnwrap(URL(string: address))
+        let broken = script.replacingOccurrences(of: "AnimeModu", with: "Other")
+            .replacingOccurrences(of: "&wd=", with: "&ignored=")
+            .replacingOccurrences(of: "https://", with: "http://")
+        for joined in [broken + script, script + broken] {
+            XCTAssertTrue(CatPawFeedBinding.matches(in: joined, verified: [url]).isEmpty)
+        }
+    }
+
     func testRejectsUnsafeEndpointEvenIfCallerPassesIt() throws {
         for bad in ["http://catalog.invalid/api.php/provide/vod",
                     "https://127.0.0.1/api.php/provide/vod", address + "?extra=1"] {

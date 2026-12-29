@@ -303,6 +303,7 @@ final class SpotlightTests: XCTestCase {
         XCTAssertTrue(app.buttons["source-row-mypan"].exists)
         XCTAssertTrue(app.buttons["catpaw-count-全部"].label.contains("3"))
         XCTAssertTrue(app.buttons["catpaw-count-猫源"].label.contains("3"))
+        XCTAssertTrue(app.buttons["catpaw-settings-direct"].isHittable)
         XCTAssertLessThan(movie.frame.midX, center.frame.midX)
         capture(app, "catpaw-home-grid")
         let search = app.textFields["catpaw-search"]

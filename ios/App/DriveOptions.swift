@@ -392,9 +392,9 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
         web.load(URLRequest(url: DriveVisit(provider: share.provider, desktop: true).origin, timeoutInterval: 25))
     }
 
-    func open(_ share: CloudShare, loginFirst: Bool = false, attempt: SharePlayAttempt? = nil,
+    func open(_ share: CloudShare, attempt: SharePlayAttempt? = nil,
               trace: PlaybackTrace? = nil) {
-        self.attempt = loginFirst ? nil : attempt
+        self.attempt = attempt
         playTrace = trace
         recordedFrame = false
         observedPosition = nil
@@ -409,8 +409,7 @@ final class ShareBrowser: NSObject, ObservableObject, WKNavigationDelegate {
         failure = nil
         current = share
         web.navigationDelegate = self
-        if loginFirst { openAccount() }
-        else { web.load(URLRequest(url: share.url, timeoutInterval: 20)) }
+        web.load(URLRequest(url: share.url, timeoutInterval: 20))
     }
 
     func stop() {
@@ -531,7 +530,7 @@ struct DriveSheet: View {
         let desktop = desktopOverride ?? retained
         let matches = active == share || sameEpisode.contains(active)
         DriveSession(share: active, choices: accounts.ordered(choices), target: matches ? target : nil,
-                     desktop: desktop, retained: retained, temporaryStore: temporaryStore,
+                     desktop: desktop, retained: retained, temporaryStore: temporaryStore, canResume: play && matches && retained,
                      takePlayTrace: {
                          guard !consumed else { return nil }
                          consumed = true
@@ -560,27 +559,52 @@ private struct DriveSession: View {
     let target: CloudEpisodeTarget?
     let desktop: Bool
     let retained: Bool
+    let canResume: Bool
     let takePlayTrace: () -> PlaybackTrace?
     let changeMode: () -> Void
     let select: (CloudShare) -> Void
     @Binding var loginFirst: Bool
     @State private var confirmSession = false
+    @State private var sharedLogin: DriveVisit?
+    @State private var resumeRequested = false
+    @State private var started = false
     @State private var suggested: ShareFileRow?
+    @EnvironmentObject private var playback: PlaybackModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @StateObject private var browser: ShareBrowser
 
-    @MainActor init(share: CloudShare, choices: [CloudShare], target: CloudEpisodeTarget?, desktop: Bool, retained: Bool, temporaryStore: WKWebsiteDataStore, takePlayTrace: @escaping () -> PlaybackTrace?, loginFirst: Binding<Bool>, changeMode: @escaping () -> Void, select: @escaping (CloudShare) -> Void) {
+    @MainActor init(share: CloudShare, choices: [CloudShare], target: CloudEpisodeTarget?, desktop: Bool, retained: Bool, temporaryStore: WKWebsiteDataStore, canResume: Bool, takePlayTrace: @escaping () -> PlaybackTrace?, loginFirst: Binding<Bool>, changeMode: @escaping () -> Void, select: @escaping (CloudShare) -> Void) {
         self.share = share
         self.choices = choices
         self.target = target
         self.select = select
         self.desktop = desktop
         self.retained = retained
+        self.canResume = canResume
         self.takePlayTrace = takePlayTrace
         self.changeMode = changeMode
         _loginFirst = loginFirst
         _browser = StateObject(wrappedValue: ShareBrowser(store: DriveAccounts.shared.store(for: share.provider, temporary: temporaryStore), desktop: desktop))
+    }
+
+    private func openSharedLogin() {
+        browser.stop()
+        resumeRequested = false
+        sharedLogin = DriveVisit(provider: share.provider, purpose: .login)
+    }
+
+    private func returnFromLogin() {
+        // Closing or swiping away the official page only restores browsing.
+        // A new tap starts a fresh, bounded attempt for the original episode.
+        let resume = resumeRequested && canResume && DriveAccounts.shared.enabled(share.provider)
+        resumeRequested = false
+        if resume {
+            playback.beginSharePlayback(share.provider)
+            browser.open(share, attempt: SharePlayAttempt(target: target), trace: playback.trace)
+        } else {
+            browser.open(share)
+        }
     }
 
     var body: some View {
@@ -670,7 +694,7 @@ private struct DriveSession: View {
                     }
                     Menu {
                         if retained {
-                            Button("查看共用账号 / 重新登录") { browser.openAccount() }
+                            Button("查看共用账号 / 重新登录") { openSharedLogin() }
                         } else {
                             Button("登录并在各站点共用") { confirmSession = true }
                             Button("仅本次登录") { browser.openAccount() }
@@ -698,6 +722,19 @@ private struct DriveSession: View {
                 DriveAccounts.shared.set(true, for: share.provider)
             }
         }
+        .sheet(item: $sharedLogin, onDismiss: returnFromLogin) { visit in
+            DrivePortal(visit: visit)
+                .safeAreaInset(edge: .bottom) {
+                    Button {
+                        resumeRequested = canResume
+                        sharedLogin = nil
+                    } label: {
+                        Text(canResume ? "登录完成，继续播放" : "返回原分享").frame(maxWidth: .infinity, minHeight: 32)
+                    }
+                    .buttonStyle(.borderedProminent).padding(.horizontal).padding(.vertical, 8)
+                    .accessibilityIdentifier("drive-return-from-login")
+                }
+        }
         .onChange(of: browser.files) { files in
             // Keep a manual choice available even if automatic playback is blocked.
             let videos = files.filter { !$0.isFolder }
@@ -706,11 +743,14 @@ private struct DriveSession: View {
             } else { suggested = nil }
         }
         .onAppear {
+            guard !started else { return }
+            started = true
             let startWithAccount = retained && loginFirst
             loginFirst = false
             let playTrace = takePlayTrace()
-            let attempt = playTrace != nil && !startWithAccount ? SharePlayAttempt(target: target) : nil
-            browser.open(share, loginFirst: startWithAccount, attempt: attempt, trace: playTrace)
+            if startWithAccount { openSharedLogin(); return }
+            let attempt = playTrace != nil ? SharePlayAttempt(target: target) : nil
+            browser.open(share, attempt: attempt, trace: playTrace)
         }
         .onDisappear { browser.stop() }
     }

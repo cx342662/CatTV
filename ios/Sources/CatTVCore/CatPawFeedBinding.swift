@@ -30,6 +30,7 @@ enum CatPawFeedBinding {
         let text = script as NSString
         let full = NSRange(location: 0, length: text.length)
         var counts = [String: Int]()
+        var declarationsByURL = [URL: Int]()
         var rows = [(String, URL)]()
         var inspected = 0
         declarations.enumerateMatches(in: script, range: full) { match, _, stop in
@@ -42,6 +43,10 @@ enum CatPawFeedBinding {
             guard var parts = URLComponents(string: literal) else { return }
             parts.scheme = "https"
             guard let endpoint = parts.url, CatPawDirectory.acceptsFeed(endpoint) else { return }
+            // Count ownership before validating a module's method bodies. A
+            // second declaration can shadow the first base variable, causing
+            // the first module to fail validation while the second still passes.
+            declarationsByURL[endpoint, default: 0] += 1
             let variable = text.substring(with: match.range(at: 1))
             let module = text.substring(with: match.range(at: 5)).lowercased()
             let start = NSMaxRange(match.range)
@@ -89,9 +94,8 @@ enum CatPawFeedBinding {
             let key = text.substring(with: match.range(at: 1)).lowercased()
             if counts[key] != nil { counts[key, default: 0] += 1 }
         }
-        let endpoints = Dictionary(grouping: rows, by: { $0.1 })
         var result = [String: URL]()
-        for (key, url) in rows where counts[key] == 1 && endpoints[url]?.count == 1 {
+        for (key, url) in rows where counts[key] == 1 && declarationsByURL[url] == 1 {
             result[key] = url
         }
         return result

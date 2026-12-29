@@ -49,15 +49,18 @@ struct CatPawResourceSwitch: View {
         }
     }
 
+    private var queried: [SourceSite] {
+        sites.filter { index.matches($0, query: query) }
+    }
+
     private var filtered: [SourceSite] {
-        sites.filter { site in
-            if onlyReturned && check.results[site.key]?.returnedItems != true { return false }
-            return index.matches(site, query: query)
-        }
+        guard onlyReturned else { return queried }
+        return queried.filter { $0.drivePanel != nil || check.results[$0.key]?.returnedItems == true }
     }
 
     private var testable: [SourceSite] {
-        filtered.filter {
+        // Include previous failures on a retry, even while they are filtered out.
+        queried.filter {
             includes($0, in: scope) && $0.drivePanel == nil && !$0.isCompanion && ($0.canLoadCatalog || $0.nativePlugin)
         }
     }
@@ -125,18 +128,13 @@ struct CatPawResourceSwitch: View {
         let candidates = filtered
         let shown = candidates.filter { includes($0, in: scope) }
         return VStack(spacing: 0) {
-            Text("选择首页").font(.headline.bold())
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .padding(.horizontal, 44)
-                .accessibilityAddTraits(.isHeader)
-                .overlay(alignment: .trailing) { actions }
-                .padding(.top, 14).padding(.bottom, 21)
+            header
             Picker("首页类型", selection: $tab) {
                 Text("猫源首页").tag(Tab.homes)
                 Text("模块首页").tag(Tab.modules)
             }.pickerStyle(.segmented).padding(.horizontal, 4)
                 .accessibilityIdentifier("catpaw-tabs")
-            search.padding(.top, 22).padding(.bottom, 12)
+            search.padding(.top, 14).padding(.bottom, 10)
             filters(candidates)
             ScrollView {
                 VStack(alignment: .leading, spacing: 9) {
@@ -152,7 +150,7 @@ struct CatPawResourceSwitch: View {
                         Text(sites.isEmpty && tab == .modules ? "当前接口没有额外模块" : "没有匹配的首页")
                             .font(.subheadline).foregroundStyle(.white.opacity(0.75))
                     }
-                    if let note = library.catPawStatus, tab == .homes {
+                    if let note = library.catPawStatus, tab == .homes, !library.catPawRefreshFailed {
                         Text(note).font(.footnote).foregroundStyle(.white.opacity(0.72)).padding(.top, 8)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -170,6 +168,31 @@ struct CatPawResourceSwitch: View {
                            startPoint: .leading, endPoint: .trailing).ignoresSafeArea()
         )
         .environment(\.colorScheme, .dark)
+    }
+
+    private var header: some View {
+        HStack(spacing: 4) {
+            if library.showsCatPawSettings {
+                Button("猫源配置") { path.append(.settings) }
+                    .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(minHeight: 44).accessibilityIdentifier("catpaw-settings-direct")
+            } else {
+                Button("关闭") { dismiss() }.frame(minHeight: 44)
+            }
+            Spacer(minLength: 0)
+            Text("选择首页").font(.headline.bold()).accessibilityAddTraits(.isHeader)
+                .lineLimit(1).minimumScaleFactor(0.75)
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                if library.catPawURL != nil {
+                    Button { library.refreshCatPaw() } label: {
+                        Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                    }.disabled(library.updatingCatPaw || library.importing)
+                        .accessibilityLabel("刷新猫源目录").accessibilityIdentifier("catpaw-refresh")
+                }
+                actions
+            }
+        }.padding(.top, 12).padding(.bottom, 10)
     }
 
     private var search: some View {
@@ -254,6 +277,13 @@ struct CatPawResourceSwitch: View {
 
     @ViewBuilder private var progress: some View {
         if library.updatingCatPaw { ProgressView("正在读取猫源目录") }
+        if library.catPawRefreshFailed, let note = library.catPawStatus {
+            HStack(spacing: 8) {
+                Text(note).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+                Button("重试") { library.refreshCatPaw() }.disabled(library.importing)
+                    .frame(minHeight: 44).accessibilityIdentifier("catpaw-retry")
+            }
+        }
         if check.total > 0 {
             Text("首页已检查 \(check.results.count)/\(check.total) · 返回内容 \(check.results.values.filter(\.returnedItems).count) 个")
                 .font(.caption).foregroundStyle(.white.opacity(0.8))
@@ -283,7 +313,7 @@ struct CatPawResourceSwitch: View {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: site.name).font(.footnote).lineLimit(2).multilineTextAlignment(.leading)
-                    if check.total > 0 {
+                    if check.total > 0 || includes(site, in: .unresolved) || site.publicCSPHome != nil {
                         Text(information).font(.caption2.monospacedDigit()).lineLimit(2)
                             .foregroundStyle(.white.opacity(0.74))
                     }
@@ -291,7 +321,7 @@ struct CatPawResourceSwitch: View {
                 if selected { Image(systemName: "checkmark").font(.subheadline.bold()).accessibilityHidden(true) }
             }
             .padding(.horizontal, 9).padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .background(.white.opacity(selected ? 0.16 : 0.065), in: RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }

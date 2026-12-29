@@ -31,6 +31,7 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var companionProfile: String?
     @Published private(set) var updatingCatPaw = false
     @Published private(set) var catPawStatus: String?
+    @Published private(set) var catPawRefreshFailed = false
     private let readDirectory: @Sendable (URL) async throws -> CatPawDirectory
     private var catPawDocument: ConfigurationDocument?
     private var catPawTask: Task<Void, Never>?
@@ -607,6 +608,7 @@ final class LibraryModel: ObservableObject {
             catPawDocument = nil
             updatingCatPaw = false
             catPawStatus = nil
+            catPawRefreshFailed = false
             return
         }
         guard catPawDocument != document else { return }
@@ -651,6 +653,7 @@ final class LibraryModel: ObservableObject {
     }
 
     private func showCatPawCount() {
+        catPawRefreshFailed = false
         catPawStatus = sourceCounts
     }
 
@@ -688,6 +691,7 @@ final class LibraryModel: ObservableObject {
         guard !updatingCatPaw, let document = collection.active, let url = catPawURL else { return }
         catPawDocument = document
         updatingCatPaw = true
+        catPawRefreshFailed = false
         catPawStatus = nil
         let read = readDirectory
         catPawTask = Task { [weak self] in
@@ -740,6 +744,7 @@ final class LibraryModel: ObservableObject {
             } catch {
                 guard !Task.isCancelled, let self, self.collection.active == document else { return }
                 self.catPawStatus = "猫源目录更新失败，原配置已保留。" + ConfigurationImport.errorMessage(error)
+                self.catPawRefreshFailed = true
                 self.updatingCatPaw = false
             }
         }
