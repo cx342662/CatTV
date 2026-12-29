@@ -1,7 +1,9 @@
 package com.github.avbox.osc.api
 
 import com.github.avbox.osc.bean.LiveSettingItem
+import com.github.avbox.osc.bean.MovieSort
 import com.github.avbox.osc.bean.SourceBean
+import com.github.avbox.osc.bean.SourceInteraction
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -14,18 +16,78 @@ import java.util.function.Supplier
 
 class ConfigParserTest {
     @Test
-    fun onlySkipAutomaticPanelDetailsForWykj() {
+    fun manualPanelsAreIndependentOfSubscriptionAddress() {
         val data = json("""{"sites":[
             {"key":"panel","name":"🌸 设置｜中心","type":3,"api":"csp_settings"},
             {"key":"vod","name":"影视","type":3,"api":"csp_video"}
         ]}""")
-        val sites = ConfigParser.parseSites(data, "https://yc.wya6.cn/wykj.php?a=1")
-        assertEquals(listOf("panel", "vod"), sites.map { it.key })
-        assertEquals(listOf(true, false), sites.map { it.skipAutomaticDetail })
-        assertFalse(ConfigParser.parseSites(data, "https://other.example/wykj.php").first().skipAutomaticDetail)
-        assertFalse(ConfigParser.parseSites(data, "https://yc.wya6.cn/other.php").first().skipAutomaticDetail)
+        for (base in listOf("", "https://yc.wya6.cn/wykj.php?a=1", "https://other.example/new")) {
+            val sites = ConfigParser.parseSites(data, base)
+            assertEquals(listOf("panel", "vod"), sites.map { it.key })
+            assertEquals(listOf(true, false), sites.map { it.manualOnly })
+        }
     }
 
+    @Test
+    fun cloudAccountsRequireSelectionWhileFilmSearchSitesRemainAvailable() {
+        val sites = ConfigParser.parseSites(json("""{"sites":[
+            {"key":"q","name":"我的┃夸克网盘","type":3,"api":"csp_other","searchable":1},
+            {"key":"u","name":"我的 | UC网盘","type":3,"api":"csp_other"},
+            {"key":"b","name":"百度网盘","type":3,"api":"csp_other"},
+            {"key":"c","name":"我的 | 天翼云盘","type":3,"api":"csp_other"},
+            {"key":"p","name":"夸克影视","type":3,"api":"csp_other"},
+            {"key":"s","name":"搜索 | 网盘","type":3,"api":"csp_other"},
+            {"key":"off","name":"影视","type":3,"api":"csp_other","searchable":0}
+        ]}"""))
+        val regular = sites.filter(SourceBean::canSearchInBackground)
+        assertEquals(listOf("p", "s"), regular.map { it.key })
+        val scope = SearchSourcesState.Ui(regular, setOf("p", "s"))
+        assertEquals(setOf("p", "s", "q"), scope.withActiveLibrary(sites.first()).pickedKeys)
+        assertEquals(setOf("p", "s"), scope.pickedKeys)
+    }
+
+    @Test
+    fun manualSitesStayInPickerButAreNeverRestoredAsHome() {
+        val sites = ConfigParser.parseSites(json("""{"sites":[
+            {"key":"panel","name":"🐮配置┃中心🐮","type":3,"api":"csp_other"},
+            {"key":"quark","name":"我的 | 夸克网盘","type":3,"api":"csp_other"},
+            {"key":"duck","name":"我的｜光鸭網盤","type":3,"api":"csp_other"},
+            {"key":"settings1","name":"入口","type":3,"api":"csp_PanConfigGuard"},
+            {"key":"drive","name":"入口","type":3,"api":"csp_MyPanGuard"},
+            {"key":"vod","name":"我的电影","type":3,"api":"csp_video"},
+            {"key":"find","name":"网盘搜索","type":3,"api":"csp_search"}
+        ]}"""))
+        sites.first().name = "自定义名称"
+        assertEquals(listOf("panel", "settings1"), sites.filter { it.configurationCenter }.map { it.key })
+        assertEquals(listOf(true, true, true, true, true, false, false), sites.map { it.manualOnly })
+        assertEquals("vod", automaticHome(sites, "panel")?.key)
+        assertEquals("find", automaticHome(sites, "find")?.key)
+        assertNull(automaticHome(sites.take(5), "drive"))
+        sites[5].hide = 1
+        assertEquals("find", automaticHome(sites, "vod")?.key)
+    }
+
+
+    @Test fun onlyConfigurationCentersCanListRecognizedMenuDirectories() {
+        val sites = ConfigParser.parseSites(json("""{"sites":[
+            {"key":"panel","name":"🐮配置┃中心🐮","type":3,"api":"csp_other"},
+            {"key":"private","name":"我的 | 夸克网盘","type":3,"api":"csp_MyPan"},
+            {"key":"other","name":"账号管理","type":3,"api":"csp_other"}
+        ]}"""))
+        val center = sites.first()
+        for (label in listOf("综合设置", "夸克网盘", "UC网盘", "百度网盘", "123网盘", "115网盘", "天翼云盘")) {
+            val menu = MovieSort.SortData("12", label)
+            assertTrue(label, SourceInteraction.canListMenu(center, menu))
+            assertFalse(SourceInteraction.canListMenu(sites[1], menu))
+            assertFalse(SourceInteraction.canListMenu(sites[2], menu))
+        }
+        for (label in listOf("夸克扫码登录", "未知操作", "退出登录", "我的网盘", "扫码授权")) {
+            assertFalse(SourceInteraction.canListMenu(center, MovieSort.SortData("1", label)))
+        }
+        for (id in listOf("", "quarkLogin", "scan_code", "cookie", "夸克注册", "授权")) {
+            assertFalse(SourceInteraction.canListMenu(center, MovieSort.SortData(id, "夸克网盘")))
+        }
+    }
 
     private fun json(text: String): JsonObject = GSON.fromJson(text, JsonObject::class.java)
 

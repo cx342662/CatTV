@@ -111,27 +111,45 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
     private fun initializeNativePlayer() {
         val instance = requireNotNull(MPVLib.create(context.applicationContext)) { "MPV initialization failed" }
         mpv = instance
-        MpvVideoOutput.initialOptions(videoRecovery).forEach { (name, value) ->
+        instance.setOptionString("gpu-context", "android")
+        val memory = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo().also { memory?.getMemoryInfo(it) }
+        val profile = MpvPlaybackProfile.choose(
+            KV.get("mpv_hwdec", "auto"),
+            !BuildConfig.MOTION_EXPERIMENT && android.os.Build.VERSION.SDK_INT >= 29,
+            memory?.memoryClass ?: 128, memory?.isLowRamDevice == true || info.lowMemory || com.github.avbox.osc.util.PlaybackPressure.constrained(),
+            KV.get("mpv_cache_mb", 0), info.availMem / 1048576L,
+        )
+        val decoder = profile.decoder
+        val mappedOutput = videoRecovery && decoder != MpvPlaybackProfile.DIRECT
+        MpvVideoOutput.initialOptions(mappedOutput).forEach { (name, value) ->
             val result = instance.setOptionString(name, value)
             if (result < 0) AppLog.i("MPV output option $name failed with $result")
         }
-        instance.setOptionString("gpu-context", "android")
-        val memory = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-        // Do not send the same stream straight back to a stalled MediaCodec. On low-RAM
-        // devices keep MPV's copy path and its software fallback instead of forcing 4K on CPU.
-        val decoder = if (!videoRecovery) KV.get("mpv_hwdec", "mediacodec-copy")
-            else if (memory?.isLowRamDevice == true) "mediacodec-copy" else "no"
-        instance.setOptionString("hwdec", decoder)
-        instance.setOptionString("cache", "yes")
-        val requested = KV.get("mpv_cache_mb", 64)
-        val budget = if (memory?.isLowRamDevice == true) minOf(requested, 32) else requested
-        instance.setOptionString("demuxer-max-bytes", "${budget}MiB")
+        profile.options.forEach { (key, value) ->
+            if (instance.setOptionString(key, value) < 0) {
+                AppLog.i("MPV unsupported option=$key")
+                if (key == "hwdec" && value == MpvPlaybackProfile.DIRECT) {
+                    instance.setOptionString(key, MpvPlaybackProfile.COPY)
+                }
+            }
+        }
+        AppLog.i("MPV requested=$decoder cacheMiB=${profile.budgetMb} recovery=$videoRecovery")
         instance.setOptionString("idle", "yes")
         instance.setOptionString("keep-open", "no")
         instance.setOptionString("input-default-bindings", "no")
         instance.setOptionString("pause", "yes")
         instance.init()
         instance.requestLogMessages("warn")
+        if (profile.budgetMb > 32) scope.launch {
+            com.github.avbox.osc.util.PlaybackPressure.cancellations.collect {
+                if (mpv === instance && com.github.avbox.osc.util.PlaybackPressure.constrained()) {
+                    instance.setPropertyString("demuxer-max-bytes", "28MiB")
+                    instance.setPropertyString("demuxer-max-back-bytes", "4MiB")
+                    instance.setPropertyString("demuxer-readahead-secs", "6")
+                }
+            }
+        }
         val token = generation
         val listener = object : MPVLib.EventObserver {
             override fun event(eventId: Int) {
@@ -139,7 +157,7 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
                     if (mpv !== instance || generation != token || !activeLoad) return@post
                     when (eventId) {
                         MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
-                            fileVideo = MpvVideoOutput(videoRecovery, decoder)
+                            fileVideo = MpvVideoOutput(mappedOutput, decoder)
                             filePicture = MpvPictureOutput(PictureEffects.applied()) { key, value ->
                                 try {
                                     instance.setPropertyString("file-local-options/$key", value)
@@ -148,6 +166,7 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
                                 }
                             }
                             updateVideoOutput(instance)
+                            if (!activeLoad) return@post
                             if (startPosition > 0) instance.command(arrayOf("seek", (startPosition / 1000.0).toString(), "absolute+exact"))
                             if (!videoRecovery && fileVideo?.hasDolbyVision != true && BuildConfig.MOTION_EXPERIMENT && playbackSpeed == 1f) {
                                 stopMotion()
@@ -168,6 +187,14 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
                         }
                         MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                             updateVideoOutput(instance)
+                            if (!activeLoad) return@post
+                            val hardware = instance.getPropertyString("hwdec-current")
+                            AppLog.i("MPV output=${instance.getPropertyString("current-vo")} hwdec=${hardware ?: "unknown"} drops=${instance.getPropertyInt("frame-drop-count")}")
+                            if (decoder != "no" && hardware == "no" && expensiveVideo(instance)) {
+                                missingVideoOutput = true
+                                failOutput(instance)
+                                return@post
+                            }
                             state.onRenderingStart()
                             playerEventListener?.onInfo(MEDIA_INFO_RENDERING_START, 0)
                             signal()
@@ -220,11 +247,31 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
         surface?.takeIf { it.isValid }?.let(instance::attachSurface)
     }
 
+    private fun expensiveVideo(instance: MPVLib): Boolean {
+        val width = instance.getPropertyInt("width") ?: reportedWidth
+        val height = instance.getPropertyInt("height") ?: reportedHeight
+        return VideoDecodePolicy.expensive(
+            width, height, instance.getPropertyDouble("container-fps")?.toFloat() ?: 0f,
+            instance.getPropertyDouble("video-bitrate")?.toInt() ?: 0,
+            instance.getPropertyString("video-params/pixelformat")?.contains("10") == true,
+            instance.getPropertyString("video-params/gamma") in setOf("pq", "hlg"),
+            instance.getPropertyString("video-format") == "av1",
+        )
+    }
+
     private fun updateVideoOutput(instance: MPVLib) {
         val video = fileVideo ?: return
         val profile = instance.getPropertyInt(MpvVideoOutput.PROFILE)
         val matrix = instance.getPropertyString(MpvVideoOutput.MATRIX)
         val options = video.fileOptions(profile, matrix)
+        if (video.needsCopy(instance.getPropertyString("hwdec-current"), instance.getPropertyString("video-params/gamma"))) {
+            instance.setPropertyString("file-local-options/hwdec", MpvPlaybackProfile.COPY)
+        }
+        if (options["hwdec"] == "no" && expensiveVideo(instance)) {
+            incompatibleDolbyVision = true
+            failOutput(instance)
+            return
+        }
         filePicture?.onVideoOutput(video.hasDolbyVision, technicalProperty("video-params/gamma"))
         if (!video.hasDolbyVision) return
         stopMotion()
@@ -289,6 +336,8 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
     }
     private fun signal() { playerEventListener?.onKernelPlayStateChanged() }
     override fun setDataSource(path: String, headers: Map<String, String>?) {
+        activeLoad = false
+        prepareJob?.cancel()
         subtitles.reset()
         recoveryCheck?.cancel()
         colorCheck?.cancel()
@@ -349,6 +398,7 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
         return true
     }
     override fun stop(): Boolean {
+        fileVideo = null
         filePicture = null
         subtitles.reset()
         recoveryCheck?.cancel()
@@ -366,6 +416,9 @@ class MpvPlayer(private val context: Context, private val videoRecovery: Boolean
     override val isPlaying get() = mpv?.getPropertyBoolean("pause") == false && playState.isInPlaybackState
     override fun seekTo(time: Long) { mpv?.command(arrayOf("seek", (time.coerceAtLeast(0) / 1000.0).toString(), "absolute+exact")) }
     override fun release() {
+        fileVideo = null
+        target = ""
+        requestHeaders = emptyMap()
         filePicture = null
         subtitles.reset()
         stopMotion()

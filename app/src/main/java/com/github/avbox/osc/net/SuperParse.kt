@@ -18,92 +18,30 @@ import java.util.concurrent.ConcurrentHashMap
 object SuperParse {
     @JvmField
     val flagWebJx: ConcurrentHashMap<String, ArrayList<String>> = ConcurrentHashMap()
-    private var configs: HashMap<String, ArrayList<String>>? = null
-    private val configsLock = Any()
-
     class ParseTargets(@JvmField val jsonJx: LinkedHashMap<String, String>, @JvmField val webJx: ArrayList<String>)
 
-    private fun ensureConfigs(jx: LinkedHashMap<String, HashMap<String, String>>) {
-        synchronized(configsLock) {
-            if (configs != null) return
-            val built = HashMap<String, ArrayList<String>>()
-            for ((key, parseBean) in jx) {
-                if (parseBean == null) {
-                    continue
-                }
-                val type = parseBean["type"]
-                if (type == null) {
-                    continue
-                }
-                if ("1" == type || "0" == type) {
-                    try {
-                        val ext = parseBean["ext"]
-                        if (ext == null) {
-                            continue
-                        }
-                        val flagsArray = JSONObject(ext).getJSONArray("flag")
-                        for (j in 0 until flagsArray.length()) {
-                            val flagKey = flagsArray.getString(j)
-                            var flagJx = built[flagKey]
-                            if (flagJx == null) {
-                                flagJx = ArrayList()
-                                built[flagKey] = flagJx
-                            }
-                            flagJx.add(key)
-                        }
-                    } catch (e: Exception) {
-                        AppLog.d("SuperParse", "" + e.message)
-                    }
-                }
-            }
-            configs = built
+    private fun targetNames(jx: Map<String, Map<String, String>>, flag: String): Set<String> {
+        val matches = linkedSetOf<String>()
+        for ((name, parser) in jx) {
+            if (parser["type"] !in setOf("0", "1")) continue
+            val ext = parser["ext"]?.takeIf { it.isNotBlank() } ?: continue
+            val flags = runCatching { JSONObject(ext).optJSONArray("flag") }.getOrNull() ?: continue
+            if ((0 until flags.length()).any { flags.optString(it) == flag }) matches += name
         }
+        return matches
     }
 
     @JvmStatic
     fun buildTargets(jx: LinkedHashMap<String, HashMap<String, String>>, flag: String): ParseTargets {
-        ensureConfigs(jx)
-        val jsonJx = LinkedHashMap<String, String>()
-        val webJx = ArrayList<String>()
-        val targetKeys = configs.orEmpty()[flag]
-        if (targetKeys != null && !targetKeys.isEmpty()) {
-            for (key in targetKeys) {
-                val parseBean = jx[key]
-                if (parseBean == null) {
-                    continue
-                }
-                val type = parseBean["type"]
-                if ("1" == type) {
-                    val urlValue = parseBean["url"]
-                    val ext = parseBean["ext"]
-                    if (urlValue != null && ext != null) {
-                        jsonJx[key] = mixUrl(urlValue, ext)
-                    }
-                } else if ("0" == type) {
-                    val urlValue = parseBean["url"]
-                    if (urlValue != null) {
-                        webJx.add(urlValue)
-                    }
-                }
-            }
-        } else {
-            for ((key, parseBean) in jx) {
-                if (parseBean == null) {
-                    continue
-                }
-                val type = parseBean["type"]
-                if ("1" == type) {
-                    val urlValue = parseBean["url"]
-                    val ext = parseBean["ext"]
-                    if (urlValue != null && ext != null) {
-                        jsonJx[key] = mixUrl(urlValue, ext)
-                    }
-                } else if ("0" == type) {
-                    val urlValue = parseBean["url"]
-                    if (urlValue != null) {
-                        webJx.add(urlValue)
-                    }
-                }
+        val eligible = targetNames(jx, flag)
+        val jsonJx = linkedMapOf<String, String>()
+        val webJx = arrayListOf<String>()
+        for ((name, bean) in jx) {
+            if (eligible.isNotEmpty() && name !in eligible) continue
+            val endpoint = bean["url"]?.takeIf { it.isNotBlank() } ?: continue
+            when (bean["type"]) {
+                "1" -> jsonJx[name] = mixUrl(endpoint, bean["ext"].orEmpty())
+                "0" -> if (endpoint !in webJx) webJx.add(endpoint)
             }
         }
         return ParseTargets(jsonJx, webJx)
@@ -126,14 +64,14 @@ object SuperParse {
                 return webResult
             }
         } catch (e: Exception) {
-            AppLog.i("echo-result" + e.message)
+            AppLog.i("SuperParse: ${e.javaClass.simpleName}")
         }
         return JSONObject()
     }
 
     @JvmStatic
     fun doJsonJx(json_jxs: LinkedHashMap<String, String>, url: String): JSONObject {
-        AppLog.i("echo-jsonJx1" + json_jxs.toString())
+        AppLog.i("JSON candidates=${json_jxs.size}")
         return JsonParallel.parse(json_jxs, url)
     }
 
@@ -156,44 +94,26 @@ object SuperParse {
     fun loadHtml(flag: String?, url: String?): Array<Any?>? {
         try {
             val decodedUrl = String(Base64.decode(url, Base64.DEFAULT or Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
-            var html = "\n" +
-                    "<!doctype html>\n" +
-                    "<html>\n" +
-                    "<head>\n" +
-                    "<title>解析</title>\n" + // i18n: keep(注入 HTML 片段)
-                    "<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n" +
-                    "<meta http-equiv=\"X-UA-Compatible\" content=\"IE=EmulateIE10\" />\n" +
-                    "<meta name=\"renderer\" content=\"webkit|ie-comp|ie-stand\">\n" +
-                    "<meta name=\"viewport\" content=\"width=device-width\">\n" +
-                    "</head>\n" +
-                    "<body>\n" +
-                    "<script>\n" +
-                    "var apiArray=[#jxs#];\n" +
-                    "var urlPs=\"#url#\";\n" +
-                    "var iframeHtml=\"\";\n" +
-                    "for(var i=0;i<apiArray.length;i++){\n" +
-                    "var URL=apiArray[i]+urlPs;\n" +
-                    "iframeHtml=iframeHtml+\"<iframe sandbox='allow-scripts allow-same-origin allow-forms' frameborder='0' allowfullscreen='true' webkitallowfullscreen='true' mozallowfullscreen='true' src=\"+URL+\"></iframe>\";\n" +
-                    "}\n" +
-                    "document.write(iframeHtml);\n" +
-                    "</script>\n" +
-                    "</body>\n" +
-                    "</html>"
-
-            val jxs = StringBuilder()
-            val flagKey = flag ?: ""
-            if (flagWebJx.containsKey(flagKey)) {
-                val jxUrls = flagWebJx[flagKey].orEmpty()
-                for (i in 0 until jxUrls.size) {
-                    jxs.append("\"")
-                    jxs.append(jxUrls[i])
-                    jxs.append("\"")
-                    if (i < jxUrls.size - 1) {
-                        jxs.append(",")
-                    }
+            val urls = flagWebJx[flag.orEmpty()].orEmpty().map { it + decodedUrl }
+            val candidates = org.json.JSONArray(urls).toString().replace("<", "\\u003c")
+            val html = """
+                <!doctype html><html><head><meta charset="utf-8"></head><body><script>
+                const candidates = $candidates;
+                let index = 0;
+                function next() {
+                  if (index >= candidates.length) return;
+                  const frame = document.createElement("iframe");
+                  frame.setAttribute("sandbox","allow-scripts allow-same-origin allow-forms");
+                  frame.src = candidates[index++];
+                  document.body.appendChild(frame);
+                  setTimeout(function() {
+                    if (index < candidates.length) { frame.remove(); next(); }
+                  }, 4500);
                 }
-            }
-            html = html.replace("#url#", decodedUrl).replace("#jxs#", jxs.toString())
+                next();
+                setTimeout(next, 650);
+                </script></body></html>
+            """.trimIndent()
             val result = arrayOfNulls<Any>(3)
             result[0] = 200
             result[1] = "text/html; charset=\"UTF-8\""

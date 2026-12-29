@@ -1,7 +1,6 @@
 package com.github.avbox.osc.player.engine
 
 import android.content.Context
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -34,6 +33,9 @@ class EngineRenderersFactory(
 ) : DefaultRenderersFactory(context) {
 
     @Volatile var baseDovi = false
+    internal val audioRecovery = AudioRecovery()
+    internal var hasFfmpegAudio = false
+        private set
     internal val dolbyCompatibility = DolbyVisionCompatibility(context.applicationContext)
     @Volatile var convertedDovi = false
         private set
@@ -107,7 +109,7 @@ class EngineRenderersFactory(
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink? {
         val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams) ?: return null
-        return if (pcmOnly) PcmAudioSink(sink) else sink
+        return PcmAudioSink(sink) { pcmOnly || audioRecovery.forcePcm }
     }
 
     override fun buildAudioRenderers(
@@ -131,10 +133,13 @@ class EngineRenderersFactory(
             eventListener,
             out,
         )
+        val extension = out.drop(firstRendererIndex).firstOrNull { it is androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer }
+        hasFfmpegAudio = extension != null
         for (i in firstRendererIndex until out.size) {
             val renderer = out[i]
             if (renderer is MediaCodecAudioRenderer) {
                 audioRenderer = renderer
+                if (extension != null) out[i] = audioRecovery.withFallback(renderer, extension)
                 AppLog.i("echo-player-audio-renderer: bound ${renderer.javaClass.simpleName}")
                 return
             }
@@ -183,7 +188,7 @@ class EngineRenderersFactory(
             }
             val lateThresholdToDropDecoderInputUs =
                 MediaCodecVideoRenderer.DEFAULT_LATE_THRESHOLD_TO_DROP_DECODER_INPUT_US
-            var builder = MediaCodecVideoRenderer.Builder(context)
+            val builder = MediaCodecVideoRenderer.Builder(context)
                 .setCodecAdapterFactory(codecAdapterFactory)
                 .setMediaCodecSelector(mediaCodecSelector)
                 .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
@@ -191,13 +196,9 @@ class EngineRenderersFactory(
                 .setEventHandler(eventHandler)
                 .setEventListener(eventListener)
                 .setMaxDroppedFramesToNotify(DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY)
-                .experimentalSetParseAv1SampleDependencies(true)
                 .experimentalSetLateThresholdToDropDecoderInputUs(lateThresholdToDropDecoderInputUs)
                 .setEarlySchedulingThresholdUs(MediaCodecVideoRenderer.DEFAULT_EARLY_SCHEDULING_THRESHOLD_US)
-                .setEnableDurationToProgressUs(dynamicScheduling)
-            if (Build.VERSION.SDK_INT >= 34) {
-                builder = builder.experimentalSetEnableMediaCodecBufferDecodeOnlyFlag(false)
-            }
+                .configureVideoScheduling(dynamicScheduling)
             out[i] = ReplayableCacheVideoRenderer(builder, lateThresholdToDropDecoderInputUs, videoCodecObserver, context)
             AppLog.i(
                 "echo-exo-video-renderer: replayable cache on, usesExoSelector=true " +

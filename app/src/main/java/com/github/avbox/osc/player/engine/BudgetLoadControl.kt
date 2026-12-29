@@ -13,9 +13,11 @@ internal class StreamBudget {
     @Volatile private var live = false
     @Volatile private var segmented = false
     @Volatile private var peer = false
+    @Volatile var stalls = 0
 
     fun reset(path: String, isLive: Boolean) {
         bitrate = -1
+        stalls = 0
         live = isLive
         val clean = path.substringBefore('?').substringBefore('#').lowercase()
         segmented = clean.endsWith(".m3u8") || clean.endsWith(".mpd")
@@ -26,6 +28,7 @@ internal class StreamBudget {
         val rate = bitrate
         if (peer || rate <= 0 || estimate < rate * 2L) return profile.maxMs
         val target = when {
+            stalls >= 2 -> profile.maxMs
             live -> if (segmented) 18000 else 14000
             rate >= 20000000 -> 22000
             else -> profile.maxMs
@@ -55,11 +58,16 @@ internal class BudgetLoadControl(
     override fun shouldStartPlayback(parameters: LoadControl.Parameters) = base.shouldStartPlayback(parameters)
     override fun shouldContinuePreloading(playerId: PlayerId, timeline: Timeline,
                                           mediaPeriodId: MediaSource.MediaPeriodId, bufferedDurationUs: Long) =
-        base.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
+        !com.github.avbox.osc.util.PlaybackPressure.constrained() &&
+            base.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
         if (!base.shouldContinueLoading(parameters)) return false
-        if (parameters.rebuffering || parameters.playbackSpeed > 1f) return true
+        if (parameters.rebuffering) return true
+        if (com.github.avbox.osc.util.PlaybackPressure.constrained()) {
+            return parameters.bufferedDurationUs < profile.minMs * 1000L
+        }
+        if (parameters.playbackSpeed > 1f) return true
         return parameters.bufferedDurationUs < stream.ceilingMs(profile, bandwidth.bitrateEstimate) * 1000L
     }
 }

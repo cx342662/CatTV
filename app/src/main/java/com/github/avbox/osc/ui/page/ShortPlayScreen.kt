@@ -1380,11 +1380,12 @@ internal fun ShortPlayScreen(
             }
 
             // 底部信息层同样常驻，播放中也不再淡出
+            var panelHeight by remember { mutableIntStateOf(0) }
             AnimatedVisibility(
                 visible = currentVideo != null,
                 enter = fadeIn(tween(160)),
                 exit = fadeOut(tween(160)),
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { panelHeight = it.height },
             ) {
                 Column(
                     modifier = Modifier
@@ -1557,16 +1558,20 @@ internal fun ShortPlayScreen(
                 }
             }
 
-            // 横屏片源在竖屏里只占中间一条：这颗钮贴着画面下沿正中，
-            // 视线从画面落下来就到。位置按「宽满、按比例、垂直居中」算出来，
-            // 不跟着底部面板走——面板顶边离画面底边还差一截留白，跟着它会显得太远。
-            if (landscapeVideo && !clearScreen && !fullPlayer && videoAspect > 1f) {
-                // 画面底边 =（屏高 + 画面显示高）/ 2，画面显示高 = 屏宽 / 宽高比
+            if (landscapeVideo && !clearScreen && state.error.isEmpty() && videoAspect > 1f) {
                 val frameBottomPx = (heightPx + widthPx / videoAspect) / 2f
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .offset { IntOffset(0, (frameBottomPx + 10.dp.toPx()).roundToInt()) },
+                        .offset {
+                            val center = (heightPx - 48.dp.toPx()) / 2f
+                            val panelTop = heightPx - panelHeight + 40.dp.toPx()
+                            val limit = minOf(panelTop, heightPx) - 48.dp.toPx()
+                            val top = minOf(frameBottomPx + 1.dp.toPx(), maxOf(center, limit))
+                            IntOffset(0, top.coerceAtLeast(0f).roundToInt())
+                        }
+                        .clickable(onClick = onEnterLandscape)
+                        .padding(vertical = 9.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1574,7 +1579,6 @@ internal fun ShortPlayScreen(
                             .height(30.dp)
                             .clip(RoundedCornerShape(15.dp))
                             .background(Color.Black.copy(alpha = 0.5f))
-                            .clickable { onEnterLandscape() }
                             .padding(horizontal = 12.dp),
                     ) {
                         Icon(

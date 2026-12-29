@@ -4,6 +4,8 @@ import android.text.TextUtils
 
 object HttpHeaders {
 
+    internal const val FILTER_HLS = "TVBox-Filter-Hls"
+
     const val HEADER_FORMAT = "TVBox-Format"
 
     const val HEADER_ISO = "TVBox-Iso"
@@ -20,7 +22,7 @@ object HttpHeaders {
             if (TextUtils.isEmpty(key) || TextUtils.isEmpty(value)) {
                 continue
             }
-            if (HEADER_FORMAT.equals(key, ignoreCase = true)) {
+            if (HEADER_FORMAT.equals(key, ignoreCase = true) || FILTER_HLS.equals(key, ignoreCase = true)) {
                 continue
             }
             if (HEADER_ISO.equals(key, ignoreCase = true)) {

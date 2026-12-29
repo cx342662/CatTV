@@ -154,6 +154,42 @@ class EpisodeMatcherTest {
         assertEquals(1, EpisodeMatcher.sameEpisodeIndex(series("第171集"), partial, 0))
     }
 
+    @Test fun automaticRetryDoesNotClampLaterEpisodesToAnUnnumberedClip() {
+        val clips = seriesList("正片")
+        assertEquals(-1, EpisodeMatcher.retryEpisodeIndex(series("第2集"), clips, 1))
+        assertEquals(-1, EpisodeMatcher.retryEpisodeIndex(null, clips, 1))
+        assertEquals(0, EpisodeMatcher.sameEpisodeIndex(series("第2集"), clips, 1))
+    }
+
+    @Test fun automaticRetryRequiresEpisodeEvidenceWhenOnlyOneItemRemains() {
+        assertEquals(-1, EpisodeMatcher.retryEpisodeIndex(series("第1集"), seriesList("花絮"), 0, true))
+        assertEquals(-1, EpisodeMatcher.retryEpisodeIndex(series("上"), seriesList("上"), 0, true))
+        assertEquals(0, EpisodeMatcher.retryEpisodeIndex(series("第2集"), seriesList("EP02"), 1, true))
+        assertEquals(0, EpisodeMatcher.retryEpisodeIndex(series("正片"), seriesList("高清"), 0))
+    }
+
+    @Test fun automaticRetryFindsTheSameEpisodeOnAnEarlierUntriedLine() {
+        val current = series("第2集")
+        val info = VodInfo(
+            playFlag = "蓝光1", playIndex = 1,
+            seriesMap = linkedMapOf(
+                "蓝光2" to seriesList("EP03", "EP01", "EP02").toMutableList(),
+                "蓝光1" to mutableListOf(series("第1集"), current),
+                "单条" to mutableListOf(series("正片")),
+            ),
+        )
+        assertEquals("蓝光2" to 2, EpisodeMatcher.nextRetryLine(info, current, emptySet()))
+        assertEquals(null, EpisodeMatcher.nextRetryLine(info, current, setOf("蓝光2")))
+    }
+
+    @Test fun automaticRetryPreservesDisplayOrderAndStopsAfterAllMatchesFail() {
+        val info = vod(listOf("C", "B", "A"), "A", "B", "C").copy(playFlag = "B")
+        assertEquals("A" to 0, EpisodeMatcher.nextRetryLine(info, series("第1集"), emptySet()))
+        assertEquals("C" to 0, EpisodeMatcher.nextRetryLine(info, series("第1集"), setOf("A")))
+        assertEquals(null, EpisodeMatcher.nextRetryLine(info, series("第1集"), setOf("A", "C")))
+        assertEquals(null, EpisodeMatcher.nextRetryLine(VodInfo(), null, emptySet()))
+    }
+
     @Test fun automaticRetrySkipsKnownMismatchesButAllowsUnnumberedLines() {
         val current = series("S04E23")
         assertEquals(-1, EpisodeMatcher.retryEpisodeIndex(current, seriesList("S03E23", "S04E24"), 0))

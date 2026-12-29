@@ -9,6 +9,7 @@ import com.github.avbox.osc.util.AppLog
 import org.json.JSONObject
 
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.HashMap
 
 object PushUrlParser {
@@ -21,6 +22,10 @@ object PushUrlParser {
 
     @JvmField
     val PUSH_HEADERS_MARKER = "@Headers="
+
+    internal fun withHeaders(url: String, headers: JSONObject): String =
+        if (headers.length() == 0) url
+        else url + PUSH_HEADERS_MARKER + URLEncoder.encode(headers.toString(), "UTF-8") + "@"
 
     @JvmStatic
     fun isPushFallback(sourceKey: String?, sourceBean: SourceBean?): Boolean {

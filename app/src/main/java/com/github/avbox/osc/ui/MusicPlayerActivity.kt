@@ -1,6 +1,7 @@
 package com.github.avbox.osc.ui
 
 import androidx.activity.viewModels
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -32,14 +33,17 @@ import com.github.avbox.osc.player.engine.MediaSources
 import com.github.avbox.osc.player.state.CastSheetState
 import com.github.avbox.osc.player.usecase.WebParseUseCase
 import com.github.avbox.osc.player.core.PlayState
-import com.github.avbox.osc.ui.music.MusicLrc
+import com.github.avbox.osc.ui.music.LyricTrack
+import com.github.avbox.osc.ui.music.MusicLyricFiles
 import com.github.avbox.osc.ui.music.MusicPlayerScreen
 import com.github.avbox.osc.ui.music.MusicPlayerState
+import com.github.avbox.osc.ui.music.lyricIndex
 import com.github.avbox.osc.ui.theme.AVBoxTheme
+import com.github.avbox.osc.ui.theme.AppThemeState
+import com.github.avbox.osc.ui.theme.ThemeMode
 import com.github.avbox.osc.ui.theme.enableTransparentEdgeToEdge
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.PermissionHelper
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -83,7 +87,19 @@ class MusicPlayerActivity : BaseActivity(), PlaybackPage {
     private var ready = false
     private var isoBailed = false
     private var lifecyclePaused = false
-    private var lyricJob: Job? = null
+    private val lyricFiles by lazy { MusicLyricFiles(noBackupFilesDir.resolve("music-lyrics")) }
+    private val lyricPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val track = dataViewModel.finishLyricPicker() ?: return@registerForActivityResult
+        if (uri == null || uri.scheme != "content") return@registerForActivityResult
+        val app = applicationContext
+        val files = lyricFiles
+        dataViewModel.updateLocalLyrics(files, track, {
+            app.contentResolver.openInputStream(uri)?.use { files.save(track, it) } == true
+        }) { saved ->
+            Toast.makeText(app, if (saved) R.string.music_lyrics_saved else R.string.music_lyrics_invalid,
+                Toast.LENGTH_SHORT).show()
+        }
+    }
 
     override fun shouldRefreshAutoSize(): Boolean = true
 
@@ -121,7 +137,7 @@ class MusicPlayerActivity : BaseActivity(), PlaybackPage {
             controller.selection.collect { controller.vod()?.let { vod = it } }
         }
         findViewById<ComposeView>(R.id.compose_view).setContent {
-            AVBoxTheme {
+            AVBoxTheme(config = AppThemeState.config.copy(mode = ThemeMode.DARK)) {
                 SheetHostScaffold {
                     MusicPlayerScreen(
                         state = ui,
@@ -132,9 +148,13 @@ class MusicPlayerActivity : BaseActivity(), PlaybackPage {
                         onSeek = { seekTo(it) },
                         onSelectQueue = { playAt(it, false) },
                         onCyclePlayMode = { cyclePlayMode() },
+                        onToggleCoverStyle = dataViewModel::toggleCoverStyle,
                         onToggleCollect = { toggleCollect() },
                         onCast = { showCast() },
                         onTimer = { engine.setStopTimer(it) },
+                        onImportLyrics = ::pickLyrics,
+                        onPasteLyrics = ::pasteLyrics,
+                        onRemoveLyrics = ::removeLyrics,
                     )
                 }
             }
@@ -180,7 +200,6 @@ class MusicPlayerActivity : BaseActivity(), PlaybackPage {
     override fun onDestroy() {
         stopPositionTick()
         scope.cancel()
-        lyricJob = null
         if (ready || engine.attachedPage() === this) {
             dataViewModel.clearTip()
             syncHistory()
@@ -206,7 +225,11 @@ class MusicPlayerActivity : BaseActivity(), PlaybackPage {
                     buffering = state == PlayState.PREPARING || state == PlayState.BUFFERING,
                     playing = player.isPlaying,
                 )
-                delay(POSITION_TICK_MS)
+                val cues = ui.lyrics
+                val index = lyricIndex(cues, ui.positionMs)
+                val timedWords = ui.playing && !ui.buffering &&
+                    (!cues.getOrNull(index)?.words.isNullOrEmpty() || !cues.getOrNull(index + 1)?.words.isNullOrEmpty())
+                delay(if (timedWords) 80L else POSITION_TICK_MS)
             }
         }
     }
@@ -341,36 +364,54 @@ class MusicPlayerActivity : BaseActivity(), PlaybackPage {
             title = vod.name.orEmpty().ifBlank { getString(R.string.music_default_name) },
             subtitle = series?.name?.takeIf { it.isNotBlank() }.orEmpty(),
             sourceName = ApiConfig.get().getSource(sourceKey)?.name.orEmpty(),
-            artwork = listOfNotNull(
-                controller.currentArtwork()?.takeIf { it.isNotBlank() },
-                controller.playArtwork()?.takeIf { it.isNotBlank() },
-                vod.pic?.takeIf { it.isNotBlank() },
-            ).firstOrNull().orEmpty(),
+            artwork = controller.currentArtwork().orEmpty().ifBlank { controller.playArtwork().orEmpty() },
+            albumArtwork = vod.pic.orEmpty(),
+            artist = vod.actor.orEmpty().trim(),
             queue = queueList().map { it.name.orEmpty() },
             queueIndex = vod.playIndex,
-            seedKey = vod.id.orEmpty() + "#" + vod.playIndex,
+            seedKey = listOf(sourceKey, vod.id, vod.playFlag, vod.playIndex).joinToString("#"),
         )
     }
 
+    private fun lyricTrack(): LyricTrack {
+        val queue = queueList()
+        val name = queue.getOrNull(vod.playIndex)?.name.orEmpty()
+        val occurrence = (0 until vod.playIndex.coerceIn(0, queue.size)).count { queue[it].name.orEmpty() == name }
+        return LyricTrack(sourceKey, vod.id.orEmpty().ifBlank { vod.name.orEmpty() }, vod.playFlag.orEmpty(), name, occurrence)
+    }
+
     private fun syncLyric() {
-        val source = controller.playLyric()
-        if (source.isNullOrBlank()) {
-            dataViewModel.clearLyric()
-            return
+        val embedded = (player.mediaPlayer as? com.github.avbox.osc.player.ExoPlayer)?.embeddedLyrics()
+        dataViewModel.syncLyrics(lyricFiles, lyricTrack(), controller.playLyric(), embedded)
+    }
+
+    private fun pasteLyrics(text: String) {
+        val track = lyricTrack()
+        val app = applicationContext
+        val files = lyricFiles
+        dataViewModel.updateLocalLyrics(files, track, { files.saveText(track, text) }) { saved ->
+            Toast.makeText(app, if (saved) R.string.music_lyrics_saved else R.string.music_lyrics_text_error,
+                Toast.LENGTH_SHORT).show()
         }
-        if (!dataViewModel.beginLyric(source)) return
-        lyricJob?.cancel()
-        lyricJob = scope.launch {
-            val lines = try {
-                MusicLrc.load(source)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.i("echo-music lyric parse failed: $e")
-                emptyList()
-            }
-            AppLog.i("echo-music lyric parsed: ${lines.size} lines")
-            dataViewModel.applyLyric(source, lines)
+    }
+
+    private fun pickLyrics() {
+        dataViewModel.startLyricPicker()
+        try {
+            lyricPicker.launch(arrayOf("*/*"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            dataViewModel.finishLyricPicker()
+            Toast.makeText(this, R.string.music_lyrics_no_picker, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun removeLyrics() {
+        val files = lyricFiles
+        val track = lyricTrack()
+        val app = applicationContext
+        dataViewModel.updateLocalLyrics(files, track, { files.remove(track) }) { removed ->
+            Toast.makeText(app, if (removed) R.string.music_lyrics_removed else R.string.music_lyrics_remove_failed,
+                Toast.LENGTH_SHORT).show()
         }
     }
 

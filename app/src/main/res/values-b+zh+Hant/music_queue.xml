@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_queue_now">正在播放</string>
+    <string name="music_queue_paused">已暫停</string>
+    <string name="music_queue_locate">定位目前曲目</string>
+    <string name="music_queue_count">%1$d 首</string>
+</resources>

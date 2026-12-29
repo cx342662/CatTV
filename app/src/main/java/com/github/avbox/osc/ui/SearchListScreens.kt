@@ -152,6 +152,7 @@ internal fun SearchListResults(
                             onLongClick = { onCardLongClick(video) },
                             modifier = Modifier.width(110.dp),
                             style = VodCardStyle.Stacked,
+                            reserveSecondTitleLine = true,
                         )
                     }
                 }

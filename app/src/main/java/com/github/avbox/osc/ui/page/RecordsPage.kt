@@ -27,7 +27,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,8 +62,10 @@ private sealed interface RecordsDialog {
 }
 
 @Composable
-fun RecordsPage(
-    contentPadding: PaddingValues = PaddingValues(0.dp),
+internal fun RecordsPage(
+    contentPadding: PaddingValues,
+    mode: RecordsMode,
+    onSelect: (RecordsMode) -> Unit,
 ) {
     val historyVm: HistoryViewModel = viewModel()
     val collectVm: CollectViewModel = viewModel()
@@ -76,7 +77,6 @@ fun RecordsPage(
     val historyIncognito by historyVm.incognito.collectAsStateWithLifecycle()
     val collectItems by collectVm.items.collectAsStateWithLifecycle()
 
-    var mode by rememberSaveable { mutableStateOf(RecordsMode.History) }
     val historyEdit by historyVm.editMode.collectAsStateWithLifecycle()
     val historySelected by historyVm.selected.collectAsStateWithLifecycle()
     val collectEdit by collectVm.editMode.collectAsStateWithLifecycle()
@@ -211,7 +211,7 @@ fun RecordsPage(
         },
     ) { topPad, _ ->
         Column(modifier = Modifier.fillMaxSize()) {
-            RecordsTabs(mode, { mode = it }, Modifier.fillMaxWidth()
+            RecordsTabs(mode, onSelect, Modifier.fillMaxWidth()
                 .padding(start = 16.dp + navStart, end = 16.dp, top = topPad + 8.dp))
             AnimatedContent(
                 targetState = mode,

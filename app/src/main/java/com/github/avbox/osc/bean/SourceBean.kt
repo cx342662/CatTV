@@ -4,8 +4,11 @@ import java.util.ArrayList
 import java.util.Collections
 
 class SourceBean {
-    @Transient internal var skipAutomaticDetail = false
-
+    // Calculated from the original subscription, before any local display-name override.
+    @Transient internal var manualOnly = false
+    @Transient internal var configurationCenter = false
+    // Resolved from this subscription's home categories, never persisted with the source.
+    @Transient internal var resolvedMusicSite: Boolean? = null
 
     var key: String? = null
         get() = safeString(field)
@@ -90,6 +93,7 @@ class SourceBean {
 
     fun isSearchable(): Boolean = searchable != 0
 
+    internal fun canSearchInBackground(): Boolean = !manualOnly && isSearchable()
 
     fun isQuickSearch(): Boolean = quickSearch != 0
 

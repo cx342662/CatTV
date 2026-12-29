@@ -24,17 +24,33 @@ class PlaybackPreload(private val host: Host) {
     private var preloadCoordinator: PreloadCoordinator? = null
     private var collectJob: Job? = null
     private var readyJob: Job? = null
+    private var pressureJob: Job? = null
 
     fun init() {
         if (host.sourceViewModel() == null) host.ensureFetch()
         val vm = host.sourceViewModel()
-        preloadCoordinator = PreloadCoordinator(vm, queueNext = { snapshot, url, headers, start ->
+        preloadCoordinator = PreloadCoordinator(vm, canStart = { snapshot ->
+            val view = host.view()
+            val player = view?.mediaPlayer() as? ExoPlayer
+            if (view == null || player?.readyForPreload() != true) false else {
+                val current = view.buildPreloadSnapshot()
+                current?.nextKey == snapshot.nextKey && current.currentKey == snapshot.currentKey &&
+                    current.sourceKey == snapshot.sourceKey && current.playFlag == snapshot.playFlag
+            }
+        }, queueNext = { snapshot, url, headers, start ->
             val view = host.view()
             val current = view?.buildPreloadSnapshot()
             current != null && current.currentKey == snapshot.currentKey && current.nextKey == snapshot.nextKey &&
                 (view.mediaPlayer() as? ExoPlayer)?.queueEpisode(snapshot.nextKey, url, headers, start) == true
-        }) { showReadyTip() }
+        })
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        pressureJob = scope.launch {
+            com.github.avbox.osc.util.PlaybackPressure.cancellations.collect {
+                preloadCoordinator?.stopSpeculation()
+                host.view()?.hidePreloadReadyTip()
+                (host.view()?.mediaPlayer() as? ExoPlayer)?.cancelQueuedEpisode()
+            }
+        }
         if (vm != null) {
             collectJob = scope.launch {
                 vm.preloadResult.flow.collect { info -> preloadCoordinator?.handlePreloadResult(info) }
@@ -60,8 +76,12 @@ class PlaybackPreload(private val host: Host) {
         if (view == null) return
         if (playState == PlayState.PLAYING || playState == PlayState.BUFFERED) {
             coordinator.scheduleEvaluate(view.buildPreloadSnapshot())
+        } else if (playState == PlayState.PAUSED) {
+            coordinator.invalidate()
         } else if (playState == PlayState.BUFFERING) {
             coordinator.onMainPlayerBuffering()
+            view.hidePreloadReadyTip()
+            (view.mediaPlayer() as? ExoPlayer)?.cancelQueuedEpisode()
         }
     }
 
@@ -81,6 +101,8 @@ class PlaybackPreload(private val host: Host) {
     }
 
     fun destroy() {
+        pressureJob?.cancel()
+        pressureJob = null
         collectJob?.cancel()
         collectJob = null
         readyJob?.cancel()

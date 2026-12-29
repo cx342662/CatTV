@@ -1,127 +1,129 @@
 package com.github.avbox.osc.util.parser
-import android.util.Base64
-import com.github.avbox.osc.util.HeaderGuard
-import com.github.avbox.osc.util.AppLog
-import org.json.JSONObject
-import java.nio.charset.Charset
-import java.util.ArrayList
-import java.util.HashMap
-import java.util.LinkedHashMap
-import java.util.concurrent.Callable
-import java.util.concurrent.CompletionService
-import java.util.concurrent.ExecutorCompletionService
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.Future
 
-import okhttp3.Headers
+import android.util.Base64
+import com.github.avbox.osc.util.AppLog
+import com.github.avbox.osc.util.HeaderGuard
+import com.github.avbox.osc.util.RedirectHeaders
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
+import java.nio.charset.Charset
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 object JsonParallel {
+    private val health = ParserHealth()
+    private val workers = Executors.newFixedThreadPool(4)
+    private val client by lazy {
+        OkHttpClient.Builder().addNetworkInterceptor(RedirectHeaders)
+            .connectTimeout(4, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS).build()
+    }
+    private val legacy = AtomicReference<Round?>()
 
-    @Volatile
-    private var currentTask: Task? = null
-
-    private class Task {
-        val client = OkHttpClient()
-        val executorService: ExecutorService = Executors.newFixedThreadPool(5)
-        val futures: MutableList<Future<JSONObject?>> = ArrayList()
-
+    internal class Round(private val scope: Int, private val connected: () -> Boolean = { true }) {
+        private val calls = ConcurrentHashMap.newKeySet<Call>()
+        @Volatile private var cancelled = false
+        private fun key(target: String) = 31 * scope + target.hashCode()
         fun cancel() {
+            cancelled = true
+            calls.forEach { it.cancel() }
+        }
+
+        fun webDelay(targets: Map<String, String>): Long {
+            val best = health.ranked(targets.values.toList(), ::key).firstOrNull() ?: return 0
+            return health.get(key(best)).latency.coerceIn(300L, 800L)
+        }
+
+        fun parse(targets: Map<String, String>, url: String): JSONObject? {
+            val entries = health.ranked(targets.entries.toList()) { key(it.value) }.iterator()
+            val pool = ExecutorCompletionService<JSONObject?>(workers)
+            val pending = mutableSetOf<java.util.concurrent.Future<JSONObject?>>()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(16)
             try {
-                client.dispatcher.cancelAll()
-            } catch (ignored: Throwable) {
-                AppLog.d("JsonParallel", "cancel dispatcher calls failed")
-            }
-            for (future in futures) {
-                try {
-                    future.cancel(true)
-                } catch (ignored: Throwable) {
-                    AppLog.d("JsonParallel", "cancel in-flight future failed")
+                while (!cancelled && System.nanoTime() < deadline) {
+                    while (pending.size < 3 && entries.hasNext() && !cancelled) {
+                        val (name, target) = entries.next()
+                        pending += pool.submit { attempt(name, target, url) }
+                    }
+                    if (pending.isEmpty()) break
+                    val completed = pool.poll(120, TimeUnit.MILLISECONDS) ?: continue
+                    pending.remove(completed)
+                    val result = completed.get()
+                    if (result != null && !cancelled) return result
                 }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (e: java.util.concurrent.ExecutionException) {
+                AppLog.d("JsonParallel", "candidate failed: ${e.cause?.javaClass?.simpleName}")
+            } finally {
+                cancel()
+                pending.forEach { it.cancel(true) }
             }
-            futures.clear()
-            executorService.shutdownNow()
+            return null
+        }
+
+        private fun attempt(name: String, target: String, input: String): JSONObject? {
+            val key = key(target)
+            if (cancelled || !health.acquire(key)) return null
+            val start = System.nanoTime()
+            var reason: ParserHealth.Failure? = ParserHealth.Failure.INVALID
+            var call: Call? = null
+            try {
+                val headers = reqHeader(target)
+                val request = Request.Builder().url(requireNotNull(headers.remove("url")) + input)
+                headers.forEach { (k,v) -> request.header(k,v) }
+                call = client.newCall(request.build())
+                calls.add(call)
+                if (cancelled) return null
+                call.execute().use { response ->
+                    if (!response.isSuccessful) {
+                        reason = ParserHealth.Failure.HTTP
+                        return null
+                    }
+                    val body = response.peekBody(1_048_577)
+                    if (body.contentLength() > 1_048_576) return null
+                    val result = WebViewJs.jsonParse(input, body.string()) ?: return null
+                    if (!MediaCandidate.acceptable(result.optString("url"))) return null
+                    reason = null
+                    return result.put("jxFrom", name)
+                }
+            } catch (_: java.io.InterruptedIOException) {
+                reason = ParserHealth.Failure.TIMEOUT
+            } catch (_: java.io.IOException) {
+                reason = ParserHealth.Failure.IO
+            } catch (_: Exception) {
+                reason = ParserHealth.Failure.INVALID
+            } finally {
+                if (call != null) calls.remove(call)
+                if (cancelled || Thread.currentThread().isInterrupted || call?.isCanceled() == true && reason != ParserHealth.Failure.TIMEOUT ||
+                    reason != null && !connected()) health.cancel(key)
+                else health.finish(key, (System.nanoTime() - start) / 1_000_000, reason)
+            }
+            return null
         }
     }
 
     @JvmStatic
     fun parse(jx: LinkedHashMap<String, String>?, url: String): JSONObject {
-        val task = Task()
-        cancelTasks()
-        currentTask = task
+        val round = Round(jx.hashCode())
+        legacy.getAndSet(round)?.cancel()
         try {
-            if (jx != null && jx.size > 0) {
-                val completionService: CompletionService<JSONObject?> = ExecutorCompletionService(task.executorService)
-
-                for (jxName in jx.keys) {
-                    val parseUrl = jx[jxName] ?: continue
-                    task.futures.add(completionService.submit(Callable<JSONObject?> {
-                        try {
-                            val reqHeaders = JsonParallel.reqHeader(parseUrl)
-                            val realUrl = reqHeaders["url"]
-                            reqHeaders.remove("url")
-                            val headers = Headers.Builder().apply { reqHeaders.forEach { (name, value) -> add(name, value) } }.build()
-                            val request = Request.Builder()
-                                .url(realUrl + url)
-                                .headers(headers)
-                                .tag("ParseTag")
-                                .build()
-
-                            val call = task.client.newCall(request)
-                            val response = call.execute()
-                            val json = response.body.string()
-
-                            val taskResult = if (json.isEmpty()) null else WebViewJs.jsonParse(url, json)
-                            taskResult?.put("jxFrom", jxName)
-                            taskResult
-                        } catch (th: Throwable) {
-                            null
-                        }
-                    }))
-                }
-
-                var pTaskResult: JSONObject? = null
-                for (i in 0 until task.futures.size) {
-                    val completed = completionService.take()
-                    try {
-                        pTaskResult = completed.get()
-                        if (pTaskResult != null) {
-                            for (future in task.futures) {
-                                try {
-                                    future.cancel(true)
-                                } catch (t: Throwable) {
-                                    AppLog.d("JsonParallel", "" + t.message)
-                                }
-                            }
-                            task.futures.clear()
-                            break
-                        }
-                    } catch (th: Throwable) {
-                        AppLog.d("JsonParallel", "" + th.message)
-                    }
-                }
-                if (pTaskResult != null)
-                    return pTaskResult
-            }
-        } catch (th: Throwable) {
-            AppLog.d("JsonParallel", "" + th.message)
+            return round.parse(jx.orEmpty(), url) ?: JSONObject()
         } finally {
-            task.cancel()
-            if (currentTask === task) currentTask = null
+            legacy.compareAndSet(round, null)
         }
-        return JSONObject()
     }
 
     @JvmStatic
     fun cancelTasks() {
-        val task = currentTask
-        if (task != null) {
-            task.cancel()
-        }
+        legacy.getAndSet(null)?.cancel()
     }
-    @JvmStatic
+
     fun reqHeader(url: String): HashMap<String, String> {
         val reqHeaders = HashMap<String, String>()
         reqHeaders["url"] = url

@@ -5,7 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import com.github.avbox.osc.data.AppGraph
 import com.github.avbox.osc.data.WatchProgressStore
-import com.github.avbox.osc.net.Preconnect
 import com.github.avbox.osc.sourcedata.SourceHelper
 import com.github.avbox.osc.sourcedata.SourceViewModel
 import com.github.avbox.osc.util.DefaultConfig
@@ -20,8 +19,8 @@ import org.json.JSONObject
 
 class PreloadCoordinator(
     private val sourceViewModel: SourceViewModel?,
+    private val canStart: (Snapshot) -> Boolean,
     private val queueNext: (Snapshot, String, Map<String, String>?, Long) -> Boolean = { _, _, _, _ -> false },
-    private val onReplayReady: () -> Unit,
 ) {
 
     private fun enabled() = PreloadManagerHolder.enabled() || KV.get(KVKeys.SEAMLESS_NEXT, false)
@@ -48,23 +47,15 @@ class PreloadCoordinator(
     private var preloadedKey: String? = null
     private var activeSnapshot: Snapshot? = null
     private var bufferingCooldownUntil = 0L
-    private var replayReadyPending = false
+    private var requestSeq = 0L
 
     private val cache = LinkedHashMap<String, CachedEntry>()
-
-    private val bufferingYield = Runnable {
-        AppLog.i("echo-preload-yield: sustained buffering")
-        PreloadManagerHolder.clearAll()
-        preloadedKey = null
-        bufferingCooldownUntil = System.currentTimeMillis() + BUFFERING_COOLDOWN_MS
-    }
 
     fun scheduleEvaluate(snapshot: Snapshot?) {
         if (snapshot == null || !enabled()) {
             AppLog.i("echo-preload-skip: " + if (snapshot == null) "no next episode" else "switch off")
             return
         }
-        handler.removeCallbacks(bufferingYield)
         postEvaluate(snapshot, EVALUATE_DELAY_MS)
     }
 
@@ -79,7 +70,7 @@ class PreloadCoordinator(
     fun invalidate() {
         handler.removeCallbacksAndMessages(null)
         evaluatePending.set(false)
-        replayReadyPending = false
+        if (requestToken != null) sourceViewModel?.cancelPreload()
         requestToken = null
         activeSnapshot = null
     }
@@ -89,20 +80,19 @@ class PreloadCoordinator(
         PreloadManagerHolder.clearAll()
     }
 
+    fun stopSpeculation() {
+        invalidate()
+        dropPreloadData()
+        clearCache()
+    }
+
     fun onMainPlayerBuffering() {
-        if (!enabled()) return
-        bufferingCooldownUntil = System.currentTimeMillis() + BUFFERING_COOLDOWN_MS
-        replayReadyPending = true
-        handler.removeCallbacks(bufferingYield)
-        handler.postDelayed(bufferingYield, BUFFERING_YIELD_MS)
+        stopSpeculation()
+        bufferingCooldownUntil = android.os.SystemClock.elapsedRealtime() + BUFFERING_COOLDOWN_MS
     }
 
     fun destroy() {
-        handler.removeCallbacksAndMessages(null)
-        evaluatePending.set(false)
-        replayReadyPending = false
-        requestToken = null
-        activeSnapshot = null
+        invalidate()
         clearCache()
         PreloadManagerHolder.release()
     }
@@ -113,14 +103,7 @@ class PreloadCoordinator(
             AppLog.i("echo-preload-skip: non-exo kernel")
             return
         }
-        if (replayReadyPending) {
-            replayReadyPending = false
-            if (snapshot.nextKey == preloadedKey && PreloadManagerHolder.completedUrl.value != null) {
-                AppLog.i("echo-preload-ready-replay")
-                onReplayReady()
-            }
-        }
-        val cooldownRemain = bufferingCooldownUntil - System.currentTimeMillis()
+        val cooldownRemain = bufferingCooldownUntil - android.os.SystemClock.elapsedRealtime()
         if (cooldownRemain > 0) {
             AppLog.i("echo-preload-skip: buffering cooldown, retry in " + cooldownRemain + "ms")
             postEvaluate(snapshot, cooldownRemain)
@@ -135,19 +118,20 @@ class PreloadCoordinator(
         if (preloadedKey != null) {
             dropPreloadData()
         }
-        if (snapshot.nextKey == requestToken) {
-            AppLog.i("echo-preload-skip: resolving in-flight")
+        if (requestToken != null) return
+        if (!canStart(snapshot)) {
+            postEvaluate(snapshot, BUFFERING_COOLDOWN_MS)
             return
         }
-        val nextUrl = requireNotNull(snapshot.nextUrl)
+        val nextUrl = snapshot.nextUrl ?: return
+        val vm = sourceViewModel ?: return
         activeSnapshot = snapshot
-        requestToken = snapshot.nextKey + PRELOAD_KEY_SUFFIX
-        AppLog.i("echo-preload-resolve: " + nextUrl)
-        val vm = requireNotNull(sourceViewModel)
+        val token = snapshot.nextKey + PRELOAD_KEY_SUFFIX + (++requestSeq)
+        requestToken = token
         vm.getPlayForPreload(
             snapshot.sourceKey,
             snapshot.playFlag,
-            snapshot.nextKey + PRELOAD_KEY_SUFFIX,
+            token,
             nextUrl,
             snapshot.nextSubtitleKey + PRELOAD_KEY_SUFFIX,
         )
@@ -156,13 +140,10 @@ class PreloadCoordinator(
     suspend fun handlePreloadResult(info: JSONObject?) {
         val snapshot = activeSnapshot
         val token = requestToken
+        if (snapshot == null || token == null) return
+        if (info != null && token != info.optString("proKey", "")) return
         requestToken = null
-        if (snapshot == null || token == null) {
-            AppLog.i("echo-preload-result-drop: no active snapshot (late result)")
-            return
-        }
-        if (info == null || token != info.optString("proKey", "")) {
-            AppLog.i("echo-preload-giveup: stale result, target=" + token)
+        if (info == null) {
             gaveUp(snapshot)
             return
         }
@@ -188,9 +169,9 @@ class PreloadCoordinator(
             } else if (jx) {
                 "jx=1"
             } else if (playUrl.isNotEmpty()) {
-                "playUrl=" + playUrl
+                "playUrl"
             } else if (msg.isNotEmpty()) {
-                "msg=" + msg
+                "message"
             } else if (url.isEmpty()) {
                 "empty url"
             } else if (url.startsWith("[")) {
@@ -207,11 +188,11 @@ class PreloadCoordinator(
             gaveUp(snapshot)
             return
         }
-        if (url.contains(".m3u8") &&
+        if (url.contains(".m3u8", ignoreCase = true) &&
             KV.get(KVKeys.M3U8_PURIFY, false) &&
             !DefaultConfig.noAd(snapshot.playFlag)
         ) {
-            AppLog.i("echo-preload-giveup: m3u8 purify on, url=" + url)
+            AppLog.i("echo-preload-giveup: m3u8 purify on")
             gaveUp(snapshot)
             return
         }
@@ -229,18 +210,22 @@ class PreloadCoordinator(
                     rec = history.toLong()
                 }
                 startPos = maxOf(startPos, rec)
-            } catch (ignored: Throwable) {
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (ignored: Exception) {
                 AppLog.d("PreloadCoordinator", "read saved progress failed, use snapshot start")
             }
         }
+        if (activeSnapshot !== snapshot || !enabled()) return
         if (PreloadCachePolicy.urlExpiresSoon(url, System.currentTimeMillis())) {
             gaveUp(snapshot)
             return
         }
-        if (activeSnapshot !== snapshot || !enabled()) return
+        if (!canStart(snapshot)) {
+            postEvaluate(snapshot, BUFFERING_COOLDOWN_MS)
+            return
+        }
         preloadedKey = snapshot.nextKey
-        AppLog.i("echo-preload-resolve-ok: " + url)
-        Preconnect.warm(url, headers)
         try {
             info.put("proKey", snapshot.nextKey)
             info.put("subtKey", snapshot.nextSubtitleKey)
@@ -249,7 +234,17 @@ class PreloadCoordinator(
         }
         putCache(snapshot.nextKey, info)
         if (KV.get(KVKeys.SEAMLESS_NEXT, false) && queueNext(snapshot, url, headers, startPos)) return
-        if (PreloadManagerHolder.enabled()) PreloadManagerHolder.preload(snapshot.context, url, headers, startPos)
+        if (!PreloadManagerHolder.enabled()) return
+        PreloadManagerHolder.preload(snapshot.context, url, headers, startPos)
+        watchPreload(handler, active = {
+            activeSnapshot === snapshot && preloadedKey == snapshot.nextKey &&
+                PreloadManagerHolder.completedUrl.value != url && PreloadManagerHolder.isPreloadTargetUrl(url, headers)
+        }, canContinue = {
+            PreloadManagerHolder.enabled() && canStart(snapshot)
+        }, interrupt = {
+            dropPreloadData()
+            if (enabled()) postEvaluate(snapshot, BUFFERING_COOLDOWN_MS)
+        })
     }
 
     fun consumeResult(realKey: String?): JSONObject? {
@@ -263,10 +258,10 @@ class PreloadCoordinator(
         if (PreloadCachePolicy.isExpired(now, entry.at) ||
             PreloadCachePolicy.urlExpiresSoon(entry.info.optString("url", ""), now)
         ) {
-            AppLog.i("echo-preload-cache-expired: " + realKey)
+            AppLog.i("echo-preload-cache-expired")
             return null
         }
-        AppLog.i("echo-preload-cache-hit: " + realKey + " size=" + cache.size)
+        AppLog.i("echo-preload-cache-hit" + " size=" + cache.size)
         return entry.info
     }
 
@@ -286,7 +281,7 @@ class PreloadCoordinator(
             keys.next()
             keys.remove()
         }
-        AppLog.i("echo-preload-cache-put: " + key + " size=" + cache.size)
+        AppLog.i("echo-preload-cache-put" + " size=" + cache.size)
     }
 
     private fun gaveUp(snapshot: Snapshot) {
@@ -296,9 +291,18 @@ class PreloadCoordinator(
     companion object {
         private const val EVALUATE_DELAY_MS = 2000L
 
-        private const val BUFFERING_YIELD_MS = 4000L
         private const val BUFFERING_COOLDOWN_MS = 5_000L
         private const val PRELOAD_KEY_SUFFIX = "-preload"
+
+        internal fun watchPreload(handler: Handler, active: () -> Boolean, canContinue: () -> Boolean, interrupt: () -> Unit) {
+            val check = object : Runnable {
+                override fun run() {
+                    if (!active()) return
+                    if (canContinue()) handler.postDelayed(this, 1000L) else interrupt()
+                }
+            }
+            handler.postDelayed(check, 1000L)
+        }
 
         private fun isLocalProxyUrl(url: String): Boolean =
             url.startsWith("http://127.0.0.1") || url.startsWith("https://127.0.0.1") ||

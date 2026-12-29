@@ -2,6 +2,7 @@ package com.github.avbox.osc.ui.music
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.github.avbox.osc.R
@@ -38,6 +39,13 @@ class MusicPlayerState {
         private set
     var artwork by mutableStateOf("")
         private set
+    var albumArtwork by mutableStateOf("")
+        private set
+    var artist by mutableStateOf("")
+        private set
+    private val covers = mutableStateListOf<String>()
+    val queueArtwork: List<String> get() = covers
+    private var trackKey = ""
     var playing by mutableStateOf(false)
         private set
     var buffering by mutableStateOf(false)
@@ -47,6 +55,10 @@ class MusicPlayerState {
     var durationMs by mutableStateOf(0L)
         private set
     var lyrics by mutableStateOf<List<LyricLine>>(emptyList())
+        private set
+    var localLyrics by mutableStateOf(false)
+        private set
+    var lyricLoading by mutableStateOf(false)
         private set
     var lyricSource by mutableStateOf<String?>(null)
         private set
@@ -58,6 +70,12 @@ class MusicPlayerState {
         private set
     var playMode by mutableStateOf(MusicPlayMode.ORDER)
         private set
+    var immersive by mutableStateOf(false)
+        private set
+
+    fun updateImmersive(value: Boolean) {
+        immersive = value
+    }
     var collected by mutableStateOf(false)
         private set
     var castSheet by mutableStateOf<CastSheetState?>(null)
@@ -107,28 +125,44 @@ class MusicPlayerState {
         queue: List<String>,
         queueIndex: Int,
         seedKey: String,
+        albumArtwork: String = "",
+        artist: String = "",
     ) {
+        if (trackKey != seedKey) clearLyric()
+        if (this.queue != queue || trackKey.substringBeforeLast('#') != seedKey.substringBeforeLast('#')) {
+            covers.clear()
+            covers.addAll(List(queue.size) { "" })
+        }
+        trackKey = seedKey
         this.title = title
         this.subtitle = subtitle
         this.sourceName = sourceName
-        this.artwork = artwork
+        this.albumArtwork = albumArtwork
+        this.artist = artist
         this.queue = queue
         this.queueIndex = queueIndex
+        updateArtwork(artwork)
         this.waveSeed = seedKey.hashCode()
     }
 
     fun beginLyric(source: String): Boolean {
         if (source == lyricSource) return false
         lyricSource = source
+        lyricLoading = true
         return true
     }
 
-    fun applyLyric(source: String, lines: List<LyricLine>) {
-        if (source == lyricSource) lyrics = lines
+    fun applyLyric(source: String, lines: List<LyricLine>, local: Boolean = false) {
+        if (source != lyricSource) return
+        lyrics = lines
+        localLyrics = local && lines.isNotEmpty()
+        lyricLoading = false
     }
 
     fun clearLyric() {
         lyricSource = null
+        localLyrics = false
+        lyricLoading = false
         lyrics = emptyList()
     }
 
@@ -145,7 +179,10 @@ class MusicPlayerState {
     }
 
     fun updateArtwork(url: String?) {
-        artwork = url.orEmpty()
+        if (!url.isNullOrBlank() && url != albumArtwork && queueIndex in covers.indices) {
+            covers[queueIndex] = url
+        }
+        artwork = covers.getOrNull(queueIndex).orEmpty().ifBlank { url.orEmpty().ifBlank { albumArtwork } }
     }
 
     fun updatePlayMode(mode: MusicPlayMode) {

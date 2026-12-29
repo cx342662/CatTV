@@ -8,6 +8,8 @@ data class SkipMetadata(
     val tvdb: Int? = null,
     val season: Int? = null,
     val mediaType: String? = null,
+    val tmdbTitle: String? = null,
+    val tmdbYear: Int? = null,
 ) : Serializable {
     companion object {
         private val imdbFormat = Regex("tt[0-9]{7,8}")

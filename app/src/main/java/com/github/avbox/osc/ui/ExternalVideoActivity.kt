@@ -3,6 +3,7 @@ package com.github.avbox.osc.ui
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import com.github.avbox.osc.sourcedata.PushUrlParser
 import org.json.JSONObject
 
 class ExternalVideoActivity : Activity() {
@@ -14,9 +15,9 @@ class ExternalVideoActivity : Activity() {
             intent.getStringArrayExtra("headers")?.toList()?.chunked(2)?.filter { it.size == 2 }?.forEach { headers.put(it[0], it[1]) }
             intent.getStringExtra("referer")?.let { headers.put("Referer", it) }
             intent.getStringExtra("user_agent")?.let { headers.put("User-Agent", it) }
-            val url = uri.toString() + if (headers.length() > 0) "@Headers=" + headers.toString() else ""
+            val url = PushUrlParser.withHeaders(uri.toString(), headers)
             startActivity(Intent(this, DetailActivity::class.java)
-                .putExtra("id", url).putExtra("sourceKey", "push_fallback")
+                .putExtra("id", url).putExtra("sourceKey", PushUrlParser.PUSH_FALLBACK)
                 .putExtra("title", intent.getStringExtra("title").orEmpty())
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).setData(uri))
         }

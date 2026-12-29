@@ -5,8 +5,5 @@
     <string name="emby_remaining">剩余 %1$d 分 %2$d 秒</string>
     <string name="library_latest">最近加入</string>
     <string name="library_use_home">切换到首页</string>
-    <string name="library_mount_tip">请先将网盘挂载到 AList 或 OpenList，再用 WebDAV 接入首页。官网登录仅供网页浏览。</string>
     <string name="emby_search_scope">搜索会同时查找当前 Emby 和已勾选的接口站点。可在搜索页调整范围。</string>
-    <string name="library_metadata_online">自动识别片名、年份和集数。支持同目录海报、NFO 简介和 TMDB 在线匹配。</string>
-    <string name="library_metadata_local">可读取同名海报和 NFO 简介。在线补全需在「设置 → TMDB」启用并填写 API Key。</string>
 </resources>

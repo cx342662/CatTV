@@ -6,7 +6,7 @@ import android.text.Spanned
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.text.Cue
-import androidx.media3.common.util.Consumer
+import com.github.avbox.osc.player.engine.SubtitleConsumer
 import androidx.media3.extractor.text.*
 
 class AssParser(private val standard: SubtitleParser.Factory = DefaultSubtitleParserFactory()) :
@@ -17,7 +17,7 @@ class AssParser(private val standard: SubtitleParser.Factory = DefaultSubtitlePa
         val head = format.initializationData.getOrNull(1)?.takeIf { it.size in 1..131072 } ?: return base
         return object : SubtitleParser by base {
             override fun parse(data: ByteArray, offset: Int, length: Int, options: SubtitleParser.OutputOptions,
-                               output: Consumer<CuesWithTiming>) {
+                               output: SubtitleConsumer) {
                 val line = if (length in 10..16384) chunk(String(data, offset, length, Charsets.UTF_8)) else null
                 base.parse(data, offset, length, options) { group ->
                     val cue = group.cues.singleOrNull()

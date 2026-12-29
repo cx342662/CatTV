@@ -207,15 +207,17 @@ class ControlSortingTest {
         capture("updates-download")
     }
 
-    @Test fun resourcesOpenBothPersonalLibraries() {
+    @Test fun resourcesOfferEmbyWithoutMyDrives() {
         val app = compose.activity.applicationContext
-        val opened = mutableListOf<Boolean>()
+        var opened = 0
         compose.setContent {
-            Surface { CatSettingsHub("Test", 0.dp, 0.dp, openLibrary = { opened.add(it) }) { _, _ -> error("wrong section") } }
+            Surface { CatSettingsHub("Test", 0.dp, 0.dp, openEmby = { opened++ }) { _, _ -> error("wrong section") } }
         }
+        compose.onNodeWithText("我的网盘").assertDoesNotExist()
         compose.onNodeWithText(app.getString(R.string.media_server)).performScrollTo().performClick()
-        compose.onNodeWithText(app.getString(R.string.media_drives)).performScrollTo().performClick()
-        compose.runOnIdle { org.junit.Assert.assertEquals(listOf(true, false), opened) }
+        compose.runOnIdle { assertEquals(1, opened) }
+        compose.onNode(hasSetTextAction()).performTextReplacement("AList")
+        compose.onNodeWithText("未找到相关设置").assertIsDisplayed()
     }
 
     @Test fun personalizationOpensIconLibraryWithSeparateCacheControl() {

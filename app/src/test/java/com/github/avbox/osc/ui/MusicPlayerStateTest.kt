@@ -100,6 +100,34 @@ class MusicPlayerStateTest {
     }
 
     @Test
+    fun changingTracksKeepsTheirOwnArtworkAndClearsStaleLyrics() {
+        val state = MusicPlayerState()
+        fun select(index: Int, source: String = "first") {
+            state.applyMeta(
+                title = "album", subtitle = "track $index", sourceName = source, artwork = "",
+                queue = listOf("a", "b"), queueIndex = index, seedKey = "$source#album#line#$index",
+                albumArtwork = "cover",
+            )
+        }
+        select(0)
+        assertEquals("cover", state.artwork)
+        state.updateArtwork("song-a")
+        state.beginLyric("url-a")
+        state.applyLyric("url-a", listOf(LyricLine(0L, "line")))
+        select(1)
+        state.applyLyric("url-a", listOf(LyricLine(0L, "stale")))
+        assertTrue(state.lyrics.isEmpty())
+        assertEquals("cover", state.artwork)
+        state.updateArtwork("song-b")
+        select(0)
+        assertEquals("song-a", state.artwork)
+        assertEquals(listOf("song-a", "song-b"), state.queueArtwork)
+        select(0, "second")
+        assertEquals("cover", state.artwork)
+        assertEquals(listOf("", ""), state.queueArtwork)
+    }
+
+    @Test
     fun lyric_loadsOncePerSourceAndAppliesOnlyForCurrentSource() {
         val state = MusicPlayerState()
         assertTrue(state.beginLyric("u1"))

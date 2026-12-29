@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="release_log_versions" translatable="false">1.4.7 (280) → 1.4.8 (290)</string>
+    <string name="release_log_versions" translatable="false">1.4.8 (290) → 1.5.0 (300)</string>
     <string name="release_log_title">更新日志</string>
     <string name="release_log_new">新增</string>
     <string name="release_log_improved">优化</string>
@@ -11,18 +11,18 @@
     <string name="cattv_tip">赞赏</string>
     <string name="cattv_support_dev">支持开发</string>
     <string-array name="release_log_features">
-        <item>手机与电视连在同一局域网时，可在「备份与同步」扫码同步观看记录和收藏。电视端需支持配对。</item>
-        <item>新增海报唱片、立体翻卡和胶片连拍三种开播动效。海报唱片会先在详情页收圆，再进入全屏播放。</item>
-        <item>设置页顶部新增「赞赏」入口，点击即可查看微信赞赏码。</item>
+        <item>在「设置 → 播放偏好」开启「去除 m3u8 插播广告」，点播时可自动跳过识别出的广告片段。默认关闭，保留原开关设置。如遇跳帧或缺片，请关闭后重播。</item>
+        <item>自动识别音乐站点，新增音乐首页、唱片播放页和播放队列。</item>
+        <item>音乐播放页支持导入或粘贴歌词，带时间轴的歌词可跟随播放进度显示。</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>手机首页默认每排显示三张海报，播出平台、热门榜单和平台热榜默认隐藏，可在「首页栏目」开启。</item>
-        <item>底部导航栏可从六个入口中选一至五个，支持加入短剧。手机和平板详情页的评分和播放信息更紧凑。</item>
-        <item>搜索 Emby 时可同时搜索已勾选的站点。网盘优化片名、年份和集数识别，支持读取同目录海报和 NFO 简介。</item>
-        <item>普通点播默认横屏全屏，可开启跟随手机方向。画中画弹幕可单独设置，片名艺术字可在四角常驻。</item>
+        <item>优化首页启动、滑动和切站，减少等待和卡顿。</item>
+        <item>结合片名、类型和年份匹配影视资料，加快海报、剧照和演员头像加载。</item>
+        <item>优化播放解析、首帧等待和线路切换。跟随屏幕方向时，手机转回竖屏可在详情页小窗继续播放。</item>
+        <item>调整平板详情页布局和简介换行，移除「我的网盘」入口。</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>修复部分画面预设不生效、长按对比后画面未恢复的问题。</item>
-        <item>修复再次播放时，上一次暂停可能提前打断唱片动画的问题。</item>
+        <item>修复部分短剧点击全屏无效，以及音乐和听书起播时短暂闪出视频小窗的问题。</item>
+        <item>修复部分点播线路开启广告过滤后一直缓冲、无法起播的问题。</item>
     </string-array>
 </resources>

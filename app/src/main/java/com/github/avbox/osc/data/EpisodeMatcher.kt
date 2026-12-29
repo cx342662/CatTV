@@ -78,12 +78,37 @@ object EpisodeMatcher {
         return sameEpisodeIndex(VodInfo.VodSeries(label, null), targets, index)
     }
 
-    internal fun retryEpisodeIndex(current: VodInfo.VodSeries?, targets: List<VodInfo.VodSeries>, fallback: Int): Int {
-        if (targets.isEmpty()) return -1
-        val index = sameEpisodeIndex(current, targets, fallback)
+    internal fun retryEpisodeIndex(
+        current: VodInfo.VodSeries?,
+        targets: List<VodInfo.VodSeries>,
+        fallback: Int,
+        fromMultipleEpisodes: Boolean = false,
+    ): Int {
+        val index = matchingEpisodeIndex(current, targets).takeIf { it >= 0 } ?: fallback
+        if (index !in targets.indices) return -1
         val from = DiskFileLabel.forMatching(current?.name)
         val to = DiskFileLabel.forMatching(targets[index].name)
+        if (fromMultipleEpisodes && targets.size == 1 && (from.episode == null || to.episode == null)) return -1
         return if (from.conflictsWith(to)) -1 else index
+    }
+
+    internal fun nextRetryLine(
+        vod: VodInfo,
+        current: VodInfo.VodSeries?,
+        tried: Set<String>,
+    ): Pair<String, Int>? {
+        val lines = vod.seriesMap ?: return null
+        val flags = lineFlagsInDisplayOrder(vod)
+        val start = lineFlagIndex(flags, vod.playFlag) + 1
+        val multiple = (lines[vod.playFlag]?.size ?: 0) > 1
+        for (offset in flags.indices) {
+            val flag = flags[(start + offset) % flags.size]
+            if (flag == vod.playFlag || flag in tried) continue
+            val targets = lines[flag] ?: continue
+            val index = retryEpisodeIndex(current, targets, vod.playIndex, multiple)
+            if (index >= 0) return flag to index
+        }
+        return null
     }
 
     @JvmStatic

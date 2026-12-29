@@ -1,6 +1,7 @@
 package com.github.avbox.osc.player
 
 import android.text.TextUtils
+import com.github.avbox.osc.player.core.HttpHeaders
 import com.github.avbox.osc.R
 import com.github.avbox.osc.base.App
 import com.github.avbox.osc.bean.VodInfo
@@ -31,7 +32,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class PlaybackStarter(private val host: Host) {
+class PlaybackStarter(
+    private val host: Host,
+    private val purifyEnabled: () -> Boolean = { KV.get(KVKeys.M3U8_PURIFY, false) },
+) {
 
     interface Host {
         fun attemptState(): PlaybackAttemptState
@@ -114,10 +118,7 @@ class PlaybackStarter(private val host: Host) {
 
         fun resolverIsParseResultCurrent(gen: Int): Boolean
 
-        fun resolverCancelParseTimeout()
     }
-
-    private var playUrlGeneration: Int = 0
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -268,21 +269,16 @@ class PlaybackStarter(private val host: Host) {
             AppLog.i("echo-ignore stale parse result")
             return
         }
-        playUrlGeneration = gen
-        playUrl(url, headers)
-    }
-
-    fun playUrl(url: String, headers: HashMap<String, String>?) {
         host.syncDecodeFromGlobal()
         val target = attachProxySiteKey(url)
         host.updateAttemptState { it.copy(localProxySession = SourcePolicy.isLocalProxyUrl(target)) }
         SlowOpenSignal.reset()
         host.startSwitchLinePlayTimeout(MediaSources.isoHeaders(headers))
-        if (!KV.get(KVKeys.M3U8_PURIFY, false)) {
+        if (!purifyEnabled()) {
             goPlayUrl(target, headers)
             return
         }
-        if (target.startsWith("http://127.0.0.1") || !target.contains(".m3u8")) {
+        if (SourcePolicy.isLocalProxyUrl(target) || !target.contains(".m3u8", ignoreCase = true)) {
             goPlayUrl(target, headers)
             return
         }
@@ -291,19 +287,27 @@ class PlaybackStarter(private val host: Host) {
             goPlayUrl(target, headers)
             return
         }
-        AppLog.i("echo-playM3u8:" + target)
-        host.view()?.playM3u8(target, headers, playUrlGeneration)
-        host.setWebPlayUrl(target)
+        val kernel = host.playerCfg()?.optInt("pl", 2) ?: 2
+        if (kernel != 3 && kernel < 10 && host.attemptState().videoRecoveryPositionMs == null) {
+            goPlayUrl(target, headers, filterHls = !target.contains("url="))
+            return
+        }
+        AppLog.i("echo-playM3u8")
+        host.view()?.playM3u8(target, headers, gen)
     }
 
-    fun goPlayUrl(url: String, headers: HashMap<String, String>?) {
+    fun playUrl(url: String, headers: HashMap<String, String>?) {
+        playUrl(host.resolverCurrentGen(), url, headers)
+    }
+
+    fun goPlayUrl(url: String, headers: HashMap<String, String>?, filterHls: Boolean = false) {
         host.updateAttemptState { it.copy(isoSession = MediaSources.isoHeaders(headers)) }
         if (host.attemptState().castAborted) {
             AppLog.i("echo-cast abort: drop late play url")
             host.cancelPlayTimeout()
             return
         }
-        AppLog.i("echo-goPlayUrl:" + url)
+        AppLog.i("echo-goPlayUrl")
         if (TextUtils.isEmpty(url)) {
             host.handleResolvePlayUrlFailed(PlaybackController.str(R.string.player_play_url_empty))
             return
@@ -311,7 +315,6 @@ class PlaybackStarter(private val host: Host) {
         val bridge = host.view()
         if (bridge == null || !bridge.isPageAlive()) return
         val generation = host.resolverCurrentGen()
-        playUrlGeneration = generation
         val finalUrl = url
         scope.launch {
             val live = host.view()
@@ -327,7 +330,6 @@ class PlaybackStarter(private val host: Host) {
             }
             if (generation != host.resolverCurrentGen()) {
                 AppLog.i("echo-ignore goPlayUrl of stale parse result")
-                host.resolverCancelParseTimeout()
                 return@launch
             }
             // A parser can return a different set of media headers from those used to resolve it.
@@ -408,7 +410,10 @@ class PlaybackStarter(private val host: Host) {
                 host.cancelPlayTimeout()
                 return@launch
             }
-            host.view()?.startVideoPlayback(targetUrl, headers, forceExoPlayer)
+            val playbackHeaders = if (filterHls) HashMap(headers.orEmpty()).apply {
+                put(HttpHeaders.FILTER_HLS, "1")
+            } else headers
+            host.view()?.startVideoPlayback(targetUrl, playbackHeaders, forceExoPlayer)
         }
     }
 

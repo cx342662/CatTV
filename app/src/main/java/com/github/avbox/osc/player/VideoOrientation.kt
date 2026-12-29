@@ -13,9 +13,9 @@ object VideoOrientation {
     }
 
     fun initialFullscreen(mode: Mode, portrait: Boolean?): Int = when (mode) {
-        Mode.Device -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        // Phone rotation changes the player layout. Portrait belongs to the inline detail page.
+        Mode.Device, Mode.Landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         Mode.Video -> videoDirection(portrait)
-        Mode.Landscape -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
     fun fullscreen(portrait: Boolean?, automatic: Boolean): Int? =

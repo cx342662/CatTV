@@ -371,6 +371,7 @@ object PlaybackSettingsState {
         set(value) {
             KV.put(KVKeys.SEAMLESS_NEXT, value)
             current = current.copy(seamlessNext = value)
+            if (!value) com.github.avbox.osc.util.PlaybackPressure.cancelPreload()
         }
 
     var preloadNextEpisode: Boolean
@@ -378,6 +379,7 @@ object PlaybackSettingsState {
         set(value) {
             KV.put(KVKeys.PRELOAD_NEXT_EPISODE, value)
             current = current.copy(preloadNextEpisode = value)
+            if (!value) com.github.avbox.osc.util.PlaybackPressure.cancelPreload()
         }
 
     var preloadDuration: Int

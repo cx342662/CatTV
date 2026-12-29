@@ -5,6 +5,7 @@ import androidx.media3.common.util.UriUtil
 import com.github.avbox.osc.bean.SourceDepot
 import com.github.avbox.osc.bean.LiveSettingItem
 import com.github.avbox.osc.bean.SourceBean
+import com.github.avbox.osc.bean.SourceInteraction
 import com.github.avbox.osc.util.DefaultConfig
 import com.github.avbox.osc.util.HeaderGuard
 import com.github.avbox.osc.util.HistoryHelper
@@ -81,10 +82,6 @@ object ConfigParser {
     @JvmOverloads
     fun parseSites(infoJson: JsonObject, base: String = ""): List<SourceBean> {
         val sites: MutableList<SourceBean> = ArrayList()
-        val suppressPanel = runCatching {
-            val uri = java.net.URI(base.trim())
-            uri.host.equals("yc.wya6.cn", true) && uri.path == "/wykj.php"
-        }.getOrDefault(false)
         for (opt in infoJson.get("sites").asJsonArray) {
             val obj = opt as JsonObject
             if (!obj.has("key") || !obj.has("type") || !obj.has("api")) {
@@ -95,12 +92,10 @@ object ConfigParser {
             val siteKey = obj.get("key").asString.trim { it <= ' ' }
             sb.key = siteKey
             sb.name = if (obj.has("name")) obj.get("name").asString.trim { it <= ' ' } else siteKey
-            sb.skipAutomaticDetail = suppressPanel && listOf(sb.name, siteKey).any { value ->
-                    val label = value.orEmpty().filter { it.isLetterOrDigit() }
-                    label.contains("设置中心") || label.contains("配置中心") || label.contains("設置中心")
-                }
             sb.type = obj.get("type").asInt
             sb.api = obj.get("api").asString.trim { it <= ' ' }
+            sb.manualOnly = SourceInteraction.requiresSelection(sb)
+            sb.configurationCenter = sb.manualOnly && SourceInteraction.isConfigurationCenter(sb)
             sb.searchable = DefaultConfig.safeJsonInt(obj, "searchable", 1)
             sb.quickSearch = DefaultConfig.safeJsonInt(obj, "quickSearch", 1)
             sb.changeable = DefaultConfig.safeJsonInt(obj, "changeable", 1)

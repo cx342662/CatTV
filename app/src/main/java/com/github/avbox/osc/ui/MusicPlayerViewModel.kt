@@ -9,12 +9,17 @@ import com.github.avbox.osc.data.HistoryWriter
 import com.github.avbox.osc.data.WatchProgressStore
 import com.github.avbox.osc.player.core.PlayState
 import com.github.avbox.osc.ui.music.LyricLine
+import com.github.avbox.osc.ui.music.LyricTrack
+import com.github.avbox.osc.ui.music.MusicLrc
+import com.github.avbox.osc.ui.music.MusicLyricFiles
 import com.github.avbox.osc.ui.music.MusicPlayMode
 import com.github.avbox.osc.ui.music.MusicPlayerState
 import com.github.avbox.osc.ui.player.PlayerTipState
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.MusicSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -30,6 +35,12 @@ internal class MusicPlayerViewModel : ViewModel() {
 
     fun initPlayMode() {
         ui.updatePlayMode(MusicPlayMode.of(MusicSettings.playMode))
+        ui.updateImmersive(MusicSettings.immersive)
+    }
+
+    fun toggleCoverStyle() {
+        ui.updateImmersive(!ui.immersive)
+        MusicSettings.immersive = ui.immersive
     }
 
     fun cyclePlayMode() {
@@ -79,17 +90,86 @@ internal class MusicPlayerViewModel : ViewModel() {
         queue: List<String>,
         queueIndex: Int,
         seedKey: String,
+        albumArtwork: String = "",
+        artist: String = "",
     ) {
-        ui.applyMeta(title, subtitle, sourceName, artwork, queue, queueIndex, seedKey)
+        ui.applyMeta(title, subtitle, sourceName, artwork, queue, queueIndex, seedKey, albumArtwork, artist)
     }
 
-    fun beginLyric(source: String): Boolean = ui.beginLyric(source)
+    private var lyricJob: Job? = null
+    private var currentTrack: LyricTrack? = null
+    private var pickingTrack: LyricTrack? = null
+    private var embeddedLyric: String? = null
 
-    fun applyLyric(source: String, lines: List<LyricLine>) {
-        ui.applyLyric(source, lines)
+    fun startLyricPicker() {
+        pickingTrack = currentTrack
+    }
+
+    fun finishLyricPicker(): LyricTrack? = pickingTrack.also { pickingTrack = null }
+
+    fun syncLyrics(files: MusicLyricFiles, track: LyricTrack, source: String?, embedded: String? = null) {
+        if (currentTrack != track) clearLyric()
+        currentTrack = track
+        val key = source.orEmpty()
+        // Audio metadata can arrive after the station lyrics, or be absent on a later tick.
+        if (embedded != null && embedded != embeddedLyric && embedded.length <= MusicLrc.MAX_BYTES && embedded.isNotBlank()) {
+            embeddedLyric = embedded
+            if (ui.lyricSource == key) {
+                if (ui.localLyrics) return
+                ui.clearLyric()
+            }
+        }
+        if (!ui.beginLyric(key)) return
+        val audio = embeddedLyric
+        lyricJob?.cancel()
+        lyricJob = viewModelScope.launch {
+            val local = try {
+                withContext(Dispatchers.IO) { files.read(track) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList<LyricLine>()
+            }
+            val lines = local.ifEmpty {
+                try {
+                    val timed = if (audio == null) emptyList() else withContext(Dispatchers.Default) { MusicLrc.parse(audio) }
+                    timed.ifEmpty { MusicLrc.load(source) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            if (track == currentTrack) ui.applyLyric(key, lines, local.isNotEmpty())
+        }
+    }
+
+    fun updateLocalLyrics(
+        files: MusicLyricFiles, track: LyricTrack, change: () -> Boolean, onResult: (Boolean) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val success = try {
+                withContext(Dispatchers.IO) { change() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (success && currentTrack == track) {
+                val source = ui.lyricSource
+                val audio = embeddedLyric
+                clearLyric()
+                syncLyrics(files, track, source, audio)
+            }
+            onResult(success)
+        }
     }
 
     fun clearLyric() {
+        lyricJob?.cancel()
+        lyricJob = null
+        currentTrack = null
+        embeddedLyric = null
         ui.clearLyric()
     }
 

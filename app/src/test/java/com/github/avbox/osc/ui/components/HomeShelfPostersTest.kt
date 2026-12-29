@@ -2,20 +2,28 @@ package com.github.avbox.osc.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.avbox.osc.testing.TestApplication
 import com.github.avbox.osc.ui.ComposeTestActivity
+import com.github.avbox.osc.ui.page.HomeViewModel
+import com.github.avbox.osc.ui.page.PartitionSection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -25,11 +33,44 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], application = TestApplication::class, qualifiers = "zh-rCN-w360dp-h800dp-port-mdpi")
 class HomeShelfPostersTest {
     @get:Rule val compose = createAndroidComposeRule<ComposeTestActivity>()
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun mixedTitleLengthsKeepTheNextShelfInPlaceWhenScrollingBothWays() {
+        val longTitle = "我来自北京之我爸是警察"
+        val titles = listOf(longTitle) + List(12) { "影片$it" }
+        val videos = localCardPreviewVideos(titles, "")
+        compose.setContent {
+            CompositionLocalProvider(LocalCardPreviewMode provides true) {
+                Column {
+                    PartitionSection(
+                        title = "玩偶电影",
+                        state = HomeViewModel.PartitionState.Ready,
+                        videos = videos,
+                        onLoadMore = {},
+                        onCardClick = {},
+                        onCardLongClick = {},
+                    )
+                    Box(Modifier.width(100.dp).height(150.dp).testTag("nextShelf"))
+                }
+            }
+        }
+        fun nextTop() = compose.onNodeWithTag("nextShelf").fetchSemanticsNode().boundsInRoot.top
+        val row = compose.onNode(hasScrollToIndexAction())
+        compose.onNodeWithText(longTitle).assertIsDisplayed()
+        assertTrue(compose.onNodeWithText(longTitle).fetchSemanticsNode().boundsInRoot.height > 25f)
+        val initialTop = nextTop()
+        for (index in listOf(5, 0)) {
+            row.performScrollToIndex(index)
+            compose.onNodeWithText(titles[index]).assertIsDisplayed()
+            assertEquals(initialTop, nextTop(), .5f)
+        }
+    }
 
     @Test fun autoShowsThreePlusAPeekAndKeepsManualAndTabletSizing() {
         for (width in listOf(320, 360, 393, 480, 599)) {

@@ -7,10 +7,13 @@ class PlaybackSession internal constructor(
     sourceKey: String?,
     userPickedLine: Boolean,
     private var remoteResume: RemoteResume?,
+    private var clickedAtMs: Long = -1L,
 ) {
     constructor(vod: VodInfo, sourceKey: String?, userPickedLine: Boolean) : this(vod, sourceKey, userPickedLine, null)
 
     internal val awaitingRemotePosition get() = remoteResume != null
+
+    internal fun takePlayClickMs(): Long = clickedAtMs.also { clickedAtMs = -1L }
 
     internal fun takeRemotePosition(key: String?, duration: Long, playing: Boolean): Long? {
         val pending = remoteResume ?: return null

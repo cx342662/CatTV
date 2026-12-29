@@ -113,6 +113,9 @@ class Movie : Serializable {
         @XStreamAlias("action")
         var action: String? = null
 
+        internal val isOperationCard: Boolean
+            get() = !action.isNullOrEmpty() || tag == "folder" || SourceInteraction.isCommand(name)
+
         @XStreamAlias("dl")
         class UrlBean : Serializable {
             @JvmField

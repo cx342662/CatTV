@@ -3,6 +3,7 @@ package com.github.avbox.osc.player.engine
 import androidx.media3.common.C
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.github.avbox.osc.player.core.RetryPolicy
 import java.io.IOException
 
 class HlsErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy() {
@@ -10,9 +11,12 @@ class HlsErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val base = super.getRetryDelayMsFor(loadErrorInfo)
         if (base == C.TIME_UNSET) return base
-        val status = (loadErrorInfo.exception as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
-        if (status == 401 || status == 403 || loadErrorInfo.errorCount > MAX_RETRIES) return C.TIME_UNSET
-        return maxOf(base, retryDelay(loadErrorInfo.errorCount))
+        val status = RetryPolicy.httpStatusOf(loadErrorInfo.exception)
+        val failure = RetryPolicy.transport(status, loadErrorInfo.exception)
+        if (failure.delayMs < 0 || status == 403 || status == 410 || status == 416 ||
+            loadErrorInfo.errorCount > MAX_RETRIES) return C.TIME_UNSET
+        if (status == 404 && loadErrorInfo.errorCount > 1) return C.TIME_UNSET
+        return maxOf(base, failure.delayMs, retryDelay(loadErrorInfo.errorCount))
     }
 
     override fun getMinimumLoadableRetryCount(dataType: Int): Int {

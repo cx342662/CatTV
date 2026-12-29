@@ -66,18 +66,21 @@ object PreloadManagerHolder {
             return
         }
         if (MediaSources.isoHeaders(headers)) {
-            AppLog.i("echo-iso-preload-skip: " + url)
+            AppLog.i("echo-iso-preload-skip")
             return
         }
         try {
             val manager = get(context.applicationContext)
             val key = keyOf(url, headers)
             if (sRegistry.containsKey(key)) {
-                AppLog.i("echo-preload-already: " + url)
+                AppLog.i("echo-preload-already")
                 return
             }
             sStartPosMs = maxOf(0L, startPosMs)
-            sRangeMs = preloadRangeMs()
+            val metered = runCatching {
+                (context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+            }.getOrDefault(true)
+            sRangeMs = minOf(preloadRangeMs(), if (metered) 10_000L else 20_000L)
             _completedUrl.value = null
             sPreloadHeaders = if (headers == null) emptyMap() else HashMap(headers)
             sPreloadTargets[url] = headersSignature(headers)
@@ -85,9 +88,9 @@ object PreloadManagerHolder {
             sRegistry[key] = item
             manager.add(item, 0)
             manager.invalidate()
-            AppLog.i("echo-preload-start: " + url)
+            AppLog.i("echo-preload-start")
         } catch (th: Throwable) {
-            AppLog.e("echo-preload-error: " + url + " " + th)
+            AppLog.e("echo-preload-error")
         }
     }
 
@@ -120,6 +123,8 @@ object PreloadManagerHolder {
     @Synchronized
     fun clearAll() {
         _completedUrl.value = null
+        sPreloadHeaders = emptyMap()
+        sPreloadTargets.clear()
         val manager = sManager ?: return
         if (sRegistry.isNotEmpty()) {
             AppLog.i("echo-preload-clear: " + sRegistry.size)
@@ -164,14 +169,15 @@ object PreloadManagerHolder {
                 .build()
             manager.addListener(object : PreloadManagerListener {
                 override fun onCompleted(mediaItem: MediaItem) {
+                    if (sManager !== manager || sRegistry.values.none { it === mediaItem }) return
                     val configuration = mediaItem.localConfiguration
                     val url = if (configuration == null) null else configuration.uri.toString()
                     _completedUrl.value = url
-                    AppLog.i("echo-preload-complete: " + url)
+                    AppLog.i("echo-preload-complete")
                 }
 
                 override fun onError(exception: PreloadException) {
-                    AppLog.e("echo-preload-error: " + exception + ", cause=" + exception.cause)
+                    AppLog.e("echo-preload-error: " + exception.cause?.javaClass?.simpleName)
                 }
             })
             sManager = manager

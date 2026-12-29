@@ -72,6 +72,7 @@ class SourceViewModel : ViewModel() {
     }
 
     internal suspend fun lookupSearch(sourceKey: String, title: String): List<Movie.Video> {
+        if (ApiConfig.get().getSource(sourceKey)?.manualOnly == true) return emptyList()
         val result = SourceChannel<AbsXml?>()
         val detail = SourceChannel<AbsXml?>()
         val parser = SourceResultParser(gson, result, detail, PushDetailResolver(gson, detail))
@@ -82,7 +83,7 @@ class SourceViewModel : ViewModel() {
     }
 
     internal suspend fun lookupDetail(sourceKey: String, id: String): Movie.Video? {
-        if (ApiConfig.get().getSource(sourceKey)?.skipAutomaticDetail == true) return null
+        if (ApiConfig.get().getSource(sourceKey)?.manualOnly == true) return null
         val result = SourceChannel<AbsXml?>()
         val parser = SourceResultParser(gson, SourceChannel(), result, PushDetailResolver(gson, result))
         DetailLoader(gson, SourceRuntimeState.extendCache, result, parser).getDetail(sourceKey, id, fallback = true)
@@ -153,6 +154,8 @@ class SourceViewModel : ViewModel() {
     fun getPlayForPreload(sourceKey: String?, playFlag: String?, progressKey: String?, url: String?, subtitleKey: String?) {
         playLoader.getPlayForPreload(sourceKey, playFlag, progressKey, url, subtitleKey)
     }
+
+    fun cancelPreload() = playLoader.cancelPreload()
 
     fun cancelPlayRequest() {
         playLoader.cancelPlayRequest()

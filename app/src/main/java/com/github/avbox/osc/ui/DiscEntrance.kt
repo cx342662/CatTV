@@ -37,6 +37,7 @@ internal class DiscLaunch(
     val durationMs: Int,
     val topAligned: Boolean,
     val expectLandscape: Boolean,
+    val clickedAtMs: Long = android.os.SystemClock.elapsedRealtime(),
 )
 
 internal fun DetailEntryPreview.discLaunch(
@@ -50,7 +51,7 @@ internal fun DetailEntryPreview.discLaunch(
     val bounds = artworkBounds?.takeUnless { it.isEmpty } ?: return null
     val mode = VideoOrientation.entryMode(phone, settings.followDeviceFullscreen, settings.shortDramaMode)
     return DiscLaunch(poster, bounds, signal, settings.posterTransitionMs, !tablet && !landscape,
-        mode == VideoOrientation.Mode.Landscape)
+        mode != VideoOrientation.Mode.Video)
 }
 
 @Composable

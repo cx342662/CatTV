@@ -142,6 +142,7 @@ private fun MainContent() {
     val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(pageCount = { AppTab.entries.size })
     val brandId = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    var recordsMode by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(RecordsMode.History) }
     val brandSearch = remember { androidx.compose.runtime.mutableStateOf(false) }
     val homeViewModel: HomeViewModel = viewModel()
     val homeBackground = remember { androidx.compose.runtime.mutableStateOf<HomeBackground?>(null) }
@@ -299,12 +300,16 @@ private fun MainContent() {
                         CompositionLocalProvider(LocalLifecycleOwner provides pageLifecycleOwner) {
                             when (AppTab.entries[page]) {
                                 AppTab.HOME -> HomePage(homeViewModel, pageContentPadding, homeHidden,
+                                    openFavorites = {
+                                        recordsMode = RecordsMode.Collect
+                                        selectTab(AppTab.RECORDS.ordinal)
+                                    },
                                     onBackground = { homeBackground.value = it }) { id ->
                                     brandSearch.value = false
                                     brandId.value = id
                                     selectTab(AppTab.BRANDS.ordinal)
                                 }
-                                AppTab.RECORDS -> RecordsPage(contentPadding = pageContentPadding)
+                                AppTab.RECORDS -> RecordsPage(pageContentPadding, recordsMode) { recordsMode = it }
                                 AppTab.BRANDS -> BrandPage(homeViewModel, pageContentPadding, brandSearch, brandActive, navHidden, brandId, homeBackground)
                                 AppTab.SETTINGS -> SettingsPage(contentPadding = pageContentPadding,
                                     onLibraryConnected = { selectTab(AppTab.HOME.ordinal) })

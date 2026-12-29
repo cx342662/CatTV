@@ -5,8 +5,5 @@
     <string name="emby_remaining">剩餘 %1$d 分 %2$d 秒</string>
     <string name="library_latest">最近加入</string>
     <string name="library_use_home">切換到首頁</string>
-    <string name="library_mount_tip">請先將網盤掛載到 AList 或 OpenList，再用 WebDAV 接入首頁。官網登入僅供網頁瀏覽。</string>
     <string name="emby_search_scope">搜尋會同時查找目前的 Emby 和已勾選的介面站台。可在搜尋頁調整範圍。</string>
-    <string name="library_metadata_online">自動辨識片名、年份和集數。支援相同資料夾的海報、NFO 簡介與 TMDB 線上比對。</string>
-    <string name="library_metadata_local">可讀取同名海報和 NFO 簡介。線上比對需在「設定 → TMDB」啟用並填寫 API Key。</string>
 </resources>

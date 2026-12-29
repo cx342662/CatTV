@@ -10,7 +10,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -23,6 +25,7 @@ import com.github.avbox.osc.bean.TmdbDetail
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.testing.TestApplication
 import com.github.avbox.osc.ui.theme.AVBoxTypography
+import com.github.avbox.osc.ui.components.LocalCardPreviewArtwork
 import com.github.avbox.osc.util.KV
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -175,19 +178,89 @@ class DetailHeroPresentationTest {
     @Test @Config(qualifiers = "zh-rCN-w1200dp-h800dp-land-mdpi")
     fun landscapeKeepsDetailsOnLeftAndControlsOnRight() {
         render()
-        assertTrue(bounds("限制級").right < bounds(label(R.string.tablet_resume)).left)
-        assertTrue(bounds("IMDb").left < bounds("2026/12/11").left)
+        val title = bounds("以他人之名")
+        val rating = bounds("IMDb")
+        assertEquals(rating.center.y, bounds("86%").center.y, 1f)
+        val date = bounds("2026/12/11")
+        val details = compose.onNodeWithText("1小时52分钟", substring = true).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val synopsis = compose.onNodeWithText("一名男子", substring = true).fetchSemanticsNode().boundsInRoot
-        assertTrue(synopsis.top > bounds("IMDb").bottom)
+        assertTrue(title.bottom < date.top && date.bottom < details.top && details.bottom < rating.top && rating.bottom < synopsis.top)
+        assertTrue(date.right < bounds("西班牙").left && bounds("西班牙").right < bounds("悬疑,惊悚").left)
+        assertTrue(bounds("悬疑,惊悚").right < bounds("限制級").left)
+        assertTrue(rating.left in title.left..(title.left + 4f))
+        assertEquals(title.left, synopsis.left, 1f)
+        assertEquals(580f, synopsis.width, 1f)
+        assertTrue(synopsis.height in 36f..42f)
+        compose.onNodeWithText("1080P", substring = true).assertIsDisplayed()
         assertOriginalHeaderAndShortcuts(tablet = true)
         val search = button(R.string.tablet_match_search).fetchSemanticsNode().boundsInRoot
-        val play = bounds(label(R.string.tablet_resume))
-        assertTrue(synopsis.right < search.left && play.bottom < search.top)
-        assertEquals(synopsis.center.y, search.center.y, 3f)
+        val follow = button(R.string.tab_following).fetchSemanticsNode().boundsInRoot
+        val playButton = compose.onNodeWithText(label(R.string.tablet_resume))
+        val play = playButton.assertWidthIsEqualTo(154.dp).assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("上次播放到 37:34").assertIsDisplayed()
+        assertTrue(synopsis.right < play.left)
+        assertEquals(20f, search.left - play.right, 1f)
+        assertEquals(194f, follow.right - search.left, 1f)
+        assertEquals(play.height, search.height, 1f)
+        assertEquals(play.center.y, search.center.y, 1f)
+        assertEquals(synopsis.bottom, play.bottom, 1f)
         capture("tablet")
+        playButton.performClick()
         button(R.string.tablet_match_search).performClick()
+        button(R.string.detail_short_music).performClick()
+        button(R.string.detail_collect).performClick()
+        button(R.string.tab_following).performClick()
+        playButton.performTouchInput { longClick() }
+        compose.onNodeWithText(label(R.string.common_cast)).performClick()
+        playButton.performTouchInput { longClick() }
+        compose.onNodeWithText(label(R.string.detail_share)).performClick()
         button(R.string.common_back).performClick()
-        assertEquals(listOf("match", "back"), clicks)
+        assertEquals(listOf("play", "match", "music", "collect", "follow", "cast", "share", "back"), clicks)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w1200dp-h800dp-land-mdpi")
+    fun landscapeWithArtworkAndNoResumeKeepsButtonsBesideShortMetadata() {
+        val title = "时光代理人"
+        val info = VodInfo(name = title, year = 2021, type = "动画,悬疑")
+        val data = DetailHeroData(info, null, mapOf("tmdb" to 8.5, "douban" to 8.1),
+            "小巷深处有一家时光照相馆。程小时与陆光接受委托，借助一张张照片，走进拍摄时的世界，寻找藏在过去的线索。", false, false)
+        compose.setContent {
+            MaterialTheme(typography = AVBoxTypography) {
+                DetailHeroBody(data, actions, Color.White, adaptive(), flat = false, caption = null, progress = null,
+                    modifier = Modifier.background(Color(0xFF101219)),
+                    title = { DetailHeroTitleText(title, Color.White, startAligned = true) }) {
+                    Box(Modifier.matchParentSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .detailArtworkFade(tablet = true, split = true, whiteText = true)) {
+                        LocalCardPreviewArtwork(title)
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(2_000L)
+        val play = bounds(label(R.string.common_play))
+        val description = bounds(data.description)
+        assertTrue(bounds("2021").right < bounds("动画,悬疑").left)
+        assertTrue(bounds("动画,悬疑").bottom < bounds("TMDB").top && bounds("TMDB").bottom < description.top)
+        assertEquals(580f, description.width, 1f)
+        assertTrue(description.height in 36f..42f)
+        assertTrue(description.right < play.left)
+        assertEquals(description.bottom, play.bottom, 1f)
+        assertOriginalHeaderAndShortcuts(tablet = true)
+        capture("tablet-artwork")
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w1200dp-h800dp-land-mdpi")
+    fun landscapeLargeFontsGrowPlayAndShortcutCapsulesTogether() {
+        render(fontScale = 1.6f)
+        val play = bounds(label(R.string.tablet_resume))
+        assertTrue(play.height > 48f)
+        compose.onNodeWithText("上次播放到 37:34").assertIsDisplayed()
+        listOf(R.string.tablet_match_search, R.string.detail_short_music,
+            R.string.detail_collect, R.string.tab_following).forEach { id ->
+            val target = button(id).assertWidthIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+            assertEquals(play.top, target.top, 1f)
+            assertEquals(play.bottom, target.bottom, 1f)
+        }
     }
 
     @Test @Config(qualifiers = "zh-rCN-w800dp-h540dp-land-mdpi")
@@ -195,14 +268,19 @@ class DetailHeroPresentationTest {
         render(resumeMs = 0L, synopsisCopies = 4)
         val text = compose.onNodeWithText("一名男子", substring = true)
         val collapsed = text.fetchSemanticsNode().boundsInRoot
+        val play = label(R.string.common_play)
         val search = button(R.string.tablet_match_search).fetchSemanticsNode().boundsInRoot
-        assertTrue(collapsed.height > 24f && collapsed.right < search.left)
-        assertEquals(collapsed.bottom - 8.5f, search.center.y, 3f)
+        assertTrue(collapsed.height in 36f..42f && collapsed.right < bounds(play).left)
+        assertEquals(collapsed.bottom, search.bottom, 1f)
+        assertEquals(bounds(play).center.y, search.center.y, 1f)
         capture("tablet-long")
         text.performClick()
         val expanded = text.fetchSemanticsNode().boundsInRoot
-        assertTrue(expanded.height > collapsed.height && expanded.right < search.left)
-        assertEquals(expanded.bottom - 8.5f, button(R.string.tablet_match_search).fetchSemanticsNode().boundsInRoot.center.y, 3f)
+        assertTrue(expanded.height > collapsed.height && expanded.right < bounds(play).left)
+        assertEquals(collapsed.width, expanded.width, 1f)
+        assertEquals(expanded.bottom, bounds(play).bottom, 1f)
+        text.performClick()
+        assertEquals(collapsed, text.fetchSemanticsNode().boundsInRoot)
     }
 
     @Test @Config(qualifiers = "zh-rCN-w800dp-h1200dp-mdpi")

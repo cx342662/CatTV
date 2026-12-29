@@ -11,16 +11,16 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 
 /** Do not advertise compressed output in compatibility mode. Media3 still chooses the decoder. */
-internal class PcmAudioSink(delegate: AudioSink) : ForwardingAudioSink(delegate) {
-    override fun supportsFormat(format: Format) = format.sampleMimeType == MimeTypes.AUDIO_RAW &&
+internal class PcmAudioSink(delegate: AudioSink, private val pcmOnly: () -> Boolean = { true }) : ForwardingAudioSink(delegate) {
+    override fun supportsFormat(format: Format) = (!pcmOnly() || format.sampleMimeType == MimeTypes.AUDIO_RAW) &&
         super.supportsFormat(format)
 
     override fun getFormatSupport(format: Format): Int =
-        if (format.sampleMimeType == MimeTypes.AUDIO_RAW) super.getFormatSupport(format)
+        if (!pcmOnly() || format.sampleMimeType == MimeTypes.AUDIO_RAW) super.getFormatSupport(format)
         else AudioSink.SINK_FORMAT_UNSUPPORTED
 
     override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport =
-        AudioOffloadSupport.DEFAULT_UNSUPPORTED
+        if (pcmOnly()) AudioOffloadSupport.DEFAULT_UNSUPPORTED else super.getFormatOffloadSupport(format)
 }
 
 /** Describes the actual Android AudioTrack input, never an inferred receiver format. */

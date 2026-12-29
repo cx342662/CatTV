@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.sp
+import com.github.avbox.osc.ui.thumbnailUrl
 import com.github.avbox.osc.util.TmdbImages
 import com.github.avbox.osc.ui.components.PosterSize
 import androidx.compose.ui.graphics.Color
@@ -54,7 +55,7 @@ internal fun HomeRecentHistory(modifier: Modifier = Modifier, vm: HistoryViewMod
                         value = vm.recentBackdrop(item)
                     }
                     LaunchedEffect(episodeKey) { vm.ensureEpisodeMetadata(item) }
-                    val image = episode?.stillPath?.takeIf { it.isNotBlank() }?.let { TmdbImages.stillUrl(it) }
+                    val image = episode?.thumbnailUrl()
                         ?: backdrop?.let { TmdbImages.backdropUrl(it) }
                     val watched = remember(item, totals[id]) { historyEpisode(item, totals[id]) }
                     val label = when {

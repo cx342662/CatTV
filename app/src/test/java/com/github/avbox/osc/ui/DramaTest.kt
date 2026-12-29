@@ -1,13 +1,22 @@
 package com.github.avbox.osc.ui
 
+import android.content.pm.ActivityInfo
+import android.view.View
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.avbox.osc.R
 import com.github.avbox.osc.bean.*
 import com.github.avbox.osc.testing.TestApplication
 import com.github.avbox.osc.ui.page.*
@@ -21,6 +30,70 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], application = TestApplication::class)
 class DramaTest {
     @get:Rule val compose = createAndroidComposeRule<ComposeTestActivity>()
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w360dp-h800dp-port-mdpi")
+    fun fullWatchRotatesAndRestoresPhone() = checkFullWatch(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT)
+
+    @Test
+    @Config(qualifiers = "zh-rCN-w960dp-h600dp-land-mdpi")
+    fun fullWatchRemainsReachableOnLandscapeTablet() = checkFullWatch(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+
+    private fun checkFullWatch(previous: Int) {
+        val activity = compose.activity
+        val label = activity.getString(R.string.short_play_full_watch)
+        lateinit var dispatcher: OnBackPressedDispatcher
+        val view = compose.runOnUiThread {
+            activity.requestedOrientation = previous
+            activity.layoutInflater.inflate(R.layout.drama_video, null) as PlayerView
+        }
+        compose.setContent {
+            var fullscreen by remember { mutableStateOf(false) }
+            Dialog(onDismissRequest = { fullscreen = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+                dispatcher = requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+                if (fullscreen) DramaFullscreen(view) { fullscreen = false }
+                ShortPlayScreen(
+                    container = view, state = ShortPlayUiState(playing = true, buffering = false, ready = true),
+                    categories = emptyList(), category = null, categoryLoading = false,
+                    onClose = { fail() }, onTogglePlay = { fail() }, onCategoryChange = {}, onNext = { fail() },
+                    onRetry = {}, onPrevious = {}, onWarm = {}, onWatchFull = { fail() },
+                    onOpenEpisodes = {}, onExitFullMode = {}, playSpeed = 1f, onSpeedClick = {},
+                    clearScreen = false, onToggleClear = {}, onOpenDetail = { fail() }, fullMode = false,
+                    picking = false, onOpenSourcePanel = {}, onCollect = {},
+                    currentVideo = remember { Movie.Video() }, nextVideo = null, previousVideo = null, sourceKey = "test",
+                    storageMissing = false, onGrantStorage = {}, fullPlayer = fullscreen,
+                    landscapeVideo = true, videoAspect = 2f, onEnterLandscape = { fullscreen = true },
+                    onSeek = {}, onCategoryBarHeight = {}
+                )
+            }
+        }
+        compose.onNodeWithText(label).assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithText(label).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
+            assertTrue(view.useController)
+            assertTrue(view.isAttachedToWindow)
+            assertTrue(view.findViewById<View>(androidx.media3.ui.R.id.exo_fullscreen).performClick())
+        }
+        compose.onNodeWithText(label).assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(previous, activity.requestedOrientation)
+            assertFalse(view.useController)
+            assertTrue(view.isAttachedToWindow)
+        }
+        compose.onNodeWithText(label).performTouchInput { click() }
+        compose.onNodeWithText(label).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, activity.requestedOrientation)
+            dispatcher.onBackPressed()
+        }
+        compose.onNodeWithText(label).assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(previous, activity.requestedOrientation)
+            assertFalse(view.useController)
+        }
+    }
 
     @Test fun onlyRightSwipeOpens() {
         var count = 0

@@ -161,6 +161,7 @@ internal fun HeroSpotlight(
     loadArtwork: suspend (Movie.Video) -> String = { "" },
     loadLogo: suspend (Movie.Video) -> String = { "" },
     loadDoubanRating: suspend (Movie.Video) -> Double? = { null },
+    sitePosterOnly: Boolean = false,
 ) {
     if (videos.isEmpty()) return
     val events = com.github.avbox.osc.ui.page.LocalEvents.current
@@ -208,20 +209,20 @@ internal fun HeroSpotlight(
     // Give the visible page the path right away. VodPoster retains the site
     // artwork while fetching the preview and full image at the display size.
     LaunchedEffect(settledVideo, artTitles, tablet) {
-        if ((tablet || artTitles) && !artworkCache.containsKey(settledVideo)) {
+        if (!sitePosterOnly && (tablet || artTitles) && !artworkCache.containsKey(settledVideo)) {
             val artwork = loadArtwork(settledVideo)
             snapshotFlow { pagerState.isScrollInProgress }.first { !it }
             if (!artworkCache.containsKey(settledVideo)) artworkCache[settledVideo] = artwork
         }
     }
     LaunchedEffect(settledVideo, logos, artTitles, logoEpoch) {
-        if (artTitles && logos[settledVideo] == null) {
+        if (!sitePosterOnly && artTitles && logos[settledVideo] == null) {
             loadLogo(settledVideo).takeIf { it.isNotBlank() }?.let { logos[settledVideo] = it }
         }
     }
     val ratingSlots = remember { kotlinx.coroutines.sync.Semaphore(2) }
     val doubanSlots = remember { kotlinx.coroutines.sync.Semaphore(2) }
-    for (index in heroRatingWindow(pagerState.currentPage, count)) {
+    if (!sitePosterOnly) for (index in heroRatingWindow(pagerState.currentPage, count)) {
         val item = videos[index]
         val entry = captions.getOrPut(item) { HeroSession.Caption() }
         androidx.compose.runtime.key(entry) {
@@ -278,7 +279,7 @@ internal fun HeroSpotlight(
     }
     val settledPic = settledVideo.pic
 
-    val settledTmdbPath = if (settledVideo.sourceKey == TMDB_SOURCE_KEY) {
+    val settledTmdbPath = if (sitePosterOnly || settledVideo.sourceKey == TMDB_SOURCE_KEY) {
         null
     } else {
         LocalTmdbPosterLookup.current(settledVideo.name, settledVideo.year, settledVideo.en)
@@ -298,7 +299,7 @@ internal fun HeroSpotlight(
         if (!candidate.isNullOrBlank() && artworkCache[video] == candidate) return candidate
         return pinnedPaths[video] ?: candidate?.takeIf { it.isNotBlank() }?.also { pinnedPaths[video] = it }
     }
-    val overridePath = cardPathFor(settledVideo, tablet, hero = true)
+    val overridePath = if (sitePosterOnly) null else cardPathFor(settledVideo, tablet, hero = true)
     val settledPath = if (overridePath != null) overridePath.takeIf { it.isNotBlank() } else stablePath(settledVideo, heroArtwork.takeIf { it.isNotEmpty() } ?: settledTmdbPath?.takeIf { it.isNotEmpty() })
     val settledUrl = settledPath?.let { tmdbUrlOf(it, heroSize) } ?: settledPic
 
@@ -349,7 +350,7 @@ internal fun HeroSpotlight(
         ) { page ->
             val video = videos[page % count]
             val candidatePath = artworkCache[video]?.takeIf { it.isNotEmpty() }
-                ?: if (video.sourceKey == TMDB_SOURCE_KEY) null else LocalTmdbPosterLookup.current(video.name, video.year, video.en)?.takeIf { it.isNotEmpty() }
+                ?: if (sitePosterOnly || video.sourceKey == TMDB_SOURCE_KEY) null else LocalTmdbPosterLookup.current(video.name, video.year, video.en)?.takeIf { it.isNotEmpty() }
             val override = if (video == settledVideo) overridePath else cardPathFor(video, tablet, hero = true)
             val pagePath = if (override != null) override.takeIf { it.isNotBlank() } else stablePath(video, candidatePath)
             val pageUrl = pagePath?.let { tmdbUrlOf(it, heroSize) } ?: video.pic
@@ -393,9 +394,10 @@ internal fun HeroSpotlight(
                         },
                     ),
                     size = heroSize,
-                    visibleHero = page == pagerState.settledPage,
+                    visibleHero = !sitePosterOnly && page == pagerState.settledPage,
                     year = video.year,
                     sourceKey = video.sourceKey,
+                    resolveTmdb = !sitePosterOnly,
                     tmdbCacheOnly = false,
                     altName = video.en,
                     onFailure = { completedPages[page % count] = page },
@@ -442,11 +444,12 @@ internal fun HeroSpotlight(
             HeroSpotlightCaption(
                 video, info.certs, info.ratings, info.douban,
                 if (artTitles) logos[video].orEmpty() else "",
+                sitePosterOnly,
             )
             if (immersive || split) {
                 val overview = info.overview
                 LaunchedEffect(video, info.ratings, artworkCache[video]) {
-                    if (overview.isEmpty()) info.overview = withContext(Dispatchers.IO) { cachedOverview(video) }
+                    if (!sitePosterOnly && overview.isEmpty()) info.overview = withContext(Dispatchers.IO) { cachedOverview(video) }
                 }
                 val white by com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState()
                 val summary = overview.ifBlank { if (split) video.des.orEmpty().trim() else "" }
@@ -482,7 +485,7 @@ internal fun HeroSpotlight(
 }
 
 @Composable
-private fun HeroSpotlightCaption(video: Movie.Video, certifications: com.github.avbox.osc.bean.TmdbDetail?, fetchedRatings: Map<String, Double>, fetchedDouban: Double?, logo: String) {
+private fun HeroSpotlightCaption(video: Movie.Video, certifications: com.github.avbox.osc.bean.TmdbDetail?, fetchedRatings: Map<String, Double>, fetchedDouban: Double?, logo: String, sitePosterOnly: Boolean) {
     val whiteText by com.github.avbox.osc.util.HomeSettings.whiteText.collectAsState()
     val split = com.github.avbox.osc.ui.adaptive().split
     val captionColor = if (whiteText) Color.White else Color.Black
@@ -519,6 +522,7 @@ private fun HeroSpotlightCaption(video: Movie.Video, certifications: com.github.
         val meta = listOfNotNull(video.year.takeIf { it > 0 }?.toString(), video.type?.takeIf { it.isNotBlank() }).joinToString(" · ")
         if (meta.isNotBlank()) androidx.compose.material3.Text(meta, color = captionColor, maxLines = 1)
     }
+    if (sitePosterOnly) return
     val tmdb = fetchedRatings["tmdb"]
         ?: LocalTmdbRatingLookup.current?.tmdbCachedRating(video.name, video.year, video.en)
     val douban = video.doubanScore ?: fetchedDouban

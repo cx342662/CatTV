@@ -4,6 +4,13 @@ object PreloadCachePolicy {
     const val TTL_MS = 180_000L
     const val MAX_ENTRIES = 5
 
+    internal fun ready(duration: Long, position: Long, bufferedMs: Long, speed: Float): Boolean {
+        if (duration <= 0 || position !in 1 until duration || speed <= 0f) return false
+        val remaining = duration - position
+        val window = (duration / 4).coerceIn(15_000L, 120_000L)
+        return remaining <= window * speed && bufferedMs >= minOf(remaining, (6000 * speed).toLong())
+    }
+
     @JvmStatic
     fun isExpired(nowMs: Long, cachedAtMs: Long): Boolean = nowMs - cachedAtMs > TTL_MS
 

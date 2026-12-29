@@ -252,6 +252,7 @@ internal object InfoOsdText {
         if (exo != null) parts.add(context.getString(R.string.osd_dropped_frames, exo.droppedFrames()))
         exo?.decoderDropPercent()?.let { parts.add(String.format(java.util.Locale.ROOT, "解码器丢帧 %.2f%%", it)) }
         exo?.prepareToFrameMs()?.takeIf { it >= 0 }?.let { parts.add("准备至首帧 ${it} ms") }
+        exo?.clickToFrameMs()?.takeIf { it >= 0 }?.let { parts.add(context.getString(R.string.osd_click_to_frame, it)) }
         if (exo != null) parts.add(context.getString(R.string.osd_rebuffer, exo.rebufferCount()))
         return parts.joinToString(" · ")
     }

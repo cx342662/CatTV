@@ -22,12 +22,12 @@ internal fun dramaCatalog(name: String, sorts: List<MovieSort.SortData>, recs: L
     val dedicated = shortSite(name)
     val available = sorts.filter { !it.id.isNullOrBlank() && !it.name.isNullOrBlank() }.distinctBy { it.id }
     val choices = if (dedicated) available else available.filter { shortWords.containsMatchIn(it.name.orEmpty()) }
-    val recommendations = recs.filter { dedicated || shortWords.containsMatchIn(it.type.orEmpty()) }
+    val recommendations = recs.filter { !it.isOperationCard && (dedicated || shortWords.containsMatchIn(it.type.orEmpty())) }
     return DramaCatalog(choices, recommendations)
 }
 
 internal fun mergeDramas(old: List<Movie.Video>, fresh: List<Movie.Video>) =
-    (old + fresh).filter { !it.id.isNullOrBlank() }.distinctBy { it.sourceKey to it.id }
+    (old + fresh).filter { !it.isOperationCard && !it.id.isNullOrBlank() }.distinctBy { it.sourceKey to it.id }
 
 internal fun dramaTrack(info: VodInfo): DramaTrack? {
     val line = info.seriesMap.orEmpty().entries.filter { it.value.isNotEmpty() }

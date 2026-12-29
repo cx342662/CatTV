@@ -1,0 +1,18 @@
+<resources>
+    <string name="music_show_lyrics">Show lyrics</string>
+    <string name="music_hide_lyrics">Hide lyrics</string>
+    <string name="music_lyrics_import">Import lyrics</string>
+    <string name="music_lyrics_remove">Remove local lyrics</string>
+    <string name="music_lyrics_confirm">Remove the saved copy for this track? Your original file will stay in place.</string>
+    <string name="music_lyrics_saved">Lyrics saved for this track</string>
+    <string name="music_lyrics_invalid">Choose a timed LRC, SRT or ASS file up to 1 MB</string>
+    <string name="music_lyrics_no_picker">No file picker available</string>
+    <string name="music_lyrics_removed">Local lyrics removed</string>
+    <string name="music_lyrics_remove_failed">Could not remove local lyrics</string>
+    <string name="music_lyrics_loading">Loading lyrics</string>
+    <string name="music_lyrics_paste">Paste lyrics</string>
+    <string name="music_lyrics_paste_hint">Press and hold to paste or type lyrics. Timed lyrics follow playback. Tap the record to read plain text.</string>
+    <string name="music_lyrics_text_error">Check the text and its length</string>
+    <string name="music_style_cover">Show immersive cover</string>
+    <string name="music_style_disc">Show turntable</string>
+</resources>

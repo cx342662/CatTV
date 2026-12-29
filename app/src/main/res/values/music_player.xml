@@ -1,0 +1,18 @@
+<resources>
+    <string name="music_show_lyrics">展开歌词</string>
+    <string name="music_hide_lyrics">收起歌词</string>
+    <string name="music_lyrics_import">导入歌词</string>
+    <string name="music_lyrics_remove">移除本地歌词</string>
+    <string name="music_lyrics_confirm">仅移除本曲保存的歌词副本，保留原文件。</string>
+    <string name="music_lyrics_saved">已为本曲保存歌词</string>
+    <string name="music_lyrics_invalid">请选择 1 MB 内带时间轴的 LRC、SRT 或 ASS 文件</string>
+    <string name="music_lyrics_no_picker">未找到文件选择器</string>
+    <string name="music_lyrics_removed">已移除本地歌词</string>
+    <string name="music_lyrics_remove_failed">未能移除本地歌词</string>
+    <string name="music_lyrics_loading">正在载入歌词</string>
+    <string name="music_lyrics_paste">粘贴歌词</string>
+    <string name="music_lyrics_paste_hint">长按粘贴或输入歌词。带时间轴的歌词会跟随播放，纯文本可点唱片展开阅读。</string>
+    <string name="music_lyrics_text_error">请检查歌词内容或长度</string>
+    <string name="music_style_cover">切换到沉浸封面</string>
+    <string name="music_style_disc">切换到唱片</string>
+</resources>

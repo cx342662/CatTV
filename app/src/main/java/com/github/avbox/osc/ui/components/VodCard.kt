@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -33,6 +37,7 @@ fun VodCard(
     style: VodCardStyle = VodCardStyle.Overlay,
     compactGrid: Boolean = false,
     caption: Modifier = Modifier,
+    reserveSecondTitleLine: Boolean = false,
 ) {
     if (compactGrid) {
         PressableCard(onClick = onClick, onLongClick = onLongClick, shape = RoundedCornerShape(7.dp), modifier = modifier) {
@@ -89,17 +94,27 @@ fun VodCard(
                     }
                 }
             }
-            if (LocalCardPresentation.current.title) Text(
-                text = video.name ?: "",
-                style = if (style == VodCardStyle.Stacked) MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) else MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = if (style == VodCardStyle.Stacked) 2 else 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = if (style != VodCardStyle.Stacked) TextAlign.Start else TextAlign.Center,
-                modifier = caption
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-            )
+            if (LocalCardPresentation.current.title) {
+                val stacked = style == VodCardStyle.Stacked
+                val lines = if (stacked) 2 else 1
+                val typography = MaterialTheme.typography.titleSmall
+                val titleStyle = if (stacked) typography.copy(fontSize = 13.sp, lineHeight = 18.sp)
+                    else typography.copy(fontSize = 15.sp)
+                val title = caption.fillMaxWidth().padding(top = 6.dp)
+                Text(
+                    text = video.name.orEmpty(),
+                    style = titleStyle,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = lines,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = if (stacked) TextAlign.Center else TextAlign.Start,
+                    modifier = if (stacked && reserveSecondTitleLine) {
+                        val height = with(LocalDensity.current) { titleStyle.lineHeight.toDp() * lines }
+                        title.height(height).wrapContentHeight(Alignment.Top, unbounded = true)
+                    } else title,
+                )
+            }
             if (LocalCardPresentation.current.year && style != VodCardStyle.Stacked && video.year > 0) {
                 Text(video.year.toString(), style = MaterialTheme.typography.bodyMedium, color = Color(0xFF8E8E93),
                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp))

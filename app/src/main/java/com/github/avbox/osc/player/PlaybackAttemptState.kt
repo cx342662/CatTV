@@ -142,7 +142,7 @@ data class PlaybackAttemptState(
     }
 
     // Keep this guard across beginNewPlay(): refreshing an address starts the same episode again.
-    internal fun isAddressError(): Boolean = !isoSession && (lastHttpStatus == 403 || lastHttpStatus == 410)
+    internal fun isAddressError(): Boolean = !isoSession && (lastHttpStatus == 403 || lastHttpStatus == 410 || lastHttpStatus == 404 || lastHttpStatus == 416)
 
     internal fun refreshRejectedAddress(key: String?): PlaybackAttemptState? {
         if (!isAddressError() || key.isNullOrBlank() || key == refreshedHttpKey) return null

@@ -390,12 +390,12 @@ internal fun DetailHeroBody(
             if (split) {
                 Row(
                     Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 84.dp),
+                        .padding(start = 18.dp, end = 18.dp, top = 72.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     Column(
-                        Modifier.weight(1f).padding(bottom = 10.dp),
+                        Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -405,7 +405,7 @@ internal fun DetailHeroBody(
                         }
                         description()
                     }
-                    play(Modifier.width((layout.width * .27f).coerceIn(224f, 330f).dp))
+                    play(Modifier)
                 }
             } else {
                 Column(
@@ -459,7 +459,7 @@ internal fun DetailPlaybackShortcuts(
 private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String?, year: Int,
                             widthFraction: Float, color: Color, startAligned: Boolean = false) {
     val epoch by TmdbImages.configEpoch.collectAsState()
-    LaunchedEffect(vm, title, altTitle, year, epoch) {
+    LaunchedEffect(vm, title, altTitle, year, epoch, vm.artworkIdentity(vm.vodUi.collectAsState().value?.info)) {
         vm.ensureTmdbLogo(title, altTitle, year)
     }
     val logoPath by vm.tmdbLogoPath.collectAsState()
@@ -519,7 +519,7 @@ private fun Modifier.titleSweep(id:String, ready:Boolean=true):Modifier {
 }
 
 @Composable
-private fun DetailHeroTitleText(title: String, color: Color, startAligned: Boolean = false) {
+internal fun DetailHeroTitleText(title: String, color: Color, startAligned: Boolean = false) {
     Text(
         text = title,
         style = MaterialTheme.typography.headlineSmall,
@@ -546,15 +546,16 @@ private fun DetailHeroDescription(
         text = text,
         style = MaterialTheme.typography.bodySmall,
         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
+        fontSize = if (split) 14.sp else 12.sp,
+        lineHeight = if (split) 20.sp else 17.sp,
         letterSpacing = 0.sp,
         fontWeight = FontWeight.Normal,
-        color = color.copy(alpha = .91f),
+        color = if (split) color else color.copy(alpha = .91f),
         textAlign = TextAlign.Start,
         maxLines = if (expanded) Int.MAX_VALUE else if (split) 2 else 3,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onToggle),
+        modifier = (if (split) Modifier.widthIn(max = 580.dp) else Modifier.fillMaxWidth())
+            .clip(RoundedCornerShape(8.dp)).clickable(onClick = onToggle),
     )
 }
 
@@ -624,8 +625,9 @@ private fun DetailHeroPosterImage(
     val selectionKey = "custom_hero_${detail?.mediaType}_${detail?.tmdbId}_$wide"
     val selectedPath = chosen[selectionKey]?.takeIf { it.isNotEmpty() }
 
-    val heroKey = remember(title, altTitle, year, epoch) { listOf<Any?>(title, altTitle, year, epoch) }
-    LaunchedEffect(vm, source, title, altTitle, year, epoch) {
+    val identity = vm.artworkIdentity(vm.vodUi.collectAsState().value?.info)
+    val heroKey = listOf<Any?>(title, altTitle, year, epoch, identity)
+    LaunchedEffect(vm, source, heroKey) {
         vm.ensureTmdbPosterPath(title, altTitle, year)
         when (source) {
             HeroImageSource.POSTER -> vm.ensureTmdbHeroImages(title, altTitle, year)

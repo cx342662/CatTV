@@ -1,14 +1,14 @@
-name: Publish CatTV Android 1.4.8
+name: Publish CatTV Android 1.5.0
 
 on:
   push:
     branches:
-      - release/mobile-v1.4.8
+      - release/mobile-v1.5.0
     paths:
       - "app/**"
       - "pyramid/**"
       - "scripts/prepare_bundled_node.py"
-      - "docs/mobile-1.4.8.md"
+      - "docs/mobile-1.5.0.md"
       - ".github/workflows/mobile-panconfig-lifecycle.yml"
   workflow_dispatch:
 
@@ -16,12 +16,12 @@ permissions:
   contents: write
 
 env:
-  VERSION_NAME: "1.4.8"
-  VERSION_CODE: "290"
+  VERSION_NAME: "1.5.0"
+  VERSION_CODE: "300"
 
 jobs:
   test-and-build:
-    if: github.ref == 'refs/heads/release/mobile-v1.4.8'
+    if: github.ref == 'refs/heads/release/mobile-v1.5.0'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout mobile fix branch
@@ -146,7 +146,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: CatTV-mobile-1.4.8-verification-arm64
+          name: CatTV-mobile-1.5.0-verification-arm64
           path: |
             app/build/outputs/apk/*-signature.txt
             app/build/outputs/apk/release-badging.txt

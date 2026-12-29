@@ -10,18 +10,18 @@
     <string name="cattv_tip">Support</string>
     <string name="cattv_support_dev">Support development</string>
     <string-array name="release_log_features">
-        <item>Pair with a compatible TV on the same local network. Scan its QR code in Backup and sync to share watch history and favorites.</item>
-        <item>New playback transitions include a spinning record, a flipping card and a filmstrip. The record forms from the poster before full-screen playback starts.</item>
-        <item>The Support button at the top of Settings opens the WeChat tip code.</item>
+        <item>Enable m3u8 ad filtering in Settings → Playback preferences to skip detected ad segments in on-demand streams. Off by default. Existing preferences are kept. If scenes are missing, turn it off and replay.</item>
+        <item>Music sites now open with a dedicated home screen, record player and queue.</item>
+        <item>Import or paste lyrics in the music player. Timed lyrics follow playback.</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>Home shows three posters per row on phones. Platform and chart sections are hidden by default and can be enabled in Home sections.</item>
-        <item>Choose one to five of six navigation shortcuts, including short dramas. The details page uses a more compact layout on phones and tablets.</item>
-        <item>Emby searches can include selected sites. Cloud drives recognize more titles, years and episodes and can read posters and NFO files in the same folder.</item>
-        <item>Full-screen playback defaults to landscape on phones. You can enable device rotation, show comments in picture-in-picture and pin title artwork to any corner.</item>
+        <item>Faster home screen startup, smoother scrolling and faster site switching.</item>
+        <item>Improved matching by title, type and year. Posters, episode stills and cast photos load faster.</item>
+        <item>Improved stream resolution, startup and source switching. In auto-rotate mode, turning a phone upright returns playback to the details page.</item>
+        <item>Adjusted tablet details and synopsis wrapping. Removed the My Cloud Drives entry.</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>Fixed picture presets that had no effect and settings that did not return after a long-press comparison.</item>
-        <item>A previous pause no longer interrupts the record animation when you start playback again.</item>
+        <item>Fixed full-screen playback for some short dramas and a brief video window when starting music or audiobooks.</item>
+        <item>Fixed stalled startup on some streams when ad filtering was enabled.</item>
     </string-array>
 </resources>

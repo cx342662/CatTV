@@ -5,6 +5,17 @@ import com.google.gson.annotations.SerializedName
 import java.io.Serializable
 import java.util.ArrayList
 
+private val premiereDate = Regex("""(\d{4})(?:年(\d{1,2})月(\d{1,2})日|-(\d{1,2})-(\d{1,2}))\s*(?:上映|首映)""")
+
+internal fun premiereYear(note: String?): Int? {
+    val values = premiereDate.matchEntire(note?.trim() ?: return null)?.groupValues ?: return null
+    val year = values[1].toInt().takeIf { it in 1888..2100 } ?: return null
+    val month = values[2].ifEmpty { values[4] }.toInt()
+    val day = values[3].ifEmpty { values[5] }.toInt()
+    if (month !in 1..12 || day !in 1..java.time.YearMonth.of(year, month).lengthOfMonth()) return null
+    return year
+}
+
 class AbsJson : Serializable {
 
     @JvmField
@@ -62,8 +73,18 @@ class AbsJson : Serializable {
         private var tvdbId: JsonElement? = null
         @SerializedName(value = "vod_season", alternate = ["season_number", "seasonNumber", "season"])
         private var season: JsonElement? = null
-        @SerializedName(value = "vod_media_type", alternate = ["media_type", "tmdb_type", "mediaType"])
+        @SerializedName(value = "vod_media_type", alternate = ["media_type", "tmdb_type", "mediaType", "vod_tmdb_type", "tmdbType"])
         private var mediaType: JsonElement? = null
+        @SerializedName(value = "vod_tmdb_name", alternate = ["tmdb_name", "tmdb_title", "tmdbName", "tmdbTitle"])
+        private var tmdbTitle: JsonElement? = null
+        @SerializedName(value = "vod_tmdb_year", alternate = ["tmdb_year", "tmdbYear"])
+        private var tmdbYear: JsonElement? = null
+
+        private fun sourceYear(raw: String?): Int? {
+            val text = raw?.trim() ?: return null
+            if (text.length > 4 && text[4] !in "-/.年 ") return null
+            return text.take(4).toIntOrNull()?.takeIf { it in 1888..2100 }
+        }
 
         @com.google.gson.annotations.SerializedName(value = "vod_douban_score", alternate = ["douban_score", "doubanScore"])
         @JvmField
@@ -228,23 +249,25 @@ class AbsJson : Serializable {
             video.pic = vod_pic
             video.lang = vod_lang
             video.area = vod_area
-            video.year = try {
-                Integer.parseInt(vod_year)
-            } catch (th: Throwable) {
-                0
-            }
+            video.year = premiereYear(vod_remarks) ?: sourceYear(vod_year) ?: sourceYear(vod_pubdate) ?: 0
             video.state = vod_state
             video.note = vod_remarks
             video.doubanScore = vod_douban_score?.trim()?.toDoubleOrNull()
                 ?.takeIf { it > 0.0 && it <= 10.0 }
             video.doubanId = vod_douban_id?.trim()
-            if (tmdbId != null || imdbId != null || tvdbId != null || season != null || mediaType != null) {
+            if (tmdbId != null || imdbId != null || tvdbId != null || season != null || mediaType != null || tmdbTitle != null || tmdbYear != null) {
                 video.skipMetadata = SkipMetadata(
                     tmdb = tmdbId.scalar()?.toIntOrNull()?.takeIf { it > 0 },
                     imdb = SkipMetadata.imdbId(imdbId.scalar()),
                     tvdb = tvdbId.scalar()?.toIntOrNull()?.takeIf { it > 0 },
                     season = season.scalar()?.toIntOrNull()?.takeIf { it in 1..999 },
-                    mediaType = mediaType.scalar()?.lowercase()?.takeIf { it == "movie" || it == "tv" },
+                    mediaType = when (mediaType.scalar()?.lowercase()) {
+                        "movie", "film", "电影", "電影" -> "movie"
+                        "tv", "series", "电视剧", "電視劇", "剧集", "劇集" -> "tv"
+                        else -> null
+                    },
+                    tmdbTitle = tmdbTitle.scalar()?.takeIf { it.isNotBlank() },
+                    tmdbYear = sourceYear(tmdbYear.scalar()),
                 )
             }
             video.actor = vod_actor

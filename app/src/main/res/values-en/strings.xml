@@ -496,7 +496,8 @@
     <string name="settings_nav_animation_disable">Disable Navigation Animation</string>
     <string name="settings_nav_live_hidden">Hide Live in Navigation Bar</string>
     <string name="settings_auto_switch_line">Auto Switch Line</string>
-    <string name="settings_m3u8_purify">M3U8 Purify</string>
+    <string name="settings_m3u8_purify">Skip m3u8 ad breaks</string>
+    <string name="settings_m3u8_purify_summary">Skip suspected ad segments in on-demand video. If scenes are missing, turn this off and restart playback.</string>
     <string name="settings_danmu_switch">Danmaku Switch</string>
     <string name="settings_danmu_api">Danmaku API</string>
     <string name="settings_long_press_speed">Long-press Speed</string>
@@ -628,6 +629,7 @@
     <string name="osd_normal">Normal</string>
     <string name="osd_abnormal">Abnormal</string>
     <string name="osd_dropped_frames">Dropped %1$d</string>
+    <string name="osd_click_to_frame">Tap to first frame %1$d ms</string>
     <string name="osd_rebuffer">Rebuffer %1$d</string>
     <string name="osd_frame_rate_match">Frame rate match</string>
     <string name="osd_tunnel">Tunnel</string>
@@ -844,23 +846,17 @@
     <string name="follow_detected">Detected release days</string>
     <string name="follow_apply_schedule">Use detected days</string>
     <string name="media_season">Season (blank for auto)</string>
-    <string name="media_drives">My drives</string>
     <string name="media_server">Emby servers</string>
     <string name="media_address">Server address including http or https</string>
     <string name="media_add">Add and open</string>
     <string name="media_delete">Remove address</string>
-    <string name="media_browser">Open in browser</string>
-    <string name="media_login">Sign in and browse files on the provider website</string>
     <string name="media_invalid">Use a valid URL without credentials or query parameters</string>
-    <string name="media_providers">Quark,UC,Baidu,Aliyun,115</string>
     <string name="lib_denied">Access denied. Sign in again.</string>
     <string name="lib_failed">Unable to load. Check the address, network and server.</string>
     <string name="lib_empty">No videos or folders here</string>
     <string name="lib_views">Library</string>
-    <string name="lib_files">My files</string>
     <string name="lib_edit">Sign in again</string>
     <string name="lib_remove">Remove</string>
-    <string name="lib_web">Web sign-in and files</string>
     <string name="lib_http">HTTP is unencrypted. Use only on a trusted LAN.</string>
     <string name="lib_user">Username</string>
     <string name="lib_pass">Password</string>
@@ -872,11 +868,7 @@
     <string name="library_note">Label</string>
     <string name="library_show">Show</string>
     <string name="library_hide">Hide</string>
-    <string name="library_web">Web login</string>
-    <string name="library_tip">Sign in or scan where available. Sign out on the website.</string>
-    <string name="library_scan">QR sign-in</string>
     <string name="library_saved">Saved</string>
-    <string name="library_extra">More drives</string>
     <string name="match_pick_season">Season</string>
     <string name="match_season_number">Season %1$d</string>
 </resources>

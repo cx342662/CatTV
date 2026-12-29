@@ -16,8 +16,8 @@ object SearchSourcesState {
     ) {
         internal fun withActiveLibrary(home: SourceBean, selection: Set<String>? = null): Ui {
             val key = home.key ?: return this
-            if (!LibrarySources.privateKey(key) || !home.isSearchable()) return this
-            val combined = listOf(home) + sources.filterNot { LibrarySources.privateKey(it.key) }
+            if ((!LibrarySources.privateKey(key) && !home.manualOnly) || !home.isSearchable()) return this
+            val combined = listOf(home) + sources.filterNot { LibrarySources.privateKey(it.key) || it.manualOnly }
             val picked = selection?.intersect(combined.mapNotNull { it.key }.toSet()) ?: (pickedKeys + key)
             return Ui(combined, picked)
         }
@@ -33,7 +33,7 @@ object SearchSourcesState {
 
     fun applySelection(next: Set<String>) {
         val searchable = ApiConfig.get().getSourceBeanList()
-            .filter(SourceBean::isSearchable)
+            .filter(SourceBean::canSearchInBackground)
             .map { it.key.orEmpty() }
             .toSet()
         SearchSettingsState.putSourcesForSearch(next, searchable)
@@ -41,7 +41,7 @@ object SearchSourcesState {
     }
 
     private fun build(): Ui {
-        val sources = ApiConfig.get().getSourceBeanList().filter(SourceBean::isSearchable)
+        val sources = ApiConfig.get().getSourceBeanList().filter(SourceBean::canSearchInBackground)
         val keys = sources.map { it.key.orEmpty() }.toSet()
         val stored = SearchSettingsState.currentSelection()
         val picked = when {

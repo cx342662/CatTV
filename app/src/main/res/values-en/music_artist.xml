@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_artist_tracks">Songs</string>
+    <string name="music_artist_line">Source %1$d</string>
+    <string name="music_artist_empty">No songs available</string>
+</resources>

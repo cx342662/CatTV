@@ -90,6 +90,7 @@ class PlaybackFetch(private val controller: PlaybackController) {
                     AppLog.i("echo-ignore play result while source switching")
                     return
                 }
+                controller.markSiteResponse()
                 controller.cancelResolvePlayUrlTimeout()
                 if (!prepareOnly) controller.publishQuality(info)
                 controller.setWebPlayUrl(null)
@@ -97,26 +98,20 @@ class PlaybackFetch(private val controller: PlaybackController) {
                 val parse = info.optString("parse", "1") == "1"
                 val jx = info.optString("jx", "0") == "1"
                 controller.setPlaySubtitle(info.optString("subt", ""))
-                controller.setPlayLyric(info.optString("lyric", ""))
+                controller.setPlayLyric(PlaybackLyrics.from(info).orEmpty())
                 controller.setLyricCacheKey(info.optString("lyricKey", null))
                 if (TextUtils.isEmpty(controller.lyricCacheKey()) && !TextUtils.isEmpty(controller.progressKey())) {
                     controller.setLyricCacheKey(controller.progressKey() + "-lyric")
                 }
-                val lyrics = info.optJSONArray("lyrics")
-                if (lyrics != null && lyrics.length() > 0) {
-                    controller.setPlayLyric(getSubtitleUrl(lyrics.optJSONObject(0)))
-                }
                 val subtitles = info.optJSONArray("subs")
-                if (subtitles != null) {
+                if (subtitles != null && TextUtils.isEmpty(controller.playSubtitle())) {
                     for (i in 0 until subtitles.length()) {
                         val obj = subtitles.optJSONObject(i) ?: continue
-                        val url = getSubtitleUrl(obj)
-                        val name = obj.optString("name", "")
-                        if (isLyricSubtitle(name)) {
-                            if (TextUtils.isEmpty(controller.playLyric())) controller.setPlayLyric(url)
-                        } else if (TextUtils.isEmpty(controller.playSubtitle())) {
-                            controller.setPlaySubtitle(url)
-                        }
+                        if (PlaybackLyrics.isLyricSubtitle(obj)) continue
+                        val subtitle = getSubtitleUrl(obj)
+                        if (subtitle.isEmpty()) continue
+                        controller.setPlaySubtitle(subtitle)
+                        break
                     }
                 }
                 controller.setSubtitleCacheKey(info.optString("subtKey", null))
@@ -127,7 +122,7 @@ class PlaybackFetch(private val controller: PlaybackController) {
                     } else if (lyricPick.startsWith("data:")) {
                         "inline len=" + lyricPick.length
                     } else {
-                        lyricPick
+                        "remote"
                     }
                 )
                 val playUrl = info.optString("playUrl", "")
@@ -217,12 +212,6 @@ class PlaybackFetch(private val controller: PlaybackController) {
         if (TextUtils.isEmpty(url) || FileUtils.hasExtension(url)) return url
         val view = controller.viewBridge()
         return if (view == null) url else "$url#" + view.encodeUrl(filename)
-    }
-
-    private fun isLyricSubtitle(name: String?): Boolean {
-        if (name.isNullOrEmpty()) return false
-        val value = name.lowercase(Locale.ROOT)
-        return value.contains("lyric") || value.contains("lrc") || name.contains("歌词") // i18n: keep
     }
 
     internal fun resetDanmu() {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_artist_tracks">歌曲</string>
+    <string name="music_artist_line">线路 %1$d</string>
+    <string name="music_artist_empty">暂无歌曲</string>
+</resources>

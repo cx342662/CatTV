@@ -35,7 +35,10 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
 
     internal var aspectOrientationAutomatic = true
 
-    fun markOrientationManual() { aspectOrientationAutomatic = false }
+    fun markOrientationManual() {
+        aspectOrientationAutomatic = false
+        (host.playerActivity() as? com.github.avbox.osc.ui.DetailActivity)?.phoneFullscreenRotation?.enterFullscreen(false)
+    }
 
     private val pendingDecode = MutableStateFlow<PendingDecode?>(null)
 
@@ -300,7 +303,8 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
         val cfg = host.playerConfig ?: return
         val modes = listOf(0, 5, 3, 6, 7, 1, 2, 8, 9)
         val activity = host.playerActivity()
-        val orientation = if (aspectOrientationAutomatic) 0 else when (activity?.requestedOrientation) {
+        val phoneRotation = (activity as? com.github.avbox.osc.ui.DetailActivity)?.phoneFullscreenRotation
+        val orientation = if (aspectOrientationAutomatic) 0 else if (phoneRotation?.following == true) 3 else when (activity?.requestedOrientation) {
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> 1
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> 2
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR -> 3
@@ -320,10 +324,12 @@ internal class PlayerConfigDelegate(private val host: VideoPlayerController) {
                 selected = orientation,
                 onSelect = { index ->
                     aspectOrientationAutomatic = index == 0
+                    phoneRotation?.enterFullscreen(follow = index == 3)
                     activity?.requestedOrientation = when (index) {
                         1 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                         2 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                        3 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                        3 -> if (phoneRotation != null) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
                         else -> if (size != null && size[0] > 0 && size[1] > 0) {
                             if (size[1] > size[0]) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                         } else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

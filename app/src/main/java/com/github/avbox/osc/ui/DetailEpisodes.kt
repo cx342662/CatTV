@@ -45,6 +45,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalDensity
 import coil3.imageLoader
 import coil3.compose.AsyncImage
+import coil3.compose.asPainter
 import coil3.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
 import com.github.avbox.osc.R
@@ -96,7 +97,9 @@ internal fun EpisodeRow(
                 pageCount = { episodes.size },
             )
             var prevReverseSort by remember { mutableStateOf(info.reverseSort) }
-            val thumbnails = !cover.isNullOrBlank() || !episodeMeta.isNullOrEmpty()
+            val entry = LocalDetailEntry.current
+            val thumbnails = !cover.isNullOrBlank() || !episodeMeta.isNullOrEmpty() ||
+                entry?.image != null || !entry?.matchedUrl.isNullOrBlank()
             LaunchedEffect(playIndex, currentFlag, episodes.size, columns, info.reverseSort) {
                 if (episodes.isEmpty()) return@LaunchedEffect
                 val reverseChanged = info.reverseSort != prevReverseSort
@@ -162,7 +165,7 @@ internal fun rememberEpisodeMeta(
         if (reversed) episodeNumbers.reversed() else episodeNumbers
     }
     val epoch by TmdbImages.configEpoch.collectAsState()
-    LaunchedEffect(vm, name, altName, year, episodeCount, seasonHint, sourceOrder, epoch) {
+    LaunchedEffect(vm, name, altName, year, episodeCount, seasonHint, sourceOrder, epoch, vm.artworkIdentity(vm.vodUi.collectAsState().value?.info)) {
         vm.ensureTmdbEpisodeMeta(name, altName, year, episodeCount, seasonHint, sourceOrder)
     }
     val meta by vm.tmdbEpisodeMeta.collectAsState()
@@ -182,16 +185,59 @@ internal fun episodeThumbnailRequest(url: String, targetWidth: androidx.compose.
     }
 }
 
+internal fun TmdbEpisode.thumbnailUrl(): String? = stillPath.takeIf { it.isNotBlank() }?.let {
+    if (backdrop) TmdbImages.backdropUrl(it) else TmdbImages.stillUrl(it)
+}
+
 @Composable
 internal fun PrefetchEpisodeThumbnails(episodes: List<TmdbEpisode>?, playIndex: Int) {
     val context = LocalContext.current
     val start = playIndex.coerceIn(0, (episodes.orEmpty().size - 1).coerceAtLeast(0))
     val requests = episodes.orEmpty().drop(start).take(3).mapNotNull { episode ->
-        episode.stillPath.takeIf { it.isNotBlank() }?.let { episodeThumbnailRequest(TmdbImages.stillUrl(it)) }
+        episode.thumbnailUrl()?.let { episodeThumbnailRequest(it) }
     }
     DisposableEffect(requests) {
         val jobs = requests.map { context.imageLoader.enqueue(it) }
         onDispose { jobs.forEach { it.dispose() } }
+    }
+}
+
+internal fun episodeArtUrls(still: String?, cover: String?, matched: String?): List<String> =
+    listOfNotNull(still, cover, matched).map(String::trim).filter(String::isNotEmpty).distinct()
+
+@Composable
+internal fun androidx.compose.foundation.layout.BoxScope.EpisodeThumbnail(
+    episode: TmdbEpisode?,
+    cover: String?,
+    description: String?,
+    targetWidth: androidx.compose.ui.unit.Dp? = null,
+) {
+    val entry = LocalDetailEntry.current
+    val preview = entry?.image
+    val context = LocalContext.current
+    val painter = remember(context, preview) { preview?.asPainter(context) }
+    val still = episode?.thumbnailUrl()
+    val matched = entry?.matchedUrl
+    val urls = remember(still, cover, matched) { episodeArtUrls(still, cover, matched) }
+    var index by remember(entry, urls) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val attempt = index
+    val url = urls.getOrNull(attempt)
+    if (painter != null) {
+        androidx.compose.foundation.Image(painter, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    }
+    if (url != null) {
+        androidx.compose.runtime.key(entry, url) {
+            AsyncImage(
+                model = episodeThumbnailRequest(url, targetWidth),
+                contentDescription = description,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                onError = { if (index == attempt) index = attempt + 1 },
+            )
+        }
+    } else if (painter == null) {
+        Icon(painterResource(R.drawable.player_ic_menu_video), null,
+            Modifier.align(Alignment.Center).size(20.dp), tint = Color.White.copy(.65f))
     }
 }
 
@@ -207,7 +253,6 @@ private fun EpisodeCard(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val stillPath = episode?.stillPath.orEmpty()
     val number = episode?.episodeNumber?.takeIf { it > 0 } ?: episodeNumber
     val numberLabel = if (movie) stringResource(R.string.episode_main_label) else stringResource(R.string.detail_episode_cover_number, number)
     val rawTitle = episode?.name?.takeIf { it.isNotBlank() } ?: name
@@ -233,22 +278,7 @@ private fun EpisodeCard(
                     },
                 ),
         ) {
-            if (!cover.isNullOrBlank()) {
-                AsyncImage(
-                    model = episodeThumbnailRequest(cover),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            if (stillPath.isNotEmpty()) {
-                AsyncImage(
-                    model = episodeThumbnailRequest(TmdbImages.stillUrl(stillPath)),
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            EpisodeThumbnail(episode, cover, title)
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f)),

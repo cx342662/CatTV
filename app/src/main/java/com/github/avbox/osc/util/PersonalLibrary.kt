@@ -7,12 +7,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import org.jsoup.Jsoup
-import org.jsoup.parser.Parser
 import java.util.UUID
 
 internal class LibraryAccount(val base: String, val name: String, val userId: String, val device: String, private val secret: String, val note: String = "") {
-    val emby get() = userId.isNotEmpty()
+    init { require(userId.isNotBlank()) }
     fun json() = JSONArray(listOf(base,name,userId,device,secret,note))
     fun client(stream: Boolean = false): OkHttpClient {
         val origin = base.toHttpUrl()
@@ -22,19 +20,20 @@ internal class LibraryAccount(val base: String, val name: String, val userId: St
             val local = url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
             val builder = req.newBuilder().removeHeader("Authorization").removeHeader("X-Emby-Token").removeHeader("X-Emby-Authorization")
             if (local) {
-                if (emby) builder.header("X-Emby-Authorization", PersonalLibrary.authorization(device)).header("Accept", if (stream) "*/*" else "application/json").header("Authorization", PersonalLibrary.authorization(device)).header("X-Emby-Token", secret)
-                else if (name.isNotBlank()) builder.header("Authorization", Credentials.basic(name,secret,Charsets.UTF_8))
+                val auth = PersonalLibrary.authorization(device)
+                builder.header("X-Emby-Authorization", auth).header("Authorization", auth)
+                    .header("Accept", if (stream) "*/*" else "application/json").header("X-Emby-Token", secret)
             }
             chain.proceed(builder.build())
         }.build()
     }
-    fun same(other: LibraryAccount) = base == other.base && name == other.name && emby == other.emby
+    fun same(other: LibraryAccount) = base == other.base && name == other.name
 }
 
 internal data class LibraryItem(val title: String, val path: String, val folder: Boolean, val mediaId: String = "",
     val year: String = "", val rating: Double? = null, val positionMs: Long = 0,
     val durationMs: Long = 0, val backdrop: String? = null, val series: String = "", val kind: String = "", val overview: String = "",
-    val metadata: LibraryMetadata = LibraryMetadata(), val poster: String? = null, val nfo: String? = null) {
+    val metadata: LibraryMetadata = LibraryMetadata(), val poster: String? = null) {
     val resumeMs get() = positionMs.takeIf { it > 0 && (durationMs <= 0 || it < durationMs) } ?: 0L
 }
 
@@ -45,27 +44,38 @@ internal object PersonalLibrary {
     private val vault = PrivateMediaFile("CatTV.library.v1", "library.v1")
     val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
     fun authorization(device: String) = """Emby Client="CatTV", Device="Android", DeviceId="$device", Version="${BuildConfig.VERSION_NAME}"""".trim()
-    @Synchronized fun all(): List<LibraryAccount> {
-        val rows = JSONArray(vault.read().ifBlank { "[]" })
-        return List(rows.length()) {
-            val row = rows.getJSONArray(it)
-            LibraryAccount(row.getString(0),row.getString(1),row.getString(2),row.getString(3),row.getString(4),row.optString(5,""))
-        }
+    private fun readRows() = JSONArray(vault.read().ifBlank { "[]" })
+
+    private fun JSONArray.embyAccount(): LibraryAccount? {
+        val id = opt(2) as? String
+        if (id.isNullOrBlank() || length() < 5) return null
+        return LibraryAccount(getString(0), getString(1), id, getString(3), getString(4), optString(5, ""))
     }
+
+    fun accounts(rows: JSONArray): List<LibraryAccount> =
+        (0 until rows.length()).mapNotNull { rows.optJSONArray(it)?.embyAccount() }
+
+    fun updatedRows(rows: JSONArray, account: LibraryAccount, remove: Boolean): JSONArray {
+        val updated = JSONArray()
+        for (index in 0 until rows.length()) {
+            if (rows.optJSONArray(index)?.embyAccount()?.same(account) != true) updated.put(rows.get(index))
+        }
+        if (!remove) updated.put(account.json())
+        return updated
+    }
+
+    @Synchronized fun all(): List<LibraryAccount> = accounts(readRows())
+
     @Synchronized fun store(account: LibraryAccount, remove: Boolean) {
-        val rows = JSONArray()
-        for (old in all()) if (!old.same(account)) rows.put(old.json())
-        if (!remove) rows.put(account.json())
-        vault.save(rows.toString())
+        vault.save(updatedRows(readRows(), account, remove).toString())
     }
     class Status(val code: Int): Exception()
     private fun request(http: OkHttpClient, request: Request) = http.newCall(request).execute().use {
         if (!it.isSuccessful) throw Status(it.code)
         it.body?.string().orEmpty()
     }
-    fun login(address: String, name: String, password: String, emby: Boolean, note: String = ""): LibraryAccount {
+    fun login(address: String, name: String, password: String, note: String = ""): LibraryAccount {
         val addressUrl = address.trimEnd('/') + "/"
-        if (!emby) return LibraryAccount(addressUrl,name,"","",password,note)
         val root = addressUrl.removeSuffix("web/index.html/").removeSuffix("web/")
         val bases = if (root.endsWith("/emby/",true)) listOf(root) else listOf(root + "emby/", root)
         val device = UUID.randomUUID().toString()
@@ -88,9 +98,7 @@ internal object PersonalLibrary {
         throw Status(404)
     }
 
-
     fun item(account: LibraryAccount, id: String): LibraryItem {
-        require(account.emby)
         val url = account.base.toHttpUrl().newBuilder().addPathSegment("Users").addPathSegment(account.userId)
             .addPathSegment("Items").addPathSegment(id)
             .addQueryParameter("Fields", "Overview,People,Genres,OriginalTitle,ProviderIds").build()
@@ -98,7 +106,7 @@ internal object PersonalLibrary {
     }
 
     fun episodes(account: LibraryAccount, item: LibraryItem): List<LibraryItem> {
-        require(account.emby && item.kind in listOf("Series","Season"))
+        require(item.kind in listOf("Series","Season"))
         val children = try {
             list(account,item.mediaId,episodesOnly = true)
         } catch (e: Status) {
@@ -113,7 +121,7 @@ internal object PersonalLibrary {
     }
 
     fun streams(account: LibraryAccount, item: LibraryItem): List<String> {
-        if (!account.emby || item.mediaId.isBlank()) return listOf(item.path)
+        if (item.mediaId.isBlank()) return listOf(item.path)
         val url = account.base.toHttpUrl().newBuilder().addPathSegment("Items").addPathSegment(item.mediaId)
             .addPathSegment("PlaybackInfo").addQueryParameter("UserId",account.userId).build()
         val json = try {
@@ -137,20 +145,10 @@ internal object PersonalLibrary {
         }.distinct()
     }
     fun logout(account: LibraryAccount) {
-        if (account.emby) request(account.client(), Request.Builder().url(account.base+"Sessions/Logout").post(ByteArray(0).toRequestBody()).build())
+        request(account.client(), Request.Builder().url(account.base+"Sessions/Logout").post(ByteArray(0).toRequestBody()).build())
     }
     fun list(account: LibraryAccount, path: String, episodesOnly: Boolean = false): List<LibraryItem> {
         val http = account.client()
-        if (!account.emby) {
-            val url = path.ifEmpty { account.base }
-            val body = """<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>"""
-            val req = Request.Builder().url(url).header("Depth","1").method("PROPFIND",body.toRequestBody("application/xml".toMediaType())).build()
-            val xml = try { request(http, req) } catch (e: Status) {
-                if (e.code !in listOf(405, 415, 501)) throw e
-                request(http,req.newBuilder().method("PROPFIND",null).build())
-            }
-            return dav(xml,url).map { CloudMedia.identify(it, account.base) }
-        }
         val root = account.base.toHttpUrl().newBuilder().addPathSegment("Users").addPathSegment(account.userId)
         if (path.isEmpty()) root.addPathSegment("Views") else root.addPathSegment("Items").addQueryParameter("ParentId",path)
         val result = mutableListOf<LibraryItem>()
@@ -201,7 +199,6 @@ internal object PersonalLibrary {
 
     fun page(account: LibraryAccount, kind: Shelf, parent: String = "", query: String = "",
              start: Int = 0, limit: Int = 48): LibraryPage {
-        require(account.emby)
         val url = account.base.toHttpUrl().newBuilder().addPathSegment("Users").addPathSegment(account.userId).addPathSegment("Items")
         if (kind == Shelf.RESUME) url.addPathSegment("Resume").addQueryParameter("MediaTypes","Video")
         if (parent.isNotBlank()) url.addQueryParameter("ParentId",parent)
@@ -242,26 +239,5 @@ internal object PersonalLibrary {
                 bounds.inSampleSize = bounds.inSampleSize.coerceAtLeast(1) * 2
             android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
         }
-    }
-
-    fun dav(xml: String, current: String): List<LibraryItem> {
-        val base = current.toHttpUrl()
-        val parent = base.pathSegments.dropLastWhile { it.isEmpty() }
-        val doc = Jsoup.parse(xml,"",Parser.xmlParser())
-        val nodes = doc.getAllElements()
-        require(nodes.any { it.tagName().substringAfterLast(':').equals("multistatus",true) })
-        val entries = nodes.filter { it.tagName().substringAfterLast(':').equals("response",true) }.mapNotNull { node ->
-            val children = node.getAllElements()
-            val href = children.firstOrNull { it.tagName().substringAfterLast(':').equals("href",true) }?.text() ?: return@mapNotNull null
-            val url = base.resolve(href.replace("#","%23")) ?: return@mapNotNull null
-            if (url.host != base.host || url.scheme != base.scheme || url.port != base.port ||
-                !url.encodedPath.startsWith(base.encodedPath.trimEnd('/')+"/") ||
-                url.pathSegments.dropLastWhile { it.isEmpty() }.dropLast(1) != parent ||
-                url.encodedUsername.isNotEmpty() || url.encodedPassword.isNotEmpty()) return@mapNotNull null
-            val folder = url.encodedPath.endsWith("/") || children.any { it.tagName().substringAfterLast(':').equals("collection",true) }
-            val title = url.pathSegments.lastOrNull { it.isNotBlank() } ?: return@mapNotNull null
-            LibraryItem(title,if (folder && !url.encodedPath.endsWith("/")) url.newBuilder().addPathSegment("").build().toString() else url.toString(),folder)
-        }.distinctBy { it.path }
-        return CloudMedia.attachFiles(entries).sortedWith(compareByDescending<LibraryItem> { it.folder }.thenBy { it.title })
     }
 }

@@ -20,12 +20,15 @@ class VideoOrientationTest {
     }
 
     @Test
-    fun phoneFollowsDeviceOnlyWhenEnabled() {
+    fun followingThePhoneKeepsFullscreenLandscapeAndUsesInlineForPortrait() {
         val mode = VideoOrientation.entryMode(phone = true, followDevice = true)
+        assertEquals(VideoOrientation.Mode.Device, mode)
         for (portrait in listOf(null, true, false)) {
-            assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR,
+            assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
                 VideoOrientation.initialFullscreen(mode, portrait))
+            assertNull(VideoOrientation.fullscreen(portrait, automatic = mode == VideoOrientation.Mode.Video))
         }
+        assertEquals(VideoOrientation.Mode.Video, VideoOrientation.entryMode(phone = false, followDevice = true))
     }
 
     @Test

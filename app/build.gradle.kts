@@ -9,6 +9,7 @@ plugins {
 }
 
 val bundledNode = providers.gradleProperty("CATTV_FULL").orNull == "true"
+val stableMedia3 = providers.gradleProperty("CATTV_MEDIA3_STABLE").orNull == "true"
 
 val motionAar = providers.gradleProperty("CATTV_MOTION_AAR").orNull?.let { path ->
     require(providers.gradleProperty("CATTV_PLAY_ABI").orElse("arm64-v8a").get() == "arm64-v8a")
@@ -39,8 +40,8 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // Release workflow can override the packaged version.
-        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 290
-        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.4.8"
+        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 300
+        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.5.0"
         multiDexEnabled = true
         val defaultTmdbKey = providers.gradleProperty("CATTV_TMDB_DEFAULT_KEY")
             .orElse(providers.environmentVariable("CATTV_TMDB_DEFAULT_KEY")).orNull.orEmpty().trim()
@@ -72,6 +73,7 @@ android {
     sourceSets {
         getByName("main") {
             java.directories += "src/python/java"
+            java.directories += if (stableMedia3) "src/media3Stable/java" else "src/media3Rc/java"
         }
     }
 
@@ -191,6 +193,7 @@ dependencies {
     implementation(libs.danmaku.flame.master)
 
     if (motionAar == null) implementation(libs.mpv) else implementation(files(motionAar))
+    implementation(libs.androidx.webkit)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.dash)
     implementation(libs.media3.exoplayer.hls)
@@ -246,6 +249,11 @@ dependencies {
     testImplementation(libs.androidx.test.ext.junit)
 }
 
+val media3Version = if (stableMedia3) libs.versions.media3Stable.get() else libs.versions.media3.get()
+
 configurations.configureEach {
     exclude(group = "io.antmedia", module = "rtmp-client")
+    resolutionStrategy.eachDependency {
+        if (requested.group == "androidx.media3") useVersion(media3Version)
+    }
 }

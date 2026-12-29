@@ -507,7 +507,8 @@
     <string name="settings_nav_animation_disable">禁用导航动画</string>
     <string name="settings_nav_live_hidden">导航栏隐藏直播</string>
     <string name="settings_auto_switch_line">自动换线</string>
-    <string name="settings_m3u8_purify">M3U8 净化</string>
+    <string name="settings_m3u8_purify">去除 m3u8 插播广告</string>
+    <string name="settings_m3u8_purify_summary">点播时自动跳过疑似广告片段。如有跳帧或缺片，请关闭后重播。</string>
     <string name="settings_danmu_switch">弹幕开关</string>
     <string name="settings_danmu_api">弹幕 API</string>
     <string name="settings_long_press_speed">长按倍速</string>
@@ -639,6 +640,7 @@
     <string name="osd_normal">正常</string>
     <string name="osd_abnormal">异常</string>
     <string name="osd_dropped_frames">丢帧 %1$d</string>
+    <string name="osd_click_to_frame">点击至首帧 %1$d ms</string>
     <string name="osd_rebuffer">重缓冲 %1$d</string>
     <string name="osd_frame_rate_match">帧率匹配</string>
     <string name="osd_tunnel">隧道</string>
@@ -894,23 +896,17 @@
     <string name="follow_detected">已识别更新日</string>
     <string name="follow_apply_schedule">使用识别结果</string>
     <string name="media_season">季号（留空自动匹配）</string>
-    <string name="media_drives">我的网盘</string>
     <string name="media_server">Emby 服务器</string>
     <string name="media_address">服务器地址（含 http 或 https）</string>
     <string name="media_add">添加并打开</string>
     <string name="media_delete">移除地址</string>
-    <string name="media_browser">浏览器打开</string>
-    <string name="media_login">在网盘官网登录并查看文件</string>
     <string name="media_invalid">请填写有效地址，不含账号、密码或参数</string>
-    <string name="media_providers">夸克网盘,UC 网盘,百度网盘,阿里云盘,115 网盘</string>
     <string name="lib_denied">登录失效或账号无权限，请重新登录</string>
     <string name="lib_failed">无法加载，请检查地址、网络和服务状态</string>
     <string name="lib_empty">当前目录没有可用视频或文件夹</string>
     <string name="lib_views">媒体库</string>
-    <string name="lib_files">我的文件</string>
     <string name="lib_edit">重新登录</string>
     <string name="lib_remove">移除</string>
-    <string name="lib_web">网页登录与文件</string>
     <string name="lib_http">HTTP 不加密，请仅在可信局域网使用</string>
     <string name="lib_user">账号</string>
     <string name="lib_pass">密码</string>
@@ -922,11 +918,7 @@
     <string name="library_note">备注</string>
     <string name="library_show">显示</string>
     <string name="library_hide">隐藏</string>
-    <string name="library_web">网页登录</string>
-    <string name="library_tip">在官网扫码或登录，退出请在官网操作</string>
-    <string name="library_scan">扫码登录</string>
     <string name="library_saved">已配置</string>
-    <string name="library_extra">扩展网盘</string>
     <string name="match_pick_season">选季</string>
     <string name="match_season_number">第 %1$d 季</string>
 </resources>

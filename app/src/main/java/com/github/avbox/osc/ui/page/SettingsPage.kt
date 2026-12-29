@@ -209,16 +209,16 @@ fun SettingsPage(
 
     val transfer by UpdateDownloadService.state.collectAsState()
 
-    var library by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Boolean?>(null) }
-    library?.let { emby ->
+    var showEmby by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (showEmby) {
         val home: HomeViewModel = viewModel()
-        PersonalMedia(emby, { account, root ->
+        EmbyServers({ account, root ->
             home.switchLibrary(account, root)
-            library = null
+            showEmby = false
             onLibraryConnected()
-        }, home::forgetLibrary) { library = null }
+        }, home::forgetLibrary) { showEmby = false }
     }
-    CatSettingsHub(versionName, navStart, navBottom, openLibrary = { library = it }) { section, openUpdates ->
+    CatSettingsHub(versionName, navStart, navBottom, openEmby = { showEmby = true }) { section, openUpdates ->
         when (section) {
             0 -> ResourceControls()
             1 -> LiveControls()

@@ -177,7 +177,8 @@ internal fun PreferenceControls(section: Int) {
                 SettingsCard(SettingsCardPosition.MIDDLE) {
                     SettingsSwitchRow(
                         title = stringResource(R.string.settings_m3u8_purify),
-                        leadingIconRes = R.drawable.ic_pref_m3u8_purify,
+                        subtitle = stringResource(R.string.settings_m3u8_purify_summary),
+                        badgeRes = R.drawable.ic_pref_m3u8_purify,
                         checked = playbackConfig.m3u8Purify,
                         onCheckedChange = { PlaybackSettingsState.m3u8Purify = it },
                     )

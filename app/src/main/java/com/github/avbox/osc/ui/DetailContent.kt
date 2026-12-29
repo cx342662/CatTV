@@ -120,7 +120,7 @@ internal fun DetailContent(
     androidx.compose.runtime.LaunchedEffect(info.sourceKey, info.id, currentFlag, info.reverseSort, playIndex, episodes.size, full) {
         if (!full) vm.loadEpisodeProgress(info)
     }
-    var episodeCover by remember(info.id, info.sourceKey, info.pic) { mutableStateOf(info.pic) }
+    var episodeCover by remember(info.id, info.sourceKey, info.name, info.pic) { mutableStateOf(info.pic) }
     val episodeNumbers = remember(episodes) {
         episodeNumbersFor(episodes)
     }
@@ -131,6 +131,7 @@ internal fun DetailContent(
     PrefetchEpisodeThumbnails(episodeMeta, playIndex)
     val doubanHits by vm.recommendations.collectAsState()
     val metadata = rememberTmdbDetail(vm, info.name, info.en, info.year)
+    val portraits = rememberCastPortraits(metadata)
     val related by androidx.compose.runtime.key(info.id, info.name, info.year, metadata) {
         androidx.compose.runtime.produceState(metadata?.suggestions.orEmpty()) {
             if (value.isNotEmpty()) return@produceState
@@ -191,8 +192,9 @@ internal fun DetailContent(
             val data = DetailHeroData(info, metadata, detailRatings, description, collected, followRecord != null)
             val entry = LocalDetailEntry.current
             val context = LocalContext.current
-            val preview = remember(entry, inlinePlayback, context) {
-                if (inlinePlayback) entry?.image?.asPainter(context) else null
+            val poster = if (inlinePlayback) entry?.image else null
+            val preview = remember(poster, context) {
+                poster?.asPainter(context)
             }
             DetailHeaderTransition(
                 inline = inlinePlayback, entrance = inlineEntrance,
@@ -229,7 +231,7 @@ internal fun DetailContent(
         }
 
         item(key = "tmdb_info") {
-            TmdbCastSection(vm, info.name, info.en, info.year, info.actor)
+            TmdbCastSection(metadata, portraits, info.actor)
         }
 
         if (recommended.isNotEmpty()) item(key = "recommendations", contentType = "recommendations") {

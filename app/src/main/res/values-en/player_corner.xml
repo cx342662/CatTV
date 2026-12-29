@@ -5,5 +5,5 @@
     <string name="player_corner_battery">Battery</string>
     <string name="player_corner_progress">Mini progress</string>
     <string name="settings_follow_device_fullscreen">Follow phone orientation in fullscreen</string>
-    <string name="settings_follow_device_fullscreen_hint">Start videos in landscape by default. Turn this on to rotate with your phone.</string>
+    <string name="settings_follow_device_fullscreen_hint">Turn your phone upright to keep watching on the details page. Turn it sideways again to return to fullscreen.</string>
 </resources>

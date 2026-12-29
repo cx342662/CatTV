@@ -158,6 +158,7 @@ internal fun HomePage(
     contentPadding: PaddingValues,
     hidden: androidx.compose.runtime.MutableState<Boolean>,
     onBackground: (HomeBackground) -> Unit,
+    openFavorites: () -> Unit,
     openBrand: (String) -> Unit,
 ) {
     val navStart = contentPadding.calculateStartPadding(LocalLayoutDirection.current)
@@ -201,15 +202,20 @@ internal fun HomePage(
         val id = part.sort.id.orEmpty()
         if (id.isBlank() || part.sort.name.isNullOrBlank()) null else id to part.sort.name.orEmpty()
     }.distinctBy { it.first }
-    val chosen = partitions.firstOrNull { selected.value.isNotEmpty() && it.sort.id == selected.value }
-    LaunchedEffect(sourceKey, chosen?.sort?.id, chosen?.state) {
-        if (chosen != null && chosen.state == HomeViewModel.PartitionState.Idle) vm.ensureHeroLoaded(selected.value)
-    }
-    val homeLayout by HomeSettings.layoutFlow.collectAsStateWithLifecycle()
+    val preferredLayout by HomeSettings.layoutFlow.collectAsStateWithLifecycle()
+    val manualHome = currentSource?.manualOnly == true
+    val musicHome by vm.musicHome.collectAsStateWithLifecycle()
+    val panelHome = currentSource?.configurationCenter == true
+    // The grid has no recommendation row. Keep panel actions available in either layout.
+    val homeLayout = if (manualHome || musicHome) HomeSettings.HomeLayout.Horizontal else preferredLayout
     val cardConfig by vm.cardLayoutConfig.collectAsStateWithLifecycle()
-    val showHero = homeLayout == HomeSettings.HomeLayout.Horizontal &&
-        com.github.avbox.osc.util.homeHeroVisible(cardConfig) && currentSource != null
-    val selection = selected.value
+    val showHero = !musicHome && sourceKey.isNotBlank() && (!manualHome || panelHome) && homeLayout == HomeSettings.HomeLayout.Horizontal &&
+        com.github.avbox.osc.util.homeHeroVisible(cardConfig)
+    val selection = if (panelHome) "" else selected.value
+    val chosen = if (showHero && selection.isNotEmpty()) partitions.firstOrNull { it.sort.id == selection } else null
+    LaunchedEffect(sourceKey, chosen?.sort?.id, chosen?.state) {
+        if (chosen?.state == HomeViewModel.PartitionState.Idle) vm.ensureHeroLoaded(selection)
+    }
     var heroRefresh by remember(sourceKey, selection) { androidx.compose.runtime.mutableIntStateOf(0) }
     val epoch by com.github.avbox.osc.util.TmdbImages.configEpoch.collectAsStateWithLifecycle()
     val external = androidx.compose.runtime.key(sourceKey, selection, tablet, epoch) {
@@ -224,19 +230,22 @@ internal fun HomePage(
         } else emptyList()
     }
     val custom = external.takeIf { it.isNotEmpty() } ?: chosen?.videos?.takeIf { it.isNotEmpty() }
-    val heroVideos = (custom ?: rec.videos).take(limit)
-    val recommendations = if (custom != null || rec.videos.size <= limit) rec.videos else rec.videos.drop(limit)
-    val heroSession = if (tablet) {
+    val (heroVideos, recommendations) = remember(showHero, rec.videos, custom, limit, panelHome) {
+        homeHeroRows(showHero, rec.videos, custom, limit, fixedPoster = panelHome)
+    }
+    val hasHero = heroVideos.isNotEmpty()
+    val heroSession = if (tablet && hasHero) {
         val titles by HomeSettings.artTitles.collectAsStateWithLifecycle()
         androidx.compose.runtime.remember(currentSource?.key, heroVideos, titles) {
             com.github.avbox.osc.ui.components.HeroSession()
         }
     } else null
-    val heroPager = androidx.compose.runtime.key(currentSource?.key, selection, heroVideos.firstOrNull()?.id, heroVideos.size) {
-        com.github.avbox.osc.ui.components.rememberHeroPager(heroVideos.size.coerceAtLeast(1))
-    }
+    val heroPager = if (hasHero) androidx.compose.runtime.key(sourceKey, selection, heroVideos.first().id, heroVideos.size, panelHome) {
+        if (panelHome) androidx.compose.foundation.pager.rememberPagerState { 1 }
+        else com.github.avbox.osc.ui.components.rememberHeroPager(heroVideos.size)
+    } else null
     val historyVisible by HomeSettings.historyVisible.collectAsStateWithLifecycle()
-    val listState = rememberLazyListState()
+    val listState = androidx.compose.runtime.key(sourceKey) { rememberLazyListState() }
 
     val pullState = rememberPullToRefreshState()
 
@@ -309,17 +318,16 @@ internal fun HomePage(
         )
     }
 
-    var backdropSeed by remember(sourceKey, selection) { mutableStateOf<Int?>(null) }
-    var sitePic by remember(sourceKey, selection) { mutableStateOf<String?>(null) }
-    var backdropPic by remember(sourceKey, selection) { mutableStateOf("") }
+    var backdropSeed by remember(sourceKey, selection, hasHero) { mutableStateOf<Int?>(null) }
+    var sitePic by remember(sourceKey, selection, hasHero) { mutableStateOf<String?>(null) }
+    var backdropPic by remember(sourceKey, selection, hasHero) { mutableStateOf("") }
     val dualAtmosphere by com.github.avbox.osc.util.HomeSettings.dualAtmosphere.collectAsStateWithLifecycle()
-    val heroBackdropEnabled = homeLayout == HomeSettings.HomeLayout.Horizontal &&
-        homeHeroBackdropSupported && com.github.avbox.osc.util.homeHeroVisible(cardConfig)
+    val heroBackdropEnabled = showHero && homeHeroBackdropSupported
     val ordinary = homeLayout == HomeSettings.HomeLayout.Vertical
     val whiteText by com.github.avbox.osc.util.HomeSettings.whiteText.collectAsStateWithLifecycle()
     val immersiveContainer by animateColorAsState(
         targetValue = backdropSeed
-            ?.takeIf { homeLayout == HomeSettings.HomeLayout.Horizontal && com.github.avbox.osc.util.homeHeroVisible(cardConfig) }
+            ?.takeIf { hasHero }
             ?.let { Color(HomeBackdrop.surfaceOf(it, whiteText)) }
             ?: if (whiteText) Color(0xFF101216) else Color(0xFFF4F4F6),
         animationSpec = tween(200),
@@ -327,7 +335,7 @@ internal fun HomePage(
     )
 
     val quickMenuScheme = MaterialTheme.colorScheme
-    val background = HomeBackground(
+    val background = if (musicHome) HomeBackground(surface = Color(0xFF150E10), whiteText = true) else HomeBackground(
         surface = immersiveContainer, whiteText = whiteText, grid = ordinary,
         poster = backdropPic.takeIf { !wideHome && heroBackdropEnabled && it.isNotBlank() },
         fallback = sitePic, immersive = dualAtmosphere,
@@ -338,7 +346,7 @@ internal fun HomePage(
         onBackground(background)
         com.github.avbox.osc.ui.HomeCanvas.poster = backdropPic
         com.github.avbox.osc.ui.HomeCanvas.fallback = sitePic
-        com.github.avbox.osc.ui.HomeCanvas.surface = immersiveContainer
+        com.github.avbox.osc.ui.HomeCanvas.surface = background.surface
         com.github.avbox.osc.ui.HomeCanvas.ink = foreground
     }
     val homeScheme = quickMenuScheme.copy(
@@ -391,7 +399,7 @@ internal fun HomePage(
                                 (maxWidth - HomeTopBarControlSpacing).coerceAtLeast(0.dp),
                             ),
                         )
-                        .glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.cardContainer)
+                        .then(if (musicHome) Modifier else Modifier.glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.cardContainer))
                         .heightIn(min = (40.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                         .clickable {
                             vm.refreshSubscribes()
@@ -430,8 +438,8 @@ internal fun HomePage(
                     Spacer(modifier = Modifier.width(6.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                     Text(
                         text = remember(vm.siteRevision.intValue, currentSource) { currentSource?.name }?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.home_subscription_source),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)),
-                        fontWeight = FontWeight.Medium,
+                        style = if (musicHome) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)),
+                        fontWeight = if (musicHome) FontWeight.Bold else FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -448,8 +456,9 @@ internal fun HomePage(
             }
         },
         actions = {
-
-            HomeMoreButton(stringResource(R.string.search_settings), { showSearchSettings = true }) {
+            if (musicHome) {
+                MusicHomeActions(onSearch = { context.jumpToSearch("") }, onFavorites = openFavorites)
+            } else HomeMoreButton(stringResource(R.string.search_settings), { showSearchSettings = true }) {
                 HomeQuickMenu(showSearchSettings, { showSearchSettings = false }, quickMenuScheme, choices, selected.value,
                     openDrama = { vm.showDrama(true) },
                     editLayout = if (!ordinary && currentSource != null) ({ editingLayout = true }) else null) { id ->
@@ -501,6 +510,36 @@ internal fun HomePage(
                     }
                 }
             }
+            sourceKey.isBlank() && sources.all { it.manualOnly } -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = { showSourceSheet = true }) { Text(stringResource(R.string.short_switch_site)) }
+                }
+            }
+            musicHome -> androidx.compose.runtime.key(sourceKey) {
+                if (partitions.isEmpty() && rec.videos.isEmpty() &&
+                    (sortLoadFailed || rec.state == HomeViewModel.PartitionState.Error)
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        TextButton(onClick = { vm.reload() }) { Text(stringResource(R.string.common_retry), color = Color.White) }
+                    }
+                } else if (partitions.isEmpty() && rec.state == HomeViewModel.PartitionState.Loading) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        ContainedLoadingIndicator(Modifier.size(64.dp))
+                    }
+                } else MusicSiteHome(
+                    rec = rec.videos, partitions = partitions, topPadding = topPad, bottomPadding = navBottom,
+                    onClick = { handleCardClick(vm, it, context) }, onLongClick = { vodMenu.show(it) },
+                    onCategory = ::openCategory,
+                    onLoadMore = vm::loadMorePartition,
+                    onLoad = { id ->
+                        val part = partitions.firstOrNull { it.sort.id == id }
+                        if (part?.state == HomeViewModel.PartitionState.Error) vm.retryPartition(part)
+                        else vm.ensureHeroLoaded(id)
+                    },
+                    modifier = Modifier.fillMaxSize().padding(start = navStart)
+                        .pullToRefresh(isRefreshing = false, state = pullState, onRefresh = { vm.reload() }),
+                )
+            }
             else -> {
             if (homeLayout == HomeSettings.HomeLayout.Vertical) {
                 ProvideTmdbPosterLookup(vm) {
@@ -536,15 +575,15 @@ internal fun HomePage(
                 ),
             ) {
                 item(key = "hero") {
-                    if (!com.github.avbox.osc.util.homeHeroVisible(cardConfig)) Spacer(Modifier.height(topPad + 12.dp))
-                    if (com.github.avbox.osc.util.homeHeroVisible(cardConfig)) {
                     when {
-                        heroVideos.isNotEmpty() -> {
+                        !showHero -> Spacer(Modifier.height(topPad + 12.dp))
+                        heroPager != null -> {
                             ProvideTmdbPosterLookup(vm) {
                                 HeroSpotlight(
                                     session = heroSession,
                                     pagerState = heroPager,
                                     videos = heroVideos,
+                                    sitePosterOnly = panelHome,
                                     backdropColor = backdropContainer,
                                     onBackdropSeed = { argb -> backdropSeed = argb },
                                     onPosterPic = { pic, site -> backdropPic = pic; sitePic = site },
@@ -559,7 +598,8 @@ internal fun HomePage(
                                 )
                             }
                         }
-                        rec.state == HomeViewModel.PartitionState.Loading -> {
+                        rec.state == HomeViewModel.PartitionState.Loading ||
+                            (panelHome && rec.videos.isEmpty() && partitions.any { it.state == HomeViewModel.PartitionState.Loading }) -> {
                             SkeletonBox(
                                 modifier = Modifier
                                     .fillParentMaxWidth()
@@ -587,9 +627,8 @@ internal fun HomePage(
                             Spacer(modifier = Modifier.height(topPad + 8.dp))
                         }
                     }
+                    if (!hasHero) BulletinStrip()
                 }
-                        if (!com.github.avbox.osc.util.homeHeroVisible(cardConfig) || heroVideos.isEmpty()) BulletinStrip()
-                    }
                 fun androidx.compose.foundation.lazy.LazyListScope.shortcuts() {
                 if (historyVisible) item(key = "recent_history") {
                     HomeRecentHistory(modifier = Modifier.padding(start = navStart))
@@ -603,7 +642,7 @@ internal fun HomePage(
                     }
                 }
                 }
-                shortcuts()
+                if (!manualHome) shortcuts()
                 fun androidx.compose.foundation.lazy.LazyListScope.recommended(customTitle: String?) {
                     val openAll: () -> Unit = {
                         PartitionListActivity.startForSearch(
@@ -691,13 +730,31 @@ internal fun HomePage(
                                     openCategory(p.sort)
                                 },
                                 onRetry = { vm.retryPartition(p) },
-                                modifier = Modifier.padding(start = navStart),
+                                modifier = Modifier.padding(start = navStart).then(
+                                    if (panelHome && p.state == HomeViewModel.PartitionState.Idle)
+                                        Modifier.clickable { openCategory(p.sort) }
+                                    else Modifier,
+                                ),
                             )
                         }
                     }
                 }
                 val shelfModifier = Modifier.padding(start = navStart, top = 16.dp)
-                for (row in homeRows) {
+                if (panelHome) {
+                    if (sorts.isNotEmpty()) item(key = "panel-categories") {
+                        categoryStrip(Modifier.padding(start = navStart))
+                    }
+                    recommended(null)
+                    partitions.forEach { section(it, null) }
+                } else if (manualHome) {
+                    manualSourceCards(
+                        categories = partitions.map { it.sort },
+                        availableWidth = window.screenWidthDp.dp - navStart,
+                        startInset = navStart,
+                        onOpen = ::openCategory,
+                    )
+                    recommended(currentSource?.name)
+                } else for (row in homeRows) {
                     if (!row.visible) continue
                     val shelf = row.shelf
                     when {
@@ -816,13 +873,34 @@ fun HomePullRefreshIndicator(
     }
 }
 
+@Composable
+private fun MusicHomeActions(onSearch: () -> Unit, onFavorites: () -> Unit) {
+    val circle = androidx.compose.foundation.shape.CircleShape
+    val fill = Color.White.copy(.12f)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.height(46.dp).clip(circle).clickable(onClick = onSearch), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier.height(32.dp).background(fill, circle).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_home_search), null, Modifier.size(16.dp), tint = Color.White)
+                Text(stringResource(R.string.common_search), color = Color.White, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        Box(Modifier.size(46.dp).clip(circle).clickable(onClick = onFavorites), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_tab_collect), stringResource(R.string.common_collect),
+                Modifier.size(32.dp).background(fill, circle).padding(7.dp), tint = Color.White)
+        }
+    }
+}
+
 internal fun handleCardClick(vm: HomeViewModel, video: Movie.Video, context: android.content.Context) {
     vm.rememberCardDouban(video)
     context.dispatchHomeCardClick(video, onAction = { vm.handleAction(it) })
 }
 
 @Composable
-private fun PartitionSection(
+internal fun PartitionSection(
     collections: List<com.github.avbox.osc.ui.components.CardCollectionEntry> = emptyList(),
     onCollectionClick: (com.github.avbox.osc.ui.components.CardCollectionEntry) -> Unit = {},
     presentation: com.github.avbox.osc.util.CardPresentation = com.github.avbox.osc.util.CardPresentation(),
@@ -923,6 +1001,7 @@ private fun PartitionSection(
                             onLongClick = { onCardLongClick(video) },
                             modifier = Modifier.width(width).shelfPosterMotion(row, index),
                             style = VodCardStyle.Stacked,
+                            reserveSecondTitleLine = true,
                         )
                     }
                     item(key = "more_$title") {

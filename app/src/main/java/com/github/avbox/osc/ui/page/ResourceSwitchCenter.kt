@@ -27,12 +27,12 @@ internal fun ResourceSwitchCenter(
     onDismiss: () -> Unit, onManage: () -> Unit, onCat: () -> Unit, startInterfaces: Boolean = false,
     group: Set<SubscribeSource>? = null, groupTitle: String? = null,
 ) {
-    var media by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    if (media != null) {
-        PersonalMedia(media == "emby", { account, root ->
+    var showEmby by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (showEmby) {
+        EmbyServers({ account, root ->
             vm.switchLibrary(account, root)
             onDismiss()
-        }, vm::forgetLibrary) { media = null }
+        }, vm::forgetLibrary) { showEmby = false }
         return
     }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -111,15 +111,13 @@ internal fun ResourceSwitchCenter(
             }
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                val drives = androidx.compose.ui.res.stringResource(com.github.avbox.osc.R.string.media_drives)
-                listOf("站点", "接口", drives, "Emby").forEachIndexed { index, label ->
+                listOf("站点", "接口", "Emby").forEachIndexed { index, label ->
                     val selected = index == (if (interfaces) 1 else 0)
                     Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(24.dp))
                         .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                         .clickable {
                             when (index) {
-                                2 -> media = "drives"
-                                3 -> media = "emby"
+                                2 -> showEmby = true
                                 else -> { interfaces = index == 1; query = "" }
                             }
                         }, contentAlignment = Alignment.Center) {
@@ -136,10 +134,12 @@ internal fun ResourceSwitchCenter(
                     }
                 }) else null,
                 placeholder = { Text(if (interfaces) "搜索接口名称或地址" else "搜索站点名称或地址") },
-                trailingIcon = { TextButton(onClick = {
-                    refresh++
-                    if (interfaces) vm.refreshSubscribes() else vm.reload()
-                }) { Text("刷新") } },
+                trailingIcon = if (interfaces || sites.any { it.passiveProbeUrl() != null }) ({
+                    TextButton(onClick = {
+                        refresh++
+                        if (interfaces) vm.refreshSubscribes()
+                    }) { Text("刷新") }
+                }) else null,
                 shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth())
             if (!compact) Text((subscriptions.getOrNull(active)?.displayTitle() ?: "当前接口") + " · " +
                 (if (interfaces) "${configs.size} 个接口" else "${sites.size} 个站点"),
@@ -166,15 +166,19 @@ internal fun ResourceSwitchCenter(
                         if (sub != subscriptions.getOrNull(active) && !vm.isSubscribeDisabled(sub)) { vm.switchSubscribe(sub); onDismiss() }
                     }
                 } else itemsIndexed(sites) { _, site ->
-                    LaunchedEffect(site, refresh, active) {
-                        if (site !in timings) {
-                            val result = vm.siteLatency(site)
-                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                            timings[site] = result
+                    val probeUrl = site.passiveProbeUrl()
+                    if (probeUrl != null) {
+                        LaunchedEffect(site, probeUrl, sources, active, refresh) {
+                            if (site !in timings) {
+                                val result = vm.siteLatency(probeUrl)
+                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                timings[site] = result
+                            }
                         }
                     }
+                    val latency = if (probeUrl == null) "" else timings[site] ?: "测速中"
                     ResourceRow(site.name ?: site.key.orEmpty(), site.key == current?.key,
-                        timings[site] ?: "测速中", site.icon, { editing = site }) {
+                        latency, site.icon, { editing = site }) {
                         if (site.key != current?.key) vm.switchSource(site)
                         onDismiss()
                     }

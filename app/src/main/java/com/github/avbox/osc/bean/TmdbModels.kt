@@ -53,6 +53,7 @@ data class TmdbEpisode(
     val episodeNumber: Int = 0,
     val overview: String? = null,
     val airDate: String? = null,
+    val backdrop: Boolean = false,
 )
 
 data class TmdbEpisodeRef(

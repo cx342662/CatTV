@@ -1,6 +1,5 @@
 package com.github.avbox.osc.util
 
-import com.github.avbox.osc.ui.page.libraryEndpoint
 import com.github.avbox.osc.testing.TestApplication
 import java.net.ServerSocket
 import java.net.InetAddress
@@ -44,7 +43,7 @@ class LibraryConnectionTest {
             200 to """{"TotalRecordCount":2,"Items":[{"Id":"v","Name":"Pilot","Type":"Episode"}]}""",
             200 to """{"PlaySessionId":"p","MediaSources":[{"Id":"a/b"},{"Id":"alt"}]}""",
             206 to "media") { url ->
-            val account = PersonalLibrary.login(url+"proxy","test","test",true)
+            val account = PersonalLibrary.login(url+"proxy","test","test")
             val items = PersonalLibrary.list(account,"s")
             assertTrue(items.first().folder)
             val urls = PersonalLibrary.streams(account,items.last())
@@ -60,26 +59,23 @@ class LibraryConnectionTest {
         assertTrue(calls.last().contains("Range: bytes=0-4"))
     }
 
-    @Test fun webDavAndExternalRedirect() {
+    @Test fun embyCredentialsStayAtTheOriginalServer() {
+        val credentials = listOf("Authorization:", "X-Emby-Authorization:", "X-Emby-Token:")
         val target = serve(200 to "video") { cdn ->
-            val calls = serve(207 to """<multistatus><response><href>/dav/Movies/</href></response><response><href>/dav/A%20B.mkv</href></response></multistatus>""",302 to cdn+"video") { url ->
-                val account = PersonalLibrary.login(url+"dav","demo","test",false)
-                val items = PersonalLibrary.list(account,"")
-                assertTrue(items.first().folder)
-                assertEquals("A B.mkv",items.last().title)
-                account.client(true).newCall(Request.Builder().url(items.last().path).build()).execute().use {
-                    assertEquals("video",it.body!!.string())
+            val calls = serve(302 to cdn + "video") { url ->
+                val account = LibraryAccount(url, "demo", "user", "device", "local-token")
+                val request = Request.Builder().url(url + "Videos/v/stream").build()
+                account.client(true).newCall(request).execute().use {
+                    assertEquals("video", it.body.string())
                 }
             }
-            assertTrue(calls.first().first().startsWith("PROPFIND /dav/"))
-            assertTrue(calls.all { r -> r.any { it.startsWith("Authorization: Basic ") } })
+            for (header in credentials) {
+                assertTrue(calls.single().any { it.startsWith(header, true) })
+            }
         }
-        assertFalse(target.single().any { it.startsWith("Authorization:",true) })
-    }
-
-    @Test fun mountUnderReverseProxy() {
-        assertEquals("https://host.test/proxy/dav/",libraryEndpoint("host.test",true,"","proxy",true))
-        assertEquals("https://host.test/dav/video/",libraryEndpoint("host.test",true,"","dav/video",true))
+        for (header in credentials) {
+            assertFalse(target.single().any { it.startsWith(header, true) })
+        }
     }
 
     @Test fun homeRowsAndSearchUseRealUserData() {
@@ -148,47 +144,6 @@ class LibraryConnectionTest {
         assertTrue(calls[1].first().contains("/Items/11"))
     }
 
-    @Test fun davCoverAndNfoKeepOriginalPlayableFile() {
-        val filename = "Film.2023.1080p.mkv"
-        val xml = "<multistatus>" + listOf(filename, "poster.jpg", "movie.nfo").joinToString("") {
-            "<response><href>/dav/$it</href></response>"
-        } + "</multistatus>"
-        val nfo = "<movie><title>片名</title><plot>内容</plot><year>2024</year><actor><name>演员</name></actor><uniqueid type='tmdb'>321</uniqueid></movie>"
-        val calls = serve(207 to xml, 200 to "cover", 200 to nfo, 206 to "video") { url ->
-            val account = LibraryAccount(url + "dav/", "user", "", "", "test")
-            try {
-                val bean = LibrarySources.register(account)
-                assertFalse(bean.isSearchable())
-                val source = requireNotNull(LibrarySources.spider(bean.key))
-                val cards = org.json.JSONObject(source.homeContent(false)).getJSONArray("list")
-                assertEquals(1, cards.length())
-                val card = cards.getJSONObject(0)
-                assertEquals("Film", card.getString("vod_name"))
-                assertEquals("2023", card.getString("vod_year"))
-                val cover = card.getString("vod_pic")
-                assertFalse(cover.contains(url))
-                requireNotNull(LibrarySources.call(Request.Builder().url(cover).build())).execute().use {
-                    assertEquals("cover", it.body.string())
-                }
-                val detail = org.json.JSONObject(source.detailContent(listOf(card.getString("vod_id")))).getJSONArray("list").getJSONObject(0)
-                assertEquals("片名", detail.getString("vod_name"))
-                assertEquals("内容", detail.getString("vod_content"))
-                assertEquals("演员", detail.getString("vod_actor"))
-                assertEquals(321, detail.getInt("vod_tmdb_id"))
-                val play = detail.getString("vod_play_url")
-                assertEquals(filename, play.substringBefore('$'))
-                val stream = org.json.JSONObject(source.playerContent("", play.substringAfter('$'), null)).getString("url")
-                requireNotNull(LibrarySources.call(Request.Builder().url(stream).header("Range","bytes=0-4").build())).execute().use {
-                    assertEquals("video", it.body.string())
-                }
-            } finally {
-                LibrarySources.remove(account)
-            }
-        }
-        assertEquals(listOf("/dav/", "/dav/poster.jpg", "/dav/movie.nfo", "/dav/$filename"), calls.map { it.first().split(" ")[1] })
-        assertTrue(calls.all { headers -> headers.any { it.startsWith("Authorization: Basic ") } })
-    }
-
     @Test fun nativeEmbySource() {
         AppContextHolder.install(org.robolectric.RuntimeEnvironment.getApplication())
         val series = """{"Id":"s","Type":"Series","Name":"Series"}"""
@@ -222,46 +177,6 @@ class LibraryConnectionTest {
             assertTrue(detail.contains("Film"))
             assertFalse(detail.contains("secret"))
             LibrarySources.remove(account)
-        }
-    }
-
-    @Test fun davHistoryRestoresSidecarsAndPlaybackSurvivesUnavailableMetadata() {
-        val xml = "<multistatus>" + listOf("Film.2021.mkv", "poster.png", "Film.2021.nfo").joinToString("") {
-            "<response><href>/dav/Movies/$it</href></response>"
-        } + "</multistatus>"
-        val calls = serve(207 to xml, 404 to "") { url ->
-            val account = LibraryAccount(url + "dav/", "user", "", "", "test")
-            try {
-                val bean = LibrarySources.register(account)
-                val source = requireNotNull(LibrarySources.spider(bean.key))
-                val id = android.util.Base64.encodeToString("/dav/Movies/Film.2021.mkv".toByteArray(), 11)
-                val row = org.json.JSONObject(source.detailContent(listOf(id))).getJSONArray("list").getJSONObject(0)
-                assertEquals("Film", row.getString("vod_name"))
-                assertEquals("2021", row.getString("vod_year"))
-                assertTrue(row.has("vod_pic"))
-                assertTrue(row.getString("vod_play_url").endsWith(id))
-            } finally {
-                LibrarySources.remove(account)
-            }
-        }
-        assertTrue(calls[0].first().startsWith("PROPFIND /dav/Movies/ "))
-        assertTrue(calls[1].first().startsWith("GET /dav/Movies/Film.2021.nfo "))
-    }
-
-    @Test fun nativeDavSource() {
-        fun xml(path: String) = """<multistatus xmlns="DAV:"><response><href>$path</href><propstat><prop><resourcetype>
-            ${if(path.endsWith("/")) "<collection/>" else ""}
-            </resourcetype></prop></propstat></response></multistatus>"""
-        serve(207 to xml("/dav/Films/"),207 to xml("/dav/Films/A.mp4"),200 to "ok") { url ->
-            val a = LibraryAccount(url+"dav/","u","","","pw")
-            val source = LibrarySources.spider(LibrarySources.register(a).key)!!
-            val cat = org.json.JSONObject(source.homeContent(true)).getJSONArray("class").getJSONObject(1)
-            val list = org.json.JSONObject(source.categoryContent(cat.getString("type_id"),"1",false,null))
-            val id = list.getJSONArray("list").getJSONObject(0).getString("vod_id")
-            assertTrue(source.detailContent(listOf(id)).contains("A.mp4"))
-            val link = org.json.JSONObject(source.playerContent("",id,null)).getString("url")
-            LibrarySources.call(Request.Builder().url(link).build())!!.execute().use { assertEquals(200,it.code) }
-            LibrarySources.remove(a)
         }
     }
 }

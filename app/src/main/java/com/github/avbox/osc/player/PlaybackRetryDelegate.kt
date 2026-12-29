@@ -195,7 +195,7 @@ class PlaybackRetryDelegate(private val host: Host) {
     }
 
     private fun tryDecodeFallback(): Boolean {
-        if (exoLastErrorTrackKind() == ExoPlayer.ERROR_TRACK_AUDIO) return false
+        if (exoLastErrorTrackKind() != ExoPlayer.ERROR_TRACK_VIDEO) return false
         val st = host.attemptState()
         val cfg = host.playerCfg() ?: return false
         if (st.hasAutoSwitchedDecode) return false
@@ -281,13 +281,16 @@ class PlaybackRetryDelegate(private val host: Host) {
     internal fun incompatibleDolbyVision(): Boolean =
         (host.view()?.mediaPlayer() as? MpvPlayer)?.incompatibleDolbyVision == true
 
+    private fun transport() = (host.view()?.mediaPlayer() as? ExoPlayer)?.transport()
+        ?.takeUnless { it == RetryPolicy.Transport.OTHER } ?: RetryPolicy.transport(host.attemptState().lastHttpStatus)
+
     fun retryAfterStartedError(): Boolean {
         if (dropRetryIfCastAborted("retryAfterStartedError")) return false
         // Reopening the same stream on the same output cannot restore P5 colors.
         if (incompatibleDolbyVision()) return false
         val st = host.attemptState()
         // Let autoRetry request a fresh URL, rather than replaying a rejected one.
-        if (st.isAddressError()) return false
+        if (st.isAddressError() || transport() != RetryPolicy.Transport.OTHER) return false
         if (exoLastErrorKind() == ExoPlayer.ERROR_KIND_DECODE
             && exoLastErrorTrackKind() == ExoPlayer.ERROR_TRACK_AUDIO
         ) {
@@ -309,7 +312,7 @@ class PlaybackRetryDelegate(private val host: Host) {
         val webUrl = host.webPlayUrl() ?: return false
         if (TextUtils.isEmpty(webUrl)) return false
         host.updateAttemptState { it.copy(hasRetriedAfterStart = true, hasRetriedSameUrlOnBoot = true) }
-        AppLog.i("echo-autoRetry retry after started error: " + host.webPlayUrl())
+        AppLog.i("echo-autoRetry retry after started error")
         val view = host.view()
         if (view != null && view.isPageAlive()) {
             view.runOnUi { view.toast(PlaybackController.str(R.string.player_play_error_retry)) }
@@ -350,7 +353,7 @@ class PlaybackRetryDelegate(private val host: Host) {
         val st = host.attemptState()
         if (st.hasRefreshedOnFormatError) return false
         host.updateAttemptState { it.copy(hasRefreshedOnFormatError = true, refreshKeepsProgress = true, playbackStarted = false) }
-        AppLog.i("echo-autoRetry refresh resolve on malformed manifest: " + host.webPlayUrl())
+        AppLog.i("echo-autoRetry refresh resolve on malformed manifest")
         host.stopParse()
         host.initParseLoadFound()
         if (!host.isCrossContentReuseAllowed()) host.view()?.releasePlayer()
@@ -363,11 +366,11 @@ class PlaybackRetryDelegate(private val host: Host) {
         if (!isoSessionLike(st)) return false
         if (!RetryPolicy.isHttpStatusError(exoLastErrorCodeName())) return false
         if (st.hasRefreshedOnIsoHttpError) {
-            AppLog.i("echo-iso-refresh-resolve-exhausted, try next line: " + host.webPlayUrl())
+            AppLog.i("echo-iso-refresh-resolve-exhausted, try next line")
             return tryNextLineIfEnabled()
         }
         host.updateAttemptState { it.copy(hasRefreshedOnIsoHttpError = true, refreshKeepsProgress = true, playbackStarted = false) }
-        AppLog.i("echo-iso-refresh-resolve: " + host.webPlayUrl())
+        AppLog.i("echo-iso-refresh-resolve")
         host.stopParse()
         host.initParseLoadFound()
         if (!host.isCrossContentReuseAllowed()) host.view()?.releasePlayer()
@@ -378,6 +381,8 @@ class PlaybackRetryDelegate(private val host: Host) {
     suspend fun autoRetry(): Boolean {
         if (dropRetryIfCastAborted("autoRetry")) return false
         val st = host.attemptState()
+        val failure = transport()
+        if (failure.delayMs < 0) return tryNextLineIfEnabled()
         if (st.isAddressError() && !isoSessionLike(st)) {
             val key = host.progressKey()
             val refresh = st.refreshRejectedAddress(key) ?: return tryNextLineIfEnabled()
@@ -417,7 +422,15 @@ class PlaybackRetryDelegate(private val host: Host) {
             && !host.attemptState().hasRetriedSameUrlOnBoot && !TextUtils.isEmpty(webUrl)
         ) {
             host.updateAttemptState { it.copy(hasRetriedSameUrlOnBoot = true) }
-            AppLog.i("echo-autoRetry replay same url before decode fallback: " + webUrl)
+            if (failure.delayMs > 0) {
+                val key = host.progressKey()
+                val player = host.view()?.mediaPlayer()
+                kotlinx.coroutines.delay(failure.delayMs)
+                if (key != host.progressKey() || webUrl != host.webPlayUrl() || host.view()?.isPageAlive() != true ||
+                    player !== host.view()?.mediaPlayer() || host.attemptState().switchStopPending ||
+                    !host.attemptState().hasRetriedSameUrlOnBoot) return true
+            }
+            AppLog.i("echo-autoRetry replay transport=$failure")
             host.stopParse()
             host.initParseLoadFound()
             val view = host.view()
@@ -430,7 +443,8 @@ class PlaybackRetryDelegate(private val host: Host) {
         ) {
             return tryAudioTrackFallback()
         }
-        if (exoErrorKind != ExoPlayer.ERROR_KIND_NETWORK && tryDecodeFallback()) return true
+        if (exoErrorKind == ExoPlayer.ERROR_KIND_DECODE && tryDecodeFallback()) return true
+        if (failure != RetryPolicy.Transport.OTHER) return tryNextLineIfEnabled()
         if (webUrl != null) {
             val beforeSwitch = host.attemptState()
             if (beforeSwitch.allowSwitchPlayer && !beforeSwitch.hasAutoSwitchedPlayer) {
@@ -483,34 +497,17 @@ class PlaybackRetryDelegate(private val host: Host) {
         val currentFlag = vod.playFlag
         val currentIndex = Math.max(vod.playIndex, 0)
         val currentSeries = host.currentSeries(currentFlag, currentIndex)
-        var tried = host.attemptState().triedLineFlags
         if (!currentFlag.isNullOrEmpty()) {
             host.updateAttemptState { it.withTriedLine(currentFlag) }
-            tried = tried + currentFlag
         }
-        val lineFlags = EpisodeMatcher.lineFlagsInDisplayOrder(vod)
-        val currentLineIndex = EpisodeMatcher.lineFlagIndex(lineFlags, currentFlag)
-        val startLineIndex = if (currentLineIndex >= 0) currentLineIndex + 1 else 0
-        var nextFlag: String? = null
-        var nextIndex = 0
-        for (i in startLineIndex until lineFlags.size) {
-            val flag = lineFlags[i]
-            val seriesList = seriesMap[flag]
-            if (!tried.contains(flag) && seriesList != null && seriesList.isNotEmpty()) {
-                val matched = EpisodeMatcher.retryEpisodeIndex(currentSeries, seriesList, currentIndex)
-                if (matched < 0) continue
-                nextFlag = flag
-                nextIndex = matched
-                break
-            }
-        }
+        val next = EpisodeMatcher.nextRetryLine(vod, currentSeries, host.attemptState().triedLineFlags)
         val view = host.view()
-        if (nextFlag == null) {
+        if (next == null) {
             AppLog.i("echo-autoRetry all lines exhausted")
             host.updateAttemptState { it.linesExhausted() }
             return view != null && view.onLinesExhausted()
         }
-        val flagToSwitch = nextFlag
+        val (flagToSwitch, nextIndex) = next
         val preProgressKey = host.progressKey()
         val savedProgress = if (preProgressKey.isNullOrEmpty()) 0L else host.getSavedProgress(preProgressKey)
         val preProgress = Math.max(savedProgress, if (view == null) 0L else view.currentPosition())

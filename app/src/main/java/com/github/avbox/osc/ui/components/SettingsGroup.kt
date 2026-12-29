@@ -288,6 +288,7 @@ fun SettingsSwitchRow(
     valueText: String? = null,
     enabled: Boolean = true,
     leadingIconRes: Int? = null,
+    badgeRes: Int? = null,
 ) {
     Row(
         modifier = modifier
@@ -304,6 +305,10 @@ fun SettingsSwitchRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
 
+        if (badgeRes != null) {
+            androidx.compose.foundation.Image(painterResource(badgeRes), null, Modifier.size(36.dp))
+            Spacer(Modifier.width(12.dp))
+        }
         Column(modifier = Modifier.weight(1f)) {
             RowTitle(title = title, enabled = enabled)
             if (subtitle != null) {

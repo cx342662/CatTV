@@ -1,18 +1,16 @@
 package com.github.avbox.osc.util
 
 object PlaybackLogSanitizer {
-    private val url = Regex("""https?://[^\s<>"\\]+""", RegexOption.IGNORE_CASE)
+    private val pushHeaders = Regex("""@Headers=[^@\r\n]*@?""", RegexOption.IGNORE_CASE)
+    private val url = Regex("""(?:https?|rtmps?|rtsps?|p[23]p|smb|ftp)://[^\s<>"\\]+""", RegexOption.IGNORE_CASE)
+    private val userInfo = Regex("""(?i)([a-z0-9]+://)[^/@\s]+@""")
+    private val pathSecret = Regex("""(?i)(/(?:key|auth|token|sign|session|password)/)[^/?#]+|(?<=/)[a-z0-9_+%=-]{24,}(?=[/?.#]|$)""")
     private val secret = Regex("""(?i)(["']?(?:cookie|set-cookie|authorization|proxy-authorization|[\w-]*(?:token|signature|secret|password|sign|auth|credential)[\w-]*)["']?\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\r\n,}]+)""")
 
     fun redact(value: String): String {
-        val urls = url.replace(value) { match ->
-            val text = match.value.replace(Regex("""(https?://)[^/@]+@"""), "$1[redacted]@")
-            val query = text.indexOf('?')
-            if (query < 0) text.substringBefore('#') else {
-                text.substring(0, query + 1) + text.substring(query + 1).substringBefore('#').split('&').joinToString("&") {
-                    it.substringBefore('=') + "=[redacted]"
-                }
-            }
+        val urls = url.replace(pushHeaders.replace(value, "[headers]")) { match ->
+            val text = match.value.substringBefore('?').substringBefore('#').replace(userInfo, "$1[redacted]@")
+            pathSecret.replace(text, "$1[redacted]") + if ('?' in match.value) "?[redacted]" else ""
         }
         return secret.replace(urls) { it.groupValues[1] + "[redacted]" }
     }

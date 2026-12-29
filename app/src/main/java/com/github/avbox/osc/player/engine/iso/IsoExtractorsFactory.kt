@@ -10,6 +10,7 @@ import androidx.media3.extractor.ts.TsPayloadReader
 
 class IsoExtractorsFactory(
     private val readerFactory: TsPayloadReader.Factory = DEFAULT_READER_FACTORY,
+    private val standaloneBdav: Boolean = false,
 ) : ExtractorsFactory {
 
     override fun createExtractors(): Array<Extractor> = arrayOf(newExtractor(null))
@@ -19,7 +20,12 @@ class IsoExtractorsFactory(
         responseHeaders: Map<String, List<String>>,
     ): Array<Extractor> = arrayOf(newExtractor(uri.toString()))
 
-    private fun newExtractor(contentKey: String?): Extractor = PrimaryVideoExtractor(
+    private fun newExtractor(contentKey: String?): Extractor {
+        val extractor = primaryVideoExtractor(contentKey)
+        return if (standaloneBdav) BdavSeekExtractor(extractor) else extractor
+    }
+
+    private fun primaryVideoExtractor(contentKey: String?): Extractor = PrimaryVideoExtractor(
         TsExtractor(
             TsExtractor.MODE_MULTI_PMT,
             0,

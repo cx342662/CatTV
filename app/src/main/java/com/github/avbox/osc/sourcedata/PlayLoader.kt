@@ -262,6 +262,12 @@ class PlayLoader(
         }
     }
 
+    fun cancelPreload() {
+        preloadRequestSeq.incrementAndGet()
+        preloadChain.cancel()
+        preloadChain = SupervisorJob(rootJob)
+    }
+
     fun cancelPlayRequest() {
         playRequestSeq.incrementAndGet()
         playChain.cancel()

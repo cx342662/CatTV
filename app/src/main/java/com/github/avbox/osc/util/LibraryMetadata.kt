@@ -12,7 +12,6 @@ internal data class LibraryMetadata(
     val episode: Int? = null,
     val tmdbId: Int? = null,
     val mediaType: String = "",
-    val quality: String = "",
 ) {
     val episodeLabel: String
         get() = buildString {

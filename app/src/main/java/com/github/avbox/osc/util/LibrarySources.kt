@@ -26,7 +26,7 @@ internal object LibrarySources {
             tickets.values.removeAll { it.owner === owner }
         }
     }
-    fun key(a: LibraryAccount) = PREFIX + UUID.nameUUIDFromBytes(JSONArray(listOf(a.base,a.name,a.emby)).toString().toByteArray()).toString()
+    fun key(a: LibraryAccount) = PREFIX + UUID.nameUUIDFromBytes(JSONArray(listOf(a.base,a.name,true)).toString().toByteArray()).toString()
     fun privateKey(key: String?) = key?.startsWith(PREFIX) == true
 
     fun register(account: LibraryAccount, root: List<LibraryItem>? = null): SourceBean {
@@ -71,8 +71,8 @@ internal class LibrarySpider(private val account: LibraryAccount, key: String, r
     val bean = SourceBean().apply {
         this.key = key
         val label = account.note.ifBlank { account.base.toHttpUrl().host }
-        name = if (account.emby && !label.contains("Emby", true)) "Emby · $label" else label
-        searchable = if (account.emby) 1 else 0
+        name = if (!label.contains("Emby", true)) "Emby · $label" else label
+        searchable = 1
         type = 3
         api = "csp_CatTVLibrary"
         playerType = 2
@@ -85,33 +85,25 @@ internal class LibrarySpider(private val account: LibraryAccount, key: String, r
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String,LibraryItem>?) = size > 3000
     }
     private fun id(item: LibraryItem): String {
-        val raw = if (account.emby) item.mediaId else item.path.toHttpUrl().encodedPath
-        val code = android.util.Base64.encodeToString(raw.toByteArray(),11)
+        val code = android.util.Base64.encodeToString(item.mediaId.toByteArray(),11)
         synchronized(items) { items[code] = item }
         return code
     }
     private fun resolve(code: String): LibraryItem {
         synchronized(items) { items[code]?.let { return it } }
         val raw = android.util.Base64.decode(code,11).decodeToString()
-        if (account.emby) return PersonalLibrary.item(account,raw)
-        val base = account.base.toHttpUrl()
-        val path = base.newBuilder().encodedPath(raw).build()
-        require(path.encodedPath.startsWith(base.encodedPath) && path.encodedPath == raw)
-        val file = LibraryItem(path.pathSegments.last { it.isNotBlank() }, path.toString(), raw.endsWith("/"))
-        return CloudMedia.identify(file, account.base)
+        return PersonalLibrary.item(account,raw)
     }
     private fun card(item: LibraryItem) = JSONObject().apply {
         val meta = item.metadata
         put("vod_id", id(item))
         put("vod_name", meta.title.ifBlank { item.title })
         if (item.folder && item.kind !in listOf("Season", "Series")) put("vod_tag", "folder")
-        val poster = if (account.emby) {
-            account.base.toHttpUrl().newBuilder().addPathSegment("Items").addPathSegment(item.poster ?: item.mediaId)
-                .addPathSegment("Images").addPathSegment("Primary").addQueryParameter("MaxWidth", "600").build().toString()
-        } else item.poster
-        if (poster != null) put("vod_pic", LibrarySources.ticket(this@LibrarySpider, poster, "cover.jpg"))
+        val poster = account.base.toHttpUrl().newBuilder().addPathSegment("Items").addPathSegment(item.poster ?: item.mediaId)
+            .addPathSegment("Images").addPathSegment("Primary").addQueryParameter("MaxWidth", "600").build().toString()
+        put("vod_pic", LibrarySources.ticket(this@LibrarySpider, poster, "cover.jpg"))
         put("vod_year", item.year)
-        put("vod_remarks", listOf(meta.episodeLabel, item.rating?.toString() ?: item.year, meta.quality)
+        put("vod_remarks", listOf(meta.episodeLabel, item.rating?.toString() ?: item.year)
             .filter(String::isNotBlank).joinToString(" · "))
         put("vod_content", item.overview)
         if (meta.original.isNotBlank()) put("vod_en", meta.original)
@@ -134,13 +126,12 @@ internal class LibrarySpider(private val account: LibraryAccount, key: String, r
         fun category(key: String,title: String) {
             categories.put(JSONObject().put("type_id",key).put("type_name",title))
         }
-        val rec = if (account.emby) {
-            category("@recent", AppContextHolder.context()!!.getString(com.github.avbox.osc.R.string.library_latest))
-            category("@resume", AppContextHolder.context()!!.getString(com.github.avbox.osc.R.string.emby_resume))
-            category("@favorites", AppContextHolder.context()!!.getString(com.github.avbox.osc.R.string.emby_hearts))
-            runCatching { PersonalLibrary.page(account,Shelf.RECENT,limit=16).items }.getOrDefault(emptyList())
-        } else root.filterNot { it.folder }
-        category("@root", if (account.emby) "Emby" else "WebDAV")
+        val context = requireNotNull(AppContextHolder.context())
+        category("@recent", context.getString(com.github.avbox.osc.R.string.library_latest))
+        category("@resume", context.getString(com.github.avbox.osc.R.string.emby_resume))
+        category("@favorites", context.getString(com.github.avbox.osc.R.string.emby_hearts))
+        val rec = runCatching { PersonalLibrary.page(account,Shelf.RECENT,limit=16).items }.getOrDefault(emptyList())
+        category("@root", "Emby")
         root.filter { it.folder }.forEach { category(id(it),it.title) }
         return list(rec.ifEmpty { root }.take(20)).put("class",categories).toString()
     }
@@ -148,9 +139,8 @@ internal class LibrarySpider(private val account: LibraryAccount, key: String, r
     override fun categoryContent(tid: String?, pg: String, filter: Boolean, extend: HashMap<String,String>?): String {
         val page = pg.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val offset = (page-1)*48
-        if (!account.emby || tid == "@root") {
-            val path = if (tid == "@root") "" else resolve(requireNotNull(tid)).path
-            val all = PersonalLibrary.list(account,path)
+        if (tid == "@root") {
+            val all = PersonalLibrary.list(account,"")
             return list(all.drop(offset).take(48),page,all.size > offset+48).toString()
         }
         val kind = when (tid) {
@@ -168,7 +158,7 @@ internal class LibrarySpider(private val account: LibraryAccount, key: String, r
 
     override fun searchContent(key: String?, quick: Boolean, pg: String?): String {
         val query = key.orEmpty().trim()
-        if (!account.emby || query.isBlank()) return list(emptyList()).toString()
+        if (query.isBlank()) return list(emptyList()).toString()
         val page = pg?.toIntOrNull()?.coerceIn(1, Int.MAX_VALUE / 48) ?: 1
         val result = PersonalLibrary.page(account, Shelf.SEARCH, query = query, start = (page - 1) * 48)
         return list(result.items, page, result.next != null).toString()
@@ -177,17 +167,11 @@ internal class LibrarySpider(private val account: LibraryAccount, key: String, r
     override fun detailContent(ids: List<String>?): String {
         val code = requireNotNull(ids?.firstOrNull())
         val cached = synchronized(items) { items[code] }
-        val item = when {
-            account.emby && cached != null ->
-                runCatching { PersonalLibrary.item(account, cached.mediaId) }.getOrDefault(cached)
-            cached != null -> cached
-            account.emby -> resolve(code)
-            else -> CloudMedia.restore(account, resolve(code))
-        }
+        val item = if (cached == null) resolve(code) else
+            runCatching { PersonalLibrary.item(account, cached.mediaId) }.getOrDefault(cached)
         val episodes = if (item.folder) PersonalLibrary.episodes(account,item) else listOf(item)
-        val detail = card(if (account.emby) item else CloudMedia.detail(account, item))
-        val label = if (account.emby) "Emby" else "WebDAV"
-        detail.put("vod_play_from",label)
+        val detail = card(item)
+        detail.put("vod_play_from","Emby")
         detail.put("vod_play_url",episodes.joinToString("#") {
             it.title.replace('#','＃').replace('$','＄') + "$" + id(it)
         })
@@ -197,7 +181,6 @@ internal class LibrarySpider(private val account: LibraryAccount, key: String, r
         val item = resolve(id)
         require(!item.folder)
         val url = PersonalLibrary.streams(account,item).first()
-        val suffix = if (account.emby) "stream" else "video." + item.title.substringAfterLast('.',"mp4").filter { it.isLetterOrDigit() }
-        return JSONObject().put("parse",0).put("url",LibrarySources.ticket(this,url,suffix)).toString()
+        return JSONObject().put("parse",0).put("url",LibrarySources.ticket(this,url,"stream")).toString()
     }
 }

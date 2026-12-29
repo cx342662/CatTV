@@ -37,6 +37,7 @@ import com.github.avbox.osc.player.PlaybackService
 import com.github.avbox.osc.player.controller.ComposeLiveController
 import com.github.avbox.osc.player.engine.MediaSources
 import com.github.avbox.osc.player.core.PlayState
+import com.github.avbox.osc.player.core.RetryPolicy
 import com.github.avbox.osc.ui.components.SheetHostScaffold
 import com.github.avbox.osc.ui.settings.LiveSettingsState
 import com.github.avbox.osc.ui.theme.AVBoxTheme
@@ -77,6 +78,8 @@ class LivePlayActivity : BaseActivity() {
     private val handler = Handler(Looper.getMainLooper())
     @Volatile
     private var sourceSwitchJob: Job? = null
+    private var liveRetries = 0
+    private val liveCycle = RetryPolicy.LiveCycle()
     private val livePlayerManager = LivePlayerManager()
     private var exitingLivePlay = false
     private var enteringPictureInPicture = false
@@ -253,6 +256,7 @@ class LivePlayActivity : BaseActivity() {
         super.onPause()
         // Keep the live stream running while Android displays the system PiP window.
         if (!exitingLivePlay && !isInPictureInPictureMode && !enteringPictureInPicture) {
+            cancelSourceSwitchCountdown()
             kernelView?.pause()
         }
     }
@@ -332,6 +336,7 @@ class LivePlayActivity : BaseActivity() {
     }
 
     override fun onDestroy() {
+        cancelSourceSwitchCountdown()
         super.onDestroy()
         overlay.hideSwitchChannelSnapshot()
         releaseLivePlayback()
@@ -446,15 +451,31 @@ class LivePlayActivity : BaseActivity() {
 
     private fun handleAutoSourceSwitch(state: PlayState) {
         cancelSourceSwitchCountdown()
+        val current = vm.state.value
+        val catchup = current.timeshift.isBackState || current.timeshift.isShiyi || current.epg.lookBackIndex >= 0
+        if (catchup || exitingLivePlay) {
+            if (state == PlayState.PLAYING) overlay.onPlaybackStarted()
+            return
+        }
         when (state) {
             PlayState.IDLE, PlayState.PAUSED -> {}
             PlayState.PREPARED, PlayState.BUFFERED, PlayState.PLAYING -> {
                 overlay.onPlaybackStarted()
-                vm.resetSourceSwitchAttempts()
+                sourceSwitchJob = lifecycleScope.launch {
+                    delay(15_000L)
+                    if (kernelView?.isPlaying == true) {
+                        liveCycle.reset()
+                        liveRetries = 0
+                        vm.resetSourceSwitchAttempts()
+                    }
+                }
             }
             PlayState.ERROR, PlayState.COMPLETED -> {
                 overlay.hideSwitchChannelSnapshot()
-                startSourceSwitchCountdown(CONNECT_TIMEOUT_SWITCH_DELAY)
+                val reason = (kernelView?.mediaPlayer as? com.github.avbox.osc.player.ExoPlayer)?.transport()
+                    ?: RetryPolicy.Transport.OTHER
+                val wait = RetryPolicy.liveDelay(liveRetries, reason)
+                if (wait != null) reconnectLive(wait) else startSourceSwitchCountdown(CONNECT_TIMEOUT_SWITCH_DELAY)
             }
             PlayState.PREPARING, PlayState.BUFFERING -> {
                 startSourceSwitchCountdown((KV.get(KVKeys.LIVE_CONNECT_TIMEOUT, 1) + 1) * 5000L)
@@ -513,9 +534,33 @@ class LivePlayActivity : BaseActivity() {
         vm.setLandscapeNow(landNow)
     }
 
-    private fun playChannel(channelGroupIndex: Int, liveChannelIndex: Int, changeSource: Boolean): Boolean {
+    private fun reconnectLive(wait: Long) {
+        val channel = currentLiveChannelItem ?: return
+        val index = vm.currentSourceIndex()
+        sourceSwitchJob = lifecycleScope.launch {
+            delay(wait)
+            val network = getSystemService(android.net.ConnectivityManager::class.java)
+            var remaining = 8
+            while (network != null && network.activeNetwork == null && remaining-- > 0) delay(1000L)
+            val state = vm.state.value
+            if (exitingLivePlay || currentLiveChannelItem !== channel || vm.currentSourceIndex() != index ||
+                state.timeshift.isBackState || state.timeshift.isShiyi || state.epg.lookBackIndex >= 0 ||
+                kernelView?.isPlaying != false) return@launch
+            liveRetries++
+            AppLog.i("echo-live-reconnect attempt=$liveRetries")
+            playChannel(currentChannelGroupIndex, currentLiveChannelIndex, true, reconnect = true)
+        }
+    }
+
+    private fun playChannel(
+        channelGroupIndex: Int,
+        liveChannelIndex: Int,
+        changeSource: Boolean,
+        reconnect: Boolean = false,
+        automatic: Boolean = reconnect,
+    ): Boolean {
         if ((channelGroupIndex == currentChannelGroupIndex && liveChannelIndex == currentLiveChannelIndex && !changeSource)
-            || (changeSource && currentLiveChannelItem?.sourceNum == 1)
+            || (changeSource && !reconnect && currentLiveChannelItem?.sourceNum == 1)
         ) {
             return true
         }
@@ -523,6 +568,12 @@ class LivePlayActivity : BaseActivity() {
         if (groupChannels == null || groupChannels.isEmpty() || liveChannelIndex < 0 || liveChannelIndex >= groupChannels.size) {
             return false
         }
+        cancelSourceSwitchCountdown()
+        if (!automatic) {
+            liveCycle.reset()
+            vm.resetSourceSwitchAttempts()
+        }
+        if (!reconnect) liveRetries = 0
         val showPreviousFrame = currentLiveChannelItem != null && kernelView?.isPlaying == true
         val previousLivePlayerType = livePlayerManager.livePlayerType
         if (!changeSource) {
@@ -571,7 +622,7 @@ class LivePlayActivity : BaseActivity() {
             }
             overlay.showResolutionAfterChannelSwitch()
         }
-        catchupController.loadEpgAfterChannelStarted()
+        if (!reconnect) catchupController.loadEpgAfterChannelStarted()
         return true
     }
 
@@ -599,18 +650,24 @@ class LivePlayActivity : BaseActivity() {
         val num = item.sourceNum
         val next = if (num > 0) (vm.currentSourceIndex() + 1) % num else vm.currentSourceIndex() + 1
         vm.updateSourceIndex(next)
-        playChannel(currentChannelGroupIndex, currentLiveChannelIndex, true)
+        playChannel(currentChannelGroupIndex, currentLiveChannelIndex, true, automatic = true)
     }
 
     private fun startSourceSwitchCountdown(delayMs: Long) {
         sourceSwitchJob?.cancel()
         sourceSwitchJob = lifecycleScope.launch {
             delay(delayMs)
+            val count = currentLiveChannelItem?.sourceNum ?: return@launch
+            if (!liveCycle.allowSwitch(currentChannelGroupIndex, currentLiveChannelIndex, vm.currentSourceIndex())) {
+                AppLog.i("echo-live-reconnect: no new route")
+                Toast.makeText(this@LivePlayActivity, getString(R.string.player_error_play), Toast.LENGTH_SHORT).show()
+                return@launch
+            }
             val attempts = vm.bumpSourceSwitchAttempts()
-            if (currentLiveChannelItem?.sourceNum == attempts) {
+            if (attempts >= count) {
                 vm.resetSourceSwitchAttempts()
                 val next = nextChannel(if (LiveSettingsState.config.channelReverse) -1 else 1)
-                playChannel(next[0], next[1], false)
+                playChannel(next[0], next[1], false, automatic = true)
             } else {
                 playNextSource()
             }

@@ -23,7 +23,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.util.Collections
-import java.util.HashMap
 import java.util.concurrent.CountDownLatch
 
 class OkHttpDataSource private constructor(
@@ -68,6 +67,7 @@ class OkHttpDataSource private constructor(
     private var opened = false
     private var bytesToRead = 0L
     private var bytesRead = 0L
+    private var awaitingFirstByte = -1L
 
     fun setContentTypePredicate(contentTypePredicate: Predicate<String>?) {
         this.contentTypePredicate = contentTypePredicate
@@ -99,13 +99,16 @@ class OkHttpDataSource private constructor(
         transferInitializing(dataSpec)
 
         val request = makeRequest(dataSpec)
-        com.github.avbox.osc.util.AppLog.i("echo-player-http-request: ${request.method} host=${request.url.host}")
+        val openMs = android.os.SystemClock.elapsedRealtime()
         val response: Response
         val responseBody: okhttp3.ResponseBody
         val call = com.github.avbox.osc.util.LibrarySources.call(request) ?: callFactory.newCall(request)
         try {
             response = executeCall(call)
             this.response = response
+            val path = request.url.encodedPath
+            awaitingFirstByte = if (dataSpec.position == 0L && !path.endsWith(".ts", true) &&
+                !path.endsWith(".m4s", true)) openMs else -1L
             responseBody = response.body
             responseByteStream = responseBody.byteStream()
         } catch (e: IOException) {
@@ -116,8 +119,11 @@ class OkHttpDataSource private constructor(
             )
         }
 
-        com.github.avbox.osc.util.AppLog.i("echo-player-http-response: host=${response.request.url.host} status=${response.code} type=${response.header("Content-Type")} length=${responseBody.contentLength()} redirected=${response.priorResponse != null}")
         val responseCode = response.code
+        if (awaitingFirstByte >= 0 || responseCode !in 200..299) {
+            val headersMs = response.receivedResponseAtMillis - response.sentRequestAtMillis
+            com.github.avbox.osc.util.AppLog.i("echo-http: status=$responseCode headersMs=$headersMs redirected=${response.priorResponse != null}")
+        }
         if (!response.isSuccessful) {
             if (responseCode == 416) {
                 val documentSize = HttpUtil.getDocumentSize(response.headers["Content-Range"])
@@ -129,7 +135,7 @@ class OkHttpDataSource private constructor(
             }
 
             val errorResponseBody: ByteArray = try {
-                Util.toByteArray(requireNotNull(responseByteStream))
+                response.peekBody(65536L).bytes()
             } catch (e: IOException) {
                 Util.EMPTY_BYTE_ARRAY
             }
@@ -150,7 +156,21 @@ class OkHttpDataSource private constructor(
         val mediaType: MediaType? = responseBody.contentType()
         val contentType = mediaType?.toString() ?: ""
         val predicate = contentTypePredicate
-        if (predicate != null && !predicate.apply(contentType)) {
+        val suspicious = mediaType?.type in setOf("text", "image", "font") ||
+            mediaType?.subtype in setOf("json", "javascript") || (mediaType == null && dataSpec.position == 0L)
+        val invalid = try {
+            if (suspicious && dataSpec.position == 0L && request.method == "GET") {
+                val source = responseBody.source()
+                if (source.request(1L)) {
+                    val prefix = source.buffer.snapshot(minOf(256L, source.buffer.size).toInt()).toByteArray()
+                    com.github.avbox.osc.util.parser.MediaCandidate.evidence(responseCode, contentType, prefix) == false
+                } else false
+            } else false
+        } catch (e: IOException) {
+            closeConnectionQuietly()
+            throw HttpDataSource.HttpDataSourceException.createForIOException(e, dataSpec, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
+        }
+        if (invalid || predicate != null && !predicate.apply(contentType)) {
             closeConnectionQuietly()
             throw HttpDataSource.InvalidContentTypeException(contentType, dataSpec)
         }
@@ -214,7 +234,7 @@ class OkHttpDataSource private constructor(
             builder.cacheControl(cacheControl)
         }
 
-        val headers = HashMap<String, String>()
+        val headers = java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER)
         defaultRequestProperties?.snapshot?.let { headers.putAll(it) }
         headers.putAll(requestProperties.snapshot)
         headers.putAll(dataSpec.httpRequestHeaders)
@@ -222,12 +242,12 @@ class OkHttpDataSource private constructor(
             builder.header(key, value)
         }
 
-        HttpUtil.buildRangeRequestHeader(position, length)?.let { builder.addHeader("Range", it) }
-        if (userAgent != null) {
-            builder.addHeader("User-Agent", userAgent)
+        HttpUtil.buildRangeRequestHeader(position, length)?.let { builder.header("Range", it) }
+        if (userAgent != null && !headers.containsKey("User-Agent")) {
+            builder.header("User-Agent", userAgent)
         }
         if (!dataSpec.isFlagSet(DataSpec.FLAG_ALLOW_GZIP)) {
-            builder.addHeader("Accept-Encoding", "identity")
+            builder.header("Accept-Encoding", "identity")
         }
 
         val httpBody: ByteArray? = dataSpec.httpBody
@@ -267,6 +287,7 @@ class OkHttpDataSource private constructor(
             }
         }
         if (interrupted) {
+            responseHolder[0]?.close()
             throw InterruptedIOException()
         }
         errorHolder[0]?.let { throw it }
@@ -326,6 +347,11 @@ class OkHttpDataSource private constructor(
             return C.RESULT_END_OF_INPUT
         }
 
+        if (awaitingFirstByte >= 0 && read > 0) {
+            val latency = android.os.SystemClock.elapsedRealtime() - awaitingFirstByte
+            com.github.avbox.osc.util.AppLog.i("echo-http firstReadMs=$latency")
+            awaitingFirstByte = -1L
+        }
         bytesRead += read
         bytesTransferred(read)
         return read

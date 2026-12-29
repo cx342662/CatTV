@@ -100,6 +100,8 @@ class App : Application() {
                     AppLog.i("echo-process-exit process=${it.processName} reason=${it.reason} status=${it.status} pssKb=${it.pss} time=${it.timestamp}")
                 }
             }
+            // Remove only the old in-app copy. Never open the original document.
+            runCatching { noBackupFilesDir.resolve("lx-music.json").delete() }
             KV.migrateRatingKey()
             FileUtils.ensureNoMediaMarker()
             Probe.trace("boot:cleanPlayerCache") { FileUtils.cleanPlayerCache() }
@@ -148,6 +150,13 @@ class App : Application() {
                 .penaltyLog()
                 .build()
         )
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            com.github.avbox.osc.util.PlaybackPressure.trim()
+        }
     }
 
     override fun onTerminate() {

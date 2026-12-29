@@ -91,7 +91,7 @@ data class VodInfo(
                 pic = video.pic,
                 lang = video.lang,
                 area = video.area,
-                year = video.year,
+                year = premiereYear(video.note) ?: video.year,
                 state = video.state,
                 note = video.note,
                 doubanScore = video.doubanScore,

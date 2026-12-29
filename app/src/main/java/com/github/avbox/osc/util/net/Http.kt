@@ -56,6 +56,15 @@ object Http {
         }
     }
 
+    internal suspend fun playlist(url: String, headers: Map<String, String>?): Pair<String, String> {
+        val request = HttpRequest(url).apply { headers(headers.orEmpty()) }.build()
+        return executeChecked(request, client(), retry = false) { response ->
+            val source = response.body.source()
+            require(response.isSuccessful && !source.request(2_000_001))
+            response.request.url.toString() to source.readUtf8().removePrefix("\uFEFF")
+        }
+    }
+
     suspend fun once(url: String, init: HttpRequest.() -> Unit = {}): String {
         return executeChecked(HttpRequest(url).apply(init).build(), client(), retry = false) { it.body.string() }
     }

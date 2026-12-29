@@ -46,6 +46,12 @@ import java.util.HashMap
 import java.util.LinkedHashMap
 import java.util.Locale
 
+// Old installs can point HOME_API at a settings or login site. Leave such sites in the picker.
+internal fun automaticHome(sites: Collection<SourceBean>, savedKey: String?): SourceBean? {
+    val candidates = sites.filterNot { it.manualOnly || it.isHidden() || it.key.isNullOrBlank() }
+    return candidates.firstOrNull { it.key == savedKey } ?: candidates.firstOrNull()
+}
+
 class ApiConfig private constructor() {
     @Volatile
     private var sourceBeanList: LinkedHashMap<String?, SourceBean>
@@ -250,17 +256,7 @@ class ApiConfig private constructor() {
             siteMap[sb.key] = sb
         }
         sourceBeanList = siteMap
-        val firstSite = firstVisibleSite(sites)
-        if (sourceBeanList.size > 0) {
-            val home = KV.get(KVKeys.HOME_API + ":" + KV.get(KVKeys.API_URL, ""), KV.get(KVKeys.HOME_API, ""))
-            val sh = getSource(home)
-            if (sh == null) {
-                assert(firstSite != null)
-                setSourceBean(requireNotNull(firstSite) { "first site missing" })
-            } else {
-                setSourceBean(sh)
-            }
-        }
+        restoreAutomaticHome(apiUrl)
         vipParseFlags = DefaultConfig.safeJsonStringList(infoJson, "flags")
         val parses = ArrayList<ParseBean>()
         val parsedParses = ConfigApplier.parseParseBeans(infoJson)
@@ -835,21 +831,30 @@ class ApiConfig private constructor() {
     fun editSite(site: SourceBean, label: String?): Boolean {
         val id = site.key ?: return false
         if (sourceBeanList[id] !== site) return false
-        val replacement = switchSourceBeanList().firstOrNull { it.key != id && !it.isHidden() }
-        if (label == null && replacement == null) return false
+        val remaining = switchSourceBeanList().filter { it.key != id && !it.isHidden() }
+        if (label == null && remaining.isEmpty()) return false
         val key = siteEditKey(KV.get(KVKeys.API_URL, ""), id)
         if (!KV.put(key, if (label == null) "deleted" else "name:" + label.trim())) return false
         if (label == null) {
-            if (homeSource?.key == id) setSourceBean(requireNotNull(replacement))
+            if (homeSource?.key == id) {
+                val replacement = automaticHome(remaining, KV.get(KVKeys.HOME_API + ":" + KV.get(KVKeys.API_URL, ""), ""))
+                if (replacement == null) homeSource = null else setSourceBean(replacement)
+            }
             sourceBeanList = LinkedHashMap(sourceBeanList).apply { remove(id) }
             searchSourceBeanList = ArrayList()
         } else site.name = label.trim()
         return true
     }
 
+    internal fun restoreAutomaticHome(apiUrl: String = KV.get(KVKeys.API_URL, "")) {
+        val saved = KV.get(KVKeys.HOME_API + ":" + apiUrl, KV.get(KVKeys.HOME_API, ""))
+        val home = automaticHome(sourceBeanList.values, saved)
+        if (home == null) homeSource = null else setSourceBean(home)
+    }
+
     fun setSourceBean(sourceBean: SourceBean) {
         this.homeSource = sourceBean
-        if (com.github.avbox.osc.util.LibrarySources.privateKey(sourceBean.key)) return
+        if (sourceBean.manualOnly || com.github.avbox.osc.util.LibrarySources.privateKey(sourceBean.key)) return
         KV.put(KVKeys.HOME_API, sourceBean.key)
         KV.put(KVKeys.HOME_API + ":" + KV.get(KVKeys.API_URL, ""), sourceBean.key)
     }
@@ -890,7 +895,7 @@ class ApiConfig private constructor() {
             AppLog.i("echo-第一次getSearchSourceBeanList")
             val list = ArrayList<SourceBean>()
             for (bean in sourceBeanList.values) {
-                if (bean.isSearchable()) {
+                if (bean.canSearchInBackground()) {
                     list.add(bean)
                 }
             }

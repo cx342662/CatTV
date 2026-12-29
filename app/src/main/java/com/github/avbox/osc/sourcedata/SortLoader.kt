@@ -5,9 +5,11 @@ import com.github.avbox.osc.api.ApiConfig
 import com.github.avbox.osc.bean.AbsSortXml
 import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.SourceBean
+import com.github.avbox.osc.bean.SourceInteraction
 import com.github.avbox.osc.player.thirdparty.RemoteTVBox
 import com.github.avbox.osc.util.BoundedCall
 import com.github.avbox.osc.util.AppLog
+import com.github.avbox.osc.util.isMusicSite
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +24,12 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+internal fun shouldFetchHomeRecommendations(site: SourceBean, result: AbsSortXml): Boolean {
+    if (site.manualOnly || site.configurationCenter || !result.videoList.isNullOrEmpty()) return false
+    val classes = result.classes ?: return !SourceInteraction.requiresSelection(site)
+    return classes.sortList.isNullOrEmpty() && isMusicSite(site)
+}
 
 class SortLoader(
     private val gson: Gson,
@@ -87,7 +95,7 @@ class SortLoader(
     }
 
     private fun shouldBypassSortCache(sourceKey: String?, sourceBean: SourceBean?): Boolean {
-        return com.github.avbox.osc.util.LibrarySources.privateKey(sourceKey) ||
+        return sourceBean?.manualOnly == true || com.github.avbox.osc.util.LibrarySources.privateKey(sourceKey) ||
             (SourceHelper.isHomeSource(sourceKey) && SourceHelper.isDoubanSource(sourceBean))
     }
 
@@ -158,22 +166,15 @@ class SortLoader(
             postSortFailure(sourceKey)
             return
         }
-        val absVideoList = withContext(Dispatchers.IO) { resultParser.json(null, sortJson, sourceBean.key)?.movie?.videoList }
-        if (!withRec) {
-            postSortResult(sourceKey, sortXml)
-            cacheSort(sourceKey, sortXml)
-        } else if (absVideoList != null && absVideoList.size > 0) {
-            sortXml.videoList = absVideoList
-            postSortResult(sourceKey, sortXml)
-            cacheSort(sourceKey, sortXml)
-        } else if (sortXml.classes != null) {
-            postSortResult(sourceKey, sortXml)
-            cacheSort(sourceKey, sortXml)
-        } else {
-            sortXml.videoList = listLoader.homeRecList(sourceBean, null)
-            postSortResult(sourceKey, sortXml)
-            cacheSort(sourceKey, sortXml)
+        if (withRec) {
+            val videos = withContext(Dispatchers.IO) { resultParser.json(null, sortJson, sourceBean.key)?.movie?.videoList }
+            if (!videos.isNullOrEmpty()) sortXml.videoList = videos
+            if (shouldFetchHomeRecommendations(sourceBean, sortXml)) {
+                sortXml.videoList = listLoader.homeRecList(sourceBean, null)
+            }
         }
+        postSortResult(sourceKey, sortXml)
+        cacheSort(sourceKey, sortXml)
     }
 
     private suspend fun sortFromApi(sourceKey: String, sourceBean: SourceBean, withRec: Boolean) {

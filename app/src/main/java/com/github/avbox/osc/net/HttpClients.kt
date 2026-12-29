@@ -9,7 +9,6 @@ import com.github.avbox.osc.util.KV
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.Probe
 import com.github.avbox.osc.util.RegexUtils
-import com.github.avbox.osc.util.SSL.SSLSocketFactoryCompat
 import com.github.avbox.osc.util.VodImages
 import com.google.gson.JsonArray
 import com.google.gson.JsonParser
@@ -17,15 +16,12 @@ import com.google.gson.JsonParser
 import java.io.File
 import java.net.InetAddress
 import java.net.UnknownHostException
-import java.security.cert.CertificateException
 import java.util.Arrays
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 import java.util.concurrent.TimeUnit
 
-import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.X509TrustManager
 
 import okhttp3.Cache
 import okhttp3.Dns
@@ -82,17 +78,30 @@ object HttpClients {
         val base = defaultClient
         val builder = if (base != null) base.newBuilder() else OkHttpClient.Builder()
 
+        builder.eventListenerFactory {
+            object : okhttp3.EventListener() {
+                private var start = -1L
+                override fun connectStart(call: okhttp3.Call, inetSocketAddress: java.net.InetSocketAddress, proxy: java.net.Proxy) {
+                    start = android.os.SystemClock.elapsedRealtime()
+                }
+
+                override fun connectionAcquired(call: okhttp3.Call, connection: okhttp3.Connection) {
+                    if (start < 0) return
+                    val elapsed = android.os.SystemClock.elapsedRealtime() - start
+                    AppLog.i("echo-http connectMs=$elapsed protocol=${connection.protocol()}")
+                    start = -1L
+                }
+            }
+        }
+        builder.connectTimeout(10, TimeUnit.SECONDS)
+        builder.readTimeout(18, TimeUnit.SECONDS)
         builder.retryOnConnectionFailure(true)
         builder.followRedirects(true)
         builder.followSslRedirects(true)
+        if (base == null) builder.addNetworkInterceptor(com.github.avbox.osc.util.RedirectHeaders)
         builder.proxySelector(proxySelector())
         builder.proxyAuthenticator(proxyAuthenticator())
 
-        try {
-            setOkHttpSsl(builder)
-        } catch (th: Throwable) {
-            AppLog.e("HttpClients", th)
-        }
 
         builder.dns(CustomDns())
         ItvClient = Probe.call("boot:httpItvClient") { builder.build() }
@@ -259,11 +268,6 @@ object HttpClients {
                 val builder = OkHttpClient.Builder()
                 builder.proxySelector(proxySelector())
                 builder.proxyAuthenticator(proxyAuthenticator())
-                try {
-                    setOkHttpSsl(builder)
-                } catch (th: Throwable) {
-                    AppLog.e("HttpClients", th)
-                }
                 Probe.step("httpDohCache") {
                     builder.cache(Cache(File(requireNotNull(AppContextHolder.context()) { "app context not initialized" }.cacheDir.absolutePath, "dohcache"), 100L * 1024 * 1024))
                 }
@@ -377,14 +381,10 @@ object HttpClients {
             builder.dns(CustomDns())
             builder.proxySelector(proxySelector())
             builder.proxyAuthenticator(proxyAuthenticator())
+            builder.addNetworkInterceptor(com.github.avbox.osc.util.RedirectHeaders)
             builder.readTimeout(DEFAULT_MILLISECONDS, TimeUnit.MILLISECONDS)
             builder.writeTimeout(DEFAULT_MILLISECONDS, TimeUnit.MILLISECONDS)
             builder.connectTimeout(DEFAULT_MILLISECONDS, TimeUnit.MILLISECONDS)
-            try {
-                setOkHttpSsl(builder)
-            } catch (th: Throwable) {
-                AppLog.e("HttpClients", th)
-            }
         }
 
         val okHttpClient = builder.build()
@@ -397,31 +397,6 @@ object HttpClients {
         noRedirectClient = builder.build()
 
         Probe.step("httpExoClient") { initExoOkHttpClient() }
-    }
-
-    @Synchronized
-    private fun setOkHttpSsl(builder: OkHttpClient.Builder) {
-        try {
-            val trustAllCert: X509TrustManager =
-                    object : X509TrustManager {
-                        @Throws(CertificateException::class)
-                        override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {
-                        }
-
-                        @Throws(CertificateException::class)
-                        override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) {
-                        }
-
-                        override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> {
-                            return arrayOf()
-                        }
-                    }
-            val sslSocketFactory: SSLSocketFactory = SSLSocketFactoryCompat(trustAllCert)
-            builder.sslSocketFactory(sslSocketFactory, trustAllCert)
-            builder.hostnameVerifier { _, _ -> true }
-        } catch (e: Exception) {
-            throw RuntimeException(e)
-        }
     }
 
     init {

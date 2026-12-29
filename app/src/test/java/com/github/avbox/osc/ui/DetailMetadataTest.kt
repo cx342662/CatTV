@@ -23,6 +23,13 @@ class DetailMetadataTest {
         assertEquals(emptyList<String>(), detailFields(null, VodInfo()))
     }
 
+    @Test fun tabletAndPhoneShareReleaseDateRegionAndGenresWithoutRatingDuplicates() {
+        val info = VodInfo(year = 2025, type = "动画，动作冒险", area = " 中国 ", note = "评分 9.4")
+        val detail = TmdbApi.parseDetail("""{"release_date":"2025-12-28","genres":[{"name":"动画"},{"name":"动作冒险"}]}""")
+        assertEquals(listOf("2025/12/28", "动画,动作冒险"), detailFields(detail, VodInfo()))
+        assertEquals(listOf("2025", "中国", "动画,动作冒险"), detailFields(null, info))
+    }
+
     @Test fun streamLabelsPreferTheSelectedEpisodeAndDoNotInventSpecifications() {
         assertEquals(listOf("3.4 GB", "1080P", "SDR", "HEVC"),
             detailMediaTags("正片 3.4 GB 1080P SDR HEVC", "4K"))

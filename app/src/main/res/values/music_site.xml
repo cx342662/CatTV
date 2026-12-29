@@ -1,0 +1,11 @@
+<resources>
+    <string name="music_site_artist_picks">歌手推荐</string>
+    <string name="music_site_artists">歌手分类</string>
+    <string name="music_site_more_artists">更多歌手</string>
+    <string name="music_site_listening">大家都在听</string>
+    <string name="music_site_playlists">精选歌单</string>
+    <string name="music_site_trending">近期热播</string>
+    <string name="music_site_picks">音乐精选</string>
+    <string name="music_site_categories">音乐分类</string>
+    <string name="music_site_more">更多音乐</string>
+</resources>

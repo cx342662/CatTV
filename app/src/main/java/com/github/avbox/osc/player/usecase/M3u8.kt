@@ -40,7 +40,14 @@ object M3u8 {
         return regex.contains(TAG_DISCONTINUITY) || regex.contains(TAG_MEDIA_DURATION) || regex.contains(TAG_ENDLIST) || regex.contains(TAG_KEY) || regex.contains(TAG_CUE_OUT) || regex.contains(TAG_CUE_IN) || regex.contains(TAG_DATERANGE) || isDouble(regex)
     }
 
+    @Synchronized
+    internal fun filteredPlaylist(base: String, content: String): Pair<String, Int>? {
+        val result = purify(base, content) ?: return null
+        return if (currentAdCount > 0) result to currentAdCount else null
+    }
+
     @JvmStatic
+    @Synchronized
     fun purify(tsUrlPre: String, m3u8content: String?): String? {
         val start = System.currentTimeMillis()
         currentAdCount = 0
@@ -57,9 +64,19 @@ object M3u8 {
             }
         }
 
-        var result = removeMinorityUrl(tsUrlPre, m3u8content)
-        if (result != null && currentAdCount > 0) result = get(tsUrlPre, result)
-        else result = get(tsUrlPre, m3u8content)
+        if (!hasEndList(m3u8content) || !isPlayableMediaPlaylist(m3u8content)) return null
+        var openBreak = false
+        for (raw in lines) {
+            val tag = raw.trim()
+            if (tag.startsWith("#EXT-X-STREAM-INF:") || tag.startsWith("#EXT-X-BYTERANGE:") ||
+                tag.startsWith("#EXT-X-PART:") || tag.startsWith("#EXT-X-SKIP:") ||
+                (tag.startsWith(TAG_KEY) && !tag.contains("METHOD=NONE") && !tag.contains("IV="))
+            ) return null
+            if (isAdBreakStart(tag)) openBreak = true
+            if (tag.startsWith(TAG_CUE_IN)) openBreak = false
+        }
+        if (openBreak) return null
+        var result: String? = get(tsUrlPre, m3u8content)
         result = keepVodEndList(m3u8content, result)
 
         if (totalSegments > 0 && currentAdCount > totalSegments * 0.5) {
@@ -78,142 +95,89 @@ object M3u8 {
         return result
     }
 
-    private fun maxPercent(preUrlMap: HashMap<String, Int>): Double {
-        var maxTimes = 0
-        var totalTimes = 0
-        for (entry in preUrlMap.entries) {
-            if (entry.value > maxTimes) {
-                maxTimes = entry.value
-            }
-            totalTimes += entry.value
-        }
-        return maxTimes * 1.0 / (totalTimes * 1.0)
+    private val numberedSegment = Regex("""^(.*?)(\d{1,16})(\.[a-zA-Z0-9]+)$""")
+
+    private fun consecutive(left: String, right: String): Boolean {
+        val first = numberedSegment.matchEntire(left.substringBefore('?'))?.groupValues ?: return false
+        val last = numberedSegment.matchEntire(right.substringBefore('?'))?.groupValues ?: return false
+        return first[1] == last[1] && first[3] == last[3] && first[2].toLong() + 1 == last[2].toLong()
     }
 
-    private var timesNoAd = 15
-
-    private fun removeMinorityUrl(tsUrlPre: String, m3u8content: String): String? {
-        var linesplit = "\n"
-        if (m3u8content.contains("\r\n"))
-            linesplit = "\r\n"
-        val lines = RegexUtils.getPattern(linesplit).split(m3u8content)
-
-        var totalSegments = 0
-        for (line in lines) {
-            if (line.length > 0 && line[0] != '#') {
-                totalSegments++
-            }
-        }
-
-        val preUrlMap = HashMap<String, Int>()
-        for (line in lines) {
-            if (line.length == 0 || line[0] == '#') {
+    private fun removeIsolatedClips(content: String): String {
+        if (content.contains(TAG_KEY) || content.contains(TAG_MAP) || content.contains("#EXT-X-START:")) return content
+        val groups = buildDiscontinuityGroups(content.lines().toTypedArray())
+        if (groups.size < 2) return content
+        val total = groups.sumOf { it.segmentCount }
+        val result = StringBuilder()
+        var removed = 0
+        for ((index, clip) in groups.withIndex()) {
+            val next = groups.getOrNull(index + 1)
+            if (next == null || clip.segmentCount !in 1..12 || clip.totalDuration <= 0 ||
+                clip.totalDuration > 45 || clip.segmentCount * 5 > total || next.segmentCount < 2
+            ) {
+                clip.appendTo(result)
                 continue
             }
-            val absoluteUrl = toAbsoluteUrl(tsUrlPre, line)
-            val ilast = absoluteUrl.lastIndexOf('.')
-            if (ilast <= 4) {
+            val first = clip.lines.indexOfFirst { isSegmentTag(it.trim()) }
+            val urls = clip.lines.filter { isMediaUriLine(it.trim()) }
+            val following = next.lines.asSequence().filter { isMediaUriLine(it.trim()) }.take(2).toList()
+            val start = following.first()
+            val before = groups.getOrNull(index - 1)?.lines?.lastOrNull { isMediaUriLine(it.trim()) }
+            val isolated = first >= 0 && clip.lines.drop(first).all {
+                it.isBlank() || isMediaUriLine(it.trim()) || isSegmentTag(it.trim())
+            } && urls.all { pathPrefixOf(it) == clip.pathPrefix } && clip.pathPrefix != pathPrefixOf(start)
+            val separate = if (before == null) {
+                val number = numberedSegment.matchEntire(start.substringBefore('?'))?.groupValues?.get(2)?.toLongOrNull()
+                clip.host.isNotEmpty() && clip.host != hostOf(start) && next.segmentCount >= 8 &&
+                    next.totalDuration >= clip.totalDuration * 4 && (number == 0L || number == 1L) &&
+                    consecutive(start, following[1]) &&
+                    !consecutive(urls.last().substringBefore('?').substringAfterLast('/'), start.substringBefore('?').substringAfterLast('/'))
+            } else consecutive(before, start)
+            if (isolated && separate) {
+                clip.lines.take(first).forEach { result.append(it).append('\n') }
+                removed += clip.segmentCount
+            } else clip.appendTo(result)
+        }
+        if (removed == 0) return content
+        currentAdCount += removed
+        return normalizeMediaPlaylist(result.toString())
+    }
+
+    private fun removeForeignBreaks(content: String): String {
+        val lines = content.lines()
+        val media = lines.indices.filter { isMediaUriLine(lines[it].trim()) }
+        val hosts = media.map { hostOf(lines[it].trim()) }
+        val main = hosts.groupingBy { it }.eachCount().maxByOrNull { it.value } ?: return content
+        if (main.key.isEmpty() || main.value == media.size || main.value < media.size * 0.8) return content
+        val remove = BooleanArray(lines.size)
+        var index = 0
+        while (index < media.size) {
+            if (hosts[index] == main.key) {
+                index++
                 continue
             }
-            val preUrl = absoluteUrl.substring(0, ilast - 4)
-            val cnt = preUrlMap[preUrl]
-            if (cnt != null) {
-                preUrlMap[preUrl] = cnt + 1
-            } else {
-                preUrlMap[preUrl] = 1
-            }
+            val start = index
+            while (index < media.size && hosts[index] != main.key) index++
+            if (start == 0 || index == media.size || index - start > 15) continue
+            val before = media[start - 1]
+            val after = media[index]
+            val block = before + 1..media[index - 1]
+            if (block.any { lines[it].startsWith("#") && !isSegmentTag(lines[it]) }) continue
+            val bounded = (before + 1 until media[start]).any { lines[it].trim() == TAG_DISCONTINUITY } &&
+                (block.last + 1 until after).any { lines[it].trim() == TAG_DISCONTINUITY }
+            if (!bounded && !consecutive(lines[before], lines[after])) continue
+            for (line in block) remove[line] = true
+            currentAdCount += index - start
         }
-        if (preUrlMap.size <= 1) return null
-        var domainFiltering = false
-        if (maxPercent(preUrlMap) < 0.8) {
-            preUrlMap.clear()
-            for (line in lines) {
-                if (line.length == 0 || line[0] == '#') {
-                    continue
-                }
-                val absoluteUrl = toAbsoluteUrl(tsUrlPre, line)
-                if (!absoluteUrl.startsWith("http://") && !absoluteUrl.startsWith("https://")) {
-                    return null
-                }
-                val ifirst = absoluteUrl.indexOf('/', 9)
-                if (ifirst <= 0) {
-                    continue
-                }
-                val preUrl = absoluteUrl.substring(0, ifirst)
-                val cnt = preUrlMap[preUrl]
-                if (cnt != null) {
-                    preUrlMap[preUrl] = cnt + 1
-                } else {
-                    preUrlMap[preUrl] = 1
-                }
-            }
-            if (preUrlMap.size <= 1) return null
-            if (maxPercent(preUrlMap) < 0.8) {
-                return null
-            }
-            var allDomainsExceedThreshold = true
-            for (count in preUrlMap.values) {
-                if (count <= 15) {
-                    allDomainsExceedThreshold = false
-                    break
-                }
-            }
-            if (allDomainsExceedThreshold) return null
-            domainFiltering = true
-        }
-
-        var maxTimes = 0
-        var maxTimesPreUrl = ""
-        for (entry in preUrlMap.entries) {
-            if (entry.value > maxTimes) {
-                maxTimesPreUrl = entry.key
-                maxTimes = entry.value
-            }
-        }
-        if (maxTimes == 0) return null
-
-        AppLog.i("echo-fixAdM3u8 URL pattern count: " + preUrlMap.size + ", maxTimes: " + maxTimes + ", total: " + totalSegments)
-
-        val filtered = StringBuilder()
-        val pendingSegmentTags = ArrayList<String>()
-        for (i in lines.indices) {
-            val item = lines[i].trim { it <= ' ' }
-            if (item.length == 0) {
-                if (pendingSegmentTags.isEmpty()) appendLine(filtered, lines[i], linesplit)
-                else pendingSegmentTags.add(lines[i])
-                continue
-            }
-            if (item[0] == '#') {
-                val output = if (hasUriAttribute(item)) resolveUriLine(tsUrlPre, lines[i]) else lines[i]
-                if (isSegmentTag(item)) pendingSegmentTags.add(output)
-                else {
-                    flush(filtered, pendingSegmentTags, linesplit)
-                    appendLine(filtered, output, linesplit)
-                }
-                continue
-            }
-
-            val absoluteUrl = toAbsoluteUrl(tsUrlPre, lines[i])
-            if (shouldKeepMediaUrl(absoluteUrl, domainFiltering, maxTimesPreUrl, preUrlMap)) {
-                flush(filtered, pendingSegmentTags, linesplit)
-                appendLine(filtered, absoluteUrl, linesplit)
-            } else {
-                pendingSegmentTags.clear()
-                currentAdCount += 1
-            }
-        }
-
-        if (totalSegments > 0 && currentAdCount > totalSegments * 0.3) {
-            AppLog.i("echo-fixAdM3u8 suspicious ad count: " + currentAdCount + "/" + totalSegments + ", skipping URL filtering")
-            currentAdCount = 0
-            return null
-        }
-
-        return normalizeMediaPlaylist(filtered.toString())
+        return if (currentAdCount == 0) content else lines.filterIndexed { i, _ -> !remove[i] }.joinToString("\n")
     }
 
     private fun get(tsUrlPre: String, m3u8Content: String): String {
         var line = resolveContent(tsUrlPre, m3u8Content)
+        if (!line.contains(TAG_CUE_OUT)) {
+            if (line.contains(TAG_DISCONTINUITY)) line = removeIsolatedClips(line)
+            line = removeForeignBreaks(line)
+        }
         val ads = getRegex(tsUrlPre)
         if (ads != null && !ads.isEmpty()) line = clean(line, ads)
         line = cleanCommonAdMarkers(line)
@@ -477,7 +441,7 @@ object M3u8 {
         val hostsRegex = VideoParseRuler.hostsRegex
         var list = ArrayList<String>()
         for (host in hostsRegex.keys) {
-            if (!tsUrlPre.contains(host)) continue
+            if (!tsUrlPre.substringBefore('?').contains(host)) continue
             if (hostsRegex[host] == null) continue
             list = hostsRegex[host] ?: continue
             break
@@ -544,7 +508,7 @@ object M3u8 {
                 continue
             }
 
-            if (inAdBreak || hasAdSignal(pending) || isAdSegmentUri(item) || hasAdDomain(item)) {
+            if (inAdBreak || hasAdSignal(pending) || isAdSegmentUri(item.substringBefore('?')) || hasAdDomain(hostOf(item))) {
                 pending.clear()
                 currentAdCount += 1
                 changed = true
@@ -561,15 +525,6 @@ object M3u8 {
     private fun flush(sb: StringBuilder, pending: MutableList<String>) {
         for (line in pending) sb.append(line).append("\n")
         pending.clear()
-    }
-
-    private fun flush(sb: StringBuilder, pending: MutableList<String>, linesplit: String) {
-        for (line in pending) appendLine(sb, line, linesplit)
-        pending.clear()
-    }
-
-    private fun appendLine(sb: StringBuilder, line: String, linesplit: String) {
-        sb.append(line).append(linesplit)
     }
 
     private fun hasAdSignal(pending: List<String>): Boolean {
@@ -708,21 +663,6 @@ object M3u8 {
         return if (slash > 0) clean.substring(0, slash + 1) else ""
     }
 
-    private fun toAbsoluteUrl(base: String, url: String?): String {
-        if (url == null) return ""
-        val line = url.trim { it <= ' ' }
-        if (line.length == 0 || line.startsWith("http://") || line.startsWith("https://")) return line
-        return UriUtil.resolve(base, line)
-    }
-
-    private fun shouldKeepMediaUrl(absoluteUrl: String, domainFiltering: Boolean, maxTimesPreUrl: String, preUrlMap: HashMap<String, Int>): Boolean {
-        if (!domainFiltering) return absoluteUrl.startsWith(maxTimesPreUrl)
-        val ifirst = absoluteUrl.indexOf('/', 9)
-        val domain = if (ifirst > 0) absoluteUrl.substring(0, ifirst) else absoluteUrl
-        val cnt = preUrlMap[domain]
-        return domain == maxTimesPreUrl || (cnt != null && cnt > timesNoAd)
-    }
-
     private fun hasUriAttribute(line: String): Boolean {
         return line.startsWith(TAG_KEY) || line.startsWith(TAG_MAP)
     }
@@ -770,6 +710,7 @@ object M3u8 {
                 if (pendingExtInf) return false
                 pendingExtInf = true
             } else if (isMediaUriLine(line)) {
+                if (!pendingExtInf) return false
                 mediaCount += 1
                 pendingExtInf = false
             } else if (line.startsWith(TAG_ENDLIST) && pendingExtInf) {
@@ -826,7 +767,7 @@ object M3u8 {
                 return
             }
             segmentCount += 1
-            if (isAdSegmentUri(line) || hasAdDomain(line)) adLikeCount += 1
+            if (isAdSegmentUri(line.substringBefore('?')) || hasAdDomain(hostOf(line))) adLikeCount += 1
             if (host.length == 0) host = hostOf(line)
             if (pathPrefix.length == 0) pathPrefix = pathPrefixOf(line)
         }

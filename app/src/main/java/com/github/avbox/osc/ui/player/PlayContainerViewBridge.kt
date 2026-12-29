@@ -163,7 +163,7 @@ class PlayContainerViewBridge(private val container: PlayContainer) : PlaybackVi
             AppLog.i("echo-ignore stale m3u8 result")
             return
         }
-        container.playerController?.playM3u8(url, headers)
+        container.playerController?.playM3u8(url, headers) ?: container.scheduler.goPlayUrl(url, headers)
     }
 
     override fun startVideoPlayback(

@@ -99,20 +99,23 @@ internal fun PlayControls(section: Int) {
             if (currentPlayType == 3) SettingsGroup(title = stringResource(R.string.player_mpv)) {
                 val decode by com.github.avbox.osc.util.MpvSettings.decode.collectAsState()
                 val cache by com.github.avbox.osc.util.MpvSettings.cache.collectAsState()
+                val automatic = stringResource(R.string.player_direction_auto)
+                val decoderLabels = listOf(stringResource(R.string.mpv_decode_compatible), stringResource(R.string.mpv_decode_direct), stringResource(R.string.mpv_decode_software), automatic)
+                val decoderIndex = com.github.avbox.osc.util.MpvSettings.decoders.indexOf(decode).coerceAtLeast(0)
                 SettingsCard(SettingsCardPosition.FIRST) {
                     SettingsOptionMenuRow(
                         title = stringResource(R.string.mpv_decode),
-                        options = listOf(stringResource(R.string.mpv_decode_compatible), stringResource(R.string.mpv_decode_direct), stringResource(R.string.mpv_decode_software)),
-                        valueText = stringResource(when (decode) { "mediacodec" -> R.string.mpv_decode_direct; "no" -> R.string.mpv_decode_software; else -> R.string.mpv_decode_compatible }),
-                        selectedIndex = com.github.avbox.osc.util.MpvSettings.decoders.indexOf(decode).coerceAtLeast(0),
+                        options = decoderLabels,
+                        valueText = decoderLabels[decoderIndex],
+                        selectedIndex = decoderIndex,
                         onSelect = com.github.avbox.osc.util.MpvSettings::selectDecoder,
                     )
                 }
                 SettingsCard(SettingsCardPosition.LAST) {
                     SettingsOptionMenuRow(
                         title = stringResource(R.string.mpv_cache),
-                        valueText = "$cache MB",
-                        options = com.github.avbox.osc.util.MpvSettings.caches.map { "$it MB" },
+                        valueText = if (cache == 0) automatic else "$cache MB",
+                        options = com.github.avbox.osc.util.MpvSettings.caches.map { if (it == 0) automatic else "$it MB" },
                         selectedIndex = com.github.avbox.osc.util.MpvSettings.caches.indexOf(cache).coerceAtLeast(0),
                         onSelect = com.github.avbox.osc.util.MpvSettings::selectCache,
                     )

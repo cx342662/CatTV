@@ -1,0 +1,11 @@
+<resources>
+    <string name="music_site_artist_picks">Featured artists</string>
+    <string name="music_site_artists">Artist categories</string>
+    <string name="music_site_more_artists">More artists</string>
+    <string name="music_site_listening">Everyone’s listening</string>
+    <string name="music_site_playlists">Featured playlists</string>
+    <string name="music_site_trending">Trending now</string>
+    <string name="music_site_picks">Featured music</string>
+    <string name="music_site_categories">Browse music</string>
+    <string name="music_site_more">More music</string>
+</resources>

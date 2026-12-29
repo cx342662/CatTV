@@ -106,10 +106,15 @@ internal fun DetailPlayControls(
     var more by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val fill = progress?.takeIf { it.isFinite() && caption != null }?.coerceIn(0f, 1f) ?: 0f
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    val play = @Composable { buttonModifier: Modifier ->
+        val background = if (split) Color(0xFFE4F0FF) else Color.White
         Box(
-            Modifier.fillMaxWidth().heightIn(min = 46.dp).pressScale(interaction, PLAYER_PRESS_SCALE)
-                .clip(CircleShape).background(Color.White.copy(alpha = if (fill > 0) .84f else .96f))
+            buttonModifier.pressScale(interaction, PLAYER_PRESS_SCALE)
+                .clip(CircleShape).background(background.copy(alpha = when {
+                    fill > 0 -> .84f
+                    split -> 1f
+                    else -> .96f
+                }))
                 .combinedClickable(
                     interactionSource = interaction, indication = null, role = Role.Button,
                     onClick = actions.onPlay, onLongClickLabel = stringResource(R.string.player_menu_more),
@@ -122,7 +127,21 @@ internal fun DetailPlayControls(
                     Spacer(Modifier.fillMaxHeight().fillMaxWidth(fill).background(Color.White.copy(.86f)))
                 }
             }
-            Row(
+            if (split) {
+                Column(
+                    Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(painterResource(R.drawable.player_ic_play), null, Modifier.size(20.dp), Color.Black)
+                        Text(stringResource(if (caption == null) R.string.common_play else R.string.tablet_resume),
+                            color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 19.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (caption != null) Text(caption, color = Color(0xFF253344), fontSize = 11.sp, lineHeight = 14.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else Row(
                 Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -156,10 +175,20 @@ internal fun DetailPlayControls(
                 )
             }
         }
-        DetailActionRow(
-            ink, collected, followed, actions,
-            modifier = Modifier.fillMaxWidth(.9f).then(if (split) Modifier.padding(top = 5.dp).height(38.dp) else Modifier),
-        )
+    }
+    if (split) {
+        Row(modifier.heightIn(min = 48.dp).height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            play(Modifier.width(154.dp).fillMaxHeight())
+            DetailActionRow(ink, collected, followed, actions,
+                Modifier.width(194.dp).fillMaxHeight().background(ink.copy(alpha = .14f), CircleShape),
+                fillCapsule = true)
+        }
+    } else {
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+            play(Modifier.fillMaxWidth().heightIn(min = 46.dp))
+            DetailActionRow(ink, collected, followed, actions, Modifier.fillMaxWidth(.9f))
+        }
     }
 }
 
@@ -170,25 +199,27 @@ internal fun DetailActionRow(
     followed: Boolean,
     actions: DetailHeroActions,
     modifier: Modifier = Modifier,
+    fillCapsule: Boolean = false,
 ) {
     Row(modifier, horizontalArrangement = Arrangement.SpaceAround) {
-        DetailShortcut(R.drawable.ic_home_search, R.string.tablet_match_search, ink, actions.onMatch)
-        DetailShortcut(R.drawable.ic_detail_music_player, R.string.detail_short_music, ink, actions.onMusic)
+        val target = if (fillCapsule) Modifier.weight(1f).fillMaxHeight() else Modifier
+        DetailShortcut(R.drawable.ic_home_search, R.string.tablet_match_search, ink, actions.onMatch, target)
+        DetailShortcut(R.drawable.ic_detail_music_player, R.string.detail_short_music, ink, actions.onMusic, target)
         DetailShortcut(
             if (collected) R.drawable.ic_tab_collect_filled else R.drawable.ic_tab_collect,
             if (collected) R.string.detail_uncollect else R.string.detail_collect,
-            if (collected) Color(0xFFFFB648) else ink, actions.onCollect,
+            if (collected) Color(0xFFFFB648) else ink, actions.onCollect, target,
         )
         DetailShortcut(
             R.drawable.ic_tab_following, R.string.tab_following,
-            if (followed) Color(0xFFFFB648) else ink, actions.onFollow,
+            if (followed) Color(0xFFFFB648) else ink, actions.onFollow, target,
         )
     }
 }
 
 @Composable
-private fun DetailShortcut(icon: Int, label: Int, tint: Color, onClick: () -> Unit) {
-    IconButton(onClick) {
+private fun DetailShortcut(icon: Int, label: Int, tint: Color, onClick: () -> Unit, modifier: Modifier) {
+    IconButton(onClick, modifier) {
         Icon(painterResource(icon), stringResource(label), tint = tint, modifier = Modifier.size(20.dp))
     }
 }

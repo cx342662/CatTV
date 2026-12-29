@@ -5,6 +5,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DetailResponseGuardTest {
+    @Test fun builtInPushDoesNotRequireAnEntryInTheSiteList() {
+        assertFalse(DetailResponseGuard.isUnloadableTarget("file:///sample.mp4", true, "push_fallback"))
+        assertFalse(DetailResponseGuard.isUnloadableTarget("content://media/video/2", true, "push_fallback"))
+        assertTrue(DetailResponseGuard.isUnloadableTarget("", true, "push_fallback"))
+        assertTrue(DetailResponseGuard.isUnloadableTarget("msearch:1", true, "push_fallback"))
+        assertTrue(DetailResponseGuard.isUnloadableTarget("https://test.invalid/sample.mp4", true, "missing"))
+    }
+
 
     @Test
     fun responseFromCurrentGenerationPasses() {

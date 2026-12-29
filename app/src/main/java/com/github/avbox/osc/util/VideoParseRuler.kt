@@ -70,12 +70,14 @@ object VideoParseRuler {
     }
 
     @JvmStatic
-    fun checkIsVideoForParse(webUrl: String?, url: String): Boolean {
+    fun checkIsVideoForParse(webUrl: String?, url: String): Boolean = checkIsVideoForParse(webUrl, url, false)
+
+    internal fun checkIsVideoForParse(webUrl: String?, url: String, mediaRequest: Boolean): Boolean {
         try {
             if (isExcluded(webUrl, url)) {
                 return false
             }
-            var isVideo = DefaultConfig.isVideoFormat(url)
+            var isVideo = mediaRequest || DefaultConfig.isVideoFormat(url) || com.github.avbox.osc.util.parser.MediaCandidate.known(url)
             if (!HOSTS_RULE.isEmpty() && !isVideo && webUrl != null) {
                 val uri = Uri.parse(webUrl)
                 if (getHostRules(uri.host) != null) {

@@ -92,6 +92,8 @@ class PlaybackController {
             !TextUtils.equals(previousSession.playbackKey(), session.playbackKey())
         if (contentChanged) {
             music.clearArtworks()
+            playLyric = null
+            lyricCacheKey = null
         }
         // 纯音频确认必须绑定当前内容：否则「先播纯音频、再播带视频轨的内容」时这个标记会残留，
         // 使视频内容被 isConfirmedAudioOnly() 误判为音频并自动跳进音乐页。
@@ -120,6 +122,11 @@ class PlaybackController {
 
     fun updateSelection(flag: String?, index: Int) {
         val current = vod ?: return
+        if (current.playFlag != flag || current.playIndex != index) {
+            music.clearArtworks()
+            playLyric = null
+            lyricCacheKey = null
+        }
         val updated = current.copy(
             playFlag = flag,
             playIndex = index,
@@ -504,7 +511,20 @@ class PlaybackController {
         st = block(st)
     }
 
+    private var recoveryJob: kotlinx.coroutines.Job? = null
+    private var requestClockMs = -1L
+    private var clickedAtMs = -1L
+    private var siteClockMs = -1L
+
+    internal fun markSiteResponse() {
+        siteClockMs = android.os.SystemClock.elapsedRealtime()
+    }
+
     fun beginNewPlay() {
+        recoveryJob?.cancel()
+        requestClockMs = android.os.SystemClock.elapsedRealtime()
+        clickedAtMs = currentSession?.takePlayClickMs() ?: -1L
+        siteClockMs = -1L
         st = st.beginNewPlay()
         IsoSessionSignal.reset()
         timeouts.cancelPendingCompletionDrop()
@@ -596,6 +616,7 @@ class PlaybackController {
     }
 
     fun resetAutoRetryState() {
+        recoveryJob?.cancel()
         st = st.userSelfRescue()
     }
 
@@ -622,6 +643,7 @@ class PlaybackController {
     }
 
     fun markPlaybackStarted() {
+        recoveryJob?.cancel()
         if (!st.playbackStarted) fetch.requestDanmuIfMissing(onStart = true)
         st = st.copy(playbackStarted = true)
         SlowOpenSignal.disarm()
@@ -635,20 +657,31 @@ class PlaybackController {
         return true
     }
 
+    private fun retryOriginalPlaylist(): Boolean {
+        val original = m3u8SourceUrl?.takeIf { it.isNotBlank() } ?: return false
+        if (st.switchStopPending || st.castAborted || !isM3u8ProxyUrl(webPlayUrl()) || isPlaybackStarted()) return false
+        clearM3u8ProxyUrl()
+        goPlayUrl(original, webHeaderMap)
+        startSwitchLinePlayTimeout(false)
+        return true
+    }
+
     fun onKernelPlayError() {
+        if (recoveryJob?.isActive == true || st.switchStopPending) return
+        if (retryOriginalPlaylist()) return
         rememberErrorHttpStatus()
         if (isPlaybackStarted()) {
             cancelPlayTimeout()
             view?.hideTipOnUiThread()
             if (retryAfterStartedError()) return
-            scope.launch {
+            recoveryJob = scope.launch {
                 if (autoRetry()) return@launch
                 stopMusicSessionForFailedPlayback()
                 showTerminalError()
             }
             return
         }
-        scope.launch {
+        recoveryJob = scope.launch {
             if (!autoRetry()) {
                 cancelPlayTimeout()
                 stopMusicSessionForFailedPlayback()
@@ -816,6 +849,7 @@ class PlaybackController {
     }
 
     fun handleSwitchLinePlayTimeout() {
+        if (retryOriginalPlaylist()) return
         scope.launch { retry.handleSwitchLinePlayTimeout() }
     }
 
@@ -833,6 +867,7 @@ class PlaybackController {
     fun currentSession(): PlaybackSession? = currentSession
 
     fun clearSession() {
+        recoveryJob?.cancel()
         currentSession = null
     }
 
@@ -846,6 +881,7 @@ class PlaybackController {
         renderRebuildGuard: (() -> Boolean)? = null,
         startLineTimeoutIso: Boolean? = null,
     ): Boolean {
+        val kernelStartMs = android.os.SystemClock.elapsedRealtime()
         if (renderRebuildGuard != null && view.mediaPlayer != null && renderRebuildGuard() &&
             view.needsRenderRebuild(view.factoryRenderType())
         ) {
@@ -886,6 +922,11 @@ class PlaybackController {
             if (!advanced) view.replay(false)
         } else if (recoveryStart != null) view.startWithPositionOverride(recoveryStart)
         else view.start()
+        (view.mediaPlayer as? ExoPlayer)?.markPlayRequest(requestClockMs, clickedAtMs)
+        val siteMs = if (requestClockMs >= 0 && siteClockMs >= requestClockMs) siteClockMs - requestClockMs else -1L
+        val parseMs = if (siteMs >= 0) kernelStartMs - siteClockMs else -1L
+        val initMs = android.os.SystemClock.elapsedRealtime() - kernelStartMs
+        AppLog.i("echo-play-start: kernel=${if (useMpv) "mpv" else "exo"} siteMs=$siteMs parseMs=$parseMs initMs=$initMs reuse=$reusePlayer")
         PlaybackSpeed.start(playerCfg, view.mediaPlayer)
         return reusePlayer
     }
@@ -895,6 +936,7 @@ class PlaybackController {
     }
 
     fun onSessionTakenOver(userPickedLine: Boolean) {
+        currentSession?.takePlayClickMs()
         markContentStarted()
         setUserPickedLine(userPickedLine)
     }
@@ -930,6 +972,7 @@ class PlaybackController {
     }
 
     fun releaseFetch() {
+        recoveryJob?.cancel()
         fetch.release()
     }
 
@@ -1129,9 +1172,6 @@ class PlaybackController {
 
         override fun resolverIsParseResultCurrent(gen: Int): Boolean = resolver.isParseResultCurrent(gen)
 
-        override fun resolverCancelParseTimeout() {
-            resolver.cancelParseTimeout()
-        }
     })
 
     fun play(reset: Boolean) {

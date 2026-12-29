@@ -116,6 +116,13 @@ object WebViewJs {
             headers.put("Referer", " " + referer)
         }
 
+        for (data in listOfNotNull(jsonPlayData, jsonPlayData.optJSONObject("data"))) {
+            val extra = data.optJSONObject("header") ?: data.optJSONObject("headers") ?: continue
+            for (name in extra.keys()) {
+                val value = extra.optString(name)
+                if (com.github.avbox.osc.util.HeaderGuard.isSendable(name, value)) headers.put(name, value)
+            }
+        }
         headers = WebViewJs.fixJsonVodHeader(headers, input, url)
         val taskResult = JSONObject()
         taskResult.put("header", headers)

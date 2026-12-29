@@ -47,7 +47,7 @@ internal object AudioDecoderLookup {
         return predicted to false
     }
 
-    private fun extensionChoice(format: Format?): AudioCodecChoice? {
+    internal fun extensionChoice(format: Format?): AudioCodecChoice? {
         val mime = format?.sampleMimeType?.takeIf { it.isNotEmpty() } ?: return null
         if (!MimeTypes.isAudio(mime)) return null
         val available = runCatching { FfmpegLibrary.isAvailable() }.getOrDefault(false)

@@ -30,6 +30,14 @@ internal class MpvVideoOutput(private val recovery: Boolean, private val decoder
         private set
     private var profile: Int? = null
     private var software = decoder == "no"
+    private var copyRequested = false
+
+    fun needsCopy(actual: String?, transfer: String?): Boolean {
+        if (software || copyRequested || actual != "mediacodec") return false
+        if (!hasDolbyVision && transfer != "pq" && transfer != "hlg") return false
+        copyRequested = true
+        return true
+    }
 
     fun onTrackChange() {
         profile = null

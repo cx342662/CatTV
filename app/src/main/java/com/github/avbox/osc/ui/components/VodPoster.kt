@@ -177,7 +177,7 @@ internal val LocalCardTypes = androidx.compose.runtime.compositionLocalOf<Map<Mo
 internal fun cardPathFor(movie: Movie.Video, wide: Boolean = false, hero: Boolean = false): String? {
     val epoch by TmdbImages.configEpoch.collectAsState()
     val type = LocalCardTypes.current[movie] ?: movie.type
-    return androidx.compose.runtime.key(movie.sourceKey, movie.id, movie.name, movie.en, movie.year, type, wide, hero, epoch) {
+    return androidx.compose.runtime.key(movie.sourceKey, movie.id, movie.name, movie.en, movie.year, movie.skipMetadata, type, wide, hero, epoch) {
         produceState<String?>(null) {
             if (movie.sourceKey != TMDB_SOURCE_KEY) {
                 value = withContext(Dispatchers.IO) { TmdbPoster.cardPath(movie, wide, hero, type) }

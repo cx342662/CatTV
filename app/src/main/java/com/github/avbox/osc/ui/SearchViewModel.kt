@@ -241,7 +241,7 @@ class SearchViewModel(
 
     internal fun applySearchScope(keys: Set<String>) {
         val home = ApiConfig.get().homeSourceBean()
-        if (LibrarySources.privateKey(home.key) && home.isSearchable()) {
+        if ((LibrarySources.privateKey(home.key) || home.manualOnly) && home.isSearchable()) {
             librarySelection = home.key.orEmpty() to keys.toSet()
         } else {
             SearchSourcesState.applySelection(keys)

@@ -157,6 +157,20 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
         }
     }
 
+    internal fun readyForPreload(): Boolean {
+        val exo = engine?.player ?: return false
+        return !com.github.avbox.osc.util.PlaybackPressure.constrained() && exo.isPlaying && !exo.isCurrentMediaItemLive &&
+            PreloadCachePolicy.ready(exo.duration, exo.currentPosition, exo.totalBufferedDuration, exo.playbackParameters.speed)
+    }
+
+    internal fun cancelQueuedEpisode() {
+        if (pending == null) return
+        val exo = engine?.player ?: return
+        if (exo.currentMediaItemIndex != 0) return
+        detachQueue()
+        if (exo.mediaItemCount > 1) exo.removeMediaItem(1)
+    }
+
     private fun detachQueue() {
         pending = null
         engine?.player?.let {
@@ -176,7 +190,8 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
             exo.setPauseAtEndOfMediaItems(true)
             exo.addListener(boundary)
             pending = Pending(target, source)
-            val seconds = KV.get(KVKeys.PRELOAD_DURATION, 60).coerceIn(20, 120)
+            val metered = appContext.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+            val seconds = KV.get(KVKeys.PRELOAD_DURATION, 60).coerceIn(1, if (metered) 10 else 20)
             exo.setPreloadConfiguration(androidx.media3.exoplayer.ExoPlayer.PreloadConfiguration(seconds * 1_000_000L))
             exo.addMediaSource(source)
             true
@@ -427,6 +442,8 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
 
     fun prepareToFrameMs(): Long = engine?.firstFrameMs ?: -1L
 
+    internal fun clickToFrameMs(): Long = engine?.clickToFrameMs ?: -1L
+
     internal val videoRecoveryPositionMs: Long? get() = engine?.videoRecoveryPositionMs
     internal val hasRejectedVideo: Boolean get() = engine?.decoderFallbackFormat() != null
 
@@ -437,6 +454,7 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
         val mime = format.sampleMimeType ?: return null
         if (format.drmInitData != null) return null
         if (software) {
+            if (com.github.avbox.osc.player.core.VideoDecodePolicy.expensive(format)) return null
             val manager = appContext.getSystemService(android.app.ActivityManager::class.java)
             val pixels = format.width.toLong() * format.height
             if (manager?.isLowRamDevice == true && (pixels > 1920L * 1080 ||
@@ -483,6 +501,19 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
 
     val selectedAudioFormat: Format?
         get() = engine?.getSelectedAudioFormat()
+
+    internal fun embeddedLyrics(): String? {
+        val exo = engine?.player ?: return null
+        if (Looper.myLooper() !== exo.applicationLooper || awaitingPrepared || !playState.isInPlaybackState) return null
+        if (exo.playbackState == Player.STATE_IDLE || exo.playerError != null) return null
+        return EmbeddedLyrics.read(selectedAudioFormat?.metadata)
+    }
+
+    internal fun transport() = engine?.lastTransport ?: com.github.avbox.osc.player.core.RetryPolicy.Transport.OTHER
+
+    internal fun markPlayRequest(clockMs: Long, clickMs: Long) {
+        engine?.markPlayRequest(clockMs, clickMs)
+    }
 
     fun lastErrorKind(): Int = engine?.lastErrorKind ?: ERROR_KIND_UNKNOWN
 

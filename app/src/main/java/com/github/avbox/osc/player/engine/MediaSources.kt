@@ -11,7 +11,6 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
-import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -83,7 +82,8 @@ class MediaSources(
     ): MediaSource {
         val contentUri = Uri.parse(uri)
         if ("rtsp" == contentUri.scheme) {
-            return RtspMediaSource.Factory().createMediaSource(MediaItem.fromUri(contentUri))
+            val item = MediaItem.fromUri(contentUri)
+            return if (RETRY_EMPTY_RTSP) RtspStartupSource(item) else RtspMediaSource.Factory().createMediaSource(item)
         }
         if (isoHeaders(headers) || contentType == TYPE_ISO || BdmvDirectory.isPlaybackUri(uri)) {
             return createIsoMediaSource(uri, headers)
@@ -99,10 +99,11 @@ class MediaSources(
         }
         return when (contentType) {
             C.TYPE_DASH -> DashMediaSource.Factory(factory).setLoadErrorHandlingPolicy(HlsErrorHandlingPolicy()).createMediaSource(mediaItem)
-            C.TYPE_HLS -> HlsMediaSource.Factory(factory)
+            C.TYPE_HLS -> hlsFactory(factory, headers?.get(HttpHeaders.FILTER_HLS) == "1")
                 .setLoadErrorHandlingPolicy(HlsErrorHandlingPolicy())
                 .createMediaSource(mediaItem)
-            else -> ProgressiveMediaSource.Factory(factory, DiagnosticExtractorsFactory()).createMediaSource(mediaItem)
+            else -> ProgressiveMediaSource.Factory(factory, DiagnosticExtractorsFactory())
+                .setLoadErrorHandlingPolicy(HlsErrorHandlingPolicy()).createMediaSource(mediaItem)
         }.also { AppLog.i("echo-player-media-source: ${it.javaClass.simpleName} inferredType=$contentType cache=$isCache") }
     }
 
@@ -153,7 +154,7 @@ class MediaSources(
         IsoThroughput.beginSession()
         IsoPlaylistState.reset()
         val dataSourceFactory = BdavDataSource.Factory(measured(IsoDataSource.upstream(appContext, headers, client)), allowPlainTs)
-        return ProgressiveMediaSource.Factory(dataSourceFactory, IsoExtractorsFactory())
+        return ProgressiveMediaSource.Factory(dataSourceFactory, IsoExtractorsFactory(standaloneBdav = true))
             .setLoadErrorHandlingPolicy(BdavLoadErrorPolicy())
             .createMediaSource(buildMediaItem(uri, headers))
     }
@@ -387,7 +388,7 @@ class MediaSources(
                 return false
             }
             if (uri.substringBefore('?').substringBefore('#').endsWith(".flv", ignoreCase = true)) return false
-            if (uri.contains("m3u8") || uri.contains("type=hls") || uri.contains("format=hls")) {
+            if (uri.contains("m3u8", ignoreCase = true) || uri.contains("type=hls") || uri.contains("format=hls")) {
                 return true
             }
             val parsedUri: Uri? = Uri.parse(uri)

@@ -27,6 +27,7 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.ui.base.BaseActivity
 import com.github.avbox.osc.ui.components.SheetHostScaffold
 import com.github.avbox.osc.player.PageHost
+import com.github.avbox.osc.player.PhonePlaybackRotation
 import com.github.avbox.osc.player.PlaybackController
 import com.github.avbox.osc.player.PlaybackService
 import com.github.avbox.osc.player.VideoOrientation
@@ -107,6 +108,11 @@ class DetailActivity : BaseActivity(), PageHost {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val container = playContainer
+                vm.audioCheck.value?.let {
+                    vm.finishAudioCheck(it, showVideo = false)
+                    container?.stopForExitFullscreen()
+                    return
+                }
                 if (vm.enteringFullscreen.value) {
                     vm.cancelEntrySlide()
                     if (!vm.inlinePlayback.value) container?.stopForExitFullscreen()
@@ -128,6 +134,7 @@ class DetailActivity : BaseActivity(), PageHost {
                     if (vm.inlinePlayback.value) {
                         if (container?.onBackPressed() == true) return
                         container?.stopForExitFullscreen()
+                        rotation.reset()
                         vm.closeInlinePlayback()
                         return
                     }
@@ -164,6 +171,7 @@ class DetailActivity : BaseActivity(), PageHost {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        rotation.reset()
         setIntent(intent)
         pendingEpisodeSync = false
         vm.onFullScreenToggleRequested(false, playbackFacts())
@@ -294,7 +302,8 @@ class DetailActivity : BaseActivity(), PageHost {
 
     fun isAudioContent(): Boolean {
         val controller = PlaybackService.peek()?.controller() ?: return false
-        val url = controller.webPlayUrl() ?: return false
+        val url = controller.webPlayUrl()
+        if (url == null && playContainer?.ownsEngineContent() != true) return false
         return PlaybackController.looksLikeAudioUrl(url) || controller.isAudioOnlyContent()
     }
 
@@ -384,7 +393,7 @@ class DetailActivity : BaseActivity(), PageHost {
             configureFullscreenOrientation()
             hideSysBar()
         } else {
-            if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) landscapeTiltHandled = true
+            rotation.leaveFullscreen(playbackFacts().landscape)
             playContainer?.videoSizeReadyListener = null
             requestedOrientation = orientationPolicyValue()
             val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -402,9 +411,10 @@ class DetailActivity : BaseActivity(), PageHost {
         val settings = com.github.avbox.osc.player.state.PlaybackSettingsState.config
         val mode = VideoOrientation.entryMode(
             phone = WindowSize.shouldLockPortrait(resources.configuration.smallestScreenWidthDp),
-            followDevice = settings.followDeviceFullscreen,
+            followDevice = settings.followDeviceFullscreen || rotation.shouldResumeFollowing(),
             shortDrama = settings.shortDramaMode,
         )
+        rotation.enterFullscreen(mode == VideoOrientation.Mode.Device)
         val container = playContainer
         val portrait = container?.takeIf { it.hasVideoSize() }?.isPortraitVideo()
         fun requestDirection(target: Int) {
@@ -489,21 +499,36 @@ class DetailActivity : BaseActivity(), PageHost {
         return super.dispatchTouchEvent(event)
     }
 
-    private var landscapeTiltHandled = false
+    private val rotation = PhonePlaybackRotation()
+    internal val phoneFullscreenRotation: PhonePlaybackRotation?
+        get() = rotation.takeIf { appliedFullscreen && WindowSize.shouldLockPortrait(resources.configuration.smallestScreenWidthDp) }
+
+    internal var phoneTilt by mutableStateOf<PhonePlaybackRotation.Tilt?>(null)
+        private set
+
+    internal fun applyPhoneTilt(tilt: PhonePlaybackRotation.Tilt) {
+        if (phoneTilt != tilt || isFinishing || isDestroyed || isInPictureInPictureMode ||
+            isPictureInPictureUi || enteringPictureInPicture || vm.rotating.value ||
+            vm.enteringFullscreen.value || vm.exitingFullscreen.value ||
+            !WindowSize.shouldLockPortrait(resources.configuration.smallestScreenWidthDp)) return
+        val container = playContainer ?: return
+        if (container.uiState().locked || appliedFullscreen != vm.fullScreen.value) return
+        val action = rotation.onTilt(tilt, appliedFullscreen, vm.inlinePlayback.value,
+            com.github.avbox.osc.player.state.PlaybackSettingsState.config.rotateAutoFullscreen)
+        when (action) {
+            PhonePlaybackRotation.Action.Collapse -> {
+                container.uiState().clearOverlays()
+                vm.onFullScreenToggleRequested(false, playbackFacts(), keepPlaying = true)
+            }
+            PhonePlaybackRotation.Action.Expand -> expandInlinePlayer()
+            null -> Unit
+        }
+    }
+
     private val fullscreenOrientationListener by lazy {
         object : android.view.OrientationEventListener(this) {
             override fun onOrientationChanged(orientation: Int) {
-                if (orientation == ORIENTATION_UNKNOWN) return
-                val landscape = orientation in 70..110 || orientation in 250..290
-                if (!landscape) {
-                    if (orientation in 0..20 || orientation in 160..200 || orientation in 340..359) landscapeTiltHandled = false
-                    return
-                }
-                if (landscapeTiltHandled || resources.configuration.run { Adaptive(screenWidthDp, screenHeightDp, LayoutPreference.mode).tablet }) return
-                if (!com.github.avbox.osc.player.state.PlaybackSettingsState.config.rotateAutoFullscreen) return
-                if (!vm.inlinePlayback.value || isFullBox() || isInPictureInPictureMode) return
-                landscapeTiltHandled = true
-                expandInlinePlayer()
+                phoneTilt = PhonePlaybackRotation.tilt(orientation)
             }
         }
     }
@@ -526,6 +551,7 @@ class DetailActivity : BaseActivity(), PageHost {
 
     override fun onPause() {
         fullscreenOrientationListener.disable()
+        phoneTilt = null
         if (!isInPictureInPictureMode && !enteringPictureInPicture) {
             playContainer?.hostPause()
         }
@@ -565,7 +591,8 @@ class DetailActivity : BaseActivity(), PageHost {
 
     private fun tryAutomaticPictureInPicture(moveToHome: Boolean): Boolean {
         if (!com.github.avbox.osc.player.state.PlaybackSettingsState.config.autoExitPip) return false
-        val playing = playContainer?.let { it.ownsEngineContent() && it.isPlaybackActive() } == true
+        if (vm.audioCheck.value != null) return false
+        val playing = playContainer?.let { !it.previewExiting && it.ownsEngineContent() && it.isPlaybackActive() } == true
         return playing && requestPictureInPicture(moveToHome, automatic = true)
     }
 

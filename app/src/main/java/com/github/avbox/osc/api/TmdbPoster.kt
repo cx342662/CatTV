@@ -1,6 +1,7 @@
 package com.github.avbox.osc.api
 
 import com.github.avbox.osc.api.TmdbApi
+import com.github.avbox.osc.bean.SkipMetadata
 import com.github.avbox.osc.bean.TmdbDetail
 import com.github.avbox.osc.bean.TmdbEpisode
 import com.github.avbox.osc.bean.TmdbPerson
@@ -159,6 +160,70 @@ object TmdbPoster {
         return TmdbSearchHit(id, type, title.orEmpty(), "", year, "", selectedSeason = metadata.season)
     }
 
+    internal fun workType(category: String?): String? {
+        val text = category.orEmpty().trim().lowercase()
+        val movie = text in setOf("movie", "film") || text.contains("电影") || text.contains("電影")
+        val tv = text in setOf("tv", "series", "剧集", "劇集", "美剧", "日剧", "韩剧", "港剧", "国产剧", "台剧", "英剧", "欧美剧", "日韩剧", "连续剧") ||
+            text.contains("电视剧") || text.contains("電視劇")
+        return when {
+            movie == tv -> null
+            movie -> "movie"
+            else -> "tv"
+        }
+    }
+
+    internal class Work(
+        title: String?, alt: String?, year: Int, category: String?, metadata: SkipMetadata?,
+        binding: TmdbSearchHit?,
+    ) {
+        private val name = metadata?.tmdbTitle ?: title
+        private val names = nameCandidates(name, alt)
+        private val release = metadata?.tmdbYear ?: year
+        private val kind = workType(metadata?.mediaType) ?: workType(category)
+        private val anime = animated(category, title)
+        private val season = metadata?.season ?: TmdbApi.parseSeasonHint(title)
+        val fixed = binding ?: metadata?.tmdb?.takeIf { it > 0 && kind != null }?.let {
+            TmdbSearchHit(it, requireNotNull(kind), name.orEmpty(), "", release, "", selectedSeason = metadata.season)
+        }
+
+        private fun accepts(hit: TmdbSearchHit): Boolean {
+            if (kind != null && hit.mediaType != kind) return false
+            if (anime && !hit.animation) return false
+            if (season != null && hit.mediaType == "tv" && release >= hit.year) return true
+            return release <= 0 || hit.year == release
+        }
+
+        internal fun pick(hits: List<TmdbSearchHit>, candidate: String): TmdbSearchHit? {
+            val eligible = hits.filter(::accepts)
+            val best = cardHit(eligible, candidate, release, anime) ?: return null
+            if (release <= 0 && kind == null && !anime &&
+                eligible.any { it.animation != best.animation && it.title == best.title }) return null
+            return best
+        }
+
+        fun cached(): TmdbSearchHit? = if (!isActive()) null else fixed ?: names.firstNotNullOfOrNull { candidate ->
+            cachedHits(candidate)?.let { pick(it, candidate) } ?: cachedAliasHit(candidate)?.takeIf(::accepts)
+        }
+
+        suspend fun resolve(aliases: Boolean = true): TmdbSearchHit? {
+            if (!isActive()) return null
+            fixed?.let { return it }
+            for (candidate in names) {
+                val hits = ensureHits(candidate) ?: continue
+                pick(hits, candidate)?.let { return it }
+                cachedAliasHit(candidate)?.takeIf(::accepts)?.let { return it }
+                if (aliases) findHitByAlias(hits.filter(::accepts), candidate)?.let { return it }
+            }
+            return null
+        }
+    }
+
+    internal fun cachedWorkPoster(hit: TmdbSearchHit): String? =
+        hit.posterPath.ifBlank { cachedImagesById(hit.mediaType, hit.id)?.firstOrNull() }
+
+    internal suspend fun workPoster(hit: TmdbSearchHit): String =
+        hit.posterPath.ifBlank { ensureImages(hit.mediaType, hit.id).firstOrNull().orEmpty() }
+
     internal suspend fun cardPath(video: com.github.avbox.osc.bean.Movie.Video, wide: Boolean, hero: Boolean, type: String?): String? {
         if (!isActive()) return null
         val title = video.name.orEmpty()
@@ -166,26 +231,17 @@ object TmdbPoster {
         if (library && video.tag == "folder" && video.year <= 0 && video.skipMetadata?.tmdb == null) return null
         val manual = cardBinding(video.sourceKey, video.id, title, video.year)
             ?: libraryHint(video.sourceKey, video.skipMetadata, title, video.year)
-        val anime = animated(type, title)
-        if (manual == null && (video.id.orEmpty().startsWith("msearch:tmdb:") || (hero && !anime && !library))) return null
-        val hit = manual ?: nameCandidates(title, video.en).firstNotNullOfOrNull { candidate ->
-            val raw = ensureHits(candidate) ?: return@firstNotNullOfOrNull null
-            val kind = video.skipMetadata?.mediaType.takeIf { library }
-            val hits = if (kind == null) raw else raw.filter { it.mediaType == kind }
-            val best = cardHit(hits, candidate, video.year, anime) ?: if (anime) null else
-                cachedAliasHit(candidate)?.takeIf { kind == null || it.mediaType == kind }
-            // A bare title alone cannot disambiguate animation and live action.
-            if (!anime && type.isNullOrBlank() && best != null &&
-                hits.any { it.animation != best.animation && it.title == best.title } &&
-                (video.year <= 0 || best.year != video.year)) return ""
-            best
-        } ?: return if (anime) "" else null
+        val work = Work(title, video.en, video.year, video.type?.takeIf { workType(it) != null } ?: type, video.skipMetadata, manual)
+        if (work.fixed == null && (video.id.orEmpty().startsWith("msearch:tmdb:") ||
+                (hero && !animated(type, title) && !library && video.skipMetadata?.tmdbTitle == null &&
+                    video.skipMetadata?.mediaType == null && workType(type) == null))) return null
+        val hit = work.resolve(aliases = false) ?: return ""
         fun custom(horizontal: Boolean) = KV.get("custom_hero_" + hit.mediaType + "_" + hit.id + "_" + horizontal, "")
         if (wide) {
             custom(true).takeIf { it.isNotBlank() }?.let { return it }
             cachedBackdrops(title, video.year, video.en, hit)?.firstOrNull { it.startsWith("/") }?.let { return it }
         }
-        if (library && hit.posterPath.isBlank()) {
+        if (hit.posterPath.isBlank()) {
             if (wide) resolveBackdrops(title, video.year, video.en, hit).firstOrNull()?.let { return it }
             return custom(false).ifBlank { ensureImages(hit.mediaType, hit.id).firstOrNull().orEmpty() }
         }
@@ -330,6 +386,17 @@ object TmdbPoster {
         return null
     }
 
+    internal fun seasonRefs(seasons: List<com.github.avbox.osc.bean.TmdbSeason>, hint: Int?, numbers: List<Int>): List<com.github.avbox.osc.bean.TmdbEpisodeRef>? {
+        val season = seasons.firstOrNull { it.seasonNumber == hint && it.seasonNumber > 0 } ?: return null
+        if (numbers.isEmpty() || numbers.distinct().size != numbers.size || numbers.any { it !in 1..season.episodeCount }) return null
+        return numbers.map { com.github.avbox.osc.bean.TmdbEpisodeRef(season.seasonNumber, it) }
+    }
+
+    internal fun movieArtwork(paths: List<String>, count: Int): List<TmdbEpisode> {
+        val path = paths.firstOrNull { it.startsWith("/") && it.length > 1 } ?: return emptyList()
+        return List(count) { TmdbEpisode("", path, backdrop = true) }
+    }
+
     fun cachedEpisodeMeta(
         name: String?,
         episodeCount: Int,
@@ -339,6 +406,9 @@ object TmdbPoster {
         match: TmdbSearchHit? = null,
     ): List<TmdbEpisode>? {
         if (!isActive() || episodeCount <= 0) return null
+        if (match?.mediaType == "movie") {
+            return cachedStillsById(match.mediaType, match.id)?.let { movieArtwork(it, episodeCount) }
+        }
         for (candidate in nameCandidates(name, altName)) {
             val key = episodesKey(candidate, episodeCount, seasonHint, episodeNumbers, match) ?: continue
             val raw = readCached(key) ?: continue
@@ -357,6 +427,7 @@ object TmdbPoster {
         match: TmdbSearchHit? = null,
     ): List<TmdbEpisode>? {
         if (episodeCount <= 0) return null
+        if (match?.mediaType == "movie") return movieArtwork(ensureStills(match.mediaType, match.id), episodeCount)
         val candidates = nameCandidates(name, altName)
         for (candidate in candidates) {
             val key = episodesKey(candidate, episodeCount, seasonHint, episodeNumbers, match) ?: continue
@@ -384,11 +455,8 @@ object TmdbPoster {
             AppLog.i("echo-tmdb episodes skip q=$query reason=nomatch count=$episodeCount")
             return null
         }
-        if (best.mediaType != TmdbApi.MEDIA_TV) {
-            AppLog.i("echo-tmdb episodes movie=${best.id} count=$episodeCount thumbs=off")
-            writeCached(key, "[]")
-            return emptyList()
-        }
+        if (best.mediaType == "movie") return movieArtwork(ensureStills(best.mediaType, best.id), episodeCount)
+        if (best.mediaType != TmdbApi.MEDIA_TV) return null
         val detail = ensureDetail(best.mediaType, best.id)
         if (detail == null) {
             AppLog.i("echo-tmdb episodes skip q=$query reason=detail count=$episodeCount")
@@ -397,8 +465,9 @@ object TmdbPoster {
         val byNumber = episodeNumbers?.let {
             TmdbApi.mapEpisodesByNumber(detail.seasons, episodeCount, seasonHint, it)
         }
+        val selected = match?.selectedSeason ?: seasonHint
         val numbered = episodeNumbers?.let {
-            partialEpisodeRefs(detail.seasons, match?.selectedSeason ?: seasonHint, it)
+            seasonRefs(detail.seasons, selected, it) ?: partialEpisodeRefs(detail.seasons, selected, it)
         }
         val refs = numbered ?: if (match?.selectedSeason != null) {
             val season = detail.seasons.firstOrNull { it.seasonNumber == match.selectedSeason } ?: return emptyList()
@@ -422,8 +491,9 @@ object TmdbPoster {
         }
         val fold = TmdbApi.foldSegmentsPerEpisode(detail.seasons, episodeCount, seasonHint)
         AppLog.i("echo-tmdb episodes tv=${best.id} count=$episodeCount hint=$seasonHint fold=$fold byNumber=${byNumber != null}")
-        val encoded = gson.toJson(episodes, episodeListType)
-        writeCached(key, encoded)
+        if (seasonCache.values.none { it.isEmpty() } && episodes.any { it.stillPath.isNotBlank() }) {
+            writeCached(key, gson.toJson(episodes, episodeListType))
+        }
         return episodes
     }
 
@@ -531,7 +601,7 @@ object TmdbPoster {
         val normalized = match?.let { it.mediaType + ":" + it.id } ?: TmdbApi.normalizeForMatch(name)
         if (normalized.isEmpty()) return null
         val numbers = episodeNumbers?.joinToString(",").orEmpty()
-        return EPISODES_CACHE_PREFIX + "numbered_v4_" + MD5.encode(
+        return EPISODES_CACHE_PREFIX + "numbered_v5_" + MD5.encode(
             normalized + (match?.selectedSeason?.let { "/S" + it } ?: "") + "|" + episodeCount + "|" + (seasonHint ?: 0) + "|" + numbers,
         )
     }
@@ -632,7 +702,7 @@ object TmdbPoster {
     private suspend fun ensureStills(mediaType: String, id: Int): List<String> {
         val key = stillsKey(mediaType, id)
         val cachedRaw = readCached(key)
-        if (cachedRaw != null) return decodeImagesValue(cachedRaw, System.currentTimeMillis()).orEmpty()
+        if (cachedRaw != null) decodeImagesValue(cachedRaw, System.currentTimeMillis())?.let { return it }
         if (!isActive() || onBackoff()) return emptyList()
         val raw = requestShared(key) { fetchStills(mediaType, id) } ?: return emptyList()
         writeCached(key, raw)
@@ -688,8 +758,9 @@ object TmdbPoster {
         if (cachedRaw != null) return decodeEpisodesValue(cachedRaw).orEmpty()
         if (!isActive() || onBackoff()) return emptyList()
         val raw = requestShared(key) { fetchSeason(tvId, seasonNumber) } ?: return emptyList()
-        writeCached(key, raw)
-        return decodeEpisodesValue(raw).orEmpty()
+        val episodes = decodeEpisodesValue(raw).orEmpty()
+        if (episodes.any { it.stillPath.isNotBlank() }) writeCached(key, raw)
+        return episodes
     }
 
     internal fun decodeDetailValue(raw: String): TmdbDetail? = try {

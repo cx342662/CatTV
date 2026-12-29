@@ -1,5 +1,6 @@
 package com.github.avbox.osc.util
 
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -8,6 +9,7 @@ import org.robolectric.RobolectricTestRunner
 import com.github.avbox.osc.testing.TestApplication
 import java.net.ServerSocket
 import java.net.InetAddress
+import java.util.UUID
 import java.util.concurrent.FutureTask
 
 @RunWith(RobolectricTestRunner::class)
@@ -18,17 +20,36 @@ class PersonalLibraryTest {
         assertTrue(PersonalLibrary.authorization("test").endsWith("Version=\"$version\""))
     }
 
-    @Test fun foldersAndVideosOnly() {
-        val xml = """<d:multistatus xmlns:d="DAV:">
-            <d:response><d:href>/dav/</d:href></d:response>
-            <d:response><d:href>/dav/show</d:href><d:collection/></d:response>
-            <d:response><d:href>/dav/My%20Film.mkv</d:href></d:response>
-            <d:response><d:href>/dav/note.txt</d:href></d:response>
-            <d:response><d:href>https://other.test/dav/a.mp4</d:href></d:response>
-            </d:multistatus>"""
-        val files = PersonalLibrary.dav(xml,"https://host.test/dav/")
-        assertEquals(listOf("show","My Film.mkv"), files.map { it.title })
-        assertEquals("https://host.test/dav/show/",files.first().path)
+    @Test fun onlyEmbyAccountsAreVisibleAndKeepTheirSourceKey() {
+        val base = "https://host.test/"
+        val rows = JSONArray()
+            .put(JSONArray(listOf(base, "demo", "", "", "legacy", "drive")))
+            .put(JSONArray(listOf(base, "demo", "user", "device", "token", "library")))
+        val account = PersonalLibrary.accounts(rows).single()
+        assertEquals("user", account.userId)
+        assertEquals("library", account.note)
+        val originalId = UUID.nameUUIDFromBytes(JSONArray(listOf(base, "demo", true)).toString().toByteArray())
+        assertEquals("cattv_private_$originalId", LibrarySources.key(account))
+    }
+
+    @Test fun updatingAndRemovingEmbyPreservesSameNameLegacyRow() {
+        fun JSONArray.rowStrings() = (0 until length()).map { getJSONArray(it).toString() }.toSet()
+        val base = "https://host.test/"
+        val legacy = JSONArray(listOf(base, "demo", "", "", "legacy", "drive", "extra"))
+        val other = JSONArray(listOf(base, "other", "other-id", "device", "token", "other"))
+        val originals = setOf(legacy.toString(), other.toString())
+        val rows = JSONArray().put(legacy).put(other)
+            .put(JSONArray(listOf(base, "demo", "user", "device", "token", "before")))
+        val account = LibraryAccount(base, "demo", "user", "device", "new-token", "after")
+        val replacement = JSONArray(listOf(base, "demo", "user", "device", "new-token", "after"))
+        val updated = PersonalLibrary.updatedRows(rows, account, remove = false)
+        assertEquals(3, updated.length())
+        assertEquals(originals + replacement.toString(), updated.rowStrings())
+
+        val removed = PersonalLibrary.updatedRows(updated, account, remove = true)
+        assertEquals(2, removed.length())
+        assertEquals(originals, removed.rowStrings())
+        assertEquals("other-id", PersonalLibrary.accounts(removed).single().userId)
     }
 
     @Test fun embyLoginViewsItemsLogout() {
@@ -50,7 +71,7 @@ class PersonalLibraryTest {
                 }
             }
             Thread(task).start()
-            val acc = PersonalLibrary.login("http://127.0.0.1:"+server.localPort+"/","demo","test",true)
+            val acc = PersonalLibrary.login("http://127.0.0.1:"+server.localPort+"/","demo","test")
             val view = PersonalLibrary.list(acc,"").single()
             assertTrue(view.folder)
             assertTrue(PersonalLibrary.list(acc,view.path).single().path.endsWith("/Videos/3/stream?Static=true"))

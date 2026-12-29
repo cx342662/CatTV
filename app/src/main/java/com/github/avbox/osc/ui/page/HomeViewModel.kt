@@ -11,6 +11,7 @@ import com.github.avbox.osc.bean.AbsSortXml
 import com.github.avbox.osc.bean.AbsXml
 import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.MovieSort
+import com.github.avbox.osc.bean.SourceInteraction
 import com.github.avbox.osc.bean.SourceBean
 import com.github.avbox.osc.bean.TmdbPosterCache
 import com.github.avbox.osc.runtime.node.NodeScriptStore
@@ -21,6 +22,8 @@ import com.github.avbox.osc.util.AppContextHolder
 import com.github.avbox.osc.util.KVKeys
 import com.github.avbox.osc.util.HistoryHelper
 import com.github.avbox.osc.util.HomeSettings
+import com.github.avbox.osc.util.isMusicSite
+import com.github.avbox.osc.util.resolveMusicSite
 import com.github.avbox.osc.util.KV
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.LanguageManager
@@ -164,6 +167,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
             for(title in listOf(f.title,f.original).filter{it.isNotBlank()}.distinct()){
                 try {
                     val hit=BrandStore.match(f,recViewModel.lookupSearch(key,title)) ?: continue
+                    if (hit.isOperationCard) continue
                     val full=recViewModel.lookupDetail(key,hit.id ?: continue) ?: hit
                     if(full.year>0 && full.year!=f.year)continue
                     full.sourceKey=key
@@ -235,8 +239,8 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     }
 
     private fun skipPanelPrefetch(video: Movie.Video): Boolean =
-        (video.sourceKey?.takeIf { it.isNotBlank() }?.let { ApiConfig.get().getSource(it) }
-            ?: currentSource.value)?.skipAutomaticDetail == true
+        video.isOperationCard || currentSource.value?.manualOnly == true ||
+            ApiConfig.get().getSource(video.sourceKey)?.manualOnly == true
 
     suspend fun heroDoubanRating(video: Movie.Video): Double? {
         if (skipPanelPrefetch(video)) return null
@@ -267,7 +271,9 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         if (subject != null) return ratings.score(subject)
         if (id.orEmpty().startsWith("f:") || id.orEmpty().startsWith("h:")) return null
         val key = video.sourceKey ?: return null
-        if (source == null || id.isNullOrBlank()) return null
+        if (source == null || id.isNullOrBlank() || skipPanelPrefetch(video)) return null
+        // A plugin detail ID may be an account command. Never execute it just to fill a rating.
+        if (source.type == 3 || currentSource.value?.key != key) return null
         val result = kotlinx.coroutines.withTimeoutOrNull(6500) {
             recViewModel.lookupDetail(key, id)
         } ?: return null
@@ -312,6 +318,12 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
 
 
     private val _currentSource = MutableStateFlow<SourceBean?>(null)
+    private val manualHome: Boolean get() = _currentSource.value?.manualOnly == true
+    private val _musicHome = MutableStateFlow(false)
+    val musicHome = _musicHome.asStateFlow()
+    private val includeHomeCards: Boolean get() = manualHome || _musicHome.value ||
+        HomeSettings.layout == HomeSettings.HomeLayout.Horizontal
+    private var requestedHomeCards = false
     val currentSource = _currentSource.asStateFlow()
     private val _sources = MutableStateFlow<List<SourceBean>>(emptyList())
     val sources = _sources.asStateFlow()
@@ -419,16 +431,22 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         }
         _sources.value = homeSites()
         _currentSource.value = ApiConfig.get().homeSourceBean()
+        _musicHome.value = isMusicSite(_currentSource.value)
         refreshSubscribes()
         scope.launch {
             AppBootstrap.state.collect {
                 bootReady.value = it is AppBootstrap.Boot.Ready
                 if (it is AppBootstrap.Boot.Ready) {
                     configReloading = false
-                    val home = ApiConfig.get().homeSourceBean()
+                    val config = ApiConfig.get()
+                    // A new screen can reuse the same process after a previously opened login panel.
+                    if (loadGeneration == 0 && config.homeSourceBean().manualOnly) config.restoreAutomaticHome()
+                    val home = config.homeSourceBean()
                     if (it.background && !_sortLoadFailed.value && sameHomeSource(_currentSource.value, home) && loadGeneration > 0) {
                         _sources.value = homeSites()
+                        home.resolvedMusicSite = _currentSource.value?.resolvedMusicSite
                         _currentSource.value = home
+                        _musicHome.value = isMusicSite(home)
                         refreshSubscribes()
                     } else {
                         loadHome()
@@ -437,8 +455,8 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
             }
         }
         scope.launch {
-            combine(bootReady, rec, sortsLoaded) { ready, r, loaded ->
-                ready && loaded && r.state != PartitionState.Loading
+            combine(bootReady, rec, sortsLoaded, musicHome, partitions) { ready, r, loaded, music, sections ->
+                ready && loaded && (r.state != PartitionState.Loading || (music && sections.isNotEmpty()))
             }.collect { ready ->
                 if (ready && _pageLoading.value) {
                     _pageLoading.value = false
@@ -463,9 +481,12 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
 
     fun editSite(site: SourceBean, label: String?): Boolean {
         if (!ApiConfig.get().editSite(site, label)) return false
+        site.resolvedMusicSite = null
         siteRevision.intValue++
         com.github.avbox.osc.api.SearchSourcesState.refresh()
-        loadHome()
+        if (manualHome && ApiConfig.get().homeSourceBean() === _currentSource.value) {
+            _sources.value = homeSites()
+        } else loadHome()
         return true
     }
 
@@ -479,7 +500,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         val config = ApiConfig.get()
         if (config.homeSourceBean().key == registry.key(account)) {
             config.disconnectLibrary(registry.key(account))
-            val normal = config.switchSourceBeanList().firstOrNull()
+            val normal = com.github.avbox.osc.api.automaticHome(config.switchSourceBeanList(), null)
             if (normal != null) switchSource(normal) else {
                 _currentSource.value = config.homeSourceBean()
                 loadHome()
@@ -528,25 +549,12 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
             .followRedirects(false).build()
     }
 
-    suspend fun siteLatency(site: SourceBean): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val api = site.api.orEmpty()
+    internal suspend fun siteLatency(url: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         siteSlots.acquire()
         try {
             val start = System.nanoTime()
-            when {
-                api.startsWith("cattv-node://") -> {
-                    val spider = com.github.avbox.osc.runtime.node.NodeSourceRuntime.spider(api, site.ext)
-                    if (spider.homeContent(false).isBlank()) return@withContext "无响应"
-                }
-                api.startsWith("https://") || api.startsWith("http://") -> {
-                    val request = com.github.avbox.osc.net.sourceRequest(api).newBuilder().head().build()
-                    pingClient.newCall(request).execute().close()
-                }
-                site.type == 3 && api.startsWith("csp_") -> {
-                    if (ApiConfig.get().getCSP(site).homeContent(false).isNullOrBlank()) return@withContext "无响应"
-                }
-                else -> return@withContext "不支持测速"
-            }
+            val request = com.github.avbox.osc.net.sourceRequest(url).newBuilder().head().build()
+            pingClient.newCall(request).execute().close()
             "${((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1)} ms"
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -583,7 +591,9 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         val home = ApiConfig.get().homeSourceBean()
         loadingSourceKey = if (home.key.isNullOrEmpty()) null else home.key
         AppLog.i("echo--sort-loadHome: key=${loadingSourceKey} name=${home.name} srcCount=${_sources.value.size}")
+        home.resolvedMusicSite = null
         _currentSource.value = home
+        _musicHome.value = isMusicSite(home)
         _pageLoading.value = true
         sortsLoaded.value = false
         _sortLoadFailed.value = false
@@ -591,12 +601,19 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         listRetried.clear()
         _rec.value = Rec(PartitionState.Loading, emptyList())
         _partitions.value = emptyList()
+        _sorts.value = emptyList()
+        _allSorts.value = emptyList()
         val staleLoaders = ArrayList(loaders.values)
         loaders.clear()
         staleLoaders.forEach { it.release() }
         loadGeneration++
         armWatchdog()
-        sortViewModel.getSort(loadingSourceKey, HomeSettings.layout == HomeSettings.HomeLayout.Horizontal)
+        requestHomeSort()
+    }
+
+    private fun requestHomeSort() {
+        requestedHomeCards = includeHomeCards
+        sortViewModel.getSort(loadingSourceKey, requestedHomeCards)
     }
 
     private fun onHomeLoadTimeout() {
@@ -645,7 +662,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         sortsLoaded.value = false
         _pageLoading.value = true
         armWatchdog()
-        sortViewModel.getSort(key, HomeSettings.layout == HomeSettings.HomeLayout.Horizontal)
+        requestHomeSort()
     }
 
     fun ensureLoaded(sortId: String) {
@@ -654,6 +671,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     }
 
     fun ensureHeroLoaded(sortId: String) {
+        if (manualHome) return
         val current = _partitions.value.firstOrNull { it.sort.id == sortId } ?: return
         if (current.state != PartitionState.Idle) return
         _partitions.value = _partitions.value.map {
@@ -663,7 +681,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     }
 
     fun onLayoutChanged() {
-        if (HomeSettings.layout != HomeSettings.HomeLayout.Horizontal) return
+        if (manualHome || _musicHome.value || HomeSettings.layout != HomeSettings.HomeLayout.Horizontal) return
         val idle = _partitions.value.filter { it.state == PartitionState.Idle }
         if (idle.isNotEmpty()) {
             _partitions.value = _partitions.value.map {
@@ -686,6 +704,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     )
 
     private fun updateAnimePlacement(placement: ShelfPlacement) {
+        if (manualHome || _musicHome.value) return
         val original = _partitions.value
         if (original.isEmpty()) return
         val visible = visibleSorts(placement)
@@ -720,10 +739,10 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         }
 
         if (absXml != null && absXml.loadFailed) {
-            if (!sortRetried) {
+            if (!manualHome && !sortRetried) {
                 sortRetried = true
                 AppLog.i("echo--sort-retry: src=$key")
-                sortViewModel.getSort(key, HomeSettings.layout == HomeSettings.HomeLayout.Horizontal)
+                requestHomeSort()
                 return
             }
             AppLog.i("echo--sort-failed: src=$key")
@@ -738,16 +757,22 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
 
         AppLog.i("echo--sort-result: src=$key hasClasses=${absXml?.classes?.sortList != null} sortSize=${absXml?.classes?.sortList?.size}")
         val sortList = absXml?.classes?.sortList
+        val music = _currentSource.value?.resolveMusicSite(sortList.orEmpty().mapNotNull { it.name }) == true
+        _musicHome.value = music
         val sourceSorts = if (sortList != null) {
             SortAdjuster.adjustSort(key, sortList, true)
         } else {
             SortAdjuster.adjustSort(key, ArrayList(), true)
         }
-        val adjusted = com.github.avbox.osc.sourcedata.animeSorts(sourceSorts)
+        val adjusted = if (manualHome || music) sourceSorts else com.github.avbox.osc.sourcedata.animeSorts(sourceSorts)
         _allSorts.value = adjusted
 
         val recSort = adjusted.firstOrNull { it.id == "my0" }
-        if (recSort != null) {
+        if (music && !requestedHomeCards && absXml?.videoList.isNullOrEmpty()) {
+            // A previously unlabelled site may first be recognised by the grid's category-only request.
+            _rec.value = Rec(PartitionState.Loading, emptyList())
+            recViewModel.getSort(key, true)
+        } else if (recSort != null) {
             loadRec(absXml)
         } else {
             _rec.value = Rec(PartitionState.Empty, emptyList())
@@ -755,14 +780,14 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
 
         val visible = visibleSorts(homeShelves(cardLayoutConfig.value).getValue(HomeShelf.ANIME))
         if (visible.isEmpty() && absXml != null && absXml.videoList.isNullOrEmpty()) {
-            if (!sortRetried) {
+            if (!manualHome && !sortRetried) {
                 sortRetried = true
                 AppLog.i("echo--sort-empty-retry: src=$key sortSize=${absXml.classes?.sortList?.size}")
                 val gen = loadGeneration
                 scope.launch {
                     delay(2000)
                     if (loadingSourceKey == key && loadGeneration == gen) {
-                        sortViewModel.getSort(key, HomeSettings.layout == HomeSettings.HomeLayout.Horizontal)
+                        requestHomeSort()
                     }
                 }
                 return
@@ -782,7 +807,12 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         val active = _activeSortId.value?.takeIf { id -> visible.any { it.id == id } } ?: visible.firstOrNull()?.id
         _activeSortId.value = active
         val newPartitions = visible.map { sort ->
-            if (vertical && sort.id != active && sort.id != com.github.avbox.osc.sourcedata.ANIME_ID) {
+            val waitForTap = when {
+                manualHome -> !SourceInteraction.canListMenu(_currentSource.value, sort)
+                music -> true
+                else -> vertical && sort.id != active && sort.id != com.github.avbox.osc.sourcedata.ANIME_ID
+            }
+            if (waitForTap) {
                 Partition(sort, PartitionState.Idle, emptyList(), Partition.FIRST_PAGE, 0)
             } else {
                 Partition(sort, PartitionState.Loading, emptyList(), Partition.FIRST_PAGE, 0)
@@ -839,7 +869,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
 
     private fun applyPartitionResult(sortId: String, page: Int, absXml: AbsXml?) {
         if (absXml == null && page == Partition.FIRST_PAGE) {
-            if (listRetried.add(sortId)) {
+            if (!manualHome && listRetried.add(sortId)) {
                 AppLog.i("echo--list-retry: sort=$sortId pg=$page")
                 val current = _partitions.value.firstOrNull { it.sort.id == sortId } ?: return
                 requestPartition(current, Partition.FIRST_PAGE)
@@ -873,7 +903,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     }
 
     private fun fillRecFromPartition() {
-        if (_rec.value.videos.isNotEmpty()) return
+        if (_musicHome.value || _rec.value.videos.isNotEmpty()) return
         val first = _partitions.value.firstOrNull {
             it.state == PartitionState.Ready && it.videos.isNotEmpty()
         } ?: return
@@ -881,7 +911,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     }
 
     fun loadMorePartition(partition: Partition) {
-        if (partition.state != PartitionState.Ready || !partition.hasMore) return
+        if (manualHome || partition.state != PartitionState.Ready || !partition.hasMore) return
         val loader = loaders[partition.sort.id] ?: return
         if (loader.busy) return
         requestPartition(partition, partition.nextPage)
@@ -904,7 +934,8 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     }
 
     fun refreshPartitions() {
-        val vertical = HomeSettings.layout == HomeSettings.HomeLayout.Vertical
+        if (manualHome) return
+        val vertical = !_musicHome.value && HomeSettings.layout == HomeSettings.HomeLayout.Vertical
         val active = _activeSortId.value
         val targets = if (vertical) {
             _partitions.value.filter { it.sort.id == active }
@@ -968,4 +999,5 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
 
 internal fun sameHomeSource(old: SourceBean?, next: SourceBean): Boolean =
     old != null && !old.key.isNullOrEmpty() && old.key == next.key &&
+        old.manualOnly == next.manualOnly && old.configurationCenter == next.configurationCenter &&
         old.type == next.type && old.api == next.api && old.categories == next.categories

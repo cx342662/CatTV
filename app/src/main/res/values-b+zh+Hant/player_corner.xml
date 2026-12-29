@@ -5,5 +5,5 @@
     <string name="player_corner_battery">電量</string>
     <string name="player_corner_progress">迷你進度條</string>
     <string name="settings_follow_device_fullscreen">全螢幕跟隨手機方向</string>
-    <string name="settings_follow_device_fullscreen_hint">一般點播預設橫向全螢幕，開啟後可隨手機方向切換直向或橫向</string>
+    <string name="settings_follow_device_fullscreen_hint">橫向全螢幕播放時，豎起手機回到詳情頁小窗，再橫放恢復全螢幕</string>
 </resources>

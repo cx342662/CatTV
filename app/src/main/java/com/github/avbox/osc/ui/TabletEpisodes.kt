@@ -16,18 +16,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.github.avbox.osc.R
 import com.github.avbox.osc.bean.TmdbEpisode
 import com.github.avbox.osc.bean.VodInfo
-import com.github.avbox.osc.util.TmdbImages
 import kotlinx.coroutines.launch
 
 private val gold = Color(0xFFFFD788)
@@ -89,17 +86,7 @@ internal fun EpisodeArt(
     badge: String? = null, targetWidth: androidx.compose.ui.unit.Dp? = null,
 ) {
     Box(modifier.clip(cardShape).background(Color(0xFF272936))) {
-        val still = meta?.stillPath?.takeIf { it.isNotBlank() }?.let { TmdbImages.stillUrl(it) }
-        var artwork by remember(still, cover) { mutableStateOf(still ?: cover) }
-        val image = artwork
-        if (!image.isNullOrBlank()) AsyncImage(
-            model = episodeThumbnailRequest(image, targetWidth), contentDescription = null,
-            modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-            onError = { artwork = cover?.takeUnless { it == image } },
-        ) else Icon(
-            painterResource(R.drawable.player_ic_menu_video), null,
-            Modifier.align(Alignment.Center).size(20.dp), tint = Color.White.copy(.65f),
-        )
+        EpisodeThumbnail(meta, cover, null, targetWidth)
         if (badge != null) Text(badge, Modifier.align(Alignment.TopStart).padding(5.dp)
             .background(Color.Black.copy(.62f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
             color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)

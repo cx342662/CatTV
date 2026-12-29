@@ -149,6 +149,15 @@ class PlayerEngine(
         private set
     private var firstFrameHandler: Handler? = null
     private var decoderRefreshTried = false
+    private var triedAlternateAudio = false
+    private var audioCandidates = Tracks.EMPTY
+    private var recoveredAudioGroup: androidx.media3.common.TrackGroup? = null
+
+    private fun rotateDecoder() {
+        videoRenderers.filterIsInstance<ReplayableCacheVideoRenderer>().forEach {
+            it.retryAfterDecoder = it.lastDecoder
+        }
+    }
     private var decoderRefreshPending = false
     private val resumeVideoRenderer = Runnable {
         if (!decoderRefreshPending) return@Runnable
@@ -240,6 +249,7 @@ class PlayerEngine(
         if (decoderRefreshTried || !automaticVideoRecovery() || !UhdRecovery.canRefreshDecoder(format) ||
             !exo.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO) || videoRendererIndices.isEmpty()) return false
         decoderRefreshTried = true
+        rotateDecoder()
         decoderRefreshPending = true
         audioRenderersFactory?.dolbyCompatibility?.useBaseOnRetry(true)
         firstFrameWatchdog.reset()
@@ -391,6 +401,7 @@ class PlayerEngine(
     private val engineListener = object : Player.Listener {
 
         override fun onTracksChanged(tracks: Tracks) {
+            if (tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) audioCandidates = tracks
             for (group in tracks.groups) {
                 for (index in 0 until group.length) {
                     if (group.isTrackSelected(index)) {
@@ -406,6 +417,7 @@ class PlayerEngine(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED && retryEmptyRtsp()) return
             AppLog.i("echo-player-buffer-state: state=$playbackState bufferedMs=${internalPlayer?.totalBufferedDuration} positionMs=${internalPlayer?.currentPosition}")
             scheduleFirstFrameCheck()
             if (playbackState == Player.STATE_READY) {
@@ -450,6 +462,17 @@ class PlayerEngine(
         return if (total > 0) 100f * dropped / total else null
     }
 
+    private var playRequestClockMs = -1L
+    private var clickedAtMs = -1L
+    var clickToFrameMs = -1L
+        private set
+
+    internal fun markPlayRequest(requestMs: Long, clickMs: Long) {
+        playRequestClockMs = requestMs
+        clickedAtMs = clickMs
+    }
+    var lastTransport = RetryPolicy.Transport.OTHER
+        private set
     private var prepareClockMs = -1L
     private var prepareCpuMs = 0L
     var firstFrameMs = -1L
@@ -473,7 +496,11 @@ class PlayerEngine(
             if (prepareClockMs >= 0 && renderTimeMs >= prepareClockMs && firstFrameMs < 0) {
                 firstFrameMs = renderTimeMs - prepareClockMs
                 val cpu = android.os.Process.getElapsedCpuTime() - prepareCpuMs
-                AppLog.i("echo-prepare-first-frame: elapsedMs=$firstFrameMs processCpuToCallbackMs=$cpu")
+                val total = if (playRequestClockMs in 0..prepareClockMs) renderTimeMs - playRequestClockMs else -1L
+                clickToFrameMs = if (total >= 0 && clickedAtMs in 0..playRequestClockMs) renderTimeMs - clickedAtMs else -1L
+                AppLog.i("echo-prepare-first-frame: elapsedMs=$firstFrameMs requestToFrameMs=$total clickToFrameMs=$clickToFrameMs processCpuToCallbackMs=$cpu")
+                playRequestClockMs = -1L
+                clickedAtMs = -1L
             }
             firstFrameWatchdog.rendered()
             scheduleFirstFrameCheck()
@@ -510,6 +537,7 @@ class PlayerEngine(
                 playbackStarted = true
             } else if (playbackState == Player.STATE_BUFFERING && playbackStarted) {
                 rebufferCountTotal++
+                streamBudget.stalls = rebufferCountTotal
             }
         }
     }
@@ -553,7 +581,9 @@ class PlayerEngine(
 
         val bufferTimes = config.bufferTimes.coerceIn(1, 10)
         val manager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-        val profile = AdaptiveBufferProfile.forDevice(manager?.memoryClass ?: 256, manager?.isLowRamDevice == true)
+        val memory = android.app.ActivityManager.MemoryInfo().also { manager?.getMemoryInfo(it) }
+        val profile = AdaptiveBufferProfile.forDevice(manager?.memoryClass ?: 256,
+            manager?.isLowRamDevice == true || memory.lowMemory || com.github.avbox.osc.util.PlaybackPressure.constrained())
         val loadControl = DefaultLoadControl.Builder().apply {
             // High bitrate remux streams can exhaust the heap before the time target.
             setTargetBufferBytes(profile.bytes)
@@ -596,6 +626,7 @@ class PlayerEngine(
         setDataSource(url, headers, false, source)
         startPositionMs = start
         startPositionApplied = true
+        prepareCpuMs = android.os.Process.getElapsedCpuTime()
         prepareClockMs = android.os.SystemClock.elapsedRealtime()
     }
 
@@ -660,12 +691,23 @@ class PlayerEngine(
             mediaSources.getMediaSource(playPath, headers, true)
         }
         mediaSource = cached
-        AppLog.i((if (mode == SourcePolicy.CacheMode.PRELOAD_TARGET) "echo-preload-disk-source: " else "echo-play-cache-source: ") + playPath)
+        AppLog.i("echo-cache-source: $mode")
     }
 
     private fun resetSessionFlags() {
         endDecoderRefresh()
         decoderRefreshTried = false
+        videoRenderers.filterIsInstance<ReplayableCacheVideoRenderer>().forEach { it.retryAfterDecoder = null }
+        triedAlternateAudio = false
+        audioCandidates = Tracks.EMPTY
+        recoveredAudioGroup?.let { group ->
+            trackSelector.setParameters(trackSelector.buildUponParameters().clearOverride(group))
+            recoveredAudioGroup = null
+        }
+        val audioRecovery = audioRenderersFactory?.audioRecovery
+        val restoreOutput = audioRecovery?.forcePcm == true
+        audioRecovery?.reset()
+        if (restoreOutput) applyPlaybackParameters()
         audioRenderersFactory?.dolbyCompatibility?.useBaseOnRetry(false)
         firstFrameWatchdog.reset()
         lastSeekBeforePicture = null
@@ -679,12 +721,16 @@ class PlayerEngine(
         lastAudioFormatLogged = null
         lastErrorCodeNameValue = null
         lastErrorHttpStatusValue = 0
+        lastTransport = RetryPolicy.Transport.OTHER
         lastErrorExceedsDecodeCapabilityValue = false
         lastErrorTenBitValue = false
     }
 
     private fun resetPlaybackStats() {
         droppedFramesTotal = 0
+        clickedAtMs = -1L
+        playRequestClockMs = -1L
+        clickToFrameMs = -1L
         prepareClockMs = -1L
         firstFrameMs = -1L
         activeAudioDecoder = null
@@ -703,6 +749,13 @@ class PlayerEngine(
 
     val isStartPositionApplied: Boolean
         get() = startPositionApplied
+
+    private fun retryEmptyRtsp(): Boolean {
+        val source = mediaSource as? RtspStartupSource ?: return false
+        val player = internalPlayer ?: return false
+        mediaSource = source.retryAtEnd(player) ?: return false
+        return prepare()
+    }
 
     fun prepare(): Boolean {
         endDecoderRefresh()
@@ -756,6 +809,7 @@ class PlayerEngine(
     }
 
     fun stop() {
+        (mediaSource as? RtspStartupSource)?.cancelRetry()
         endDecoderRefresh()
         firstFrameHandler?.removeCallbacks(firstFrameCheck)
         firstFrameWatchdog.resetWindow()
@@ -763,6 +817,7 @@ class PlayerEngine(
     }
 
     fun seekTo(positionMs: Long) {
+        (mediaSource as? RtspStartupSource)?.cancelRetry()
         stallGuard.reset()
         bufferedStall.reset()
         uhdRecovery.reset()
@@ -839,6 +894,7 @@ class PlayerEngine(
     }
 
     fun reset() {
+        (mediaSource as? RtspStartupSource)?.cancelRetry()
         firstFrameHandler?.removeCallbacks(firstFrameCheck)
         internalPlayer?.let {
             it.stop()
@@ -1381,12 +1437,64 @@ class PlayerEngine(
         handlePlayerError(PlaybackException(failure.message, failure, PlaybackException.ERROR_CODE_DECODING_FAILED), videoTrack)
     }
 
+    private fun recoverAudio(exo: ExoPlayer, failedFormat: Format?, code: String): Boolean {
+        val factory = audioRenderersFactory ?: return false
+        val params = trackSelector.parameters
+        if (C.TRACK_TYPE_AUDIO in params.disabledTrackTypes || isoSession) return false
+        if (!triedAlternateAudio && params.overrides.keys.none { it.type == C.TRACK_TYPE_AUDIO }) {
+            triedAlternateAudio = true
+            val groups = audioCandidates.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+            val selected = groups.firstNotNullOfOrNull { group ->
+                (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat)
+            }
+            val alternative = groups.flatMap { group ->
+                (0 until group.length).filter { group.isTrackSupported(it) && !group.isTrackSelected(it) &&
+                    group.getTrackFormat(it).language == selected?.language }.map { group to it }
+            }.minByOrNull { (group, i) -> if (group.getTrackFormat(i).sampleMimeType == MimeTypes.AUDIO_AAC) 0 else 1 }
+            if (alternative != null) {
+                val (group, index) = alternative
+                val builder = trackSelector.buildUponParameters()
+                recoveredAudioGroup = group.mediaTrackGroup
+                AudioOutput.selectTrack(builder, group.mediaTrackGroup, index)
+                trackSelector.setParameters(builder)
+                AppLog.i("audio recovery: alternate track")
+                exo.prepare()
+                return true
+            }
+        }
+        val step = factory.audioRecovery.next(
+            failedFormat ?: exo.audioFormat ?: getSelectedAudioFormat(),
+            code.startsWith("ERROR_CODE_AUDIO_TRACK"), config.pcmOnly, activeAudioDecoder,
+        ) { factory.hasFfmpegAudio && AudioDecoderLookup.extensionChoice(it) != null } ?: return false
+        tunnelingEnabled = false
+        trackSelector.setParameters(trackSelector.buildUponParameters().setTunnelingEnabled(false))
+        AppLog.i("audio recovery: step=$step code=$code")
+        exo.prepare()
+        return true
+    }
+
     private fun handlePlayerError(error: PlaybackException, videoTrack: Format? = null) {
         val codeName = error.errorCodeName
         lastErrorKindValue = classifyPlaybackError(error)
         lastErrorTrackKindValue = classifyTrackKind(error)
         val failedFormat = videoTrack ?: (error as? ExoPlaybackException)?.rendererFormat
             ?: if (lastErrorTrackKindValue == ERROR_TRACK_VIDEO) internalPlayer?.videoFormat else null
+        val exo = internalPlayer
+        if (exo != null && exo.playerError === error && lastErrorKindValue == ERROR_KIND_DECODE) {
+            if (lastErrorTrackKindValue == ERROR_TRACK_AUDIO && recoverAudio(exo, failedFormat, codeName)) return
+            if (lastErrorTrackKindValue == ERROR_TRACK_VIDEO && failedFormat != null &&
+                !decoderRefreshTried && automaticVideoRecovery() && videoSurfaceReady() &&
+                failedFormat.drmInitData == null && !com.github.avbox.osc.player.core.CodecPreferences.preferSoftwareDecode
+            ) {
+                decoderRefreshTried = true
+                rotateDecoder()
+                if (firstFrameMs < 0) exo.seekTo(lastSeekBeforePicture ?: startPositionMs)
+                firstFrameWatchdog.reset()
+                AppLog.i("video recovery: reinitialize hardware decoder")
+                exo.prepare()
+                return
+            }
+        }
         // Before the first picture the audio clock may already be several seconds ahead.
         // Keep the last user seek (or initial resume point) instead of skipping unseen footage.
         videoRecoveryPositionMs = if (lastErrorKindValue == ERROR_KIND_DECODE &&
@@ -1401,16 +1509,8 @@ class PlayerEngine(
         lastErrorExceedsDecodeCapabilityValue = exceedsDecodeCapability(codeName, error.message)
         lastErrorTenBitValue = isTenBitFormat(failedFormat?.colorInfo)
         AppLog.e("echo-Exo player error: code=$codeName decoder=$videoDecoderName mime=${failedFormat?.sampleMimeType}")
-        val sb = StringBuilder("echo-exo-player-error: code=").append(codeName).append(", msg=").append(error.message)
-        var cause = error.cause
-        var i = 0
-        while (cause != null && i < 5) {
-            sb.append(" | cause[").append(i).append("]=")
-                .append(cause.javaClass.simpleName).append(": ").append(cause.message)
-            cause = cause.cause
-            i++
-        }
-        AppLog.i(sb.toString())
+        lastTransport = RetryPolicy.transport(lastErrorHttpStatusValue, error)
+        AppLog.i("echo-exo-player-error: code=$codeName transport=$lastTransport status=$lastErrorHttpStatusValue cause=${error.cause?.javaClass?.simpleName}")
         if (retryAsBdav(error)) {
             return
         }
@@ -1478,6 +1578,7 @@ class PlayerEngine(
         @JvmStatic
         fun classifyTrackKind(error: PlaybackException): Int =
             if (hasVideoDecodeFailure(error)) ERROR_TRACK_VIDEO
+            else if (error.errorCodeName.startsWith("ERROR_CODE_AUDIO_TRACK")) ERROR_TRACK_AUDIO
             else classifyTrackKind((error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType)
 
         @JvmStatic
@@ -1502,7 +1603,7 @@ class PlayerEngine(
         fun classifyError(codeName: String?): Int {
             if (codeName == null) return ERROR_KIND_UNKNOWN
             if (codeName.startsWith("ERROR_CODE_IO") || codeName.startsWith("ERROR_CODE_PARSING")) return ERROR_KIND_NETWORK
-            if (codeName.startsWith("ERROR_CODE_DECOD")) return ERROR_KIND_DECODE
+            if (codeName.startsWith("ERROR_CODE_DECOD") || codeName.startsWith("ERROR_CODE_AUDIO_TRACK")) return ERROR_KIND_DECODE
             return ERROR_KIND_UNKNOWN
         }
 

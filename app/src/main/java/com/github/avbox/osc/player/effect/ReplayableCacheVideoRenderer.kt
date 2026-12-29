@@ -11,6 +11,8 @@ import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RendererConfiguration
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId
 import androidx.media3.exoplayer.source.SampleStream
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
@@ -19,6 +21,7 @@ import androidx.media3.exoplayer.video.VideoFrameReleaseControl
 import com.github.avbox.osc.player.core.DecodeKindRule
 import com.github.avbox.osc.player.core.VideoCodecObserver
 import com.github.avbox.osc.player.core.CodecPreferences
+import com.github.avbox.osc.player.core.VideoDecodePolicy
 import com.github.avbox.osc.player.effect.anime4k.Anime4kEffect
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.KV
@@ -32,6 +35,29 @@ class ReplayableCacheVideoRenderer(
 ) : MediaCodecVideoRenderer(builder) {
 
     private val load = VideoFilterLoad()
+    @Volatile internal var retryAfterDecoder: String? = null
+    @Volatile internal var lastDecoder: String? = null
+        private set
+
+    override fun getDecoderInfos(selector: MediaCodecSelector, format: Format, requiresSecureDecoder: Boolean): List<MediaCodecInfo> {
+        val decoders = super.getDecoderInfos(selector, format, requiresSecureDecoder)
+        if (requiresSecureDecoder || format.drmInitData != null || CodecPreferences.preferSoftwareDecode) return decoders
+        val expensive = VideoDecodePolicy.expensive(format)
+        val failed = retryAfterDecoder
+        val candidates = if (expensive) decoders.filter { it.hardwareAccelerated && !it.softwareOnly } else decoders
+        val ranked = candidates.sortedBy { codec ->
+            when {
+                !codec.hardwareAccelerated || codec.softwareOnly -> 3
+                !runCatching { codec.isFormatSupported(displayContext, format) }.getOrDefault(false) -> 2
+                codec.name == failed -> 1
+                else -> 0
+            }
+        }
+        AppLog.i("video candidates=${ranked.size} first=${ranked.firstOrNull()?.name} protected=$expensive " +
+            "size=${format.width}x${format.height} fps=${format.frameRate} bitrate=${format.bitrate} " +
+            "codec=${format.codecs} bits=${format.colorInfo?.lumaBitdepth} transfer=${format.colorInfo?.colorTransfer}")
+        return ranked
+    }
     private var interlace: InterlaceEffect? = null
     private var userEffects = emptyList<Effect>()
     private var inputReady = false
@@ -161,11 +187,12 @@ class ReplayableCacheVideoRenderer(
     ) {
         super.onCodecInitialized(name, configuration, initializedTimestampMs, initializationDurationMs)
         val info = configuration.codecInfo
-        val kind = DecodeKindRule.videoKindOf(name, info.softwareOnly)
+        lastDecoder = name
+        val kind = DecodeKindRule.kindOf(name, info.hardwareAccelerated, info.softwareOnly)
         videoCodecObserver?.onCodecInitialized(name, kind)
         AppLog.i(
             "echo-exo-codec-init: name=$name kind=$kind hw=${info.hardwareAccelerated}" +
-                " swOnly=${info.softwareOnly} preferSoft=${CodecPreferences.preferSoftwareDecode}",
+                " swOnly=${info.softwareOnly} preferSoft=${CodecPreferences.preferSoftwareDecode} initMs=$initializationDurationMs",
         )
     }
 

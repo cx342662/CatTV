@@ -1,6 +1,8 @@
 package com.github.avbox.osc.ui.page
 
+import android.content.pm.ActivityInfo
 import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -14,10 +16,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -59,10 +67,46 @@ internal fun Modifier.dramaEntrySwipe(open: () -> Unit) = pointerInput(Unit) {
 }
 
 @Composable
+internal fun DramaFullscreen(view: PlayerView, onExit: () -> Unit) {
+    val activity = LocalActivity.current
+    val host = LocalView.current
+    val window = (host.parent as? DialogWindowProvider)?.window ?: activity?.window
+    val exit by rememberUpdatedState(onExit)
+    DisposableEffect(activity, window, view) {
+        val previous = activity?.requestedOrientation
+        val bars = window?.let { WindowCompat.getInsetsController(it, host) }
+        val behavior = bars?.systemBarsBehavior
+        val insets = ViewCompat.getRootWindowInsets(host)
+        val status = WindowInsetsCompat.Type.statusBars()
+        val navigation = WindowInsetsCompat.Type.navigationBars()
+        val visible = (if (insets?.isVisible(status) == false) 0 else status) or
+            (if (insets?.isVisible(navigation) == false) 0 else navigation)
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars?.hide(status or navigation)
+        view.useController = true
+        view.setFullscreenButtonClickListener { isFullscreen -> if (!isFullscreen) exit() }
+        view.setFullscreenButtonState(true)
+        view.showController()
+        onDispose {
+            view.setFullscreenButtonClickListener(null)
+            view.setFullscreenButtonState(false)
+            view.hideController()
+            view.useController = false
+            if (behavior != null) bars.systemBarsBehavior = behavior
+            if (visible != 0) bars?.show(visible)
+            if (activity != null && previous != null && !activity.isFinishing && !activity.isDestroyed) {
+                activity.requestedOrientation = previous
+            }
+        }
+    }
+}
+
+@Composable
 internal fun DramaDialog(home: HomeViewModel, sites: List<SourceBean>, homeKey: String, close: () -> Unit) {
     val model: DramaViewModel = viewModel()
     val cid by model.subscription.collectAsStateWithLifecycle()
-    val usable = sites.filter { !it.key.isNullOrBlank() }
+    val usable = sites.filter { !it.manualOnly && !it.key.isNullOrBlank() }
     var chosen by remember(cid) { mutableStateOf(model.picked()) }
     val site = usable.find { it.key == chosen } ?: usable.find { it.key == homeKey }
     var picking by remember(cid) { mutableStateOf(!model.hasPicked() || (chosen.isNotEmpty() && site?.key != chosen)) }
@@ -195,7 +239,7 @@ private fun DramaFeed(home: HomeViewModel, model: DramaViewModel, site: SourceBe
     val id = current?.id.orEmpty()
     var episode by remember(id, category) { mutableIntStateOf(model.lastEpisode(source, id)) }
     var full by remember(category) { mutableStateOf(false) }
-    var playerControls by remember(category) { mutableStateOf(false) }
+    var fullscreen by remember(category) { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(false) }
     var sheetClose by remember { mutableIntStateOf(0) }
@@ -235,7 +279,7 @@ private fun DramaFeed(home: HomeViewModel, model: DramaViewModel, site: SourceBe
     val back: () -> Unit = {
         when {
             sheet -> sheetClose++
-            playerControls -> playerControls = false
+            fullscreen -> fullscreen = false
             clear -> clear = false
             full -> full = false
             else -> close()
@@ -250,7 +294,7 @@ private fun DramaFeed(home: HomeViewModel, model: DramaViewModel, site: SourceBe
         foreground = true
         onPauseOrDispose { foreground = false; player.pause() }
     }
-    LaunchedEffect(playerControls) { view.useController = playerControls; if (playerControls) view.showController() }
+    if (fullscreen) DramaFullscreen(view) { fullscreen = false }
     LaunchedEffect(prepared, foreground, paused, picking, sheet, mediaKey, attempt) {
         player.playWhenReady = prepared && foreground && !paused && !picking && !sheet
     }
@@ -283,7 +327,7 @@ private fun DramaFeed(home: HomeViewModel, model: DramaViewModel, site: SourceBe
         val cached = preload.remove(mediaKey)
         val resolved = cached?.second ?: model.preview(series, episode, route)
         if (resolved == null) {
-            playerControls = false
+            fullscreen = false
             error = context.getString(R.string.short_play_no_play_url)
             return@LaunchedEffect
         }
@@ -301,7 +345,7 @@ private fun DramaFeed(home: HomeViewModel, model: DramaViewModel, site: SourceBe
                 prepared = false
                 if (activeRoute + 1 < routeCount) route = activeRoute + 1
                 else {
-                    playerControls = false
+                    fullscreen = false
                     error = context.getString(R.string.short_play_play_failed)
                 }
             }
@@ -382,8 +426,8 @@ private fun DramaFeed(home: HomeViewModel, model: DramaViewModel, site: SourceBe
         onOpenDetail = { current?.let { context.jumpToDetail(it.id, source, it.name, it.pic) } },
         fullMode = full, picking = picking, onOpenSourcePanel = choose, onCollect = { toggleCollect() },
         currentVideo = current, nextVideo = next, previousVideo = prev, sourceKey = source,
-        storageMissing = false, onGrantStorage = {}, fullPlayer = playerControls, landscapeVideo = ratio > 1f,
-        videoAspect = ratio, onEnterLandscape = { playerControls = true },
+        storageMissing = false, onGrantStorage = {}, fullPlayer = fullscreen, landscapeVideo = ratio > 1f,
+        videoAspect = ratio, onEnterLandscape = { fullscreen = true },
         onSeek = { player.seekTo(it) }, onCategoryBarHeight = {}
     )
     if (sheet) ShortPlayEpisodeSheet(

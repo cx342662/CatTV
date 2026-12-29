@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -69,12 +70,12 @@ import com.github.avbox.osc.ui.components.PosterBackdrop
 import com.github.avbox.osc.ui.components.VodCardMenu
 import com.github.avbox.osc.ui.components.rememberVodCardMenuState
 import com.github.avbox.osc.ui.theme.AppThemeState
+import com.github.avbox.osc.player.core.PlayState
 import com.github.avbox.osc.ui.settings.UiSettingsState
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,6 +85,24 @@ private const val EntrySlideDurationMs = 300
 private const val ContentSlideRatio = 0.2f
 
 private const val FlatScrollScrimAlpha = 0.45f
+
+private data class AudioProbeState(
+    val state: PlayState?,
+    val failed: Boolean,
+    val enabled: Boolean,
+    val resolving: Boolean,
+) {
+    val revealPlayer get() = DetailPlaybackPolicy.revealPlayer(state, failed, enabled, resolving)
+}
+
+private fun DetailActivity.audioProbeState(): AudioProbeState {
+    val player = playContainer
+    val ui = player?.uiState()
+    // Tip changes are posted to the main thread, so check ownership even before the loading tip arrives.
+    val resolving = ui?.tipLoading == true ||
+        (player != null && !player.ownsEngineContent() && player.scheduler.webPlayUrl().isNullOrBlank())
+    return AudioProbeState(ui?.playState, ui?.tipErr == true, UiSettingsState.config.musicAutoOpenPage, resolving)
+}
 
 private val FlatPageScrimStops = arrayOf(
     0f to Color.Black.copy(alpha = 0.05f),
@@ -101,7 +120,8 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     val full by vm.fullScreen.collectAsState()
     val rotating by vm.rotating.collectAsState()
     val inlinePlayback by vm.inlinePlayback.collectAsState()
-    val playSignal by vm.playSignal.collectAsState()
+    val audioCheck = vm.audioCheck.collectAsState().value
+    val playSignal = vm.playSignal.collectAsState().value
     val enteringFullscreen by vm.enteringFullscreen.collectAsState()
     val exitingFullscreen by vm.exitingFullscreen.collectAsState()
     val vodMenu = rememberVodCardMenuState(
@@ -138,28 +158,35 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     var slideWidthPx by remember { mutableFloatStateOf(0f) }
 
     val container = activity.playContainer
-    val inlinePlayer = inlinePlayback && !full && !fullBox && !inTransition && (!isLandscapeNow || layout.tablet)
+    val inlinePlayer = inlinePlayback && !full && !fullBox && !enteringFullscreen && (!isLandscapeNow || layout.tablet)
     val inPictureInPicture = activity.isPictureInPictureUi
     val splitPlayer = inlinePlayer && layout.split && !inPictureInPicture
     val open = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(true) }
     val fraction = if (splitPlayer && open.value) .62f else 1f
-    LaunchedEffect(heroGone, flatHero, inlinePlayer) {
-        activity.setStatusBarIconsLight(heroGone && !flatHero && !inlinePlayer)
-    }
+    val target by vm.entry.collectAsState()
     val vodUi by vm.vodUi.collectAsState()
     val titleInfo = vodUi?.info
+    val readyInfo = titleInfo.takeIf { pageState is DetailViewModel.PageState.Ready }
+    val musicSite = remember(target, readyInfo?.sourceKey, readyInfo?.playFlag, readyInfo?.type, pageState) {
+        vm.isMusicDetail(target?.sourceKey, readyInfo)
+    }
+    val musicPage = musicSite && UiSettingsState.config.musicAutoOpenPage && !inlinePlayer &&
+        (pageState is DetailViewModel.PageState.Loading ||
+            readyInfo?.let { !it.seriesMap?.get(it.playFlag).isNullOrEmpty() } == true)
+    LaunchedEffect(heroGone, flatHero, inlinePlayer, musicPage) {
+        activity.setStatusBarIconsLight(!musicPage && heroGone && !flatHero && !inlinePlayer)
+    }
     val logoPath by vm.tmdbLogoPath.collectAsState()
     val logoEpoch by TmdbImages.configEpoch.collectAsState()
     val playerLogos = remember(logoPath, logoEpoch) { TmdbImages.logoCandidates(logoPath.orEmpty()) }
-    LaunchedEffect(vm, titleInfo?.name, titleInfo?.en, titleInfo?.year, logoEpoch) {
-        if (titleInfo != null) vm.ensureTmdbLogo(titleInfo.name, titleInfo.en, titleInfo.year)
+    LaunchedEffect(vm, titleInfo?.name, titleInfo?.en, titleInfo?.year, logoEpoch, musicSite) {
+        if (!musicSite && titleInfo != null) vm.ensureTmdbLogo(titleInfo.name, titleInfo.en, titleInfo.year)
     }
-    LaunchedEffect(inlinePlayback) {
-        if (inlinePlayback) listState.scrollToItem(0)
+    LaunchedEffect(inlinePlayer) {
+        if (inlinePlayer) listState.scrollToItem(0)
     }
     
     val scope = rememberCoroutineScope()
-    val target by vm.entry.collectAsState()
     val inlineEntrance = key(target) {
         rememberInlineEntrance(
             inline = inlinePlayer,
@@ -170,8 +197,8 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     }
     val wideEntry = layout.tablet || isLandscapeNow
     val sizes = com.github.avbox.osc.ui.components.rememberHeroImageSizes()
-    val matchedUrl = remember(target, logoEpoch, wideEntry, sizes, pageState) {
-        vm.entryArtwork(target, wideEntry)?.let {
+    val matchedUrl = remember(target, logoEpoch, wideEntry, sizes, pageState, musicSite) {
+        if (musicSite) null else vm.entryArtwork(target, wideEntry)?.let {
             com.github.avbox.osc.ui.components.tmdbUrlOf(it, if (wideEntry) sizes.backdrop else sizes.poster)
         }
     }
@@ -224,23 +251,35 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
     }
 
     var musicWatch by remember { mutableStateOf(false) }
-    var musicArmed by remember { mutableStateOf(false) }
+    var musicArmed by remember(target) { mutableStateOf<Int?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { musicWatch = true }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { musicWatch = false }
-    DetailPlayRequest(playSignal, opening = inlineEntrance != null, active = inlinePlayback || full) {
+    DetailPlayRequest(playSignal, opening = inlineEntrance != null, active = inlinePlayback || full || audioCheck != null) {
+        if (vm.playSignal.value != playSignal || vm.audioCheck.value !== audioCheck) return@DetailPlayRequest
         activity.playCurrent()
-        musicArmed = true
+        musicArmed = playSignal
     }
-    LaunchedEffect(musicWatch, musicArmed) {
-        if (!musicWatch || !musicArmed) return@LaunchedEffect
-        while (musicArmed) {
-            snapshotFlow {
-                activity.playContainer?.uiState()?.playState to UiSettingsState.config.musicAutoOpenPage
+    LaunchedEffect(musicWatch, musicArmed, playSignal, audioCheck) {
+        if (!musicWatch || musicArmed != playSignal) return@LaunchedEffect
+        if (audioCheck == null && !inlinePlayback && !full) return@LaunchedEffect
+        while (musicArmed == playSignal) {
+            val probe = snapshotFlow { activity.audioProbeState() }.first {
+                activity.musicPlaybackDetected() || (audioCheck != null && it.revealPlayer)
             }
-                .filter { (_, enabled) -> enabled }
-                .first { activity.musicPlaybackDetected() }
+            if (audioCheck != null && probe.enabled && !probe.failed &&
+                (probe.state == PlayState.PLAYING || probe.state == PlayState.PAUSED) &&
+                !activity.musicPlaybackDetected()) {
+                delay(250)
+                if (activity.audioProbeState() != probe) continue
+            }
+            if (!musicWatch || vm.playSignal.value != playSignal || vm.audioCheck.value !== audioCheck) return@LaunchedEffect
+            if (audioCheck != null && !activity.musicPlaybackDetected()) {
+                vm.finishAudioCheck(audioCheck, showVideo = true)
+                return@LaunchedEffect
+            }
             if (activity.handOffToMusicPlayer()) {
-                musicArmed = false
+                musicArmed = null
+                audioCheck?.let { vm.finishAudioCheck(it, showVideo = false) }
             } else {
                 delay(300)
             }
@@ -249,7 +288,13 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
 
     val slideAnim = remember { Animatable(0f) }
 
-    fun slideProgress(): Float = if (inTransition) slideAnim.value else if (full) 1f else 0f
+    // Keep the same video surface visible until the portrait layout has its inline slot.
+    fun slideProgress(): Float = when {
+        exitingFullscreen && inlinePlayback -> if (inlinePlayer) 0f else 1f
+        inTransition -> slideAnim.value
+        full -> 1f
+        else -> 0f
+    }
 
     LaunchedEffect(enteringFullscreen, exitingFullscreen) {
         when {
@@ -278,6 +323,15 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
         activity.applyFullscreen(full)
     }
 
+    val tilt = activity.phoneTilt
+    val canRotate = (full || inlinePlayer) && !inTransition && !rotating && !inPictureInPicture &&
+        pageState is DetailViewModel.PageState.Ready && container?.uiState()?.locked == false
+    LaunchedEffect(tilt, canRotate, full, container) {
+        if (tilt == null || !canRotate) return@LaunchedEffect
+        delay(180)
+        activity.applyPhoneTilt(tilt)
+    }
+
     LaunchedEffect(Unit) {
         vm.toastEvent.collect { message ->
             Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
@@ -297,7 +351,9 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                 .onSizeChanged { slideWidthPx = it.width.toFloat() }
                 .background(MaterialTheme.colorScheme.surface),
         ) {
-            if (!inPictureInPicture && flatHero) {
+            if (!inPictureInPicture && musicPage) {
+                Box(Modifier.fillMaxSize().background(Color(0xFF150E10)))
+            } else if (!inPictureInPicture && flatHero) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Box(modifier = Modifier.fillMaxSize().layerBackdrop(pageBackdrop)) {
                         val info = vm.vodInfo
@@ -362,7 +418,26 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                     },
             ) {
                 if (!fullBox || exitingFullscreen) {
-                    when (val state = pageState) {
+                    if (musicPage) {
+                        val collected by vm.collected.collectAsState()
+                        val lines = remember(vodUi) { readyInfo?.seriesFlags.orEmpty().mapNotNull { it.name } }
+                        val tracks = remember(vodUi) {
+                            readyInfo?.seriesMap?.get(readyInfo.playFlag).orEmpty().map { it.name.orEmpty() }
+                        }
+                        MusicArtistPage(
+                            artist = readyInfo?.name.orEmpty().ifBlank { target?.title.orEmpty() },
+                            artwork = readyInfo?.pic.orEmpty().ifBlank { target?.picture.orEmpty() },
+                            bio = remember(readyInfo?.des) { removeHtmlTag(readyInfo?.des) },
+                            tracks = tracks, currentIndex = readyInfo?.playIndex ?: -1, collected = collected,
+                            onBack = { activity.onBackPressedDispatcher.onBackPressed() },
+                            onPlay = { vm.onPlayRequested(DetailPlaybackEntry.PlayCapsule, layout.tablet, fromMusicPage = true) },
+                            onSelect = { vm.onEpisodeClick(it, layout.tablet, fromMusicPage = true) },
+                            onToggleCollect = vm::toggleCollect, onCast = activity::openCast,
+                            lines = lines, lineIndex = lines.indexOf(readyInfo?.playFlag).coerceAtLeast(0),
+                            onLine = { index -> lines.getOrNull(index)?.let(vm::onFlagClick) },
+                            loading = readyInfo == null, listState = listState,
+                        )
+                    } else when (val state = pageState) {
                         is DetailViewModel.PageState.Loading -> {
                             val loading = target
                             if (loading != null && (loading.picture.isNotBlank() || loading.title.isNotBlank())) {
@@ -405,7 +480,7 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                                         onPlay = {
                                             if (disc == null) {
                                                 val playable = titleInfo?.let { !it.seriesMap?.get(it.playFlag).isNullOrEmpty() } == true
-                                                if (playable && !inlinePlayback && !full && !inTransition && !inPictureInPicture) {
+                                                if (playable && !inlinePlayback && !full && !inTransition && !inPictureInPicture && !vm.shouldCheckAudio()) {
                                                     disc = entry.discLaunch(PlaybackSettingsState.config,
                                                         playSignal, layout.tablet, isLandscapeNow,
                                                         phone = WindowSize.shouldLockPortrait(configuration.smallestScreenWidthDp))
@@ -421,7 +496,7 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                         }
                     }
                 }
-                if (!inlinePlayer && (!fullBox || exitingFullscreen)) {
+                if (!musicPage && !inlinePlayer && (!fullBox || exitingFullscreen)) {
                     DetailTopScrim(
                         modifier = Modifier.align(Alignment.TopCenter),
                         alpha = if (flatHero) 1f else 1f - heroProgress,
@@ -517,7 +592,7 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                                 vm.playSignal.value != current.previousSignal || vm.fullScreen.value) {
                                 false
                             } else {
-                                vm.onPlayRequested(DetailPlaybackEntry.PlayCapsule, layout.tablet)
+                                vm.onPlayRequested(DetailPlaybackEntry.PlayCapsule, layout.tablet, clickedAtMs = current.clickedAtMs)
                                 val accepted = vm.fullScreen.value && vm.playSignal.value == current.previousSignal + 1
                                 if (accepted) discSignal = vm.playSignal.value
                                 accepted
@@ -528,7 +603,7 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                 }
             }
 
-            if (!inPictureInPicture && (inTransition || inlineEntrance != null || disc?.previousSignal == playSignal)) {
+            if (!inPictureInPicture && (inTransition || inlineEntrance != null || disc?.previousSignal == playSignal || audioCheck != null)) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -539,7 +614,20 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                                 }
                             }
                         },
-                )
+                ) {
+                    if (audioCheck != null) {
+                        var showProgress by remember(audioCheck) { mutableStateOf(false) }
+                        LaunchedEffect(audioCheck) {
+                            delay(350)
+                            showProgress = true
+                        }
+                        if (showProgress) {
+                            LinearProgressIndicator(
+                                Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
+                            )
+                        }
+                    }
+                }
             }
         }
 
