@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -89,12 +91,10 @@ internal fun MusicPlayerScreen(
     onPasteLyrics: (String) -> Unit = {},
     onToggleCoverStyle: () -> Unit = {},
 ) {
-    var timerOpen by remember { mutableStateOf(false) }
+    var timerOpen by rememberSaveable { mutableStateOf(false) }
     val deadline by com.github.avbox.osc.player.PlaybackStopTimerState.deadline.collectAsState()
-    if (timerOpen) com.github.avbox.osc.ui.PlaybackStopTimerSheet(
-        onDismiss = { timerOpen = false },
-        onApply = { onTimer(it); timerOpen = false }
-    )
+    val remaining = rememberTimerSeconds(deadline)
+    val openTimer = { timerOpen = true }
     var page by rememberSaveable { mutableStateOf(MusicPage.Playing) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by remember(state.waveSeed) { mutableStateOf(false) }
@@ -142,7 +142,7 @@ internal fun MusicPlayerScreen(
                     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                         MusicToolbar(state, expanded, back, { page = MusicPage.Search }, onImportLyrics,
                             { pasteOpen = true }, { confirmRemove = true },
-                            onCast, { timerOpen = true }, deadline > 0, onToggleCoverStyle)
+                            onCast, openTimer, deadline > 0, onToggleCoverStyle)
                         val label = stringResource(R.string.music_show_lyrics)
                         val tapCover = if (!expanded && state.lyrics.isNotEmpty()) {
                             Modifier.semantics { contentDescription = label }.clickable(
@@ -170,11 +170,14 @@ internal fun MusicPlayerScreen(
                                     }
                                     Column(Modifier.fillMaxWidth().padding(horizontal = side)
                                         .then(if (expanded) Modifier.weight(1f) else Modifier)) {
-                                        MusicTrackInfo(state, expanded, compact, onSeek, onToggleCollect)
+                                        MusicTrackInfo(state, expanded, compact, onSeek, onToggleCollect,
+                                            deadline > 0, openTimer)
                                     }
                                     if (!compact) Spacer(Modifier.height((panelHeight * .012f).coerceAtMost(12.dp)))
                                     Box(Modifier.padding(horizontal = side)) {
-                                        key(state.waveSeed) { MusicSeekBar(state.positionMs, state.durationMs, onSeek) }
+                                        key(state.waveSeed) {
+                                            MusicSeekBar(state.positionMs, state.durationMs, onSeek, remaining)
+                                        }
                                     }
                                     if (!compact) Spacer(Modifier.height((panelHeight * .032f).coerceAtMost(28.dp)))
                                     Box(Modifier.padding(horizontal = (side - 9.dp).coerceAtLeast(0.dp))) {
@@ -194,7 +197,7 @@ internal fun MusicPlayerScreen(
                         page = MusicPage.Playing
                         onSelectQueue(index)
                     },
-                    onToggleCollect = onToggleCollect, onCast = onCast, onTimer = { timerOpen = true },
+                    onToggleCollect = onToggleCollect, onCast = onCast, onTimer = openTimer,
                     timerActive = deadline > 0, artworkPreview = artworkPreview,
                 )
             }
@@ -206,6 +209,7 @@ internal fun MusicPlayerScreen(
         )
     }
     state.castSheet?.let { sheet -> CastSheet(sheet) { state.dismissCastSheet() } }
+    if (timerOpen) MusicTimerSheet(deadline, remaining, { timerOpen = false }, onTimer)
 }
 
 @Composable
@@ -243,7 +247,7 @@ private fun MusicToolbar(
                 add(R.string.music_lyrics_paste to onPaste)
                 if (state.localLyrics) add(R.string.music_lyrics_remove to onRemove)
                 add(R.string.common_cast to onCast)
-                add((if (timerActive) R.string.stop_timer_active else R.string.detail_stop_timer) to onTimer)
+                add((if (timerActive) R.string.stop_timer_active else R.string.music_sleep_timer) to onTimer)
             }
             AVBoxOptionMenu(
                 expanded = menu, options = actions.map { stringResource(it.first) }, selectedIndex = -1,
@@ -257,16 +261,18 @@ private fun MusicToolbar(
 @Composable
 private fun MusicAction(
     @DrawableRes icon: Int, label: String, click: () -> Unit, size: Dp, fill: Color = Color.Transparent,
+    tint: Color = Color.White,
 ) {
-    Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = click), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = click), contentAlignment = Alignment.Center) {
         if (fill != Color.Transparent) Box(Modifier.size(32.dp).background(fill, CircleShape))
-        Icon(painterResource(icon), label, Modifier.size(size), tint = Color.White)
+        Icon(painterResource(icon), label, Modifier.size(size), tint = tint)
     }
 }
 
 @Composable
 private fun ColumnScope.MusicTrackInfo(
     state: MusicPlayerState, expanded: Boolean, compact: Boolean, seek: (Long) -> Unit, collect: () -> Unit,
+    timerActive: Boolean, onTimer: () -> Unit,
 ) {
     val lines = state.lyrics
     val current = lyricIndex(lines, state.positionMs)
@@ -296,6 +302,12 @@ private fun ColumnScope.MusicTrackInfo(
                     lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        MusicAction(
+            R.drawable.cinema_timer,
+            stringResource(if (timerActive) R.string.stop_timer_active else R.string.music_sleep_timer),
+            onTimer, 23.dp, fill = if (timerActive) Color.White else Color.Transparent,
+            tint = if (timerActive) Wine else Color.White,
+        )
         MusicAction(
             if (state.collected) R.drawable.ic_tab_collect_filled else R.drawable.ic_tab_collect,
             stringResource(if (state.collected) R.string.detail_uncollect else R.string.common_collect),
@@ -379,7 +391,7 @@ private fun LyricPreview(lines: List<LyricLine>, current: Int, positionMs: Long,
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MusicSeekBar(position: Long, duration: Long, seek: (Long) -> Unit) {
+private fun MusicSeekBar(position: Long, duration: Long, seek: (Long) -> Unit, remaining: State<Long>) {
     var drag by remember(duration) { mutableStateOf<Float?>(null) }
     val end = duration.coerceAtLeast(1L)
     val positionMs = drag?.let { (it * end).toLong() } ?: position.coerceAtLeast(0L)
@@ -410,8 +422,11 @@ private fun MusicSeekBar(position: Long, duration: Long, seek: (Long) -> Unit) {
                 }
             },
         )
-        Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter), verticalAlignment = Alignment.CenterVertically) {
             Text(formatDuration(positionMs), color = Color.White.copy(.82f), fontSize = 12.sp, lineHeight = 14.sp)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                MusicTimerCaption(remaining)
+            }
             Text(formatDuration(duration), color = Color.White.copy(.82f), fontSize = 12.sp, lineHeight = 14.sp)
         }
     }
@@ -431,11 +446,11 @@ private fun MusicControls(
         Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MusicAction(R.drawable.ic_music_queue, stringResource(R.string.music_queue), openQueue, 26.dp)
+        MusicAction(mode, stringResource(state.playMode.labelRes), cycle, 26.dp)
         MusicAction(R.drawable.player_ic_prev, stringResource(R.string.music_previous), previous, 40.dp)
         Box(
             Modifier.size(if (compact) 52.dp else 62.dp).clip(CircleShape)
-                .clickable(onClick = toggle),
+                .clickable(role = Role.Button, onClick = toggle),
             contentAlignment = Alignment.Center,
         ) {
             if (state.buffering) {
@@ -448,7 +463,7 @@ private fun MusicControls(
             )
         }
         MusicAction(R.drawable.player_ic_next, stringResource(R.string.music_next), next, 40.dp)
-        MusicAction(mode, stringResource(state.playMode.labelRes), cycle, 26.dp)
+        MusicAction(R.drawable.ic_music_queue, stringResource(R.string.music_queue), openQueue, 26.dp)
     }
 }
 

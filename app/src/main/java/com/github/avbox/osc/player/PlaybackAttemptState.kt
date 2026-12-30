@@ -36,13 +36,30 @@ data class PlaybackAttemptState(
     val skipEndPending: Boolean = true,
     val recoveredOpenKey: String? = null,
     val videoRecoveryPositionMs: Long? = null,
+    val retryPosition: RetryPosition? = null,
 ) {
+
+    data class RetryPosition(val key: String, val positionMs: Long)
+
+    internal fun canFinishSwitch(hasAudio: Boolean, playing: Boolean): Boolean =
+        switchingPlayback && !switchStopPending && (hasAudio || (playing && playbackStarted))
+
+    internal fun interruptedAt(key: String?, positionMs: Long, live: Boolean): PlaybackAttemptState {
+        if (!playbackStarted || key.isNullOrBlank() || positionMs <= 0 || live ||
+            switchStopPending || castAborted || castPrepareOnly) return this
+        return copy(retryPosition = RetryPosition(key, positionMs))
+    }
+
+    internal fun takeRetryPosition(key: String?): Transition<Long?> =
+        Transition(if (retryPosition == null) this else copy(retryPosition = null),
+            retryPosition?.takeIf { it.key == key }?.positionMs)
 
     enum class SwitchIntent { NONE, REUSE, REBUILD }
 
     data class Transition<T>(val state: PlaybackAttemptState, val value: T)
 
     fun beginSession(): PlaybackAttemptState = copy(
+        retryPosition = null,
         videoRecoveryPositionMs = null,
         refreshedHttpKey = null,
         recoveredOpenKey = null,
@@ -84,6 +101,7 @@ data class PlaybackAttemptState(
     )
 
     fun userSelfRescue(): PlaybackAttemptState = copy(
+        retryPosition = null,
         refreshedHttpKey = null,
         recoveredOpenKey = null,
         hasAutoSwitchedPlayer = false,
@@ -95,6 +113,7 @@ data class PlaybackAttemptState(
     )
 
     fun stoppedForSourceSwitch(): PlaybackAttemptState = copy(
+        retryPosition = null,
         playbackStarted = false,
         playTimeoutBasePosition = 0,
         switchIntent = SwitchIntent.NONE,
@@ -112,6 +131,7 @@ data class PlaybackAttemptState(
     )
 
     fun onLineSwitched(): PlaybackAttemptState = copy(
+        retryPosition = null,
         videoRecoveryPositionMs = null,
         refreshedHttpKey = null,
         recoveredOpenKey = null,
@@ -144,8 +164,11 @@ data class PlaybackAttemptState(
     // Keep this guard across beginNewPlay(): refreshing an address starts the same episode again.
     internal fun isAddressError(): Boolean = !isoSession && (lastHttpStatus == 403 || lastHttpStatus == 410 || lastHttpStatus == 404 || lastHttpStatus == 416)
 
-    internal fun refreshRejectedAddress(key: String?): PlaybackAttemptState? {
-        if (!isAddressError() || key.isNullOrBlank() || key == refreshedHttpKey) return null
+    internal fun isForbiddenRefresh(key: String?): Boolean =
+        lastHttpStatus == 403 && refreshKeepsProgress && !key.isNullOrBlank() && key == refreshedHttpKey
+
+    internal fun refreshRejectedAddress(key: String?, invalidContent: Boolean = false): PlaybackAttemptState? {
+        if (isoSession || (!invalidContent && !isAddressError()) || key.isNullOrBlank() || key == refreshedHttpKey) return null
         return copy(
             refreshedHttpKey = key,
             usedPreloadedResult = false,

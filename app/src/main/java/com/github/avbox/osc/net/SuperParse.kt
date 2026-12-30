@@ -18,7 +18,9 @@ import java.util.concurrent.ConcurrentHashMap
 object SuperParse {
     @JvmField
     val flagWebJx: ConcurrentHashMap<String, ArrayList<String>> = ConcurrentHashMap()
-    class ParseTargets(@JvmField val jsonJx: LinkedHashMap<String, String>, @JvmField val webJx: ArrayList<String>)
+    class ParseTargets(@JvmField val jsonJx: LinkedHashMap<String, String>, @JvmField val webJx: ArrayList<String>) {
+        internal val webNames = mutableMapOf<String, String>()
+    }
 
     private fun targetNames(jx: Map<String, Map<String, String>>, flag: String): Set<String> {
         val matches = linkedSetOf<String>()
@@ -32,19 +34,31 @@ object SuperParse {
     }
 
     @JvmStatic
-    fun buildTargets(jx: LinkedHashMap<String, HashMap<String, String>>, flag: String): ParseTargets {
+    fun buildTargets(jx: LinkedHashMap<String, HashMap<String, String>>, flag: String): ParseTargets =
+        buildTargets(jx, flag, null)
+
+    internal fun buildTargets(jx: LinkedHashMap<String, HashMap<String, String>>, flag: String, rejected: String?): ParseTargets {
         val eligible = targetNames(jx, flag)
         val jsonJx = linkedMapOf<String, String>()
         val webJx = arrayListOf<String>()
+        val targets = ParseTargets(jsonJx, webJx)
         for ((name, bean) in jx) {
             if (eligible.isNotEmpty() && name !in eligible) continue
             val endpoint = bean["url"]?.takeIf { it.isNotBlank() } ?: continue
             when (bean["type"]) {
                 "1" -> jsonJx[name] = mixUrl(endpoint, bean["ext"].orEmpty())
-                "0" -> if (endpoint !in webJx) webJx.add(endpoint)
+                "0" -> if (endpoint !in targets.webNames) {
+                    targets.webNames[endpoint] = name
+                    webJx.add(endpoint)
+                }
             }
         }
-        return ParseTargets(jsonJx, webJx)
+        if (rejected != null && jsonJx.size + webJx.size > 1) {
+            jsonJx.remove(rejected)
+            webJx.removeAll { targets.webNames[it] == rejected }
+            targets.webNames.values.remove(rejected)
+        }
+        return targets
     }
 
     @JvmStatic

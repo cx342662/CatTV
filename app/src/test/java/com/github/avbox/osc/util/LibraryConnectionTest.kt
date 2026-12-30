@@ -1,9 +1,17 @@
 package com.github.avbox.osc.util
 
 import com.github.avbox.osc.testing.TestApplication
-import java.net.ServerSocket
 import java.net.InetAddress
+import java.nio.file.Files
+import java.nio.file.Paths
+import java.security.KeyStore
 import java.util.concurrent.FutureTask
+import javax.net.ServerSocketFactory
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 import okhttp3.Request
 import org.junit.Assert.*
 import org.junit.Test
@@ -14,8 +22,12 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApplication::class)
 class LibraryConnectionTest {
-    private fun serve(vararg responses: Pair<Int,String>, action: (String) -> Unit): List<List<String>> {
-        ServerSocket(0,8,InetAddress.getByName("127.0.0.1")).use { server ->
+    private fun serve(
+        vararg responses: Pair<Int,String>,
+        sockets: ServerSocketFactory = ServerSocketFactory.getDefault(),
+        action: (String) -> Unit,
+    ): List<List<String>> {
+        sockets.createServerSocket(0,8,InetAddress.getByName("127.0.0.1")).use { server ->
             server.soTimeout = 5000
             val task = FutureTask {
                 responses.map { (code, body) ->
@@ -32,9 +44,66 @@ class LibraryConnectionTest {
                 }
             }
             Thread(task).start()
-            action("http://127.0.0.1:"+server.localPort+"/")
+            val scheme = if (server is SSLServerSocket) "https" else "http"
+            action("$scheme://127.0.0.1:"+server.localPort+"/")
             return task.get()
         }
+    }
+
+    @Test fun mediaRedirectsAcrossSchemesPreserveSeekingAndIsolateCredentials() {
+        val (tls, trust) = loopbackTls()
+        for (upgrade in listOf(true, false)) {
+            val plain = ServerSocketFactory.getDefault()
+            val target = serve(206 to "data", sockets = if (upgrade) tls.serverSocketFactory else plain) { cdn ->
+                val origin = serve(
+                    302 to (cdn + "video?part=1&label=a%2Fb"),
+                    sockets = if (upgrade) plain else tls.serverSocketFactory,
+                ) { url ->
+                    val account = LibraryAccount(url, "demo", "user", "device", "local-token")
+                    val client = account.client(LibraryRequest.PLAYBACK).newBuilder()
+                        .sslSocketFactory(tls.socketFactory, trust).build()
+                    val request = Request.Builder().url(url + "Videos/11/stream?Static=true")
+                        .header("Range", "bytes=8-11").header("If-Range", "\"test\"").build()
+                    client.newCall(request).execute().use {
+                        assertEquals(206, it.code)
+                        assertEquals(302, it.priorResponse?.code)
+                        assertEquals("data", it.body.string())
+                    }
+                }
+                assertTrue(origin.single().contains("X-Emby-Token: local-token"))
+            }.single()
+            assertEquals("GET /video?part=1&label=a%2Fb HTTP/1.1", target.first())
+            assertTrue(target.contains("Range: bytes=8-11"))
+            assertTrue(target.contains("If-Range: \"test\""))
+            assertFalse(target.any { it.startsWith("X-Emby-", true) || it.startsWith("Authorization:", true) })
+        }
+    }
+
+    // Trust only this ephemeral loopback certificate, scoped to the test client.
+    private fun loopbackTls(): Pair<SSLContext, X509TrustManager> {
+        val dir = Files.createTempDirectory("emby-loopback")
+        val path = dir.resolve("test.p12")
+        val password = "test-only".toCharArray()
+        val store = KeyStore.getInstance("PKCS12")
+        try {
+            val exe = if (java.io.File.separatorChar == '\\') "keytool.exe" else "keytool"
+            val process = ProcessBuilder(
+                Paths.get(System.getProperty("java.home"), "bin", exe).toString(),
+                "-genkeypair", "-alias", "localhost", "-keyalg", "EC", "-storetype", "PKCS12",
+                "-keystore", path.toString(), "-storepass", String(password), "-validity", "1",
+                "-dname", "CN=localhost", "-ext", "SAN=IP:127.0.0.1", "-noprompt",
+            ).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            check(process.waitFor() == 0) { output }
+            Files.newInputStream(path).use { store.load(it, password) }
+        } finally {
+            Files.deleteIfExists(path)
+            Files.deleteIfExists(dir)
+        }
+        val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, password) }
+        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }
+        val tls = SSLContext.getInstance("TLS").apply { init(keys.keyManagers, trust.trustManagers, null) }
+        return tls to trust.trustManagers.filterIsInstance<X509TrustManager>().single()
     }
 
     @Test fun prefixFallbackPaginationAndPlayback() {
@@ -49,8 +118,8 @@ class LibraryConnectionTest {
             val urls = PersonalLibrary.streams(account,items.last())
             assertEquals(3,urls.size)
             assertTrue(urls.first().contains("MediaSourceId=a%2Fb"))
-            account.client(true).newCall(Request.Builder().url(urls.first()).header("Range","bytes=0-4").build()).execute().use {
-                assertEquals("media",it.body!!.string())
+            account.client(LibraryRequest.PLAYBACK).newCall(Request.Builder().url(urls.first()).header("Range","bytes=0-4").build()).execute().use {
+                assertEquals("media",it.body.string())
             }
         }
         assertTrue(calls[1].first().contains("/proxy/Users/AuthenticateByName"))
@@ -65,7 +134,7 @@ class LibraryConnectionTest {
             val calls = serve(302 to cdn + "video") { url ->
                 val account = LibraryAccount(url, "demo", "user", "device", "local-token")
                 val request = Request.Builder().url(url + "Videos/v/stream").build()
-                account.client(true).newCall(request).execute().use {
+                account.client(LibraryRequest.PLAYBACK).newCall(request).execute().use {
                     assertEquals("video", it.body.string())
                 }
             }
@@ -76,6 +145,17 @@ class LibraryConnectionTest {
         for (header in credentials) {
             assertFalse(target.single().any { it.startsWith(header, true) })
         }
+    }
+
+    @Test fun onlyPlaybackCanChangeSchemes() {
+        val account = LibraryAccount("http://127.0.0.1/", "demo", "user", "device", "local-token")
+        assertFalse(PersonalLibrary.client.followRedirects)
+        assertFalse(account.client().followRedirects)
+        val source = LibrarySpider(account, "test")
+        assertTrue(source.artworkHttp.followRedirects)
+        assertFalse(source.artworkHttp.followSslRedirects)
+        assertTrue(source.playbackHttp.followRedirects)
+        assertTrue(source.playbackHttp.followSslRedirects)
     }
 
     @Test fun homeRowsAndSearchUseRealUserData() {
@@ -150,7 +230,7 @@ class LibraryConnectionTest {
         val calls = serve(200 to """{"Items":[{"Id":"v","Name":"Library"}]}""",
             200 to """{"Items":[$series]}""",200 to series,
             200 to """{"Items":[{"Name":"Pilot","Type":"Episode","Id":"p"}]}""",
-            200 to """{"MediaSources":[{"Id":"src"}]}""",206 to "ok") { url ->
+            200 to """{"MediaSources":[{"Id":"src"}]}""",302 to "/media/file",206 to "ok") { url ->
             val a = LibraryAccount(url,"u","u","d","token-private")
             val source = LibrarySources.spider(LibrarySources.register(a).key)!!
             val home = org.json.JSONObject(source.homeContent(true))
@@ -161,10 +241,15 @@ class LibraryConnectionTest {
             assertFalse(link.contains("token-private"))
             val req = Request.Builder().url(org.json.JSONObject(link).getString("url")).header("Range","bytes=0-1").build()
             repeat(4100) { LibrarySources.ticket(source,url + "image/$it","cover.jpg") }
-            LibrarySources.call(req)!!.execute().use { assertEquals(206,it.code) }
+            requireNotNull(LibrarySources.call(req)).execute().use {
+                assertEquals(206,it.code)
+                assertEquals(302,it.priorResponse?.code)
+                assertEquals("ok",it.body.string())
+            }
             LibrarySources.remove(a)
             assertThrows(java.io.IOException::class.java) { LibrarySources.call(req) }
         }
+        assertEquals("GET /media/file HTTP/1.1", calls.last().first())
         assertTrue(calls.last().any { it.contains("bytes=0-1") })
     }
 

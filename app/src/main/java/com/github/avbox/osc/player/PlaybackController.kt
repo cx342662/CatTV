@@ -671,6 +671,10 @@ class PlaybackController {
         if (retryOriginalPlaylist()) return
         rememberErrorHttpStatus()
         if (isPlaybackStarted()) {
+            val failed = view?.mediaPlayer()
+            if (failed is ExoPlayer && isSameStartedContent()) {
+                st = st.interruptedAt(progressKey(), failed.currentPosition, failed.isLiveWindow)
+            }
             cancelPlayTimeout()
             view?.hideTipOnUiThread()
             if (retryAfterStartedError()) return
@@ -788,7 +792,7 @@ class PlaybackController {
 
     private fun resolvePlayUrlTimeoutMs(): Long {
         val bean = sourceBean() ?: return PlaybackTimeouts.RESOLVE_PLAY_URL_TIMEOUT_MS
-        return Math.max(PlaybackTimeouts.RESOLVE_PLAY_URL_TIMEOUT_MS, (bean.playTimeoutSeconds() + 1L) * 1000L)
+        return Math.max(PlaybackTimeouts.RESOLVE_PLAY_URL_TIMEOUT_MS, (bean.playUrlTimeoutSeconds() + 1L) * 1000L)
     }
 
     fun startSwitchLinePlayTimeout(isoSession: Boolean) {
@@ -902,6 +906,8 @@ class PlaybackController {
         val reusePlayer =
             KernelReusePolicy.decide(kernelPresent, rebuildKernel, forceExoPlayer || directory, view.mediaPlayer is ExoPlayer) == KernelDecision.REUSE
         val sameContent = reusePlayer && isSameStartedContent()
+        val retry = st.takeRetryPosition(progressKey())
+        st = retry.state
         if (!reusePlayer && kernelPresent) releaseKernel()
         if (sameContent) view.saveCurrentProgress()
         view.setProgressKey(progressKey())
@@ -915,13 +921,16 @@ class PlaybackController {
         }
         if (startLineTimeoutIso != null) startSwitchLinePlayTimeout(startLineTimeoutIso)
         if (reusePlayer) {
-            val base = playTimeoutBasePosition()
-            view.skipPositionWhenPlay((if (sameContent) view.resumePositionForReplay(base) else base).toInt())
+            val base = retry.value ?: playTimeoutBasePosition()
+            val resume = if (sameContent && retry.value == null) view.resumePositionForReplay(base) else base
+            view.skipPositionWhenPlay(resume.toInt())
             val advanced = !sameContent && (view.mediaPlayer as? ExoPlayer)
                 ?.advanceQueued(progressKey(), url, headers, base) == true
             if (!advanced) view.replay(false)
-        } else if (recoveryStart != null) view.startWithPositionOverride(recoveryStart)
-        else view.start()
+        } else {
+            val start = recoveryStart ?: retry.value
+            if (start != null) view.startWithPositionOverride(start) else view.start()
+        }
         (view.mediaPlayer as? ExoPlayer)?.markPlayRequest(requestClockMs, clickedAtMs)
         val siteMs = if (requestClockMs >= 0 && siteClockMs >= requestClockMs) siteClockMs - requestClockMs else -1L
         val parseMs = if (siteMs >= 0) kernelStartMs - siteClockMs else -1L
@@ -1165,7 +1174,7 @@ class PlaybackController {
         override fun sourceViewModel(): SourceViewModel? = fetch.sourceViewModel()
 
         override fun resolverNextGen() {
-            resolver.nextGen()
+            resolver.beginRequest(st.isForbiddenRefresh(progressKey()))
         }
 
         override fun resolverCurrentGen(): Int = resolver.currentGen()
@@ -1176,6 +1185,7 @@ class PlaybackController {
 
     fun play(reset: Boolean) {
         clearCastAbort()
+        if (reset) st = st.copy(retryPosition = null)
         starter.play(reset)
     }
 

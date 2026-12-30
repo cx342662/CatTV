@@ -145,6 +145,12 @@ class PlaybackFetch(private val controller: PlaybackController) {
                     controller.handleResolvePlayUrlFailed(msg)
                     return
                 }
+                if (controller.sourceBean()?.isPythonSpider() == true && playUrl.isBlank() &&
+                    (url.isBlank() || url == "null" || url == "[]")
+                ) {
+                    controller.handleResolvePlayUrlFailed(PlaybackController.str(R.string.player_play_url_empty))
+                    return
+                }
                 val iso = MediaSources.isIsoFormat(info.optString("format", "")) || MediaSources.isIsoUri(url)
                 if (iso) AppLog.i("echo-iso-play: format=" + info.optString("format", ""))
                 controller.setUserPickedLine(false)

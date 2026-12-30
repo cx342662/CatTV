@@ -200,6 +200,10 @@
     <string name="player_picture_unavailable_decoder">The current decoder doesn\'t support picture adjustment</string>
 
     <string name="music_queue">Queue</string>
+    <string name="music_sleep_timer">Sleep timer</string>
+    <string name="music_sleep_remaining">Stops in %1$s</string>
+    <string name="music_sleep_hint">Choose how long to play before stopping</string>
+    <string name="music_sleep_minutes">%1$d min</string>
     <string name="music_song_index">Track %1$d</string>
     <string name="tab_home">Home</string>
     <string name="tab_records">Records</string>

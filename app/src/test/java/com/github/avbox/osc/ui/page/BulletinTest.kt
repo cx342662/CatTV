@@ -55,6 +55,19 @@ class BulletinTest {
         assertTrue(runCatching { decodeBulletins(data.replace(":9,", ":2,"), 253) }.isFailure)
     }
 
+    @Test fun fireworksFollowPriorityAndReturnToPreviousEffectAtExpiry() {
+        val notices = decodeBulletins("""{"items":[
+            {"id":"normal","title":"A","end":70,"effect":"snow"},
+            {"id":"show","title":"B","start":10,"end":50,"effect":"fireworks","priority":8},
+            {"id":"future","title":"C","end":90,"effect":"unknown","priority":20}
+        ]}""", 300)
+        fun effect(at: Long) = notices.filter { it.live(at) }.holidayEffect()
+        assertEquals("snow", effect(9))
+        assertEquals("fireworks", effect(10))
+        assertEquals("snow", effect(50))
+        assertNull(effect(70))
+    }
+
     @Test fun temporaryMuteAndEffectsPersistIndependently() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val model = EventViewModel(app)

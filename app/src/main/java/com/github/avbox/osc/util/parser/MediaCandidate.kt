@@ -15,12 +15,16 @@ internal object MediaCandidate {
     fun known(url: String): Boolean =
         url.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase() in media
 
+    fun isPlaylistType(type: String?): Boolean = when (type?.substringBefore(';')?.trim()?.lowercase()) {
+        "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl", "application/dash+xml" -> true
+        else -> false
+    }
+
     fun indicatesMedia(headers: Map<String, String>): Boolean = headers.any { (name, value) ->
         when {
             name.equals("Sec-Fetch-Dest", true) -> value.equals("video", true) || value.equals("audio", true)
             name.equals("Accept", true) -> value.substringBefore(',').substringBefore(';').trim().lowercase().let {
-                it.startsWith("video/") || it == "application/dash+xml" ||
-                    it == "application/vnd.apple.mpegurl" || it == "application/x-mpegurl"
+                it.startsWith("video/") || isPlaylistType(it)
             }
             else -> false
         }

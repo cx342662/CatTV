@@ -119,9 +119,10 @@ class MusicSessionDelegate(private val host: Host) {
             } else if (playState == PlayState.ERROR) {
                 host.updateAttemptState { it.copy(switchingPlayback = false) }
             } else if (host.isStartedPlayState(playState)) {
-                if (hasPlayableAudio() || audioSessionActive) {
+                val hasAudio = audioSessionActive || hasPlayableAudio()
+                if (host.attemptState().canFinishSwitch(hasAudio, playState == PlayState.PLAYING)) {
                     host.updateAttemptState { it.copy(switchingPlayback = false) }
-                    audioSessionActive = true
+                    audioSessionActive = hasAudio
                 }
             }
         }

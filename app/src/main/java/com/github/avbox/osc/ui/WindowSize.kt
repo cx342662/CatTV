@@ -1,5 +1,8 @@
 package com.github.avbox.osc.ui
 
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
 
@@ -23,6 +26,21 @@ object WindowSize {
     @JvmStatic
     fun shouldLockPortrait(smallestWidthDp: Int): Boolean =
         smallestWidthDp < LARGE_SCREEN_MIN_WIDTH_DP
+
+    internal fun isTelevision(uiMode: Int, hasFeature: (String) -> Boolean): Boolean =
+        (uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION ||
+            hasFeature(PackageManager.FEATURE_LEANBACK) ||
+            hasFeature(PackageManager.FEATURE_TELEVISION) ||
+            (hasFeature(PackageManager.FEATURE_SCREEN_LANDSCAPE) &&
+                !hasFeature(PackageManager.FEATURE_SCREEN_PORTRAIT)) ||
+            (!hasFeature(PackageManager.FEATURE_TOUCHSCREEN) &&
+                !hasFeature(PackageManager.FEATURE_SENSOR_ACCELEROMETER))
+
+    internal fun orientation(smallestWidthDp: Int, mode: String, television: Boolean): Int = when {
+        television && mode == "tablet" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        shouldLockPortrait(smallestWidthDp) -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
 
     const val TARGET_CARD_WIDTH_DP = 130
 

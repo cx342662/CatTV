@@ -75,6 +75,7 @@ class DetailLoader(
 
     private suspend fun detailFromSpider(sourceBean: SourceBean, id: String, fallback: Boolean, requestToken: Int?) {
         withContext(Dispatchers.IO) {
+            var timedOut = false
             val json = BoundedCall.call(Callable<String> {
                 val sp = ApiConfig.get().getCSP(sourceBean)
                 val ids = ArrayList<String>()
@@ -85,7 +86,16 @@ class DetailLoader(
                     AppLog.i("echo--getDetail--error: " + e.message)
                     ""
                 }
-            }, if (fallback) 6_000L else sourceBean.playTimeoutSeconds() * 1000L, "echo--getDetail--" + sourceBean.key)
+            }, sourceBean.detailTimeoutMillis(fallback), "echo--getDetail--" + sourceBean.key) {
+                timedOut = true
+            }
+            if (timedOut && sourceBean.isPythonSpider()) {
+                // The original Python call can still be running after cancellation.
+                detailResult.postValue(createEmptyDetail(sourceBean.key, requestToken).apply {
+                    pythonDetailTimedOut = true
+                })
+                return@withContext
+            }
             val body = json.orEmpty()
             AppLog.i("echo-detail-body key=" + sourceBean.key + " id=" + id + " len=" + body.length
                     + " fallback=" + fallback + " head=" + body.take(200).replace('\n', ' '))

@@ -60,11 +60,27 @@ internal class HlsEndList(private val filterHls: Boolean = false) : HlsPlaylistP
     private fun observe(parser: ParsingLoadable.Parser<HlsPlaylist>, standalone: (Uri) -> Boolean) =
         ParsingLoadable.Parser<HlsPlaylist> { uri, input ->
             val result = if (filterHls && standalone(uri)) parseVod(parser, uri, input) else parser.parse(uri, input)
-            result.also {
-                vodClock = if (it is HlsMediaPlaylist && standalone(uri)) HlsVodClock.create(it) else null
-                if (it is HlsMediaPlaylist) update(it)
-            }
+            vodClock = if (result is HlsMediaPlaylist && standalone(uri)) HlsVodClock.create(result) else null
+            if (result is HlsMediaPlaylist) update(result)
+            if (result is HlsMultivariantPlaylist) result.probeUndeclaredAudio() else result
         }
+
+    private fun HlsMultivariantPlaylist.probeUndeclaredAudio(): HlsMultivariantPlaylist {
+        if (audios.isNotEmpty() || muxedAudioFormat != null || variants.isEmpty()) return this
+        for (variant in variants) {
+            val format = variant.format
+            val codecs = format.codecs ?: return this
+            if (variant.audioGroupId != null || format.roleFlags and C.ROLE_FLAG_TRICK_PLAY != 0 ||
+                MimeTypes.getAudioMediaMimeType(codecs) != null ||
+                MimeTypes.getVideoMediaMimeType(codecs) == null
+            ) return this
+        }
+        val probe = variants.map { it.copyWithFormat(it.format.buildUpon().setCodecs(null).build()) }
+        return HlsMultivariantPlaylist(
+            baseUri, tags, probe, videos, audios, subtitles, closedCaptions, muxedAudioFormat, muxedCaptionFormats,
+            hasIndependentSegments, variableDefinitions, sessionKeyDrmInitData, contentSteeringInfo,
+        )
+    }
 
     private fun parseVod(parser: ParsingLoadable.Parser<HlsPlaylist>, uri: Uri, input: java.io.InputStream): HlsPlaylist {
         val stream = input.buffered()
@@ -139,7 +155,7 @@ internal class HlsEndList(private val filterHls: Boolean = false) : HlsPlaylistP
 internal class HlsTsExtractorFactory(
     private val end: HlsEndList,
     private val fallback: DefaultHlsExtractorFactory = DefaultHlsExtractorFactory(),
-) : HlsExtractorFactory by fallback {
+) : HlsExtractorFactory {
     private var subtitles: SubtitleParser.Factory = DefaultSubtitleParserFactory()
     private var parseSubtitles = false
 
@@ -152,6 +168,10 @@ internal class HlsTsExtractorFactory(
         parseSubtitles = parse
         fallback.experimentalParseSubtitlesDuringExtraction(parse)
     }
+
+    // The Java interface default returns the input format. The HLS track group must
+    // instead advertise the same parsed cues that the extractor puts in the queue.
+    override fun getOutputTextFormat(format: Format): Format = fallback.getOutputTextFormat(format)
 
     override fun createExtractor(
         uri: Uri,

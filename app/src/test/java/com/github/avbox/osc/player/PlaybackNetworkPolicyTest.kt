@@ -63,6 +63,19 @@ class PlaybackNetworkPolicyTest {
         assertTrue(PreloadCachePolicy.ready(60000, 58000, 2000, 1f))
     }
 
+    @Test fun unusableMediaRefreshesOnceAndKeepsPlaybackPosition() {
+        val state = PlaybackAttemptState(playbackStarted = true, usedPreloadedResult = true)
+        assertNull(state.refreshRejectedAddress("ep1"))
+        assertNull(state.copy(isoSession = true).refreshRejectedAddress("ep1", invalidContent = true))
+        val refreshed = requireNotNull(state.refreshRejectedAddress("ep1", invalidContent = true))
+        assertTrue(refreshed.refreshKeepsProgress)
+        assertFalse(refreshed.usedPreloadedResult)
+        assertFalse(refreshed.canUsePreload("ep1"))
+        assertNull(refreshed.beginNewPlay().refreshRejectedAddress("ep1", invalidContent = true))
+        assertNotNull(refreshed.onLineSwitched().refreshRejectedAddress("ep1", invalidContent = true))
+        assertNotNull(refreshed.beginNewPlay().refreshRejectedAddress("ep2", invalidContent = true))
+    }
+
     @Test fun stallsRaiseTimeTargetWithinDeviceLimits() {
         val profile = AdaptiveBufferProfile.forDevice(512, false)
         val budget = StreamBudget()

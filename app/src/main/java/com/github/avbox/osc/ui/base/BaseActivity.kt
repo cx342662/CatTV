@@ -24,6 +24,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 
 import com.github.avbox.osc.R
+import com.github.avbox.osc.ui.LayoutPreference
 import com.github.avbox.osc.ui.WindowSize
 import com.github.avbox.osc.ui.settings.UiSettingsState
 import com.github.avbox.osc.util.ActivityStack
@@ -48,6 +49,9 @@ abstract class BaseActivity : AppCompatActivity(), CustomAdapt {
     protected var hostContext: Context? = null
 
     private var orientationPolicy = Int.MIN_VALUE
+    internal val television by lazy {
+        WindowSize.isTelevision(resources.configuration.uiMode, packageManager::hasSystemFeature)
+    }
 
     private val refreshAutoSizeRunnable = Runnable {
         if (shouldRefreshAutoSize()) {
@@ -184,14 +188,19 @@ abstract class BaseActivity : AppCompatActivity(), CustomAdapt {
         return false
     }
 
+    internal fun reapplyLayoutMode() {
+        orientationPolicy = Int.MIN_VALUE
+        applyOrientationPolicy()
+    }
+
     open fun applyOrientationPolicy() {
         try {
             val desired = orientationPolicyValue()
             if (orientationPolicy == desired) {
                 return
             }
-            orientationPolicy = desired
             requestedOrientation = desired
+            orientationPolicy = desired
         } catch (th: Throwable) {
             AppLog.e("BaseActivity", th)
         }
@@ -200,9 +209,7 @@ abstract class BaseActivity : AppCompatActivity(), CustomAdapt {
     open fun orientationPolicyValue(): Int {
         try {
             val configuration = super.getResources().configuration
-            return if (WindowSize.shouldLockPortrait(configuration.smallestScreenWidthDp))
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            return WindowSize.orientation(configuration.smallestScreenWidthDp, LayoutPreference.mode, television)
         } catch (th: Throwable) {
             AppLog.e("BaseActivity", th)
             return ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

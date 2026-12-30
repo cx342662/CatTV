@@ -2,6 +2,7 @@ package com.github.avbox.osc.player.core
 
 import android.net.Uri
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.BaseDataSource
@@ -10,6 +11,8 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.HttpUtil
 import androidx.media3.datasource.TransferListener
+import androidx.media3.extractor.ts.TsExtractor
+import com.github.avbox.osc.util.RedirectHeaders
 import com.google.common.base.Predicate
 import okhttp3.CacheControl
 import okhttp3.Call
@@ -19,11 +22,13 @@ import okhttp3.MediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSource
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.util.Collections
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 
 class OkHttpDataSource private constructor(
     private val callFactory: Call.Factory,
@@ -154,14 +159,18 @@ class OkHttpDataSource private constructor(
         }
 
         val mediaType: MediaType? = responseBody.contentType()
-        val contentType = mediaType?.toString() ?: ""
+        var contentType = mediaType?.toString() ?: ""
         val predicate = contentTypePredicate
         val suspicious = mediaType?.type in setOf("text", "image", "font") ||
             mediaType?.subtype in setOf("json", "javascript") || (mediaType == null && dataSpec.position == 0L)
         val invalid = try {
             if (suspicious && dataSpec.position == 0L && request.method == "GET") {
                 val source = responseBody.source()
-                if (source.request(1L)) {
+                if (mediaType?.type == "image" && hasTransportPackets(source)) {
+                    contentType = MimeTypes.VIDEO_MP2T
+                    this.response = response.newBuilder().header("Content-Type", contentType).build()
+                    false
+                } else if (source.request(1L)) {
                     val prefix = source.buffer.snapshot(minOf(256L, source.buffer.size).toInt()).toByteArray()
                     com.github.avbox.osc.util.parser.MediaCandidate.evidence(responseCode, contentType, prefix) == false
                 } else false
@@ -230,6 +239,7 @@ class OkHttpDataSource private constructor(
             )
 
         val builder = Request.Builder().url(url)
+            .tag(RedirectHeaders.Playback::class.java, RedirectHeaders.Playback)
         if (cacheControl != null) {
             builder.cacheControl(cacheControl)
         }
@@ -261,37 +271,26 @@ class OkHttpDataSource private constructor(
     }
 
     private fun executeCall(call: Call): Response {
-        val responseHolder = arrayOfNulls<Response>(1)
-        val errorHolder = arrayOfNulls<IOException>(1)
-        val latch = CountDownLatch(1)
+        val result = CompletableFuture<Response>()
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                errorHolder[0] = e
-                latch.countDown()
+                result.completeExceptionally(e)
             }
 
             override fun onResponse(call: Call, response: Response) {
-                responseHolder[0] = response
-                latch.countDown()
+                result.complete(response)
             }
         })
 
-        var interrupted = false
-        while (true) {
-            try {
-                latch.await()
-                break
-            } catch (e: InterruptedException) {
-                interrupted = true
-                call.cancel()
-            }
-        }
-        if (interrupted) {
-            responseHolder[0]?.close()
+        return try {
+            result.get()
+        } catch (_: InterruptedException) {
+            result.thenAccept { it.close() }
+            call.cancel()
             throw InterruptedIOException()
+        } catch (failure: ExecutionException) {
+            throw failure.cause as? IOException ?: IOException(failure)
         }
-        errorHolder[0]?.let { throw it }
-        return requireNotNull(responseHolder[0])
     }
 
     private fun skipFully(bytesToSkip: Long, dataSpec: DataSpec) {
@@ -355,6 +354,17 @@ class OkHttpDataSource private constructor(
         bytesRead += read
         bytesTransferred(read)
         return read
+    }
+
+    private fun hasTransportPackets(source: BufferedSource): Boolean {
+        val packetSize = TsExtractor.TS_PACKET_SIZE.toLong()
+        repeat(5) { index ->
+            val offset = index * packetSize
+            if (!source.request(offset + 4) || source.buffer[offset].toInt() != 0x47 ||
+                source.buffer[offset + 3].toInt() and 0x30 == 0
+            ) return false
+        }
+        return source.request(5 * packetSize)
     }
 
     private fun closeConnectionQuietly() {

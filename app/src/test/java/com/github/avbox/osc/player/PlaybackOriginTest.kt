@@ -11,6 +11,7 @@ import java.net.ServerSocket
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,6 +43,63 @@ class PlaybackOriginTest {
             client.connectionPool.evictAll()
             client.dispatcher.executorService.shutdown()
         }
+    }
+
+    @Test fun redirectedMediaRetainsPublicContextWithoutSendingSecrets() {
+        val root = "https://www.bilibili.com"
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val first = chain.request()
+            fun redirected(url: String) = RedirectHeaders.sanitize(first, first.newBuilder().url(url).build())
+            val target = redirected("https://media.bilivideo.com/video.m4s")
+            assertEquals("bytes=1-3", target.header("Range"))
+            assertEquals("viewer", target.header("User-Agent"))
+            for (key in listOf("Authorization", "Cookie", "X-Session")) assertNull(target.header(key))
+            for (url in listOf(
+                "https://bilivideo.com.invalid/video.m4s", "https://evilbilivideo.com/video.m4s",
+                "https://media.bilivideo.com:8080/video.m4s", "http://media.bilivideo.com/video.m4s"
+            )) {
+                val other = redirected(url)
+                assertNull(other.header("Referer"))
+                assertNull(other.header("Origin"))
+            }
+            val ok = target.header("Referer") == "$root/" && target.header("Origin") == root
+            okhttp3.Response.Builder().request(target).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(if (ok) 206 else 403).message(if (ok) "Partial Content" else "Forbidden")
+                .header("Content-Range", "bytes 1-3/4").header("Content-Type", "video/mp4")
+                .body("abc".toResponseBody()).build()
+        }.build()
+        val source = OkHttpDataSource.Factory(client).setUserAgent("viewer").createDataSource()
+        try {
+            source.setRequestProperty("Cookie", "session=local")
+            source.setRequestProperty("Authorization", "Bearer local")
+            source.setRequestProperty("X-Session", "private")
+            source.setRequestProperty("Referer", "$root/")
+            source.setRequestProperty("Origin", root)
+            val spec = DataSpec.Builder().setUri("https://resolver.invalid/video.m4s").setPosition(1).setLength(3).build()
+            assertEquals(3L, source.open(spec))
+            assertEquals(3, source.read(ByteArray(3), 0, 3))
+        } finally {
+            source.close()
+            client.dispatcher.executorService.shutdown()
+        }
+    }
+
+    @Test fun playbackExceptionDoesNotForwardPrivateUrlsOrAffectOtherTraffic() {
+        val root = "https://www.bilibili.com"
+        val ordinary = okhttp3.Request.Builder().url("https://parser.invalid/media")
+            .header("Referer", "$root/").header("Origin", root).build()
+        val marked = ordinary.newBuilder().tag(RedirectHeaders.Playback::class.java, RedirectHeaders.Playback).build()
+        fun redirected(request: okhttp3.Request) = RedirectHeaders.sanitize(request,
+            request.newBuilder().url("https://video.bilivideo.cn/media").build())
+        assertEquals("$root/", redirected(marked).header("Referer"))
+        assertNull(redirected(ordinary).header("Referer"))
+        assertNull(redirected(ordinary).header("Origin"))
+        for (referer in listOf("$root/?key=secret", "$root/episode", "$root.invalid/", "https://private.invalid/")) {
+            assertNull(redirected(marked.newBuilder().header("Referer", referer).build()).header("Referer"))
+        }
+        assertNull(redirected(marked.newBuilder().addHeader("Referer", "$root/").build()).header("Referer"))
+        assertNull(redirected(marked.newBuilder().head().build()).header("Referer"))
+        assertNull(redirected(marked.newBuilder().removeHeader("Origin").build()).header("Origin"))
     }
 
     @Test fun redirectedRangeRetainsOnlyPlaybackHeaders() {

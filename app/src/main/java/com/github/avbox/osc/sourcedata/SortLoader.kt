@@ -68,9 +68,10 @@ class SortLoader(
         sortResult.postValue(attachSortSource(sourceKey, data))
     }
 
-    private fun postSortFailure(sourceKey: String?) {
+    private fun postSortFailure(sourceKey: String?, timedOut: Boolean = false) {
         val sortXml = AbsSortXml()
         sortXml.loadFailed = true
+        sortXml.loadTimedOut = timedOut
         sortResult.postValue(attachSortSource(sourceKey, sortXml))
     }
 
@@ -148,16 +149,19 @@ class SortLoader(
     }
 
     private suspend fun sortFromSpider(sourceKey: String, sourceBean: SourceBean, withRec: Boolean) {
+        var timedOut = false
         val sortJson = withContext(Dispatchers.IO) {
             BoundedCall.call(Callable<String> {
                 val sp = ApiConfig.get().getCSP(sourceBean)
                 val json = SpiderReaper.track(sp) { sp.homeContent(true) }
                 json
-            }, sourceBean.playTimeoutSeconds() * 1000L, "echo--getSort--" + sourceBean.key)
+            }, sourceBean.metadataTimeoutSeconds() * 1000L, "echo--getSort--" + sourceBean.key) {
+                timedOut = true
+            }
         }
         if (sortJson == null) {
             AppLog.i("echo--getSort-spider-null:$sourceKey")
-            postSortFailure(sourceKey)
+            postSortFailure(sourceKey, timedOut)
             return
         }
         val sortXml = withContext(Dispatchers.IO) { resultParser.sortJson(sortResult, sortJson) }

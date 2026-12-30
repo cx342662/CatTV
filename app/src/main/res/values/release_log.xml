@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="release_log_versions" translatable="false">1.4.8 (290) → 1.5.0 (300)</string>
+    <string name="release_log_versions" translatable="false">1.5.0 (300) → 1.5.1 (310)</string>
     <string name="release_log_title">更新日志</string>
     <string name="release_log_new">新增</string>
     <string name="release_log_improved">优化</string>
@@ -11,18 +11,18 @@
     <string name="cattv_tip">赞赏</string>
     <string name="cattv_support_dev">支持开发</string>
     <string-array name="release_log_features">
-        <item>在「设置 → 播放偏好」开启「去除 m3u8 插播广告」，点播时可自动跳过识别出的广告片段。默认关闭，保留原开关设置。如遇跳帧或缺片，请关闭后重播。</item>
-        <item>自动识别音乐站点，新增音乐首页、唱片播放页和播放队列。</item>
-        <item>音乐播放页支持导入或粘贴歌词，带时间轴的歌词可跟随播放进度显示。</item>
+        <item>音乐播放页新增定时关闭，可选常用时长或自定义分钟数，切歌后继续计时。</item>
+        <item>首页新增灯笼、花瓣、流星等节日特效，可在公告中心关闭。</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>优化首页启动、滑动和切站，减少等待和卡顿。</item>
-        <item>结合片名、类型和年份匹配影视资料，加快海报、剧照和演员头像加载。</item>
-        <item>优化播放解析、首帧等待和线路切换。跟随屏幕方向时，手机转回竖屏可在详情页小窗继续播放。</item>
-        <item>调整平板详情页布局和简介换行，移除「我的网盘」入口。</item>
+        <item>烟花分批绽放，飘动元素的速度、方向和出场时间更加自然。</item>
+        <item>音乐播放模式移到左侧，播放队列移到右侧。</item>
+        <item>优化播放解析和换源，减少重复请求，切集时忽略旧集迟到的播放地址。</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>修复部分短剧点击全屏无效，以及音乐和听书起播时短暂闪出视频小窗的问题。</item>
-        <item>修复部分点播线路开启广告过滤后一直缓冲、无法起播的问题。</item>
+        <item>修复部分 Python 站点响应较慢时首页提前提示重试、选集加载失败的问题。</item>
+        <item>修复部分 HLS 片源漏标音轨导致的无声问题，改善分片识别和字幕显示。</item>
+        <item>修复部分 Emby 直链在跨协议跳转时提示 HTTP 302、无法播放的问题。</item>
+        <item>修复部分电视和盒子在手机模式下无法切换到平板模式的问题。</item>
     </string-array>
 </resources>

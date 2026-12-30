@@ -10,18 +10,18 @@
     <string name="cattv_tip">讚賞</string>
     <string name="cattv_support_dev">支持開發</string>
     <string-array name="release_log_features">
-        <item>在「設定 → 播放偏好」開啟「去除 m3u8 插播廣告」，點播時可自動跳過識別出的廣告片段。預設關閉，保留原開關設定。如遇跳幀或片段遺漏，請關閉後重播。</item>
-        <item>自動識別音樂站點，新增音樂首頁、唱片播放頁和播放佇列。</item>
-        <item>音樂播放頁支援匯入或貼上歌詞，帶時間軸的歌詞可跟隨播放進度顯示。</item>
+        <item>音樂播放頁新增定時關閉，可選常用時長或自訂分鐘數，切歌後繼續計時。</item>
+        <item>首頁新增燈籠、花瓣、流星等節日特效，可在公告中心關閉。</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>改善首頁啟動、滑動和切換站點的流暢度。</item>
-        <item>結合片名、類型和年份配對影視資料，加快海報、劇照和演員頭像載入。</item>
-        <item>改善播放解析、首幀等待和線路切換。跟隨螢幕方向時，手機轉回直向可在詳情頁小窗繼續播放。</item>
-        <item>調整平板詳情頁排版和簡介換行，移除「我的網盤」入口。</item>
+        <item>煙花分批綻放，飄動元素的速度、方向和出場時間更加自然。</item>
+        <item>音樂播放模式移到左側，播放佇列移到右側。</item>
+        <item>改善播放解析和切換來源，減少重複請求，切集時忽略上一集延遲傳回的播放位址。</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>修復部分短劇無法切換全螢幕，以及播放音樂和有聲書時短暫顯示影片小窗的問題。</item>
-        <item>修復部分點播線路開啟廣告過濾後持續緩衝、無法起播的問題。</item>
+        <item>修正部分 Python 站點回應較慢時首頁過早提示重試、選集載入失敗的問題。</item>
+        <item>修正部分 HLS 片源漏標音軌導致的無聲問題，改善分段辨識和字幕顯示。</item>
+        <item>修正部分 Emby 直連在跨協定重新導向時出現 HTTP 302、無法播放的問題。</item>
+        <item>修正部分電視和機上盒在手機模式下無法切換到平板模式的問題。</item>
     </string-array>
 </resources>

@@ -6,7 +6,7 @@ object RetryPolicy {
 
     enum class Transport(val delayMs: Long) {
         OTHER(0), AUTH(-1), EXPIRED(0), MISSING(0), RANGE(0), THROTTLE(2_000), SERVER(850),
-        DNS(1_200), TLS(-1), TIMEOUT(500), CONNECTION(600),
+        DNS(1_200), TLS(-1), TIMEOUT(500), CONNECTION(600), INVALID_CONTENT(0),
     }
 
     fun transport(status: Int, error: Throwable? = null): Transport {
@@ -26,6 +26,7 @@ object RetryPolicy {
                 is javax.net.ssl.SSLException, is java.security.cert.CertificateException -> return Transport.TLS
                 is java.net.UnknownHostException -> return Transport.DNS
                 is java.net.SocketTimeoutException -> return Transport.TIMEOUT
+                is HttpDataSource.InvalidContentTypeException -> return Transport.INVALID_CONTENT
                 is java.net.SocketException, is HttpDataSource.HttpDataSourceException -> network = true
             }
             cause = current.cause

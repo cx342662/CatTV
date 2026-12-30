@@ -12,6 +12,9 @@ class AbsSortXml : Serializable {
     @Transient
     var loadFailed: Boolean = false
 
+    @Transient
+    internal var loadTimedOut: Boolean = false
+
     @JvmField
     @XStreamAlias("class")
     var classes: MovieSort? = null

@@ -22,6 +22,7 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.api.ApiConfig
 import com.github.avbox.osc.bean.SourceBean
 import com.github.avbox.osc.player.BasePlayerView
+import com.github.avbox.osc.player.ExoPlayer
 import com.github.avbox.osc.player.PlayerKernelView
 import com.github.avbox.osc.player.core.VideoCodecInfo
 import com.github.avbox.osc.player.gesture.VideoGestureHandler
@@ -438,16 +439,18 @@ class VideoPlayerController(
                 + " rawDuration=${snapshot?.durationMs} rawPosition=${snapshot?.positionMs}"
                 + " playing=${view?.isPlaying} state=${view?.playState}",
         )
-        val watched = if (view?.isPlaying == true && snapshot != null && snapshot.durationMs > 0 &&
+        val exo = view?.mediaPlayer as? ExoPlayer
+        val liveWindow = exo?.isLiveWindow == true
+        val advancing = if (liveWindow) exo?.isRenderingMedia == true else view?.isPlaying == true
+        val watched = if (view != null && advancing && snapshot != null && (liveWindow || snapshot.durationMs > 0) &&
             state.playState == PlayState.PLAYING && !HistoryHelper.isIncognito()) {
-            watchClock.tick(android.os.SystemClock.elapsedRealtime(), snapshot.positionMs.toLong(), view.speed, armedContentGen)
+            watchClock.tick(android.os.SystemClock.elapsedRealtime(), snapshot.positionMs.toLong(), view.speed, armedContentGen, liveWindow)
         } else watchClock.stop()
         WatchTime.record(watched)
         if (snapshot != null) {
             if (snapshot.durationMs > 0) state.updateDuration(snapshot.durationMs)
             if (snapshot.positionMs > 0 || snapshot.durationMs > 0) state.updatePosition(snapshot.positionMs)
             state.updateBufferedPercent(snapshot.bufferedPercent)
-            val exo = view?.mediaPlayer as? com.github.avbox.osc.player.ExoPlayer
             state.mediaBadgeFormats = exo?.badgeTokens().orEmpty()
             state.badgeFilename = exo?.badgeFilename().orEmpty()
             if (view?.isPlaying == true) listener?.onNearEndProgress(snapshot.positionMs.toLong(), snapshot.durationMs.toLong())

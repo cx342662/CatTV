@@ -1,11 +1,38 @@
 package com.github.avbox.osc.ui
 
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WindowSizeTest {
+
+    @Test fun televisionDetectionIncludesBoxesInNormalUiMode() {
+        val touch = setOf(PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_SCREEN_PORTRAIT,
+            PackageManager.FEATURE_SCREEN_LANDSCAPE)
+        val normal = Configuration.UI_MODE_TYPE_NORMAL
+        assertTrue(WindowSize.isTelevision(Configuration.UI_MODE_TYPE_TELEVISION or Configuration.UI_MODE_NIGHT_YES, touch::contains))
+        assertTrue(WindowSize.isTelevision(normal, (touch + PackageManager.FEATURE_LEANBACK)::contains))
+        assertTrue(WindowSize.isTelevision(normal, setOf(PackageManager.FEATURE_SCREEN_LANDSCAPE)::contains))
+        assertTrue(WindowSize.isTelevision(normal, setOf(PackageManager.FEATURE_SCREEN_PORTRAIT)::contains))
+        assertFalse(WindowSize.isTelevision(normal, touch::contains))
+    }
+
+    @Test fun tabletSelectionOverridesPortraitLockOnlyOnTelevision() {
+        val modes = listOf("phone", "tablet", "tablet", "phone", "auto")
+        val portrait = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        val landscape = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        assertEquals(listOf(portrait, landscape, landscape, portrait, portrait),
+            modes.map { WindowSize.orientation(540, it, television = true) })
+        for (mode in modes) {
+            assertEquals(portrait, WindowSize.orientation(412, mode, television = false))
+            assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, WindowSize.orientation(720, mode, television = false))
+        }
+        assertEquals(landscape, WindowSize.orientation(720, "tablet", television = true))
+    }
 
     @Test
     fun classify_boundariesAreExclusiveOnTheLowerEdge() {

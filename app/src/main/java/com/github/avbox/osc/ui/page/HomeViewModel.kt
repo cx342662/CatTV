@@ -64,6 +64,10 @@ import com.github.avbox.osc.data.AppGraph
 import com.github.avbox.osc.ui.components.toVodInfo
 import kotlinx.coroutines.withContext
 
+internal fun homeWatchdogMillis(site: SourceBean?): Long =
+    if (site?.isPythonSpider() == true) maxOf(20_000L, site.metadataTimeoutSeconds() * 1000L + 5_000L)
+    else 20_000L
+
 internal fun homeCategories(sorts: List<MovieSort.SortData>) =
     sorts.filter { it.id != "my0" }.distinctBy { it.id.orEmpty() }.map { category ->
         val id = category.id.orEmpty()
@@ -607,11 +611,11 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         loaders.clear()
         staleLoaders.forEach { it.release() }
         loadGeneration++
-        armWatchdog()
         requestHomeSort()
     }
 
     private fun requestHomeSort() {
+        armWatchdog(homeWatchdogMillis(_currentSource.value))
         requestedHomeCards = includeHomeCards
         sortViewModel.getSort(loadingSourceKey, requestedHomeCards)
     }
@@ -661,7 +665,6 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         _rec.value = Rec(PartitionState.Loading, emptyList())
         sortsLoaded.value = false
         _pageLoading.value = true
-        armWatchdog()
         requestHomeSort()
     }
 
@@ -739,7 +742,9 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         }
 
         if (absXml != null && absXml.loadFailed) {
-            if (!manualHome && !sortRetried) {
+            // Native Python I/O can outlive the cancelled Future. Do not launch a duplicate.
+            val pythonTimeout = absXml.loadTimedOut && _currentSource.value?.isPythonSpider() == true
+            if (!manualHome && !sortRetried && !pythonTimeout) {
                 sortRetried = true
                 AppLog.i("echo--sort-retry: src=$key")
                 requestHomeSort()
@@ -840,10 +845,10 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
 
     private class LoaderResult(val stale: Boolean, val absXml: AbsXml?)
 
-    private fun armWatchdog() {
+    private fun armWatchdog(timeoutMillis: Long = 20_000L) {
         watchdogJob?.cancel()
         watchdogJob = scope.launch {
-            delay(20_000)
+            delay(timeoutMillis)
             onHomeLoadTimeout()
         }
     }

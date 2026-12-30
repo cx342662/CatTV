@@ -8,6 +8,8 @@ sealed interface PlaybackCommand {
 
     data object ClearSourceSwitchTip : PlaybackCommand
 
+    data class SourceFallbackTip(val message: String, val failed: Boolean) : PlaybackCommand
+
     data class SetEpisodeSheetOpen(val open: Boolean) : PlaybackCommand
 
     data class SelectQuality(val position: Int) : PlaybackCommand

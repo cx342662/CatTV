@@ -383,9 +383,14 @@ class PlaybackRetryDelegate(private val host: Host) {
         val st = host.attemptState()
         val failure = transport()
         if (failure.delayMs < 0) return tryNextLineIfEnabled()
-        if (st.isAddressError() && !isoSessionLike(st)) {
+        val invalidContent = failure == RetryPolicy.Transport.INVALID_CONTENT
+        if ((st.isAddressError() || invalidContent) && !isoSessionLike(st)) {
+            if (invalidContent && host.resolverHasFoundUrls()) {
+                host.resolverConsumeFoundUrl()
+                return true
+            }
             val key = host.progressKey()
-            val refresh = st.refreshRejectedAddress(key) ?: return tryNextLineIfEnabled()
+            val refresh = st.refreshRejectedAddress(key, invalidContent) ?: return tryNextLineIfEnabled()
             if (st.playbackStarted) {
                 val position = host.view()?.currentPosition() ?: 0L
                 if (position > 0L) host.inheritProgressFrom(key, position)

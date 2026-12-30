@@ -21,6 +21,10 @@
     <string name="settings_hide_status_bar">隱藏狀態列</string>
     <string name="settings_hide_status_bar_subtitle">開啟後封面延伸至螢幕頂部</string>
     <string name="music_queue">播放隊列</string>
+    <string name="music_sleep_timer">定時關閉</string>
+    <string name="music_sleep_remaining">%1$s 後關閉</string>
+    <string name="music_sleep_hint">選擇時長，到時自動停止播放</string>
+    <string name="music_sleep_minutes">%1$d 分鐘</string>
     <string name="music_mode_list">列表循環</string>
     <string name="theme_nav_bar">底部導航</string>
     <string name="settings_nav_animation_disable">禁用導航動畫</string>

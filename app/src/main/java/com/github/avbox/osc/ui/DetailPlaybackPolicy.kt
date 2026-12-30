@@ -16,6 +16,7 @@ internal enum class DetailPlaybackEntry {
     Cast,
     ExitFullscreen,
     SwitchRollback,
+    SourceFallback,
     MusicReturn,
 }
 
@@ -28,6 +29,11 @@ internal data class DetailPlaybackPlan(
 internal class DetailAudioCheck(val plan: DetailPlaybackPlan, val tablet: Boolean)
 
 internal object DetailPlaybackPolicy {
+
+    // Each source already tries its own lines. Bound automatic hops until playback starts.
+    private const val MAX_SOURCE_HOPS = 2
+
+    fun canSwitchAfterFailure(hops: Int, active: Boolean) = active && hops < MAX_SOURCE_HOPS
 
     fun audioCandidate(info: VodInfo, site: String, source: SourceBean? = null): Boolean {
         val episode = info.seriesMap?.get(info.playFlag)?.getOrNull(info.playIndex)
@@ -52,6 +58,7 @@ internal object DetailPlaybackPolicy {
         DetailPlaybackEntry.Inline -> DetailPlaybackPlan(startPlayback = true, enterFullScreen = false, stopPlayback = false)
 
         DetailPlaybackEntry.SwitchRollback,
+        DetailPlaybackEntry.SourceFallback,
         DetailPlaybackEntry.MusicReturn -> DetailPlaybackPlan(startPlayback = resumable, enterFullScreen = false, stopPlayback = false)
 
         DetailPlaybackEntry.Line,

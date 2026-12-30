@@ -5,6 +5,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WatchTimeTest {
+    @Test fun rollingWindowCountsElapsedPlaybackWhenPositionRepeatsOrMovesBack() {
+        val clock = PlaybackClock()
+        var recorded = 0L
+        for (second in 0..1820) {
+            recorded += clock.tick(1000L * second, 8000L + (second % 2) * 1000L, 1f, 1, liveWindow = true)
+        }
+        assertEquals(1820000L, recorded + clock.stop())
+    }
+
+    @Test fun rollingWindowExcludesStopsGapsAndContentTransitions() {
+        val clock = PlaybackClock()
+        clock.tick(0, 8000, 1f, 1, true)
+        clock.tick(1000, 8000, 1f, 1, true)
+        assertEquals(1000L, clock.stop())
+        clock.tick(5000, 8000, 1f, 1, true)
+        clock.tick(6000, 8000, 1f, 2, true)
+        clock.tick(12000, 7000, 1f, 2, true)
+        clock.tick(13000, 8000, 1f, 2, false)
+        clock.tick(14000, 8000, 1f, 2, false)
+        assertEquals(0L, clock.stop())
+    }
+
     @Test fun clockCountsElapsedTimeExcludingBufferingSeeksAndEpisodeChanges() {
         val clock = PlaybackClock()
         for (second in 0..15) {

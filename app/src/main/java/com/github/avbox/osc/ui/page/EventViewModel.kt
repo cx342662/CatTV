@@ -43,6 +43,12 @@ internal fun decodeBulletins(raw: String, build: Int): List<Bulletin> {
 
 internal val LocalEvents = staticCompositionLocalOf<EventViewModel?> { null }
 
+private val holidayEffects = setOf(
+    "snow", "fireworks", "petals", "redpacket", "meteor", "lantern", "bubbles", "fireflies", "paws"
+)
+
+internal fun List<Bulletin>.holidayEffect(): String? = firstOrNull { it.effect in holidayEffects }?.effect
+
 internal class EventViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("events", 0)
     private val client by lazy { OkHttpClient.Builder().callTimeout(9, TimeUnit.SECONDS)

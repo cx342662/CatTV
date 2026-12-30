@@ -275,6 +275,10 @@ class ExoPlayer(context: Context) : KernelPlayer(), PictureEffectHost {
 
     override val isPlaying: Boolean get() = engine?.isPlaying ?: false
 
+    internal val isLiveWindow: Boolean get() = engine?.player?.isCurrentMediaItemLive == true
+
+    internal val isRenderingMedia: Boolean get() = engine?.kernelIsPlaying == true
+
     override val currentPosition: Long get() = engine?.currentPosition ?: 0L
 
     override val duration: Long get() = engine?.duration ?: 0L

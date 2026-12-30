@@ -181,7 +181,7 @@ internal fun MusicQueueScreen(
                                         )
                                     }
                                     QueueButton(R.drawable.ic_detail_cast, stringResource(R.string.common_cast), onCast)
-                                    QueueButton(R.drawable.cinema_timer, stringResource(R.string.detail_stop_timer), onTimer, timerActive)
+                                    QueueButton(R.drawable.cinema_timer, stringResource(R.string.music_sleep_timer), onTimer, timerActive)
                                     if (current in queue.indices) {
                                         QueueButton(R.drawable.ic_episode_locate, stringResource(R.string.music_queue_locate), {
                                             segment = 0

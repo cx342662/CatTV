@@ -27,6 +27,30 @@ class ParseRoundTest {
         }
     }
 
+    @Test fun rejectedWinnerIsSkippedOnlyForTheCurrentEligibleRetry() {
+        val endpoint = "https://web.invalid/play"
+        val config = linkedMapOf(
+            "other" to hashMapOf("type" to "0", "url" to endpoint, "ext" to """{"flag":["other"]}"""),
+            "web" to hashMapOf("type" to "0", "url" to endpoint, "ext" to """{"flag":["bilibili"]}"""),
+            "primary" to hashMapOf("type" to "1", "url" to "https://primary.invalid/", "ext" to """{"flag":["bilibili"]}"""),
+            "backup" to hashMapOf("type" to "1", "url" to "https://backup.invalid/", "ext" to """{"flag":["bilibili"]}""")
+        )
+        val retry = SuperParse.buildTargets(config, "bilibili", "primary")
+        assertEquals(setOf("backup"), retry.jsonJx.keys)
+        assertEquals("web", retry.webNames[endpoint])
+        val fromWeb = SuperParse.buildTargets(config, "bilibili", "web")
+        assertTrue(fromWeb.webJx.isEmpty())
+        assertTrue(fromWeb.webNames.isEmpty())
+        assertEquals(setOf("primary", "backup"), fromWeb.jsonJx.keys)
+        val only = SuperParse.buildTargets(config, "other", "other")
+        assertEquals(listOf(endpoint), only.webJx)
+        assertEquals("other", only.webNames[endpoint])
+        assertTrue(only.jsonJx.isEmpty())
+        val next = SuperParse.buildTargets(config, "bilibili")
+        assertEquals(setOf("primary", "backup"), next.jsonJx.keys)
+        assertEquals(listOf(endpoint), next.webJx)
+    }
+
     @Test fun onlyValidResultWinsAndSupersededRoundTerminates() {
         val executor = Executors.newCachedThreadPool()
         val server = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))

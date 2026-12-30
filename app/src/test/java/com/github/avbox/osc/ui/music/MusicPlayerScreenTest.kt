@@ -11,6 +11,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.avbox.osc.R
+import com.github.avbox.osc.player.PlaybackStopTimerState
 import com.github.avbox.osc.testing.TestApplication
 import com.github.avbox.osc.ui.ComposeTestActivity
 import com.github.avbox.osc.ui.DetailDefaults
@@ -47,7 +48,8 @@ class MusicPlayerScreenTest {
         )
     }
 
-    private fun render(onImport: () -> Unit = {}, onRemove: () -> Unit = {}, onPaste: (String) -> Unit = {}, useCover: Boolean = false) {
+    private fun render(onImport: () -> Unit = {}, onRemove: () -> Unit = {}, onPaste: (String) -> Unit = {},
+                       useCover: Boolean = false, onTimer: (Long?) -> Unit = {}) {
         select(1)
         state.beginLyric("sample")
         state.applyLyric("sample", lines)
@@ -66,7 +68,7 @@ class MusicPlayerScreenTest {
                     onToggleCoverStyle = { state.updateImmersive(!state.immersive) },
                     onToggleCollect = { state.updateCollected(!state.collected) },
                     onCast = {},
-                    onTimer = {},
+                    onTimer = onTimer,
                     onImportLyrics = onImport, onRemoveLyrics = onRemove,
                     onPasteLyrics = onPaste,
                     artworkPreview = if (useCover) null else painterResource(R.drawable.card_sample_p1),
@@ -77,6 +79,69 @@ class MusicPlayerScreenTest {
     }
 
     private fun button(id: Int) = compose.onNodeWithContentDescription(compose.activity.getString(id))
+
+    private fun checkControls() {
+        val controls = listOf(state.playMode.labelRes, R.string.music_previous, R.string.common_pause,
+            R.string.music_next, R.string.music_queue).map {
+            button(it).assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().boundsInRoot
+        }
+        assertTrue(controls.zipWithNext().all { (left, right) -> left.right <= right.left })
+        assertEquals((controls.first().center.x + controls.last().center.x) / 2, controls[2].center.x, 1.1f)
+        val timer = button(R.string.music_sleep_timer).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val star = button(R.string.common_collect).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(timer.right <= star.left)
+    }
+
+    @Test fun sleepTimerAppliesOnceSurvivesTrackChangeAndCanBeCancelled() {
+        val changes = mutableListOf<Long?>()
+        try {
+            render(onTimer = { minutes ->
+                changes.add(minutes)
+                PlaybackStopTimerState.update(minutes?.let { android.os.SystemClock.elapsedRealtime() + it * 60_000L } ?: 0L)
+            })
+            checkControls()
+            val star = button(R.string.common_collect).fetchSemanticsNode().boundsInRoot
+            button(R.string.music_sleep_timer).performClick()
+            compose.onNodeWithText(compose.activity.getString(R.string.music_sleep_minutes, 15L))
+                .assertIsDisplayed().performClick()
+            compose.waitForIdle()
+            assertEquals(listOf(15L), changes)
+            assertEquals(star, button(R.string.common_collect).fetchSemanticsNode().boundsInRoot)
+            button(R.string.music_next).performClick()
+            button(R.string.stop_timer_active).assertIsDisplayed().performClick()
+            compose.onNodeWithText(compose.activity.getString(R.string.stop_timer_cancel))
+                .assertIsDisplayed().performClick()
+            compose.waitForIdle()
+            assertEquals(listOf(15L, null), changes)
+            checkControls()
+        } finally {
+            PlaybackStopTimerState.update(0L)
+        }
+    }
+
+    @Test fun customTimerValidatesMinutesAndCloseLeavesPlaybackAlone() {
+        val changes = mutableListOf<Long?>()
+        render(onTimer = { changes.add(it) })
+        button(R.string.music_sleep_timer).performClick()
+        button(R.string.player_panel_close).performClick()
+        compose.waitForIdle()
+        assertTrue(changes.isEmpty())
+        button(R.string.music_sleep_timer).performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.player_picture_preset_custom)).performClick()
+        val confirm = compose.onNodeWithText(compose.activity.getString(R.string.common_confirm))
+        val field = compose.onNode(hasSetTextAction())
+        confirm.assertIsNotEnabled()
+        for (invalid in listOf("0", "1441")) {
+            field.performTextReplacement(invalid)
+            confirm.assertIsNotEnabled()
+        }
+        field.performTextReplacement("1440")
+        confirm.assertIsEnabled()
+        field.performTextReplacement("1")
+        confirm.assertIsEnabled().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(1L), changes)
+    }
 
     @Test fun coverStyleSwitchAndExpandedLyricsKeepTheSameTrackAndClock() {
         render(useCover = true)
@@ -245,6 +310,7 @@ class MusicPlayerScreenTest {
     @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-port-xhdpi")
     fun compactPhoneKeepsPlaybackAndModeControlsReachable() {
         render()
+        checkControls()
         button(R.string.common_pause).assertIsDisplayed().performClick()
         button(R.string.common_play).assertIsDisplayed().performClick()
         button(R.string.common_pause).assertIsDisplayed()
@@ -262,12 +328,8 @@ class MusicPlayerScreenTest {
     @Test @Config(qualifiers = "zh-rCN-w800dp-h360dp-land-xhdpi")
     fun landscapeShowsTheCurrentTrackAndPlaybackControls() {
         render()
+        checkControls()
         compose.onNodeWithText(state.subtitle).assertIsDisplayed()
-        val controls = listOf(R.string.music_previous, R.string.common_pause, R.string.music_next).map {
-            button(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        }
-        assertTrue(controls.zipWithNext().all { (left, right) -> left.right <= right.left })
-        button(R.string.music_queue).assertIsDisplayed()
         capture("landscape")
     }
 

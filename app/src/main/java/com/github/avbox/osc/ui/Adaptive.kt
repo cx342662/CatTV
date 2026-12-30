@@ -1,10 +1,12 @@
 package com.github.avbox.osc.ui
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import com.github.avbox.osc.ui.base.BaseActivity
 import com.github.avbox.osc.util.KV
 
 internal object LayoutPreference {
@@ -39,13 +41,15 @@ internal object HomePosterPreference {
 internal fun homePosterWidth(width: Float, inset: Float, gap: Float, count: Int): Float =
     ((width - 2 * inset - gap * (count - 1)) / count).coerceAtLeast(1f)
 
-internal data class Adaptive(val width: Int, val height: Int, val mode: String) {
+internal data class Adaptive(val width: Int, val height: Int, val mode: String, val television: Boolean = false) {
     val tablet = when (mode) {
         "phone" -> false
         "tablet" -> true
         else -> WindowSize.classify(width) != WindowWidthClass.Compact && height >= 520
     }
-    val split = tablet && width >= 800 && height >= 440 && width > height
+    val tvTablet = television && mode == "tablet"
+    val split = tablet && width > height &&
+        (if (tvTablet) width >= WindowSize.MEDIUM_MIN_WIDTH_DP else width >= 800 && height >= 440)
     val hero = minOf(height * .64f, width * .66f).coerceAtLeast(300f)
     fun columns(space: Int, wide: Boolean = false) =
         ((space + 12) / (if (wide) 248 else 132)).coerceAtLeast(1)
@@ -65,7 +69,8 @@ internal data class Adaptive(val width: Int, val height: Int, val mode: String) 
 
 @Composable
 internal fun adaptive() = LocalConfiguration.current.run {
-    Adaptive(screenWidthDp, screenHeightDp, LayoutPreference.mode)
+    val television = (LocalActivity.current as? BaseActivity)?.television == true
+    Adaptive(screenWidthDp, screenHeightDp, LayoutPreference.mode, television)
 }
 
 @Composable

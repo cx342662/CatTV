@@ -210,6 +210,10 @@
     <string name="player_picture_unavailable_decoder">当前解码方式不支持画面参数</string>
 
     <string name="music_queue">播放队列</string>
+    <string name="music_sleep_timer">定时关闭</string>
+    <string name="music_sleep_remaining">%1$s 后关闭</string>
+    <string name="music_sleep_hint">选择时长，到时自动停止播放</string>
+    <string name="music_sleep_minutes">%1$d 分钟</string>
     <string name="music_song_index">第 %1$d 首</string>
     <string name="tab_home">首页</string>
     <string name="tab_records">记录</string>

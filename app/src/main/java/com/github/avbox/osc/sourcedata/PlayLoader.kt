@@ -113,7 +113,7 @@ class PlayLoader(
                 else -> postPlayResult(seqHolder, out, requestSeq, null)
             }
         }
-        if (retryCold && (type == 3 || type == 4)) {
+        if (retryCold && (type == 3 || type == 4) && !sourceBean.isPythonSpider()) {
             val gate = FirstPlayResult(resultChannel, mainHandler)
             gate.arm {
                 if (!chain.isActive || isStaleResult(requestSeq, seqHolder)) return@arm
@@ -138,6 +138,7 @@ class PlayLoader(
     ) {
         SourceHelper.SPIDER_POOL.execute {
             if (isStaleResult(requestSeq, seqHolder)) return@execute
+            val timeout = if (seqHolder === playRequestSeq) sourceBean.playUrlTimeoutSeconds() else sourceBean.playTimeoutSeconds()
             val json = BoundedCall.call(Callable<String> {
                 val sp = ApiConfig.get().getCSP(sourceBean)
                 if (TextUtils.isEmpty(requestUrl)) return@Callable ""
@@ -148,7 +149,7 @@ class PlayLoader(
                     AppLog.i("echo--getPlay--error: " + e.message)
                     ""
                 }
-            }, sourceBean.playTimeoutSeconds() * 1000L, "echo--getPlay--" + sourceBean.key)
+            }, timeout * 1000L, "echo--getPlay--" + sourceBean.key)
             AppLog.longI("echo-player-spider-result: ", json)
             if (TextUtils.isEmpty(json)) {
                 postPlayResult(seqHolder, resultChannel, requestSeq, null)

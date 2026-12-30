@@ -11,15 +11,17 @@ internal class PlaybackClock {
     private var last = -1L
     private var previous = 0L
     private var generation = -1
+    private var previousLive = false
     private var pending = 0L
 
-    fun tick(now: Long, position: Long, speed: Float, content: Int): Long {
+    fun tick(now: Long, position: Long, speed: Float, content: Int, liveWindow: Boolean = false): Long {
         val elapsed = now - last
         val delta = position - previous
-        if (last >= 0 && generation == content && elapsed in 1..4000 && delta > 0 &&
-            delta <= elapsed * speed.coerceIn(.25f, 8f) + 1000) {
+        val progressed = liveWindow || (delta > 0 && delta <= elapsed * speed.coerceIn(.25f, 8f) + 1000)
+        if (last >= 0 && generation == content && previousLive == liveWindow && elapsed in 1..4000 && progressed) {
             pending += elapsed
         }
+        previousLive = liveWindow
         last = now
         previous = position
         generation = content

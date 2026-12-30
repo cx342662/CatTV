@@ -640,7 +640,9 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     private val semaphore = Semaphore(SOURCE_SEARCH_CONCURRENCY)
     private val pendingSearchDone = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val searchCaller = SourceViewModel()
-    private var fallbackKeepCurrentDetail = false
+    private var fallbackOrigin: SwitchSnapshot? = null
+    private var waitingForPlaybackFallback = false
+    private var sourceHops = 0
     private var fallbackLoadingCandidate = false
     private var fallbackActive = false
     private var fallbackAutoSwitch = false
@@ -819,6 +821,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         fallbackEpisode = null
         fallbackEpisodeIndex = -1
         usedSourceKeys.clear()
+        sourceHops = 0
         detailRetryTarget = null
         resetEngineState(keepChips = false)
     }
@@ -842,6 +845,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         if (keepPlaying) {
             _inlinePlayback.value = true
         } else {
+            cancelPendingPlaybackFallback()
             Thunder.cancelPendingParse()
         }
         _rotating.value = DetailPlaybackCommands.exitFullScreenState(facts).second
@@ -875,6 +879,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         fromMusicPage: Boolean = false,
         clickedAtMs: Long = android.os.SystemClock.elapsedRealtime(),
     ) {
+        cancelPendingPlaybackFallback()
+        sourceHops = 0
         val list = vodInfo?.seriesMap?.get(vodInfo?.playFlag)
         if (list.isNullOrEmpty()) {
             _toastEvent.tryEmit(str(R.string.detail_no_playable_content))
@@ -1064,15 +1070,17 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         val detailToken = ++detailBuildToken
         if (videoList != null && videoList.isNotEmpty()) {
             val wasFallback = fallbackLoadingCandidate
-            if (fallbackLoadingCandidate) {
-                fallbackLoadingCandidate = false
-                cancelDetailTimeout()
-            }
-            if (wasFallback) {
-                val fallbackSource = ApiConfig.get().getSource(sourceKey)
-                _toastEvent.tryEmit(str(R.string.detail_switch_site, fallbackSource?.name ?: sourceKey))
-            }
+            val origin = fallbackOrigin
+            val previousPlaySignal = _playSignal.value
+            // Keep the candidate reserved while history is read. Parallel search results
+            // must not replace it between resolving the detail and starting playback.
+            if (wasFallback) cancelDetailTimeout()
             if (isSourceErrorMsg(absXml.msg)) {
+                if (wasFallback && origin != null) {
+                    skipUnplayableCandidate()
+                    return
+                }
+                fallbackLoadingCandidate = false
                 if (!rollbackManualSwitch(absXml.msg)) {
                     absXml.msg?.let { _toastEvent.tryEmit(it) }
                     enterEmpty(absXml.msg)
@@ -1139,8 +1147,12 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                     pending?.takeUnless { HistoryHelper.isIncognito() }
                 } else null
                 if (resume != null) info = info.copy(playFlag = resume.flag, playIndex = resume.index)
-                resetEngineState(keepChips = true)
                 val playingList = info.seriesMap?.get(info.playFlag)
+                if (wasFallback && origin != null && playingList.isNullOrEmpty()) {
+                    skipUnplayableCandidate()
+                    return@launch
+                }
+                resetEngineState(keepChips = true)
                 if (!playingList.isNullOrEmpty()) {
                     info = info.copy(playIndex = info.playIndex.coerceIn(0, playingList.size - 1))
                 }
@@ -1153,6 +1165,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 if (!playingList.isNullOrEmpty()) switchSnapshot = null
                 _pageState.value = PageState.Ready
                 bumpRevision()
+                if (wasFallback && !playingList.isNullOrEmpty()) {
+                    val fallbackSource = ApiConfig.get().getSource(sourceKey)
+                    _toastEvent.tryEmit(str(R.string.detail_switch_site, fallbackSource?.name ?: sourceKey))
+                    if (origin != null && previousPlaySignal == _playSignal.value) {
+                        applyPlaybackEntry(DetailPlaybackEntry.SourceFallback, resumable = hasActivePlayer())
+                    }
+                }
                 if (playingList.isNullOrEmpty()) {
                     if (retryDetailOnce("no-line")) return@launch
                     AppLog.i("echo-detail-no-line key=$sourceKey id=$vodId name=${info.name}")
@@ -1161,7 +1180,11 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             }
         } else {
             if (fallbackLoadingCandidate) {
-                if (retryDetailOnce("empty-candidate")) return
+                if (fallbackOrigin != null) {
+                    skipUnplayableCandidate()
+                    return
+                }
+                if (absXml?.pythonDetailTimedOut != true && retryDetailOnce("empty-candidate")) return
                 fallbackLoadingCandidate = false
                 cancelDetailTimeout()
                 loadNextFallbackCandidate()
@@ -1181,7 +1204,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             enterEmpty(msg)
             return
         }
-        if (retryDetailOnce("empty-detail")) return
+        if (data?.pythonDetailTimedOut != true && retryDetailOnce("empty-detail")) return
         if (fallbackActive) {
             fallbackLoadingCandidate = false
             loadNextFallbackCandidate()
@@ -1321,6 +1344,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         synchronized(fallbackCandidates) { fallbackCandidates.firstOrNull { it.sourceKey == key } }
 
     fun switchSource(video: Movie.Video) {
+        cancelPendingPlaybackFallback()
+        sourceHops = 0
         stopPlaybackForSwitch()
         captureFallbackEpisode()
         detailRetryTarget = null
@@ -1378,7 +1403,16 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         _pageState.value = PageState.Empty(msg)
     }
 
-    fun startFallbackAfterLinesExhausted(): Boolean = startFallbackIfNeeded(auto = true, fromLinesExhausted = true)
+    private fun hasActivePlayer() = _fullScreen.value || _inlinePlayback.value || _audioCheck.value != null
+
+    fun startFallbackAfterLinesExhausted(): Boolean {
+        if (fallbackActive) return true
+        if (!DetailPlaybackPolicy.canSwitchAfterFailure(sourceHops, hasActivePlayer())) return false
+        if (!startFallbackIfNeeded(auto = true, fromLinesExhausted = true)) return false
+        waitingForPlaybackFallback = true
+        sendCommand(PlaybackCommand.SourceFallbackTip(str(R.string.detail_switching_source), failed = false))
+        return true
+    }
 
     private fun startFallbackIfNeeded(auto: Boolean, fromLinesExhausted: Boolean = false): Boolean {
         val currentSource = ApiConfig.get().getSource(sourceKey)
@@ -1386,7 +1420,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         if (fallbackActive) return true
         val title = (if (vodInfo?.name.isNullOrEmpty()) vodName else vodInfo?.name).orEmpty().trim()
         if (title.isEmpty() || SourceInteraction.isCommand(title)) return false
-        fallbackKeepCurrentDetail = fromLinesExhausted && vodInfo != null && !vodInfo?.seriesMap.isNullOrEmpty()
+        if (fromLinesExhausted) {
+            val current = vodInfo?.takeUnless { it.seriesMap.isNullOrEmpty() } ?: return false
+            fallbackOrigin = SwitchSnapshot(current, vodId, sourceKey, firstsourceKey, vodName, vodPicture, true)
+        }
         captureFallbackEpisode()
         searchTitle = title
         usedSourceKeys.add(sourceKey)
@@ -1398,6 +1435,10 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     }
 
     private fun loadNextFallbackCandidate() {
+        if (fallbackOrigin != null && !DetailPlaybackPolicy.canSwitchAfterFailure(sourceHops, hasActivePlayer())) {
+            finishFallbackWithoutResult()
+            return
+        }
         while (true) {
             val video = synchronized(fallbackCandidates) {
                 val index = fallbackCandidates.indexOfFirst { isAutoSwitchable(it.sourceKey.orEmpty()) }
@@ -1405,6 +1446,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             } ?: break
             val cKey = candidateKey(video)
             if (usedSourceKeys.contains(video.sourceKey) || !triedKeys.add(cKey)) continue
+            if (fallbackOrigin != null) sourceHops++
             fallbackLoadingCandidate = true
             fallbackActive = true
             fallbackAutoSwitch = true
@@ -1413,7 +1455,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
             vodPicture = video.pic ?: vodPicture
             publishSourceChips()
             scheduleDetailTimeout()
-            loadDetailInternal(video.id.orEmpty(), video.sourceKey.orEmpty(), detailRequestToken)
+            loadDetailInternal(video.id.orEmpty(), video.sourceKey.orEmpty(), nextDetailRequestToken())
             return
         }
         publishSourceChips()
@@ -1434,11 +1476,40 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         sourceViewModel.getDetail(sourceKey, vodId, true, requestToken)
     }
 
-    private fun finishFallbackWithoutResult() {
-        val keep = fallbackKeepCurrentDetail
+    private fun skipUnplayableCandidate() {
+        fallbackLoadingCandidate = false
+        cancelDetailTimeout()
+        loadNextFallbackCandidate()
+    }
+
+    private fun cancelPendingPlaybackFallback() {
+        val origin = fallbackOrigin ?: return
+        nextDetailRequestToken()
+        detailBuildToken++
+        sourceViewModel.cancelDetail()
+        vodId = origin.vodId
+        sourceKey = origin.sourceKey
+        firstsourceKey = origin.firstsourceKey
+        vodName = origin.vodName
+        vodPicture = origin.vodPicture
+        refreshCollectState(sourceKey, vodId)
         resetEngineState(keepChips = true)
-        if (!keep && rollbackManualSwitch()) return
-        if (!keep && _pageState.value != PageState.Ready) {
+    }
+
+    private fun finishFallbackWithoutResult() {
+        if (fallbackOrigin != null) {
+            // Synchronous exhaustion returns false to the controller, which has a more
+            // specific terminal message (including HTTP status when available).
+            val showFailure = waitingForPlaybackFallback && hasActivePlayer()
+            cancelPendingPlaybackFallback()
+            if (showFailure) {
+                sendCommand(PlaybackCommand.SourceFallbackTip(str(R.string.player_error_play), failed = true))
+            }
+            return
+        }
+        resetEngineState(keepChips = true)
+        if (rollbackManualSwitch()) return
+        if (_pageState.value != PageState.Ready) {
             enterEmpty()
         }
     }
@@ -1503,7 +1574,8 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     private fun resetEngineState(keepChips: Boolean) {
         fallbackActive = false
         fallbackAutoSwitch = false
-        fallbackKeepCurrentDetail = false
+        fallbackOrigin = null
+        waitingForPlaybackFallback = false
         fallbackLoadingCandidate = false
         detailTimeoutScheduled = false
         cancelDetailTimeout()
@@ -1541,6 +1613,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     fun onFlagClick(flagName: String) {
         val info = vodInfo ?: return
         if (info.playFlag == flagName) return
+        cancelPendingPlaybackFallback()
         val oldList = info.seriesMap?.get(info.playFlag)
         val currentIndex = info.playIndex.coerceAtLeast(0)
         val currentSeries = oldList?.getOrNull(currentIndex)
@@ -1662,6 +1735,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
         if (playing.playFlag != info.playFlag || playing.playIndex != info.playIndex) return
         val controller = PlaybackService.peek()?.controller() ?: return
         if (!controller.isSameStartedContent()) return
+        sourceHops = 0
         AppLog.i("echo-history insert on playback-started key=" + sourceKey + "|" + vodId)
         insertVod()
     }

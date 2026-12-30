@@ -118,7 +118,8 @@ internal fun CatSettingsHub(version: String, start: Dp, bottom: Dp, openEmby: ()
     val libraryTitle = stringResource(R.string.sub_icon_library)
     val updateTitle = stringResource(R.string.upd_title)
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().padding(start = start + 16.dp, end = 16.dp)) {
-        val split = maxWidth >= 780.dp && maxWidth > maxHeight && com.github.avbox.osc.ui.adaptive().tablet
+        val layout = com.github.avbox.osc.ui.adaptive()
+        val split = if (layout.tvTablet) layout.split else maxWidth >= 780.dp && maxWidth > maxHeight && layout.tablet
         BackHandler(!split && selected >= 0) { selected = -1 }
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             if (split || selected < 0) Column(Modifier.weight(if (split) .39f else 1f).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(16.dp)) {

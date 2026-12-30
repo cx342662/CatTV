@@ -154,6 +154,7 @@ class PlayerEngine(
     private var recoveredAudioGroup: androidx.media3.common.TrackGroup? = null
 
     private fun rotateDecoder() {
+        disableTunnelingForRetry()
         videoRenderers.filterIsInstance<ReplayableCacheVideoRenderer>().forEach {
             it.retryAfterDecoder = it.lastDecoder
         }
@@ -707,7 +708,7 @@ class PlayerEngine(
         val audioRecovery = audioRenderersFactory?.audioRecovery
         val restoreOutput = audioRecovery?.forcePcm == true
         audioRecovery?.reset()
-        if (restoreOutput) applyPlaybackParameters()
+        if (restoreOutput || tunnelingEnabled != requestedTunneling) applyPlaybackParameters()
         audioRenderersFactory?.dolbyCompatibility?.useBaseOnRetry(false)
         firstFrameWatchdog.reset()
         lastSeekBeforePicture = null
@@ -1119,9 +1120,18 @@ class PlayerEngine(
         errorListeners.remove(listener)
     }
 
+    private val requestedTunneling: Boolean
+        get() = config.tunnelingRequested && config.surfaceRender && !config.pcmOnly
+
+    private fun disableTunnelingForRetry() {
+        if (!tunnelingEnabled) return
+        tunnelingEnabled = false
+        trackSelector.setParameters(trackSelector.buildUponParameters().setTunnelingEnabled(false))
+    }
+
     private fun applyPlaybackParameters() {
         if (internalPlayer == null) return
-        tunnelingEnabled = config.tunnelingRequested && config.surfaceRender && !config.pcmOnly
+        tunnelingEnabled = requestedTunneling
         val builder = trackSelector.buildUponParameters()
         builder.setTunnelingEnabled(tunnelingEnabled)
         builder.setConstrainAudioChannelCountToDeviceCapabilities(true)
@@ -1453,6 +1463,7 @@ class PlayerEngine(
             }.minByOrNull { (group, i) -> if (group.getTrackFormat(i).sampleMimeType == MimeTypes.AUDIO_AAC) 0 else 1 }
             if (alternative != null) {
                 val (group, index) = alternative
+                disableTunnelingForRetry()
                 val builder = trackSelector.buildUponParameters()
                 recoveredAudioGroup = group.mediaTrackGroup
                 AudioOutput.selectTrack(builder, group.mediaTrackGroup, index)
@@ -1466,8 +1477,7 @@ class PlayerEngine(
             failedFormat ?: exo.audioFormat ?: getSelectedAudioFormat(),
             code.startsWith("ERROR_CODE_AUDIO_TRACK"), config.pcmOnly, activeAudioDecoder,
         ) { factory.hasFfmpegAudio && AudioDecoderLookup.extensionChoice(it) != null } ?: return false
-        tunnelingEnabled = false
-        trackSelector.setParameters(trackSelector.buildUponParameters().setTunnelingEnabled(false))
+        disableTunnelingForRetry()
         AppLog.i("audio recovery: step=$step code=$code")
         exo.prepare()
         return true

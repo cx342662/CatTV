@@ -13,6 +13,9 @@ class AbsXml : Serializable {
     @JvmField
     var detailToken: Int? = null
 
+    @Transient
+    internal var pythonDetailTimedOut: Boolean = false
+
     @JvmField
     @XStreamAlias("list")
     var movie: Movie? = null

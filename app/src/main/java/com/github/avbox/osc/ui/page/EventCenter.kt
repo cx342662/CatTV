@@ -23,10 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.avbox.osc.R
@@ -216,150 +214,12 @@ internal fun HolidayLayer() {
         }
     }
     if (!active || !model.enabled) return
-    val kind = model.live.firstOrNull { it.effect in listOf("snow", "fireworks", "petals", "redpacket", "meteor", "lantern", "bubbles", "fireflies", "paws") }?.effect ?: return
-    val phase = rememberInfiniteTransition(label = "holiday").animateFloat(0f, 1f,
-        infiniteRepeatable(tween(36000, easing = LinearEasing)), label = "cycle")
-    val crystal = remember {
-        Path().apply {
-            repeat(6) { arm ->
-                val a = arm * PI.toFloat() / 3
-                val axis = Offset(cos(a), sin(a))
-                val side = Offset(-axis.y, axis.x)
-                fun segment(start: Offset, end: Offset) {
-                    moveTo(start.x, start.y)
-                    lineTo(end.x, end.y)
-                }
-                segment(Offset.Zero, axis * 10f)
-                for (sign in listOf(-1f, 1f)) {
-                    segment(axis * 6f, axis * 8.4f + side * (sign * 2.5f))
-                    segment(axis * 4f, axis * 5.6f + side * (sign * 2.1f))
-                    segment(axis * 3f, axis * 2.25f + side * (sign * 1.299f))
-                }
-            }
-        }
-    }
-    val petal = remember {
-        Path().apply {
-            moveTo(0f, 10f)
-            cubicTo(-12f, 0f, -7f, -13f, 0f, -6f)
-            cubicTo(7f, -13f, 12f, 0f, 0f, 10f)
-            close()
-        }
-    }
-    val stroke = remember { Stroke(1.25f, cap = StrokeCap.Round) }
-    Canvas(Modifier.fillMaxSize()) {
-        val t = phase.value
-        if (kind == "meteor") {
-            repeat(6) { i ->
-                val u = (t * 9 + i * .618f) % 1f
-                if (u < .4f) {
-                    val v = u / .4f
-                    val end = Offset(size.width * ((i * .37f) % .8f + .26f) - size.minDimension * v * .52f,
-                        size.height * (.035f + .09f * (i % 3) + v * .26f))
-                    val tail = end + Offset(78.dp.toPx(), -44.dp.toPx())
-                    val light = Color(0xffb3ebff).copy(alpha = sin(v * 3.14159f))
-                    drawLine(Brush.linearGradient(listOf(Color.Transparent, light), tail, end), tail, end, 1.6.dp.toPx())
-                    drawCircle(light, 2.dp.toPx(), end)
-                }
-            }
-            return@Canvas
-        }
-        if (kind in listOf("lantern", "bubbles", "fireflies", "paws")) {
-            repeat(if (kind == "fireflies") 26 else 12) { i ->
-                val u = (t * (2 + i % 3) + i * .618f) % 1f
-                val wave = u * 12.566f + i
-                val x = size.width * ((i * .38197f + .06f) % 1f) + sin(wave) * 16.dp.toPx()
-                val y = size.height * (.58f - u * .58f)
-                val opacity = sin(u * 3.14159f) * .84f
-                val s = (.58f + i % 4 * .14f).dp.toPx()
-                withTransform({
-                    translate(x, y)
-                    rotate(sin(wave) * 14, Offset.Zero)
-                    scale(s, s, Offset.Zero)
-                }) {
-                    when (kind) {
-                        "lantern" -> {
-                            val gold = Color(0xffffce66).copy(alpha = opacity)
-                            drawLine(gold, Offset(0f,7f), Offset(0f,16f), 1.8f)
-                            drawOval(Color(0xffff4334).copy(alpha = opacity), Offset(-10f,-9f), Size(20f,18f))
-                            drawOval(gold, Offset(-5f,-9f), Size(10f,18f), style = stroke)
-                            for (h in listOf(-9f,9f)) drawLine(gold, Offset(-4f,h), Offset(4f,h), 2f)
-                        }
-                        "bubbles" -> {
-                            drawCircle(Color(0x36a7eaff), 10f, Offset.Zero, opacity)
-                            drawCircle(Color(0xffabecff), 10f, Offset.Zero, opacity, style = stroke)
-                            drawArc(Color.White, 204f, 50f, false, Offset(-7f,-7f), Size(14f,14f), opacity, Stroke(2f))
-                            drawArc(Color(0xffffacd9), 32f, 64f, false, Offset(-9f,-9f), Size(18f,18f), opacity, stroke)
-                        }
-                        "fireflies" -> {
-                            val glow = opacity * (.55f + .44f * sin(wave * 3))
-                            drawCircle(Brush.radialGradient(listOf(Color(0xffffea78),Color.Transparent), Offset.Zero, 12f), 12f, Offset.Zero, glow)
-                            drawCircle(Color(0xfffffcd4), 2f, Offset.Zero, glow)
-                        }
-                        else -> {
-                            val paw = Color(0xffffc0cb).copy(alpha = opacity)
-                            drawOval(paw, Offset(-6f,0f), Size(12f,9f))
-                            repeat(4) { j -> drawCircle(paw, 2f, Offset(j * 5f - 7.5f, if (j in 1..2) -5f else -2f)) }
-                        }
-                    }
-                }
-            }
-            return@Canvas
-        }
-
-        if (kind == "fireworks") {
-            repeat(3) { b ->
-                val age = (t * 7 + b / 3f) % 1f
-                val origin = Offset(size.width * (.19f + b * .31f), size.height * (if (b == 1) .17f else .29f))
-                val tint = when (b) { 0 -> Color(0xffffcc72); 1 -> Color(0xff99eaff); else -> Color(0xffff99bc) }
-                val radius = min(92.dp.toPx(), size.minDimension * .21f)
-                if (age < .22f) {
-                    val head = origin + Offset(0f, radius * (1 - age / .22f))
-                    drawLine(tint, head, head + Offset(0f, radius * .13f), 1.dp.toPx())
-                    drawCircle(Color.White, 1.4.dp.toPx(), head)
-                } else {
-                    val u = (age - .22f) / .78f
-                    repeat(26) { j ->
-                        val angle = j * .241661f + b
-                        val ray = Offset(cos(angle), sin(angle)) * (radius * (.6f + j % 4 * .13f))
-                        fun point(v: Float) = origin + ray * (v * (2 - v)) + Offset(0f, radius * .53f * v * v)
-                        val end = point(u)
-                        drawLine(tint.copy(alpha = .7f * (1-u)), point(max(0f, u-.09f)), end, 1.dp.toPx(), StrokeCap.Round)
-                        drawCircle(Color.White.copy(alpha = 1-u), 1.1.dp.toPx(), end)
-                    }
-                }
-            }
-            return@Canvas
-        }
-        val count = when (kind) { "snow" -> 34; "petals" -> 22; else -> 11 }
-        repeat(count) { i ->
-            val depth = (i * .7236f) % 1f
-            val f = (t * (2 + (depth * 3).toInt()) + i * .618f) % 1f
-            val wave = f * 6.283f + i
-            val x = size.width * ((i * .387f + .05f) % 1f) + (sin(wave) * 17 + sin(wave * 2.3f) * 6).dp.toPx()
-            val y = size.height * .68f * f - 18.dp.toPx()
-            val alpha = (.36f + depth * .55f) * ((1-f) * 3f).coerceIn(0f, 1f)
-            val s = (.45f + depth * .62f).dp.toPx()
-            withTransform({
-                translate(x, y)
-                rotate(if (kind == "redpacket") 24 * sin(wave) else i * 37f + f * (if (i % 2 == 0) 155f else -110f), Offset.Zero)
-                scale(if (kind == "petals") s * (.2f + .8f * abs(cos(wave * 2))) else s, s, Offset.Zero)
-            }) {
-                when (kind) {
-                    "snow" -> drawPath(crystal, Color(0xffecfaff), alpha, style = stroke)
-                    "petals" -> {
-                        drawPath(petal, if (i % 2 == 0) Color(0xffffafc7) else Color(0xffffdfe8), alpha)
-                        drawLine(Color.White.copy(alpha = alpha * .65f), Offset(0f, 8f), Offset(0f, -2f), .9f)
-                    }
-                    else -> {
-                        val gold = Color(0xffffd47c).copy(alpha = alpha)
-                        drawRoundRect(Color(0xffed3649).copy(alpha = alpha), Offset(-7f,-10f), Size(14f,20f), CornerRadius(2f))
-                        drawLine(gold, Offset(-7f,-6f), Offset(0f,-2f), 1f)
-                        drawLine(gold, Offset(7f,-6f), Offset(0f,-2f), 1f)
-                        drawCircle(gold, 2.4f, Offset(0f,-2f))
-                    }
-                }
-            }
-        }
+    val kind = model.live.holidayEffect() ?: return
+    val period = if (kind == "fireworks") HolidayFireworks.PERIOD_SECONDS else HolidayMotion.PERIOD_SECONDS
+    val phase = rememberInfiniteTransition(label = "holiday").animateFloat(0f, period.toFloat(),
+        infiniteRepeatable(tween(period * 1000, easing = LinearEasing)), label = "cycle")
+    val scene = remember(kind) { HolidayScene(kind) }
+    Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+        scene.draw(this, phase.value)
     }
 }

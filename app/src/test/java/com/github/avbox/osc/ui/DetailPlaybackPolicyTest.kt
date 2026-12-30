@@ -29,6 +29,20 @@ class DetailPlaybackPolicyTest {
     private fun decide(entry: DetailPlaybackEntry, resumable: Boolean = false) =
         DetailPlaybackPolicy.plan(entry, resumable)
 
+    @Test fun automaticFallbackOnlyRestartsAnActivePlayerInPlace() {
+        val entry = DetailPlaybackEntry.SourceFallback
+        val retry = decide(entry, resumable = true)
+        assertTrue(retry.startPlayback)
+        assertFalse(retry.enterFullScreen)
+        assertFalse(retry.stopPlayback)
+        assertFalse(decide(entry).startPlayback)
+        assertFalse(decide(DetailPlaybackEntry.Line, resumable = true).startPlayback)
+        assertFalse(DetailPlaybackPolicy.canSwitchAfterFailure(0, active = false))
+        assertTrue(DetailPlaybackPolicy.canSwitchAfterFailure(0, active = true))
+        assertTrue(DetailPlaybackPolicy.canSwitchAfterFailure(1, active = true))
+        assertFalse(DetailPlaybackPolicy.canSwitchAfterFailure(2, active = true))
+    }
+
     @Test
     fun playCapsuleStartsInlineWithoutEnteringFullScreen() {
         val plan = DetailPlaybackPolicy.plan(DetailPlaybackEntry.PlayCapsule, playFullscreen = false)
@@ -130,6 +144,7 @@ class DetailPlaybackPolicyTest {
                 entry == DetailPlaybackEntry.PlayCapsule ||
                 entry == DetailPlaybackEntry.Episode ||
                 entry == DetailPlaybackEntry.SwitchRollback ||
+                entry == DetailPlaybackEntry.SourceFallback ||
                 entry == DetailPlaybackEntry.MusicReturn
             if (shouldStart) {
                 assertTrue("$entry 应起播", plan.startPlayback)

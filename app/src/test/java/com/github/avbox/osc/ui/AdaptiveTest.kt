@@ -15,6 +15,17 @@ class AdaptiveTest {
             assertFalse(Adaptive(h,w,"phone").tablet)
         }
     }
+    @Test fun televisionSwitchesToWideLayoutAfterRotation() {
+        for ((width, height) in listOf(640 to 360, 800 to 450, 960 to 540, 1280 to 720)) {
+            assertFalse(Adaptive(width, height, "phone", television = true).split)
+            assertFalse(Adaptive(height, width, "tablet", television = true).split)
+            assertTrue(Adaptive(width, height, "tablet", television = true).split)
+        }
+        assertFalse(Adaptive(640, 360, "auto", television = true).split)
+        assertFalse(Adaptive(640, 360, "tablet").split)
+        assertFalse(Adaptive(480, 320, "tablet", television = true).split)
+    }
+
     @Test fun cards() {
         val l = Adaptive(1280,800,"auto")
         assertEquals(9,l.columns(1248))

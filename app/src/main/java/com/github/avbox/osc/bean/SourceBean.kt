@@ -3,6 +3,9 @@ package com.github.avbox.osc.bean
 import java.util.ArrayList
 import java.util.Collections
 
+private const val PYTHON_PLAY_URL_TIMEOUT_SECONDS = 45
+private const val PYTHON_METADATA_TIMEOUT_SECONDS = 35
+
 class SourceBean {
     // Calculated from the original subscription, before any local display-name override.
     @Transient internal var manualOnly = false
@@ -112,4 +115,20 @@ class SourceBean {
 
 
     fun playTimeoutSeconds(): Int = if (timeout > 0) Math.max(5, Math.min(60, timeout)) else 15
+
+    internal fun isPythonSpider(): Boolean {
+        val endpoint = api ?: return false
+        return type == 3 && endpoint.contains(".py") && !endpoint.startsWith("cattv-node://") &&
+            !endpoint.endsWith(".js") && !endpoint.contains(".js?")
+    }
+
+    internal fun playUrlTimeoutSeconds(): Int =
+        if (timeout <= 0 && isPythonSpider()) PYTHON_PLAY_URL_TIMEOUT_SECONDS else playTimeoutSeconds()
+
+    // Python sources can fetch several categories or lines serially in one callback.
+    internal fun metadataTimeoutSeconds(): Int =
+        if (timeout <= 0 && isPythonSpider()) PYTHON_METADATA_TIMEOUT_SECONDS else playTimeoutSeconds()
+
+    internal fun detailTimeoutMillis(fallback: Boolean): Long =
+        if (fallback) 6_000L else metadataTimeoutSeconds() * 1000L
 }

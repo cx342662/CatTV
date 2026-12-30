@@ -56,14 +56,16 @@ internal object LibrarySources {
 
     fun call(request: Request): Call? {
         if (request.url.host != HOST) return null
-        val tickets = table(request.url.pathSegments.last())
+        val suffix = request.url.pathSegments.last()
+        val tickets = table(suffix)
         val ticket = synchronized(tickets) { tickets[request.url.pathSegments.first()] }
             ?: throw java.io.IOException("Library item expired")
         if (sources[ticket.owner.bean.key.orEmpty()] !== ticket.owner) throw java.io.IOException("Library disconnected")
         val direct = Request.Builder().url(ticket.url)
         if (request.method == "HEAD") direct.head()
         for (header in listOf("Range","If-Range","Accept-Encoding")) request.header(header)?.let { direct.header(header,it) }
-        return ticket.owner.http.newCall(direct.build())
+        val client = if (suffix == "stream") ticket.owner.playbackHttp else ticket.owner.artworkHttp
+        return client.newCall(direct.build())
     }
 }
 
@@ -79,7 +81,8 @@ internal class LibrarySpider(private val account: LibraryAccount, key: String, r
         changeable = 0
         timeout = 20
     }
-    val http = account.client(true)
+    val playbackHttp = account.client(LibraryRequest.PLAYBACK)
+    val artworkHttp = account.client(LibraryRequest.ARTWORK)
     private val initial = java.util.concurrent.atomic.AtomicReference(root)
     private val items = object : LinkedHashMap<String,LibraryItem>(128,0.75f,true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String,LibraryItem>?) = size > 3000

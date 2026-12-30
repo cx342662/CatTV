@@ -8,7 +8,10 @@ import java.util.concurrent.TimeoutException
 object BoundedCall {
 
     @JvmStatic
-    fun <T> call(task: Callable<T>, timeoutMs: Long, tag: String): T? {
+    fun <T> call(task: Callable<T>, timeoutMs: Long, tag: String): T? =
+        call(task, timeoutMs, tag) {}
+
+    internal fun <T> call(task: Callable<T>, timeoutMs: Long, tag: String, onTimeout: () -> Unit): T? {
         val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "bounded-call") }
         val future = executor.submit(task)
         return try {
@@ -16,6 +19,7 @@ object BoundedCall {
         } catch (e: TimeoutException) {
             AppLog.i("$tag-timeout(${timeoutMs}ms)")
             future.cancel(true)
+            onTimeout()
             null
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()

@@ -10,18 +10,18 @@
     <string name="cattv_tip">Support</string>
     <string name="cattv_support_dev">Support development</string>
     <string-array name="release_log_features">
-        <item>Enable m3u8 ad filtering in Settings → Playback preferences to skip detected ad segments in on-demand streams. Off by default. Existing preferences are kept. If scenes are missing, turn it off and replay.</item>
-        <item>Music sites now open with a dedicated home screen, record player and queue.</item>
-        <item>Import or paste lyrics in the music player. Timed lyrics follow playback.</item>
+        <item>The music player now has a sleep timer with presets and custom durations. It keeps counting down when you change tracks.</item>
+        <item>New home screen effects include lanterns, petals and shooting stars. You can turn them off in the announcement center.</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>Faster home screen startup, smoother scrolling and faster site switching.</item>
-        <item>Improved matching by title, type and year. Posters, episode stills and cast photos load faster.</item>
-        <item>Improved stream resolution, startup and source switching. In auto-rotate mode, turning a phone upright returns playback to the details page.</item>
-        <item>Adjusted tablet details and synopsis wrapping. Removed the My Cloud Drives entry.</item>
+        <item>Fireworks burst in waves, and floating effects vary in speed, direction and timing.</item>
+        <item>Play mode is now on the left of the music player and the queue is on the right.</item>
+        <item>Playback and source changes now make fewer duplicate requests. Switching episodes discards late playback links for the previous episode.</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>Fixed full-screen playback for some short dramas and a brief video window when starting music or audiobooks.</item>
-        <item>Fixed stalled startup on some streams when ad filtering was enabled.</item>
+        <item>Fixed premature retry prompts and missing episode lists on slower Python sources.</item>
+        <item>Restored sound on some HLS streams with unlisted audio tracks and improved segment detection and subtitle display.</item>
+        <item>Fixed playback stopping at HTTP 302 on some Emby links that redirect between HTTP and HTTPS.</item>
+        <item>Fixed switching from phone to tablet mode on some TVs and set-top boxes.</item>
     </string-array>
 </resources>

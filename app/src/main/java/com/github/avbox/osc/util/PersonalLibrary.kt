@@ -9,23 +9,33 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+internal enum class LibraryRequest { API, ARTWORK, PLAYBACK }
+
 internal class LibraryAccount(val base: String, val name: String, val userId: String, val device: String, private val secret: String, val note: String = "") {
     init { require(userId.isNotBlank()) }
     fun json() = JSONArray(listOf(base,name,userId,device,secret,note))
-    fun client(stream: Boolean = false): OkHttpClient {
+    fun client(kind: LibraryRequest = LibraryRequest.API): OkHttpClient {
         val origin = base.toHttpUrl()
-        return PersonalLibrary.client.newBuilder().followRedirects(stream).addNetworkInterceptor { chain ->
-            val req = chain.request()
-            val url = req.url
-            val local = url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port
-            val builder = req.newBuilder().removeHeader("Authorization").removeHeader("X-Emby-Token").removeHeader("X-Emby-Authorization")
-            if (local) {
-                val auth = PersonalLibrary.authorization(device)
-                builder.header("X-Emby-Authorization", auth).header("Authorization", auth)
-                    .header("Accept", if (stream) "*/*" else "application/json").header("X-Emby-Token", secret)
-            }
-            chain.proceed(builder.build())
-        }.build()
+        val asset = kind != LibraryRequest.API
+        // A stream can redirect from the library to a CDN using a different scheme.
+        // Check the exact origin on every hop before attaching Emby credentials.
+        return PersonalLibrary.client.newBuilder()
+            .followRedirects(asset)
+            .followSslRedirects(kind == LibraryRequest.PLAYBACK)
+            .addNetworkInterceptor { chain ->
+                val req = chain.request()
+                val url = req.url
+                val builder = req.newBuilder()
+                    .removeHeader("Authorization")
+                    .removeHeader("X-Emby-Token")
+                    .removeHeader("X-Emby-Authorization")
+                if (url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port) {
+                    val auth = PersonalLibrary.authorization(device)
+                    builder.header("X-Emby-Authorization", auth).header("Authorization", auth)
+                        .header("Accept", if (asset) "*/*" else "application/json").header("X-Emby-Token", secret)
+                }
+                chain.proceed(builder.build())
+            }.build()
     }
     fun same(other: LibraryAccount) = base == other.base && name == other.name
 }
@@ -227,7 +237,7 @@ internal object PersonalLibrary {
         val url = account.base.toHttpUrl().newBuilder().addPathSegment("Items").addPathSegment(art ?: item.mediaId)
             .addPathSegment("Images").addPathSegment(if (art == null) "Primary" else "Backdrop")
             .addQueryParameter("MaxWidth",if (wide) "600" else "336").addQueryParameter("Quality","86").build()
-        return account.client(true).newCall(Request.Builder().url(url).build()).execute().use { response ->
+        return account.client(LibraryRequest.ARTWORK).newCall(Request.Builder().url(url).build()).execute().use { response ->
             if (!response.isSuccessful) return@use null
             val bytes = response.peekBody(4194305L).bytes()
             if (bytes.size > 4194304) return@use null

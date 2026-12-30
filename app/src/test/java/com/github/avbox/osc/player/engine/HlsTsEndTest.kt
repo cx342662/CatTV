@@ -33,6 +33,44 @@ class HlsTsEndTest {
     private val finalEntry = "#EXTINF:1,\nlast.ts?q=1\n"
     private val ended = finalEntry + "#EXT-X-ENDLIST\n"
 
+    private fun master(body: String, filter: Boolean = false): HlsMultivariantPlaylist {
+        val text = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n" + body.trimIndent() + "\n"
+        return HlsEndList(filter).createPlaylistParser().parse(last, text.byteInputStream()) as HlsMultivariantPlaylist
+    }
+
+    @Test fun videoOnlyCodecHintsWithoutAudioGroupsRequireSegmentDiscovery() {
+        for (filter in listOf(false, true)) {
+            val list = master("""
+                #EXT-X-STREAM-INF:BANDWIDTH=16000000,CODECS="hvc1.2.4.L153.B0",RESOLUTION=3840x2160
+                uhd.m3u8
+                #EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="avc1.640028",RESOLUTION=1280x720
+                hd.m3u8
+            """, filter)
+            assertTrue(list.hasIndependentSegments)
+            assertEquals(listOf(2160, 720), list.variants.map { it.format.height })
+            assertEquals(listOf("uhd.m3u8", "hd.m3u8"), list.variants.map { it.url.lastPathSegment })
+            assertTrue(list.variants.all { it.format.codecs == null })
+        }
+    }
+
+    @Test fun declaredAudioKeepsItsCodecsAndRenditions() {
+        for (codec in listOf("mp4a.40.2", "ec-3", "ac-3")) {
+            val codecs = "hvc1.2.4.L153.B0,$codec"
+            val list = master("""
+                #EXT-X-STREAM-INF:BANDWIDTH=16000000,CODECS="$codecs",RESOLUTION=3840x2160
+                uhd.m3u8
+            """)
+            assertEquals(codecs, list.variants.single().format.codecs)
+        }
+        val split = master("""
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="DDP",DEFAULT=YES,AUTOSELECT=YES,URI="audio.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=16000000,CODECS="hvc1.2.4.L153.B0",RESOLUTION=3840x2160,AUDIO="a"
+            uhd.m3u8
+        """)
+        assertEquals("audio.m3u8", split.audios.single().url?.lastPathSegment)
+        assertEquals("hvc1.2.4.L153.B0", split.variants.single().format.codecs)
+    }
+
     private fun playlist(entries: String, refresh: Boolean = false) {
         val parser = if (refresh) marker.createPlaylistParser(HlsMultivariantPlaylist.EMPTY, null)
         else marker.createPlaylistParser()

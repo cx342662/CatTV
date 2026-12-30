@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.collectAsState
 import android.content.ContentResolver
 import android.net.Uri
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.github.avbox.osc.data.MobileBackup
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import com.github.avbox.osc.ui.panel
 import com.github.avbox.osc.ui.LayoutPreference
+import com.github.avbox.osc.ui.MainActivity
 import com.github.avbox.osc.ui.HomePosterPreference
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -159,6 +161,7 @@ fun SettingsPage(
         vm.refreshCacheSizeIfStale()
     }
     val context = LocalContext.current
+    val activity = LocalActivity.current as? MainActivity
     val versionName = remember { DefaultConfig.appVersionName(context) ?: "" }
     var badgeSheet by remember { mutableStateOf(false) }
     var disclaimer by remember { mutableStateOf(false) }
@@ -267,8 +270,9 @@ fun SettingsPage(
                         Column {
                             LayoutPreference.labels.forEach { (key, label) ->
                                 androidx.compose.material3.TextButton(onClick = {
-                                    LayoutPreference.select(key)
                                     choosing.value = false
+                                    LayoutPreference.select(key)
+                                    activity?.reapplyLayoutMode()
                                 }) {
                                     androidx.compose.material3.RadioButton(LayoutPreference.mode == key, null)
                                     androidx.compose.material3.Text("  $label")

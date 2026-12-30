@@ -99,8 +99,17 @@ class PlayUrlResolver(private val host: Host) {
 
     fun nextGen(): Int = parseGeneration.incrementAndGet()
 
+    private var winningParser: String? = null
+    private var rejectedParser: String? = null
+
+    internal fun beginRequest(retryForbidden: Boolean) {
+        rejectedParser = if (retryForbidden) winningParser else null
+        winningParser = null
+        nextGen()
+    }
+
     fun resetGen() {
-        parseGeneration.incrementAndGet()
+        beginRequest(false)
     }
 
     fun currentGen(): Int = parseGeneration.get()
@@ -238,6 +247,7 @@ class PlayUrlResolver(private val host: Host) {
 
     fun doParse(pb: ParseBean) {
         val gen = parseGeneration.incrementAndGet()
+        winningParser = null
         stopParse()
         initParseLoadFound()
         if (pb.type == 4) {
@@ -406,6 +416,8 @@ class PlayUrlResolver(private val host: Host) {
 
     private fun startRace(gen: Int, flag: String, input: String, jxs: LinkedHashMap<String, HashMap<String, String>>) {
         val owner = sourceIdentity()
+        val rejected = rejectedParser
+        rejectedParser = null
         val scope = 31 * (owner to flag).hashCode() + jxs.hashCode()
         val connected = {
             val network = App.getInstance()?.getSystemService(android.net.ConnectivityManager::class.java)
@@ -415,7 +427,7 @@ class PlayUrlResolver(private val host: Host) {
         activeRound = round
         val start = android.os.SystemClock.elapsedRealtime()
         jsonJob = requestScope.launch {
-            val targets = withContext(Dispatchers.Default) { SuperParse.buildTargets(jxs, flag) }
+            val targets = withContext(Dispatchers.Default) { SuperParse.buildTargets(jxs, flag, rejected) }
             if (activeRound !== round || !isParseResultCurrent(gen)) return@launch
             val hasWeb = targets.webJx.isNotEmpty()
             var webDone = !hasWeb
@@ -437,8 +449,8 @@ class PlayUrlResolver(private val host: Host) {
                 webJob = requestScope.launch web@{
                     val race = WebParserRace(scope, webHealth, connected)
                     val match = race.first(targets.webJx, lowMemory) { endpoint ->
-                        val ext = jxs.values.firstOrNull { it["type"] == "0" && it["url"] == endpoint }?.get("ext")
-                        sniffEndpoint(gen, owner, endpoint + input, ext)
+                        val name = targets.webNames.getValue(endpoint)
+                        name to sniffEndpoint(gen, owner, endpoint + input, jxs[name]?.get("ext"))
                     }
                     if (activeRound !== round || !isParseResultCurrent(gen)) return@web
                     webJob = null
@@ -450,7 +462,8 @@ class PlayUrlResolver(private val host: Host) {
                         AppLog.i("parse winner=web elapsedMs=${android.os.SystemClock.elapsedRealtime() - start}")
                         finishRound()
                         jsonJob?.cancel()
-                        host.playUrl(gen, match.url, match.headers)
+                        winningParser = match.first
+                        host.playUrl(gen, match.second.url, match.second.headers)
                     }
                 }
             }
@@ -471,6 +484,7 @@ class PlayUrlResolver(private val host: Host) {
             if (loadFoundCount.compareAndSet(0, 1)) {
                 AppLog.i("parse winner=json elapsedMs=${android.os.SystemClock.elapsedRealtime() - start}")
                 finishRound()
+                winningParser = result.optString("jxFrom").takeIf { it in targets.jsonJx }
                 rsJsonJX(gen, result, true)
             }
         }
@@ -703,6 +717,8 @@ class PlayUrlResolver(private val host: Host) {
         private val cookies: CookieManager? = webCookies,
     ) : WebViewClient() {
 
+        @Volatile private var navigation: SniffResult? = null
+
         private fun current(view: WebView): Boolean =
             gen == webSniffGeneration && isParseResultCurrent(gen) &&
                 (pending?.isActive ?: (view === sysWebView))
@@ -733,6 +749,20 @@ class PlayUrlResolver(private val host: Host) {
         override fun onPageFinished(view: WebView, url: String) {
             super.onPageFinished(view, url)
             if (!current(view)) return
+            val request = navigation
+            if (request != null && request.url == url && view.url == url && !MediaCandidate.known(url) &&
+                MediaCandidate.acceptable(url)
+            ) {
+                view.evaluateJavascript("document.contentType") { value ->
+                    if (current(view) && navigation === request && view.url == url &&
+                        MediaCandidate.isPlaylistType(value?.trim('"'))
+                    ) {
+                        requestScope.launch(Dispatchers.IO) {
+                            if (navigation === request && current(view)) checkIsVideo(view, url, request.headers, true)
+                        }
+                    }
+                }
+            }
             val bridge = host.view()
             if (url != "about:blank" && bridge != null) {
                 bridge.evaluateScript(url, view)
@@ -784,6 +814,7 @@ class PlayUrlResolver(private val host: Host) {
                         stopLoadWebView(false)
                         host.playUrl(gen, url, headers)
                     }
+                    return AdBlocker.createEmptyResource()
                 }
             }
 
@@ -802,18 +833,20 @@ class PlayUrlResolver(private val host: Host) {
             if (hds != null && hds.keys.size > 0) {
                 for (k in hds.keys) {
                     val value = hds[k] ?: continue
-                    if (k.lowercase() !in excludedHeaders && HeaderGuard.isSendable(k, value)) {
+                    val name = k.lowercase()
+                    if (name !in excludedHeaders && !name.startsWith("if-") && HeaderGuard.isSendable(k, value)) {
                         webHeaders[k] = value
                     }
                 }
             }
+            if (request.isForMainFrame) navigation = SniffResult(url, HashMap(webHeaders))
             return checkIsVideo(view, url, webHeaders, !request.isForMainFrame && MediaCandidate.indicatesMedia(webHeaders))
         }
     }
 
     companion object {
         private val excludedHeaders = setOf("host", "connection", "content-length", "accept-encoding", "transfer-encoding",
-            "proxy-authorization", "cookie", "upgrade", "te", "trailer")
+            "proxy-authorization", "cookie", "upgrade", "te", "trailer", "range")
         private val extensionWorkers = Dispatchers.IO.limitedParallelism(3)
         private val webHealth = ParserHealth()
         private const val MSG_PARSE_TIMEOUT = 100

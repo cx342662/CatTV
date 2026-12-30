@@ -13,7 +13,8 @@ class HlsErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy() {
         if (base == C.TIME_UNSET) return base
         val status = RetryPolicy.httpStatusOf(loadErrorInfo.exception)
         val failure = RetryPolicy.transport(status, loadErrorInfo.exception)
-        if (failure.delayMs < 0 || status == 403 || status == 410 || status == 416 ||
+        if (failure.delayMs < 0 || failure == RetryPolicy.Transport.INVALID_CONTENT ||
+            status == 403 || status == 410 || status == 416 ||
             loadErrorInfo.errorCount > MAX_RETRIES) return C.TIME_UNSET
         if (status == 404 && loadErrorInfo.errorCount > 1) return C.TIME_UNSET
         return maxOf(base, failure.delayMs, retryDelay(loadErrorInfo.errorCount))
