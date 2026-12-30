@@ -10,18 +10,12 @@
     <string name="cattv_tip">讚賞</string>
     <string name="cattv_support_dev">支持開發</string>
     <string-array name="release_log_features">
-        <item>音樂播放頁新增定時關閉，可選常用時長或自訂分鐘數，切歌後繼續計時。</item>
-        <item>首頁新增燈籠、花瓣、流星等節日特效，可在公告中心關閉。</item>
+        <item>公告中心新增節日特效開關說明，關閉後可暫停本次特效。</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>煙花分批綻放，飄動元素的速度、方向和出場時間更加自然。</item>
-        <item>音樂播放模式移到左側，播放佇列移到右側。</item>
-        <item>改善播放解析和切換來源，減少重複請求，切集時忽略上一集延遲傳回的播放位址。</item>
+        <item>定時特效在活動開始後生效。一般重新整理、重新啟動應用程式和無特效公告會保留開關狀態。</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>修正部分 Python 站點回應較慢時首頁過早提示重試、選集載入失敗的問題。</item>
-        <item>修正部分 HLS 片源漏標音軌導致的無聲問題，改善分段辨識和字幕顯示。</item>
-        <item>修正部分 Emby 直連在跨協定重新導向時出現 HTTP 302、無法播放的問題。</item>
-        <item>修正部分電視和機上盒在手機模式下無法切換到平板模式的問題。</item>
+        <item>修正同一活動重新推送時，已關閉的節日特效無法再次開啟的問題。</item>
     </string-array>
 </resources>

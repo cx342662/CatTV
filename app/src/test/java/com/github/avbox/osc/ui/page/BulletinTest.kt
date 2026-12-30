@@ -79,4 +79,49 @@ class BulletinTest {
         next.options(true, false)
         assertTrue(next.display)
     }
+
+    @Test fun effectPushReopensOnceEvenWhenTheAnnouncementDoesNotChange() {
+        val raw = """{"items":[{"id":"event","title":"A","effect":"snow","effectPush":11,"end":9999999999}]}"""
+        val first = decodeBulletins(raw, 320).single()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val model = EventViewModel(app)
+        model.applyEffectPushes(listOf(first))
+        model.options(true, true, today = true, item = first)
+        model.options(true, false, keepMute = true)
+        val next = EventViewModel(app)
+        next.applyEffectPushes(listOf(first))
+        assertFalse(next.enabled)
+        val again = first.copy(effectPush = 12)
+        next.applyEffectPushes(listOf(again))
+        assertTrue(next.enabled)
+        assertTrue(EventViewModel(app).enabled)
+        assertTrue(next.visibleNotices(listOf(again)).isEmpty())
+        next.options(false, false)
+        next.applyEffectPushes(listOf(again, first))
+        assertFalse(next.enabled)
+        next.applyEffectPushes(listOf(again.copy(effectPush = 13)))
+        assertTrue(next.enabled)
+        assertFalse(next.banner)
+    }
+
+    @Test fun onlyLiveTargetedEffectPushesReopenTheSwitch() {
+        val model = EventViewModel(ApplicationProvider.getApplicationContext())
+        model.options(true, false)
+        val raw = """{"items":[{"id":"x","title":"A","effect":"snow","end":9999999999},
+            {"id":"b","title":"B","effect":"fireworks","minCode":321,"effectPush":4,"end":9999999999}]}"""
+        val legacy = decodeBulletins(raw, 320).single()
+        val push = legacy.copy(effectPush = 5)
+        model.applyEffectPushes(listOf(legacy, push.copy(start = model.now + 30), push.copy(end = model.now),
+            push.copy(effect = ""), push.copy(effect = "unknown")))
+        assertFalse(model.enabled)
+        val other = push.copy(id = "other", effectPush = 9)
+        model.applyEffectPushes(listOf(other))
+        assertTrue(model.enabled)
+        model.options(true, false)
+        model.applyEffectPushes(listOf(other, push))
+        assertTrue(model.enabled)
+        model.options(true, false)
+        model.applyEffectPushes(listOf(push, other))
+        assertFalse(model.enabled)
+    }
 }

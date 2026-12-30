@@ -10,18 +10,12 @@
     <string name="cattv_tip">Support</string>
     <string name="cattv_support_dev">Support development</string>
     <string-array name="release_log_features">
-        <item>The music player now has a sleep timer with presets and custom durations. It keeps counting down when you change tracks.</item>
-        <item>New home screen effects include lanterns, petals and shooting stars. You can turn them off in the announcement center.</item>
+        <item>The announcement center now explains how to turn off the current holiday effect.</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>Fireworks burst in waves, and floating effects vary in speed, direction and timing.</item>
-        <item>Play mode is now on the left of the music player and the queue is on the right.</item>
-        <item>Playback and source changes now make fewer duplicate requests. Switching episodes discards late playback links for the previous episode.</item>
+        <item>Scheduled effects start when the event begins. Refreshing, restarting the app and announcements without effects keep your setting.</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>Fixed premature retry prompts and missing episode lists on slower Python sources.</item>
-        <item>Restored sound on some HLS streams with unlisted audio tracks and improved segment detection and subtitle display.</item>
-        <item>Fixed playback stopping at HTTP 302 on some Emby links that redirect between HTTP and HTTPS.</item>
-        <item>Fixed switching from phone to tablet mode on some TVs and set-top boxes.</item>
+        <item>Fixed an issue where republishing the same event would not restart a dismissed effect.</item>
     </string-array>
 </resources>

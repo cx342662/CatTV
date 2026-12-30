@@ -15,7 +15,8 @@ import java.util.concurrent.TimeUnit
 internal data class Bulletin(
     val id: String, val title: String, val body: String, val start: Long, val end: Long,
     val popup: Boolean, val priority: Int, val image: String?, val effect: String,
-    val icon: String, val color: String, val seconds: Int
+    val icon: String, val color: String, val seconds: Int,
+    val effectPush: Long = 0L
 ) {
     val revision get() = org.json.JSONArray(listOf(id, start, title, body, effect, image)).toString()
     fun live(now: Long) = now in start until end
@@ -37,7 +38,8 @@ internal fun decodeBulletins(raw: String, build: Int): List<Bulletin> {
             o.optBoolean("popup"), o.optInt("priority", 0),
             o.optString("image").takeIf { it.startsWith("https://") },
             o.optString("effect"), o.optString("icon", "📢").take(12),
-            o.optString("color"), o.optInt("seconds", 6).coerceIn(3, 60))
+            o.optString("color"), o.optInt("seconds", 6).coerceIn(3, 60),
+            o.optLong("effectPush", 0L))
     }.distinctBy { it.id }.sortedByDescending { it.priority }
 }
 
@@ -92,19 +94,36 @@ internal class EventViewModel(app: Application) : AndroidViewModel(app) {
         }.timeInMillis / 1000 else if (show) 0 else muted
         prefs.edit().putBoolean("effects", enabled).putBoolean("banner", banner).remove("mute").putLong("muteUntil", muted).putStringSet("hiddenNotices", hidden).apply()
     }
+    // Remember pushes even when effects are already on, so a later manual dismissal sticks.
+    internal fun applyEffectPushes(items: List<Bulletin>) {
+        val fresh = items.filter {
+            it.effectPush > 0L && it.effect in holidayEffects && it.live(now) &&
+                it.effectPush > prefs.getLong("effectPush.${it.id}", 0L)
+        }
+        if (fresh.isEmpty()) return
+        val edit = prefs.edit().putBoolean("effects", true)
+        fresh.forEach { edit.putLong("effectPush.${it.id}", it.effectPush) }
+        edit.apply()
+        enabled = true
+    }
+
     private var last = 0L
     private var cacheLoaded = false
     fun tick(force: Boolean = false) {
         now = System.currentTimeMillis() / 1000
+        applyEffectPushes(entries)
         if (!shouldFetchEvents(now, last, busy, force)) return
         last = now
         busy = true
         viewModelScope.launch {
             try {
-                if (!cacheLoaded) entries = withContext(Dispatchers.IO) {
-                    runCatching { decodeBulletins(prefs.getString("feed", "").orEmpty(), BuildConfig.VERSION_CODE) }.getOrDefault(emptyList())
+                if (!cacheLoaded) {
+                    entries = withContext(Dispatchers.IO) {
+                        runCatching { decodeBulletins(prefs.getString("feed", "").orEmpty(), BuildConfig.VERSION_CODE) }.getOrDefault(emptyList())
+                    }
+                    applyEffectPushes(entries)
+                    cacheLoaded = true
                 }
-                cacheLoaded = true
                 entries = withContext(Dispatchers.IO) {
                     val request = Request.Builder().url("https://cattv-smile-king.netlify.app/events.json")
                         .header("Cache-Control", "no-cache").build()
@@ -118,6 +137,7 @@ internal class EventViewModel(app: Application) : AndroidViewModel(app) {
                         result
                     }
                 }
+                applyEffectPushes(entries)
                 failed = false
             } catch (cancel: CancellationException) {
                 throw cancel

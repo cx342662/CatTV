@@ -185,7 +185,11 @@ internal fun EventCenter() {
                 Switch(model.display, { model.options(it, model.enabled) })
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.event_fx), Modifier.weight(1f))
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(stringResource(R.string.event_fx))
+                    Text(stringResource(R.string.event_fx_hint), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Switch(model.enabled, { model.options(model.banner, it, keepMute = true) })
             }
             if (model.failed) Text(stringResource(R.string.event_offline))
