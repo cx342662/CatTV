@@ -54,8 +54,24 @@
     <string name="toast_subtitle_style_ok">Style applied</string>
     <string name="toast_subtitle_not_found">No matching subtitles found</string>
 
-    <string name="player_error_sniff">Sniffing error</string>
+    <string name="player_error_sniff">No playable media found on the page. Switch sources.</string>
     <string name="player_error_play">Source playback failed. Try another line or source.</string>
+    <string name="playback_dns">Cannot resolve the source host. Check your network or switch sources.</string>
+    <string name="playback_tls">Secure connection failed. Check the device clock or switch sources.</string>
+    <string name="playback_timeout">Source timed out. Check the network and retry.</string>
+    <string name="playback_connection">Cannot connect to the source. Check your network or switch sources.</string>
+    <string name="playback_content">Unrecognized media format. Try another source.</string>
+    <string name="playback_manifest">Cannot read the playlist. Refresh or switch sources.</string>
+    <string name="playback_audio_output">Audio output failed. Check your output device or switch players.</string>
+    <string name="playback_audio_decode">Audio decoding failed. Switch audio tracks or players.</string>
+    <string name="playback_video_decode">Video decoding failed. Lower the resolution or switch players.</string>
+    <string name="playback_decode">Media decoding failed. Switch players.</string>
+    <string name="playback_redirect">Redirect failed. Refresh the playback URL. (HTTP %1$d)</string>
+    <string name="playback_denied">Access denied. Check your sign-in or switch sources. (HTTP %1$d)</string>
+    <string name="playback_missing">Media unavailable. Refresh the source. (HTTP %1$d)</string>
+    <string name="playback_range">Requested media range unavailable. Try playing from the start. (HTTP %1$d)</string>
+    <string name="playback_busy">Too many requests. Try again later. (HTTP %1$d)</string>
+    <string name="playback_server">Source server error. Retry later or switch sources. (HTTP %1$d)</string>
     <string name="player_error_play_http">Source playback failed (HTTP %1$d). Try another line or source.</string>
     <string name="player_site_failed">%1$s: %2$s</string>
     <string name="player_decode_exceeds_capability">Exceeds the decoding capability limit</string>
@@ -572,7 +588,7 @@
 
     <string name="player_sniffing_url">Sniffing playback URL</string>
     <string name="player_resolving_url">Resolving playback URL</string>
-    <string name="player_parse_error">Parse error</string>
+    <string name="player_parse_error">Cannot resolve the playback URL. Switch resolvers or sources.</string>
     <string name="player_parse_from">Parsed from: %1$s</string>
     <string name="player_super_parsing">Super parsing…</string>
     <string name="thunder_error_parse">Parsing failed</string>

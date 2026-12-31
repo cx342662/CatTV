@@ -1,6 +1,8 @@
 package com.github.avbox.osc.data
 
 import android.content.Context
+import androidx.room3.withWriteTransaction
+import com.github.avbox.osc.sync.LanMirror
 import com.github.avbox.osc.bean.VodInfo
 import com.github.avbox.osc.sync.LanPair
 import com.github.avbox.osc.sync.RemoteWatch
@@ -21,6 +23,35 @@ import kotlin.coroutines.resumeWithException
 internal object TvSync {
     private val gson = Gson()
 
+    fun settingsDraft(): String {
+        val api = com.github.avbox.osc.api.ApiConfig.get()
+        val key = api.homeSourceBean().key.orEmpty()
+        val url = com.github.avbox.osc.util.KV.get(KVKeys.API_URL, "")
+        return com.github.avbox.osc.sync.LanSettings.draft(url,
+            if (key.isBlank() || com.github.avbox.osc.util.LibrarySources.privateKey(key)) emptyArray() else arrayOf(key))
+    }
+
+    fun useSite(draft: String): Boolean {
+        val url = com.github.avbox.osc.sync.LanSettings.url(draft)
+        if (url.isBlank() || url != com.github.avbox.osc.util.KV.get(KVKeys.API_URL, "")) return false
+        val api = com.github.avbox.osc.api.ApiConfig.get()
+        for (key in com.github.avbox.osc.sync.LanSettings.keys(draft)) {
+            if (key.isBlank() || com.github.avbox.osc.util.LibrarySources.privateKey(key)) continue
+            val site = api.getSource(key) ?: continue
+            if (site.key != key || site.manualOnly || site.isHidden()) continue
+            api.setSourceBean(site)
+            return true
+        }
+        return false
+    }
+
+    fun install(activity: android.app.Activity) {
+        val app = activity.applicationContext
+        com.github.avbox.osc.sync.LanAuto.install(activity, false) {
+            PhoneLibrary(app, runBlocking { MobileBackup.tvSnapshot() })
+        }
+    }
+
     suspend fun exchange(context: Context, pair: LanPair): LanPair.Result = coroutineScope {
         val app = context.applicationContext
         suspendCancellableCoroutine { continuation ->
@@ -30,6 +61,7 @@ internal object TvSync {
                 try {
                     val snapshot = MobileBackup.tvSnapshot()
                     val result = socket.use { pair.connect(it, PhoneLibrary(app, snapshot)) }
+                    if (pair.binding()) com.github.avbox.osc.sync.LanAuto.save(pair.remembered())
                     continuation.resume(result)
                 } catch (e: Exception) {
                     runCatching { socket.close() }
@@ -68,7 +100,22 @@ internal object TvSync {
     internal class PhoneLibrary(
         private val context: Context,
         private val snapshot: MobileBackup.Snapshot,
-    ) : LanPair.Library {
+    ) : LanMirror.Store {
+        override fun allFavoriteKeys() = snapshot.favorites.mapTo(hashSetOf()) {
+            LanMirror.key(LanPair.source(it.cid), it.sourceKey, it.vodId)
+        }
+        override fun removeFavorite(original: JSONObject) {
+            val p = original.getJSONObject("payload")
+            val cid = urls[p.getString("url")] ?: return
+            runBlocking {
+                val db = AppDataManager.get()
+                db.withWriteTransaction<Unit> {
+                    val dao = db.getVodCollectDao()
+                    val item = dao.getVodCollect(cid, p.getString("site"), p.getString("vodId"))
+                    if (item != null && item.updateTime == original.getLong("updatedAt")) dao.delete(item)
+                }
+            }
+        }
         private val urls = (snapshot.subscriptions[KVKeys.SUBSCRIBE_LIST].orEmpty().map { it.substringAfter('\t') } +
             listOfNotNull(snapshot.sources[KVKeys.API_URL], snapshot.sources[KVKeys.API_LINE_SOURCE]))
             .distinct().associateBy(LanPair::source).filterKeys { it.isNotEmpty() }

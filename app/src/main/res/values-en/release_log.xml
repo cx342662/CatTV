@@ -10,12 +10,17 @@
     <string name="cattv_tip">Support</string>
     <string name="cattv_support_dev">Support development</string>
     <string-array name="release_log_features">
-        <item>The announcement center now explains how to turn off the current holiday effect.</item>
+        <item>Scan the TV code to pair devices on the same local network. Favorites, history and playback progress sync while both apps are open.</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>Scheduled effects start when the event begins. Refreshing, restarting the app and announcements without effects keep your setting.</item>
+        <item>Updated LogVar to 1.23.0 for better title, season and episode matching.</item>
+        <item>Home categories and recommendations now have separate timeouts. Switching sites discards late results from the previous site.</item>
+        <item>Improved audio track switching for some 4K streams and added clearer playback error messages.</item>
+        <item>Reduced the cost of holiday effects and removed unused icons from the app package.</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>Fixed an issue where republishing the same event would not restart a dismissed effect.</item>
+        <item>Fixed an issue that could hide newly added PY or JS sites in an existing custom list.</item>
+        <item>When a PY site returns an expired episode ID, the player can refresh the same episode once.</item>
+        <item>Fixed a thin white edge under some age rating badges.</item>
     </string-array>
 </resources>

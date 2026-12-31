@@ -154,6 +154,27 @@ class LocalCatImportTest {
         }
     }
 
+    @Test fun mixedSubscriptionReopensAndAppendsWithoutLosingExistingChoices() {
+        AppContextHolder.install(context)
+        val storage = requireNotNull(context.getExternalFilesDir(null)?.parentFile)
+        org.robolectric.shadows.ShadowEnvironment.setExternalStorageDirectory(storage.toPath())
+        val first = MixedSources.add(context, file("first.py", "old")).copy(name = "renamed")
+        val disabled = MixedSources.add(context, file("disabled.js", js)).copy(enabled = false)
+        val url = MixedSources.save(listOf(first, disabled))
+        val second = MixedSources.add(context, file("next.js", js))
+        val third = MixedSources.add(context, file("third.py", "third"))
+        val updated = MixedSources.load() + listOf(second, third)
+        assertEquals(url, MixedSources.save(updated))
+        assertEquals(listOf(first, disabled, second, third), MixedSources.load())
+        val config = File(storage, url.removePrefix("clan://localhost/"))
+        val sites = org.json.JSONObject(config.readText()).getJSONArray("sites")
+        assertEquals(listOf(first.key, second.key, third.key), (0 until sites.length()).map {
+            sites.getJSONObject(it).getString("key")
+        })
+        assertEquals(first.key, MixedSources.add(context, file("first.py", "updated")).key)
+        assertEquals("updated", File(config.parentFile, first.key + ".py").readText())
+    }
+
     @Test fun importsStandalonePythonWithoutStartingNodeAndRefreshesSameDocument() {
         AppContextHolder.install(context)
         val storage = requireNotNull(context.getExternalFilesDir(null)?.parentFile)

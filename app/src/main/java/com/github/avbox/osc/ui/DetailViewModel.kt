@@ -148,6 +148,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     val inlinePlayback = _inlinePlayback.asStateFlow()
 
     fun closeInlinePlayback() {
+        com.github.avbox.osc.sync.LanAuto.trigger()
         _audioCheck.value = null
         _inlinePlayback.value = false
     }
@@ -951,6 +952,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     }
 
     fun onExitSlideFinished() {
+        com.github.avbox.osc.sync.LanAuto.trigger()
         applySlideState(DetailFullScreenSlide.exitFinished(slideState()))
     }
 
@@ -1837,6 +1839,7 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
     }
 
     override fun onCleared() {
+        com.github.avbox.osc.sync.LanAuto.trigger()
         destroyEngine()
         super.onCleared()
     }

@@ -99,6 +99,91 @@ class DanmuMatchesTest {
         assertEquals("20261220", DanmuMatches.episodeLabel(vod, "20261220"))
     }
 
+    private val remakes = """{"animes":[
+        {"animeTitle":"射雕英雄传(2017)【电视剧】from 360","episodes":[{"episodeTitle":"第5集","episodeId":17}]},
+        {"animeTitle":"射雕英雄传 解说版(2003)","episodes":[{"episodeTitle":"第5集","episodeId":9}]},
+        {"animeTitle":"射雕英雄传 李亚鹏版(2003)【电视剧】from 360","episodes":[{"episodeTitle":"第5集","episodeId":3}]}
+    ]}"""
+
+    @Test fun yearHintsExcludeOtherRemakesAndNeverGuessAnEditionWithoutAYear() {
+        assertEquals("3", DanmuMatches.select(remakes, "射雕英雄传", "第5集", 2003).single().id)
+        assertEquals("17", DanmuMatches.select(remakes, "射雕英雄传", "第5集").single().id)
+        assertTrue(DanmuMatches.select(remakes, "射雕英雄传", "第5集", 2008).isEmpty())
+        assertTrue(DanmuMatches.select(remakes, "射雕英雄传", "第4集", 2003).isEmpty())
+        val filter = DanmuMatches.SeriesFilter("射雕英雄传", "第5集", 1994)
+        assertTrue(filter.accepts("射雕英雄传 94版(1994)"))
+        assertFalse(filter.accepts("射雕英雄传 83版(1994)"))
+        assertFalse(filter.accepts("射雕英雄传(2017)"))
+        assertFalse(filter.accepts("射雕英雄传 第二季(1994)"))
+    }
+
+    @Test fun shortNameAcceptsTheOfficialTitleButNotCommentaryOrSpinOffs() {
+        val filter = DanmuMatches.SeriesFilter("甄嬛传", "第20集", 2011)
+        assertTrue(filter.accepts("后宫甄嬛传(2011)【电视剧】from 360"))
+        assertTrue(filter.accepts("后宫·甄嬛传(2011)"))
+        assertFalse(filter.accepts("揭秘甄嬛传(2011)"))
+        assertFalse(filter.accepts("甄嬛传之鸾凤还巢(2011)"))
+        assertFalse(filter.accepts("后宫甄嬛传(2018)"))
+    }
+
+    @Test fun remoteFallbackCannotReintroduceARejectedYear() {
+        serve({ "200 OK" to remakes }) { base, requests ->
+            val result = runBlocking {
+                DanmakuApi.lookupTitle(base, "射雕英雄传", "第5集", setOf(CommentRoute.BUILTIN), yearHint = 2008)
+            }
+            assertEquals(CommentLookup.Empty, result)
+            assertTrue(requests.none { it.contains("/comment/") })
+        }
+    }
+
+    @Test fun remoteSourceUsesTheVersionedTitleWhenFirstResultIsWrong() {
+        serve({ path ->
+            if (path.endsWith("/episodes")) "200 OK" to remakes
+            else "200 OK" to """{"comments":[{"p":"2.0,1,16777215","m":"测试"}]}"""
+        }) { base, requests ->
+            val result = runBlocking {
+                DanmakuApi.lookupTitle(base, "射雕英雄传", "第5集", setOf(CommentRoute.CUSTOM), yearHint = 2003)
+            }
+            assertTrue(result is AutoComments)
+            assertEquals("/test/api/v2/comment/3", requests.last())
+        }
+    }
+
+    @Test fun rateLimitStopsCandidateRetriesOnTheSameEndpoint() {
+        serve({ path ->
+            if (path.endsWith("/episodes")) "200 OK" to series else "429 Too Many Requests" to ""
+        }) { base, requests ->
+            runBlocking {
+                assertNull(DanmakuApi.searchLocal(base, "云初令", "第2集"))
+                assertEquals(1, requests.count { it.contains("/comment/") })
+                assertEquals(CommentLookup.Unavailable,
+                    DanmakuApi.lookupTitle(base, "云初令", "第2集", setOf(CommentRoute.BUILTIN)))
+                assertEquals(2, requests.count { it.contains("/comment/") })
+            }
+        }
+    }
+
+    @Test fun legacyLookupDoesNotReuseSeasonOneForSeasonTwo() {
+        val filter = DanmuMatches.SeriesFilter("云初令 第二季", "第2集", 2026)
+        assertNull(DanmuMatches.compatibleResponse(series, filter))
+    }
+
+    @Test fun localSearchRetriesWithYearWhenOnlyTheWrongVersionWasReturned() {
+        val queries = mutableListOf<String>()
+        serve({ path ->
+            when {
+                path.endsWith("/episodes") && queries.size == 1 -> "200 OK" to remakes.replace("(2003)", "(2008)")
+                path.endsWith("/episodes") -> "200 OK" to remakes
+                else -> "200 OK" to """{"comments":[{"p":"2.0,1,16777215","m":"测试"}]}"""
+            }
+        }, queries) { base, requests ->
+            val result = runBlocking { DanmakuApi.searchLocal(base, "射雕英雄传", "第5集", yearHint = 2003) }
+            assertEquals(listOf("anime=射雕英雄传", "anime=射雕英雄传 2003"), queries.take(2))
+            assertEquals(listOf("/test/api/v2/comment/3"), requests.filter { it.contains("/comment/") })
+            assertEquals(1, renderedCount(result))
+        }
+    }
+
     private fun serve(
         respond: (String) -> Pair<String, String>,
         queries: MutableList<String>? = null,

@@ -10,12 +10,17 @@
     <string name="cattv_tip">讚賞</string>
     <string name="cattv_support_dev">支持開發</string>
     <string-array name="release_log_features">
-        <item>公告中心新增節日特效開關說明，關閉後可暫停本次特效。</item>
+        <item>手機和平板可掃碼綁定同一區域網路的 CatTV 電視端。兩端開啟時自動同步收藏、觀看記錄和播放進度。</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>定時特效在活動開始後生效。一般重新整理、重新啟動應用程式和無特效公告會保留開關狀態。</item>
+        <item>本機彈幕服務 LogVar 升級至 1.23.0，改善同名作品和季集配對。</item>
+        <item>首頁分類和推薦分別計時，減少載入逾時。快速切換站點時忽略舊站點延遲回傳的結果。</item>
+        <item>改善部分 4K 片源的音軌切換，播放失敗時提供更明確的提示。</item>
+        <item>降低節日特效的資源用量，精簡安裝包中未使用的圖示。</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>修正同一活動重新推送時，已關閉的節日特效無法再次開啟的問題。</item>
+        <item>修正已有自訂站源時，新增 PY 或 JS 站點可能不顯示的問題。</item>
+        <item>部分 PY 站點傳回失效的分集編號時，嘗試重新取得同一集的播放資訊。</item>
+        <item>修正詳情頁分級標籤底部偶爾出現白邊的問題。</item>
     </string-array>
 </resources>

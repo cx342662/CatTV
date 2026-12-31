@@ -600,12 +600,16 @@ class ConfigManageViewModel(
     internal val mixed = androidx.compose.runtime.mutableStateListOf<com.github.avbox.osc.io.MixedSite>()
     internal val mixedBusy = androidx.compose.runtime.mutableStateOf(false)
     internal val mixedOpen = androidx.compose.runtime.mutableStateOf(false)
+    internal val mixedRevision = androidx.compose.runtime.mutableIntStateOf(0)
+    internal val importedMixedKey = androidx.compose.runtime.mutableStateOf<String?>(null)
+
     internal fun openMixed() {
         if (mixedBusy.value) return
         mixedBusy.value = true
         viewModelScope.launch {
             try {
                 val rows = kotlinx.coroutines.withContext(Dispatchers.IO) { com.github.avbox.osc.io.MixedSources.load() }
+                importedMixedKey.value = null
                 mixed.clear()
                 mixed.addAll(rows)
                 mixedOpen.value = true
@@ -616,22 +620,33 @@ class ConfigManageViewModel(
     }
     internal fun addMixed(context: android.content.Context, files: List<android.net.Uri>) {
         if (mixedBusy.value) return
-        mixedOpen.value = true
+        val restore = !mixedOpen.value
         mixedBusy.value = true
         viewModelScope.launch {
             try {
+                if (restore) {
+                    val saved = kotlinx.coroutines.withContext(Dispatchers.IO) { com.github.avbox.osc.io.MixedSources.load() }
+                    mixed.clear()
+                    mixed.addAll(saved)
+                    mixedOpen.value = true
+                }
+                importedMixedKey.value = null
                 val imported = kotlinx.coroutines.withContext(Dispatchers.IO) {
                     files.distinct().mapNotNull {
                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         try { com.github.avbox.osc.io.MixedSources.add(context,it) }
+                        catch (e: CancellationException) { throw e }
                         catch (_: Exception) { null }
                     }
                 }
                 val before = mixed.size
                 imported.forEach { site -> if (mixed.none { it.key == site.key }) mixed.add(site) }
                 val added = mixed.size-before
+                importedMixedKey.value = (mixed.getOrNull(before) ?: imported.firstOrNull())?.key
                 android.widget.Toast.makeText(context,"新增 $added，更新 ${imported.size-added}，跳过 ${files.size-imported.size}",android.widget.Toast.LENGTH_SHORT).show()
-            } finally { mixedBusy.value = false }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { _toastEvent.value = str(R.string.toast_local_config_read_failed) }
+            finally { mixedBusy.value = false }
         }
     }
     internal fun useMixed() {
@@ -641,11 +656,10 @@ class ConfigManageViewModel(
         viewModelScope.launch {
             try {
                 val url = kotlinx.coroutines.withContext(Dispatchers.IO) { com.github.avbox.osc.io.MixedSources.save(snapshot) }
-                _vodItems.value = saveSubscribe(SubscribeMode.Vod,"自定义站源",url)
+                mixedRevision.intValue++
+                refreshActiveSnapshot()
+                activateLocal(LocalInput.Ready("自定义站源", url))
                 mixedOpen.value = false
-                if (_activeUrl.value == url) AppBootstrap.switchVodSubscription(url)
-                else requestSwitch(parseSubscribe(_vodItems.value.first { parseSubscribe(it).url == url }),true)
-                _toastEvent.value = "已保存 ${snapshot.count { it.enabled }} 个启用站点"
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { _toastEvent.value = "保存站源失败" }
             finally { mixedBusy.value = false }
@@ -726,7 +740,10 @@ class ConfigManageViewModel(
         }
         val item = SubscribeSource(name, url)
         _openingLocal.value = item
-        if (_activeUrl.value == url) AppBootstrap.onApiUrlChanged() else switchToVod(item)
+        if (ConfigRepository.vodUrl() == url) {
+            com.github.avbox.osc.sourcedata.SourceRuntimeState.clearRuntimeCache()
+            AppBootstrap.onApiUrlChanged()
+        } else switchToVod(item)
         if (ConfigRepository.vodUrl() != url) {
             _openingLocal.value = null
             refreshActiveSnapshot()

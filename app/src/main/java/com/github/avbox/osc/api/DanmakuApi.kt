@@ -113,7 +113,7 @@ class DanmakuApi {
                         } else null
                         CommentRoute.LOCAL_NAME -> if (local != null && title.isNotEmpty()) attempt(seq, 11500L) {
                             val file = android.net.Uri.parse(pageUrl.orEmpty()).lastPathSegment.orEmpty()
-                            attempt(seq, 3500L) { matchFile(local, file, title, episode.orEmpty(), seq) }
+                            attempt(seq, 3500L) { matchFile(local, file, title, episode.orEmpty(), seq, yearHint) }
                                 ?: searchLocal(local, title, episode.orEmpty(), seq, yearHint)
                         } else null
                         CommentRoute.PLATFORM -> attempt(seq, 11000L) {
@@ -132,7 +132,7 @@ class DanmakuApi {
                         CommentRoute.CUSTOM, CommentRoute.BUILTIN -> {
                             if (title.isBlank()) continue
                             val endpoint = if (route == CommentRoute.CUSTOM) configured else BUILTIN_API
-                            when (val reply = lookupTitle(endpoint, title, episode, attempted, seq)) {
+                            when (val reply = lookupTitle(endpoint, title, episode, attempted, seq, yearHint)) {
                                 is AutoComments -> return@withContext reply
                                 CommentLookup.Unavailable -> onlineFailure = true
                                 CommentLookup.Empty -> Unit
@@ -147,11 +147,11 @@ class DanmakuApi {
         }
 
         internal suspend fun lookupTitle(
-            endpoint: String, title: String, episode: String?, attempted: Set<CommentRoute>, seq: Int = searchSeq.get(),
+            endpoint: String, title: String, episode: String?, attempted: Set<CommentRoute>, seq: Int = searchSeq.get(), yearHint: Int = 0,
         ): CommentLookup = attempt(seq, 9500L) {
             val content = if (hasPlaceholder(endpoint) || isDanmakuSearchApi(endpoint)) {
                 searchRemote(endpoint, title, episode, seq)
-            } else searchBuiltin(endpoint, title, episode, seq)
+            } else searchBuiltin(endpoint, title, episode, seq, yearHint)
             if (content.isNullOrBlank()) CommentLookup.Empty else AutoComments(content, attempted.toSet())
         } ?: CommentLookup.Unavailable
 
@@ -189,14 +189,27 @@ class DanmakuApi {
             val original = Trans.t2s(title) ?: title
             val query = DanmuMatches.queryTitle(original)
             val label = Trans.t2s(episode) ?: episode
-            for (text in listOf(query, DanmuMatches.withoutSeason(query)).distinct().filter(String::isNotBlank)) {
+            val year = DanmuMatches.SeriesFilter(original, label, yearHint).year
+            val queries = listOfNotNull(query, DanmuMatches.withoutSeason(query), year?.let { "$query $it" })
+            for (text in queries.distinct().filter(String::isNotBlank)) {
                 val body = requestText(commentCall(base + "/api/v2/search/episodes?anime=" + encode(text)), seq)
                 val matches = DanmuMatches.select(body, original, label, yearHint, preferred)
                 if (matches.isEmpty()) continue
                 for (match in matches.take(3)) {
-                    val xml = attempt(seq, 8500L) {
-                        loadBuiltinComment(base, query, label, EpisodeMatch(match.id, match.label, match.number), seq)
+                    ensureCurrent(seq)
+                    val xml = try {
+                        kotlinx.coroutines.withTimeoutOrNull(8500L) {
+                            loadBuiltinComment(base, query, label, EpisodeMatch(match.id, match.label, match.number), seq)
+                        }
+                    } catch (error: IOException) {
+                        if (error is GatewayFailure && error.code == 429) return null
+                        AppLog.d("DanmakuApi", "danmu source unavailable: " + error.javaClass.simpleName)
+                        null
+                    } catch (error: org.json.JSONException) {
+                        AppLog.d("DanmakuApi", "invalid danmu response: " + error.javaClass.simpleName)
+                        null
                     }
+                    ensureCurrent(seq)
                     if (!xml.isNullOrBlank()) return xml
                 }
                 break
@@ -218,7 +231,7 @@ class DanmakuApi {
         private val refClient by lazy { okhttp3.OkHttpClient.Builder().followRedirects(false)
             .callTimeout(5,java.util.concurrent.TimeUnit.SECONDS).build() }
 
-        private suspend fun matchFile(base:String,file:String,name:String,episode:String,seq:Int):String? {
+        private suspend fun matchFile(base:String,file:String,name:String,episode:String,seq:Int,yearHint:Int):String? {
             val title=name.trim()
             if(title.length<2 || !file.startsWith(title,true) || file.length>200 ||
                 !Regex("""[\p{L}\p{N} ._()【】·-]+\.(mkv|mp4|avi|mov)""",RegexOption.IGNORE_CASE).matches(file)) return null
@@ -226,7 +239,7 @@ class DanmakuApi {
             val json=JSONObject(body)
             if(!json.optBoolean("isMatched")) return null
             val row=json.optJSONArray("matches")?.optJSONObject(0) ?: return null
-            if(!row.optString("animeTitle").substringBefore("(").substringBefore("【").trim().equals(title,true)) return null
+            if (!DanmuMatches.SeriesFilter(title, episode, yearHint).accepts(row.optString("animeTitle"))) return null
             val id=row.optString("episodeId")
             val label=row.optString("episodeTitle")
             val number=extractNumber(episode)
@@ -407,15 +420,15 @@ class DanmakuApi {
             return parseBuiltinSearchList(body, baseUrl)
         }
 
-        private suspend fun searchBuiltin(apiUrl: String, name: String?, episode: String?, seq: Int): String? {
-            return searchBuiltin(apiUrl, name, episode, seq, EPISODE_QUERY_NUMBER)
-        }
-
-        private suspend fun searchBuiltin(apiUrl: String, name: String?, episode: String?, seq: Int, queryMode: Int): String? {
+        private suspend fun searchBuiltin(
+            apiUrl: String, name: String?, episode: String?, seq: Int, yearHint: Int,
+            queryMode: Int = EPISODE_QUERY_NUMBER,
+        ): String? {
             val baseUrl = normalizeBaseUrl(apiUrl)
             val original = Trans.t2s(name ?: "") ?: ""
             val simpleName = DanmuMatches.queryTitle(original)
             val simpleEpisode = Trans.t2s(episode ?: "") ?: ""
+            val filter = DanmuMatches.SeriesFilter(original, simpleEpisode, yearHint)
             val episodeQuery = getEpisodeQuery(simpleEpisode, queryMode)
             val searchUrl = baseUrl + "/api/v2/search/episodes?anime=" + encode(simpleName) +
                     (if (TextUtils.isEmpty(episodeQuery)) "" else "&episode=" + encode(episodeQuery))
@@ -424,9 +437,9 @@ class DanmakuApi {
             } catch (e: IOException) {
                 if (e is GatewayFailure) throw e
                 AppLog.e("echo-danmaku builtin search error: " + e.javaClass.simpleName)
-                return searchBuiltinAnime(baseUrl, simpleName, simpleEpisode, seq)
+                return searchBuiltinAnime(baseUrl, simpleName, simpleEpisode, seq, filter)
             }
-            val candidates = DanmuMatches.select(body, original, simpleEpisode)
+            val candidates = DanmuMatches.select(body, original, simpleEpisode, yearHint)
             if (candidates.isNotEmpty()) {
                 var failure: IOException? = null
                 for (candidate in candidates.take(3)) {
@@ -436,6 +449,7 @@ class DanmakuApi {
                         val xml = loadBuiltinComment(baseUrl, simpleName, simpleEpisode, match, seq)
                         if (!xml.isNullOrBlank()) return xml
                     } catch (error: IOException) {
+                        if (error is GatewayFailure && error.code == 429) throw error
                         failure = error
                     }
                 }
@@ -443,12 +457,12 @@ class DanmakuApi {
                 return null
             }
             val episodeMatch = try {
-                findEpisodeFromSearchEpisodes(body, simpleEpisode)
+                DanmuMatches.compatibleResponse(body, filter)?.let { findEpisodeFromSearchEpisodes(it, simpleEpisode) }
             } catch (th: Throwable) {
                 AppLog.e("echo-danmaku builtin episode parse error: " + th.javaClass.simpleName)
                 val nextMode = nextEpisodeQueryMode(simpleEpisode, queryMode)
-                return if (nextMode >= 0) searchBuiltin(apiUrl, name, episode, seq, nextMode)
-                else searchBuiltinAnime(baseUrl, simpleName, simpleEpisode, seq)
+                return if (nextMode >= 0) searchBuiltin(apiUrl, name, episode, seq, yearHint, nextMode)
+                else searchBuiltinAnime(baseUrl, simpleName, simpleEpisode, seq, filter)
             }
             if (episodeMatch != null && !TextUtils.isEmpty(episodeMatch.id)) {
                 return loadBuiltinComment(baseUrl, simpleName, simpleEpisode, episodeMatch, seq)
@@ -458,9 +472,9 @@ class DanmakuApi {
                 return null
             }
             val nextMode = nextEpisodeQueryMode(simpleEpisode, queryMode)
-            if (nextMode >= 0) return searchBuiltin(apiUrl, name, episode, seq, nextMode)
+            if (nextMode >= 0) return searchBuiltin(apiUrl, name, episode, seq, yearHint, nextMode)
             AppLog.i("echo-danmaku builtin episode not matched, title: " + safeLog(simpleName) + ", episode: " + safeLog(simpleEpisode))
-            return searchBuiltinAnime(baseUrl, simpleName, simpleEpisode, seq)
+            return searchBuiltinAnime(baseUrl, simpleName, simpleEpisode, seq, filter)
         }
 
         private suspend fun builtinSearchText(url: String, seq: Int): String {
@@ -478,16 +492,14 @@ class DanmakuApi {
             }
         }
 
-        private suspend fun searchBuiltinAnime(baseUrl: String, name: String, episode: String, seq: Int): String? {
+        private suspend fun searchBuiltinAnime(baseUrl: String, name: String, episode: String, seq: Int, filter: DanmuMatches.SeriesFilter): String? {
             val searchUrl = baseUrl + "/api/v2/search/anime?keyword=" + encode(name)
-            val animeId = findAnimeId(requestText(commentCall(searchUrl), seq))
+            val result = DanmuMatches.compatibleResponse(requestText(commentCall(searchUrl), seq), filter) ?: return null
+            val animeId = findAnimeId(result)
             if (TextUtils.isEmpty(animeId)) return null
-            return loadBuiltinBangumi(baseUrl, animeId, episode, seq)
-        }
-
-        private suspend fun loadBuiltinBangumi(baseUrl: String, animeId: String, episode: String, seq: Int): String? {
             val bangumiUrl = baseUrl + "/api/v2/bangumi/" + animeId
-            val episodeMatch = findEpisode(requestText(commentCall(bangumiUrl), seq), episode)
+            val detail = DanmuMatches.compatibleResponse(requestText(commentCall(bangumiUrl), seq), filter) ?: return null
+            val episodeMatch = findEpisode(detail, episode)
             if (episodeMatch == null || TextUtils.isEmpty(episodeMatch.id)) return null
             return loadBuiltinComment(baseUrl, "", episode, episodeMatch, seq)
         }
@@ -513,7 +525,7 @@ class DanmakuApi {
             if (seq != searchSeq.get()) throw CancellationException("danmaku search superseded")
         }
 
-        private class GatewayFailure(code: Int) : IOException("HTTP $code")
+        private class GatewayFailure(val code: Int) : IOException("HTTP $code")
 
         private suspend fun requestText(call: Call, seq: Int): String {
             var attempt = 0
@@ -521,6 +533,7 @@ class DanmakuApi {
                 val request = if (attempt == 0) call else call.clone()
                 awaitResponse(request, seq).use {
                     ensureCurrent(seq)
+                    if (it.code == 429) throw GatewayFailure(it.code)
                     if (it.code !in 502..504) {
                         if (!it.isSuccessful) throw IOException("HTTP " + it.code)
                         return it.body.string()
@@ -624,8 +637,7 @@ class DanmakuApi {
             return -1
         }
 
-        private fun findAnimeId(body: String): String {
-            val obj = JSONObject(body)
+        private fun findAnimeId(obj: JSONObject): String {
             var array = obj.optJSONArray("animes")
             if (array == null) array = obj.optJSONArray("anime")
             if (array == null) array = obj.optJSONArray("data")
@@ -636,12 +648,7 @@ class DanmakuApi {
             return id
         }
 
-        private fun findEpisode(body: String, episode: String?): EpisodeMatch? {
-            return findEpisode(body, episode, true)
-        }
-
-        private fun findEpisode(body: String, episode: String?, allowMovieFallback: Boolean): EpisodeMatch? {
-            val obj = JSONObject(body)
+        private fun findEpisode(obj: JSONObject, episode: String?, allowMovieFallback: Boolean = true): EpisodeMatch? {
             val episodeList = findEpisodeList(obj) ?: return null
             val episodes = episodeList.episodes
             if (episodes == null || episodes.length() <= 0) return null
@@ -671,10 +678,10 @@ class DanmakuApi {
             return null
         }
 
-        private fun findEpisodeFromSearchEpisodes(body: String, episode: String?): EpisodeMatch? {
+        private fun findEpisodeFromSearchEpisodes(body: JSONObject, episode: String?): EpisodeMatch? {
             val match = findEpisode(body, episode, false)
             if (match != null) return match
-            val movieFallback = findMovieFallback(JSONObject(body), episode)
+            val movieFallback = findMovieFallback(body, episode)
             if (movieFallback != null) {
                 AppLog.i("echo-danmaku episodes movie fallback episode: " + safeLog(movieFallback.title) + ", episodeId: " + movieFallback.id)
             }

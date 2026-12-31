@@ -83,36 +83,55 @@ internal object LogVar {
 
 class LogVarService:Service(){
     companion object {
-        fun home(c:Context)=File(c.noBackupFilesDir,"logvar-1.21.3-r3")
+        private const val VERSION = "1.23.0"
+        private const val MAX_UNPACKED_BYTES = 32_000_000L
+
+        fun home(c: Context) = File(c.noBackupFilesDir, "logvar-$VERSION-r1")
+
+        internal fun install(c: Context): File {
+            val root = home(c)
+            val marker = File(root, "installed")
+            val start = File(root, "start.cjs")
+            val worker = File(root, "danmu_api/worker.mjs")
+            if (marker.isFile && marker.readText() == VERSION && start.isFile && worker.isFile) return root
+
+            check(root.isDirectory || root.mkdirs())
+            if (marker.exists()) check(marker.delete())
+            val prefix = root.canonicalPath + File.separator
+            ZipInputStream(c.assets.open("logvar.zip").buffered()).use { zip ->
+                var remaining = MAX_UNPACKED_BYTES
+                var count = 0
+                val buffer = ByteArray(16 * 1024)
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val target = File(root, entry.name).canonicalFile
+                    require(target.path.startsWith(prefix) && ++count <= 2000)
+                    if (entry.isDirectory) continue
+                    target.parentFile?.mkdirs()
+                    target.outputStream().buffered().use { output ->
+                        while (true) {
+                            val size = zip.read(buffer)
+                            if (size < 0) break
+                            remaining -= size
+                            require(remaining >= 0)
+                            output.write(buffer, 0, size)
+                        }
+                    }
+                }
+            }
+            check(start.isFile && worker.isFile)
+            marker.writeText(VERSION)
+            return root
+        }
     }
     override fun onBind(intent:Intent):IBinder {
         val key=requireNotNull(intent.getStringExtra("session"))
         require(key.matches(Regex("[0-9a-f]{32}")))
         Thread({
             try {
-                val root=home(this)
-                val marker=File(root,"installed")
-                if(!marker.isFile){
-                    check(root.isDirectory || root.mkdirs())
-                    assets.open("logvar.zip").use { stream ->
-                        ZipInputStream(stream.buffered()).use { zip ->
-                            var total=0L
-                            var count=0
-                            while(true){
-                                val entry=zip.nextEntry ?: break
-                                val target=File(root,entry.name).canonicalFile
-                                require(target.path.startsWith(root.canonicalPath+File.separator) && ++count<=2000)
-                                if(entry.isDirectory) continue
-                                target.parentFile?.mkdirs()
-                                target.outputStream().buffered().use { total+=zip.copyTo(it) }
-                                require(total<=32000000)
-                            }
-                        }
-                    }
-                    check(File(root,"danmu_api/worker.js").isFile)
-                    marker.writeText("1.21.3")
-                }
+                val root = install(this)
                 root.listFiles()?.filter { it.name.endsWith(".ready") }?.forEach { it.delete() }
+                android.system.Os.setenv("RATE_LIMIT_MAX_REQUESTS", "20", true)
                 NodeNativeBridge.load(this)
                 NodeNativeBridge.start(arrayOf("node",File(root,"start.cjs").path,key),root.path)
             } catch(error:Exception) {

@@ -23,6 +23,26 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+internal fun normalizePythonPlayback(result: JSONObject, requestId: String): JSONObject {
+    if (result.optString("parse", "1") != "0" || result.optString("jx", "0") == "1" ||
+        result.optString("playUrl").isNotBlank()
+    ) return result
+    val url = result.optString("url").trim()
+    if (url.startsWith("xchg:") && requestId.substringAfter('$').trim().startsWith("xchg:")) {
+        result.put("url", "")
+        return result
+    }
+    if (result.isNull("msg") || result.optString("msg").isBlank()) return result
+    if (!result.isNull("error") && result.optString("error").trim() !in listOf("", "0", "false")) return result
+    if (!result.isNull("code") && result.optString("code") !in listOf("0", "200")) return result
+    val uri = android.net.Uri.parse(url)
+    if ((uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()) {
+        result.put("url", url)
+        result.remove("msg")
+    }
+    return result
+}
+
 class PlayLoader(
     private val gson: Gson,
     private val extendCache: ConcurrentHashMap<String, String>,
@@ -45,11 +65,12 @@ class PlayLoader(
 
     fun getPlay(
         sourceKey: String?, playFlag: String?, progressKey: String?, url: String?, subtitleKey: String?,
-        coldStart: Boolean = false,
+        coldStart: Boolean = false, vodId: String? = null, episodeName: String? = null,
     ) {
         val retry = coldStart && firstPlayback && !progressKey.isNullOrBlank()
         firstPlayback = false
-        playInternal(playRequestSeq, playResult, playChain, sourceKey, playFlag, progressKey, url, subtitleKey, retry)
+        playInternal(playRequestSeq, playResult, playChain, sourceKey, playFlag, progressKey, url, subtitleKey, retry,
+            EpisodeSelection.from(vodId, playFlag, episodeName, url))
     }
 
     fun getPlayForPreload(sourceKey: String?, playFlag: String?, progressKey: String?, url: String?, subtitleKey: String?) {
@@ -66,15 +87,16 @@ class PlayLoader(
         url: String?,
         subtitleKey: String?,
         retryCold: Boolean = false,
+        selection: EpisodeSelection? = null,
     ) {
         val requestSeq = seqHolder.incrementAndGet()
         if (Looper.myLooper() === Looper.getMainLooper()) {
             SourceHelper.PREPARE_POOL.execute {
-                playPrepared(seqHolder, resultChannel, requestSeq, chain, sourceKey, playFlag, progressKey, url, subtitleKey, retryCold)
+                playPrepared(seqHolder, resultChannel, requestSeq, chain, sourceKey, playFlag, progressKey, url, subtitleKey, retryCold, selection)
             }
             return
         }
-        playPrepared(seqHolder, resultChannel, requestSeq, chain, sourceKey, playFlag, progressKey, url, subtitleKey, retryCold)
+        playPrepared(seqHolder, resultChannel, requestSeq, chain, sourceKey, playFlag, progressKey, url, subtitleKey, retryCold, selection)
     }
 
     private fun playPrepared(
@@ -88,6 +110,7 @@ class PlayLoader(
         url: String?,
         subtitleKey: String?,
         retryCold: Boolean,
+        selection: EpisodeSelection?,
     ) {
         if (!chain.isActive || isStaleResult(requestSeq, seqHolder)) return
         val sourceBean = ApiConfig.get().getSource(sourceKey)
@@ -107,7 +130,7 @@ class PlayLoader(
         fun request(out: SourceChannel<JSONObject?>) {
             if (!chain.isActive || isStaleResult(requestSeq, seqHolder)) return
             when (type) {
-                3 -> playFromSpider(seqHolder, out, requestSeq, sourceBean, requestUrl, url, progressKey, subtitleKey, playFlag, pushUrl)
+                3 -> playFromSpider(seqHolder, out, requestSeq, sourceBean, requestUrl, url, progressKey, subtitleKey, playFlag, pushUrl, selection)
                 0, 1 -> playFromApi(seqHolder, out, requestSeq, sourceBean, requestUrl, url, progressKey, subtitleKey, playFlag, pushUrl)
                 4 -> playFromExtendedApi(seqHolder, out, requestSeq, chain, sourceBean, requestUrl, url, progressKey, subtitleKey, playFlag, pushUrl)
                 else -> postPlayResult(seqHolder, out, requestSeq, null)
@@ -135,6 +158,7 @@ class PlayLoader(
         subtitleKey: String?,
         playFlag: String?,
         pushUrl: PushUrlParser.PushUrl,
+        selection: EpisodeSelection?,
     ) {
         SourceHelper.SPIDER_POOL.execute {
             if (isStaleResult(requestSeq, seqHolder)) return@execute
@@ -143,33 +167,47 @@ class PlayLoader(
                 val sp = ApiConfig.get().getCSP(sourceBean)
                 if (TextUtils.isEmpty(requestUrl)) return@Callable ""
                 try {
-                    AppLog.i("echo--getPlay--id: $requestUrl")
-                    SpiderReaper.track(sp) { sp.playerContent(playFlag, requestUrl, ApiConfig.get().vipParseFlags) }
+                    AppLog.i("echo--getPlay--request: type=" + sourceBean.type)
+                    SpiderReaper.track(sp) {
+                        val flags = ApiConfig.get().vipParseFlags
+                        val first = sp.playerContent(playFlag, requestUrl, flags)
+                        if (selection == null || !sourceBean.isPythonSpider()) first
+                        else selection.refreshIfUnresolved(
+                            first, requestUrl,
+                            current = { !isStaleResult(requestSeq, seqHolder) && !Thread.currentThread().isInterrupted },
+                            detail = { sp.detailContent(listOf(it)) },
+                            resolve = { sp.playerContent(playFlag, it, flags) },
+                        )
+                    }
                 } catch (e: Exception) {
-                    AppLog.i("echo--getPlay--error: " + e.message)
+                    AppLog.i("echo--getPlay--error: " + e.javaClass.simpleName)
                     ""
                 }
             }, timeout * 1000L, "echo--getPlay--" + sourceBean.key)
-            AppLog.longI("echo-player-spider-result: ", json)
+            AppLog.i("echo-player-spider-result: length=" + json?.length)
             if (TextUtils.isEmpty(json)) {
                 postPlayResult(seqHolder, resultChannel, requestSeq, null)
                 return@execute
             }
             try {
-                val result = requireNotNull(normalizePlayerResult(JSONObject(json))) { "player result missing" }
+                val response = JSONObject(json)
+                if (sourceBean.isPythonSpider()) normalizePythonPlayback(response, requestUrl)
+                val result = requireNotNull(normalizePlayerResult(response)) { "player result missing" }
                 result.put("key", url)
                 PushUrlParser.mergePushHeaders(result, pushUrl)
                 mergeSiteHeaders(result, sourceBean)
                 result.put("proKey", progressKey)
                 result.put("subtKey", subtitleKey)
                 if (!result.has("flag")) result.put("flag", playFlag)
-                if (TextUtils.isEmpty(result.optString("url", "")) && shouldDirectPlay(sourceBean, requestUrl)) {
+                val rejected = sourceBean.isPythonSpider() && (result.optString("msg").isNotBlank() ||
+                    !result.isNull("error") && result.optString("error").trim() !in listOf("", "0", "false"))
+                if (!rejected && TextUtils.isEmpty(result.optString("url", "")) && shouldDirectPlay(sourceBean, requestUrl)) {
                     postPlayResult(seqHolder, resultChannel, requestSeq, createDirectPlayResult(url, pushUrl, progressKey, subtitleKey, playFlag, sourceBean))
                 } else {
                     postPlayResult(seqHolder, resultChannel, requestSeq, result)
                 }
             } catch (e: Exception) {
-                AppLog.i("echo--getPlay--error: " + e.message)
+                AppLog.i("echo--getPlay--error: " + e.javaClass.simpleName)
                 postPlayResult(seqHolder, resultChannel, requestSeq, null)
             }
         }

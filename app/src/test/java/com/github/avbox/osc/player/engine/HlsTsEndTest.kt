@@ -53,6 +53,22 @@ class HlsTsEndTest {
         }
     }
 
+    @Test fun probeOnlyUndeclaredVariantsInMixedUhdMaster() {
+        val list = master("""
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="surround",NAME="DDP",DEFAULT=YES,URI="ddp.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=16000000,CODECS="hvc1.2.4.L153.B0",RESOLUTION=3840x2160
+            uhd.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=9000000,CODECS="hvc1.2.4.L153.B0",AUDIO="surround"
+            split.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="avc1.640028,mp4a.40.2"
+            hd.m3u8
+            #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100000,CODECS="avc1.640028",URI="seek.m3u8"
+        """)
+        assertEquals(listOf(null, "hvc1.2.4.L153.B0", "avc1.640028,mp4a.40.2", "avc1.640028"),
+            list.variants.map { it.format.codecs })
+        assertEquals("ddp.m3u8", list.audios.single().url?.lastPathSegment)
+    }
+
     @Test fun declaredAudioKeepsItsCodecsAndRenditions() {
         for (codec in listOf("mp4a.40.2", "ec-3", "ac-3")) {
             val codecs = "hvc1.2.4.L153.B0,$codec"

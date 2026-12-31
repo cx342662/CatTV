@@ -25,6 +25,16 @@ internal fun MixedPanel(vm:ConfigManageViewModel, activity:ConfigManageActivity)
     }
     if (!vm.mixedOpen.value) return
     var kind by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val importedKey = vm.importedMixedKey.value
+    LaunchedEffect(importedKey) {
+        if (importedKey != null) {
+            kind = ""
+            val index = rows.indexOfFirst { it.key == importedKey }
+            if (index >= 0) listState.scrollToItem(index)
+            vm.importedMixedKey.value = null
+        }
+    }
     var editing by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     Dialog({ if(!busy) vm.mixedOpen.value=false },properties=DialogProperties(usePlatformDefaultWidth=false)) {
@@ -41,7 +51,7 @@ internal fun MixedPanel(vm:ConfigManageViewModel, activity:ConfigManageActivity)
                     }
                 }
                 if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                LazyColumn(Modifier.weight(1f)) {
+                LazyColumn(Modifier.weight(1f), state = listState) {
                     if(rows.isEmpty()) item { Text("点击右上角导入本地脚本",Modifier.padding(vertical=28.dp)) }
                     items(rows.filter { kind=="" || it.ext==kind },key={it.key}) { site ->
                         val i=rows.indexOf(site)

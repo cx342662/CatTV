@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="release_log_versions" translatable="false">1.5.1 (310) → 1.5.2 (320)</string>
+    <string name="release_log_versions" translatable="false">1.5.2 (320) → 1.5.3 (330)</string>
     <string name="release_log_title">更新日志</string>
     <string name="release_log_new">新增</string>
     <string name="release_log_improved">优化</string>
@@ -11,12 +11,17 @@
     <string name="cattv_tip">赞赏</string>
     <string name="cattv_support_dev">支持开发</string>
     <string-array name="release_log_features">
-        <item>公告中心新增节日特效开关说明，关闭后可暂停本次特效。</item>
+        <item>手机和平板可扫码绑定同一局域网的 CatTV 电视端。两端打开时自动同步收藏、观看历史和播放进度。</item>
     </string-array>
     <string-array name="release_log_improvements">
-        <item>定时特效在活动开始后生效。普通刷新、重启应用和无特效公告会保留开关状态。</item>
+        <item>本地弹幕服务 LogVar 升级至 1.23.0，改进同名作品和季集匹配。</item>
+        <item>首页分类和推荐分别计时，减少加载超时。快速切站时忽略旧站点迟到的结果。</item>
+        <item>改善部分 4K 片源的音轨切换，播放失败时提供更具体的提示。</item>
+        <item>降低节日特效的资源占用，精简安装包中未使用的图标。</item>
     </string-array>
     <string-array name="release_log_fixes">
-        <item>修复同一活动重新推送时，已关闭的节日特效无法再次开启的问题。</item>
+        <item>修复已有自定义站源时，新增 PY 或 JS 站点可能不显示的问题。</item>
+        <item>部分 PY 站点返回失效的分集编号时，尝试刷新同一集的播放信息。</item>
+        <item>修复详情页分级标签底部偶尔出现白边的问题。</item>
     </string-array>
 </resources>

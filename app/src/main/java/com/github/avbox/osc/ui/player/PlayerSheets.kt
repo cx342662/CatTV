@@ -13,14 +13,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.semantics
@@ -60,7 +57,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -174,22 +170,6 @@ internal fun PlayerDialog(
 private val FocusStroke = 2.dp
 
 @Composable
-internal fun SheetTitle(text: String) {
-    Text(
-        text = text,
-        color = MaterialTheme.colorScheme.onSurface,
-        fontSize = playerTextSize(R.dimen.ts_26),
-        fontWeight = FontWeight.Medium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = playerDim(R.dimen.vs_30)),
-    )
-}
-
-@Composable
 internal fun SheetButton(
     text: String,
     onClick: () -> Unit,
@@ -290,25 +270,6 @@ internal fun SheetTextAction(
 }
 
 @Composable
-internal fun SheetHeaderRow(
-    title: String,
-    modifier: Modifier = Modifier,
-    action: (@Composable () -> Unit)? = null,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = playerDim(R.dimen.vs_30)),
-        contentAlignment = Alignment.Center,
-    ) {
-        SheetTitle(title)
-        if (action != null) {
-            Box(Modifier.align(Alignment.CenterEnd)) { action() }
-        }
-    }
-}
-
-@Composable
 internal fun SheetActionButton(
     text: String,
     onClick: () -> Unit,
@@ -332,72 +293,6 @@ internal fun SheetActionButton(
         },
         modifier = modifier,
     )
-}
-
-@Composable
-internal fun SheetLabelRow(label: String, content: @Composable RowScope.() -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = playerDim(R.dimen.vs_5), horizontal = playerDim(R.dimen.vs_30)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = playerTextSize(R.dimen.ts_20),
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.End,
-            modifier = Modifier.width(playerDim(R.dimen.vs_120)),
-        )
-        Row(
-            Modifier
-                .weight(1f)
-                .padding(start = playerDim(R.dimen.vs_20))
-                .height(playerDim(R.dimen.vs_50)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) { content() }
-    }
-}
-
-@Composable
-internal fun SheetChipRow(
-    options: List<String>,
-    selected: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_10))) {
-        options.forEachIndexed { idx, label ->
-            SheetButton(
-                text = label,
-                selected = idx == selected,
-                onClick = { onSelect(idx) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-internal fun SheetStepper(
-    valueText: String,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        SheetButton("-", onClick = onMinus, modifier = Modifier.size(playerDim(R.dimen.vs_50)))
-        Text(
-            text = valueText,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontSize = playerTextSize(R.dimen.ts_20),
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.weight(1f),
-        )
-        SheetButton("+", onClick = onPlus, modifier = Modifier.size(playerDim(R.dimen.vs_50)))
-    }
 }
 
 @Composable

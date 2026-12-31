@@ -66,10 +66,6 @@ import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
 import com.github.avbox.osc.ui.theme.cardContainer
 
-private val RowLeadingIconSize = 24.dp
-
-private val RowLeadingIconGap = 16.dp
-
 private val PasswordTransformation = PasswordVisualTransformation()
 
 private val TestButtonContentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
@@ -85,13 +81,6 @@ enum class SettingsCardPosition {
     FIRST,
     MIDDLE,
     LAST,
-}
-
-private fun shapeFor(position: SettingsCardPosition): Shape = when (position) {
-    SettingsCardPosition.SINGLE -> RoundedCornerShape(32.dp)
-    SettingsCardPosition.FIRST -> RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp, bottomEnd = 4.dp, bottomStart = 4.dp)
-    SettingsCardPosition.MIDDLE -> RoundedCornerShape(4.dp)
-    SettingsCardPosition.LAST -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomEnd = 32.dp, bottomStart = 32.dp)
 }
 
 @Composable
@@ -352,17 +341,6 @@ fun SettingsOptionRow(
         trailing?.invoke()
         RadioButton(selected = selected, onClick = null)
     }
-}
-
-@Composable
-internal fun RowLeadingIcon(@DrawableRes iconRes: Int, enabled: Boolean) {
-    Icon(
-        painter = painterResource(iconRes),
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
-        modifier = Modifier.size(RowLeadingIconSize),
-    )
-    Spacer(Modifier.width(RowLeadingIconGap))
 }
 
 internal val LocalSettingsTarget = androidx.compose.runtime.compositionLocalOf { "" }

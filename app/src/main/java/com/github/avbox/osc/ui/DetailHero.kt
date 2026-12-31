@@ -21,12 +21,10 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.foundation.combinedClickable
@@ -59,8 +57,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,10 +71,8 @@ import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
-import com.github.avbox.osc.R
 import com.github.avbox.osc.bean.TmdbDetail
 import com.github.avbox.osc.bean.VodInfo
-import com.github.avbox.osc.ui.player.playerPressEffect
 import com.github.avbox.osc.ui.components.HeroImageSizes
 import com.github.avbox.osc.ui.components.awaitHeroTurn
 import com.github.avbox.osc.ui.components.ImagePalette
@@ -424,34 +418,6 @@ internal fun DetailHeroBody(
             DetailHeroTopActions(actions.onBack)
         }
         if (!split && !flat) centeredInfo()
-    }
-}
-
-@Composable
-internal fun DetailPlaybackShortcuts(
-    collected: Boolean,
-    onCollect: () -> Unit,
-    onPip: () -> Unit,
-    onCast: () -> Unit,
-) {
-    val labels = listOf(if (collected) R.string.detail_uncollect else R.string.detail_collect,
-        R.string.player_picture_in_picture, R.string.common_cast)
-    val icons = listOf(if (collected) R.drawable.ic_tab_collect_filled else R.drawable.ic_tab_collect,
-        R.drawable.ic_detail_pip, R.drawable.ic_detail_cast)
-    val actions = listOf(onCollect, onPip, onCast)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        labels.forEachIndexed { index, label ->
-            Row(Modifier.weight(1f).height(40.dp)
-                .background(Color.Gray.copy(alpha = 0.12f), CircleShape)
-                .playerPressEffect(onTap = actions[index]),
-                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(icons[index]), null,
-                    tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
-                Text(stringResource(label), color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(start = 5.dp))
-            }
-        }
     }
 }
 

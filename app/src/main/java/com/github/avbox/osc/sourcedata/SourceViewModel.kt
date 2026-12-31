@@ -5,15 +5,16 @@ import androidx.lifecycle.ViewModel
 import com.github.catvod.crawler.SpiderReaper
 import com.github.avbox.osc.api.ApiConfig
 import com.github.avbox.osc.bean.AbsSortXml
-import kotlinx.coroutines.flow.first
 import com.github.avbox.osc.bean.AbsXml
 import com.github.avbox.osc.bean.Movie
 import com.github.avbox.osc.bean.MovieSort
 import com.github.avbox.osc.util.AppLog
 import com.google.gson.Gson
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -65,6 +66,32 @@ class SourceViewModel : ViewModel() {
 
     fun getSort(sourceKey: String?, withRec: Boolean) {
         requestScope.launch { sortLoader.getSort(sourceKey, withRec) }
+    }
+
+    internal suspend fun loadHomeSort(sourceKey: String?, withRec: Boolean, onRecommendations: () -> Unit): AbsSortXml? {
+        return homeResult<AbsSortXml> { result ->
+            SortLoader(gson, SourceRuntimeState.extendCache, SourceRuntimeState.sortCache, result, listLoader,
+                resultParser, onRecommendations).getSort(sourceKey, withRec)
+        } ?: AbsSortXml().apply { this.sourceKey = sourceKey; loadFailed = true }
+    }
+
+    internal suspend fun loadHomeList(key: String?, sort: MovieSort.SortData, page: Int): AbsXml? {
+        return homeResult { result ->
+            ListLoader(gson, SourceRuntimeState.extendCache, result, resultParser).getList(key, sort, page)
+        }
+    }
+
+    private suspend fun <T> homeResult(load: suspend (SourceChannel<T?>) -> Unit): T? {
+        val result = SourceChannel<T?>()
+        return try {
+            load(result)
+            result.flow.first()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            AppLog.i("home request failed: " + failure.javaClass.simpleName)
+            null
+        }
     }
 
     fun getList(sourceKey: String?, sortData: MovieSort.SortData?, page: Int) {
@@ -146,9 +173,9 @@ class SourceViewModel : ViewModel() {
 
     fun getPlay(
         sourceKey: String?, playFlag: String?, progressKey: String?, url: String?, subtitleKey: String?,
-        coldStart: Boolean = false,
+        coldStart: Boolean = false, vodId: String? = null, episodeName: String? = null,
     ) {
-        playLoader.getPlay(sourceKey, playFlag, progressKey, url, subtitleKey, coldStart)
+        playLoader.getPlay(sourceKey, playFlag, progressKey, url, subtitleKey, coldStart, vodId, episodeName)
     }
 
     fun getPlayForPreload(sourceKey: String?, playFlag: String?, progressKey: String?, url: String?, subtitleKey: String?) {

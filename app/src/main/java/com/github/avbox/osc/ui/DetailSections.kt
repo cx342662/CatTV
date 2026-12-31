@@ -1,6 +1,5 @@
 package com.github.avbox.osc.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -67,21 +65,6 @@ internal const val DetailCardAlpha = 0.5f
 @Composable
 internal fun detailCardColor(): Color =
     MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = DetailCardAlpha)
-
-@Composable
-internal fun detailChipColors() = FilterChipDefaults.filterChipColors(
-    containerColor = detailCardColor(),
-    selectedContainerColor = detailCardColor(),
-    labelColor = MaterialTheme.colorScheme.onSurface,
-    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-)
-
-@Composable
-internal fun detailChipBorder(selected: Boolean) = if (selected) {
-    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-} else {
-    BorderStroke(0.dp, Color.Transparent)
-}
 
 internal val DetailItemHeight = 70.dp
 internal val DetailItemMinWidth = 160.dp

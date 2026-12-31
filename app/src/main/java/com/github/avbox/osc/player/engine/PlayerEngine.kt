@@ -1457,10 +1457,15 @@ class PlayerEngine(
             val selected = groups.firstNotNullOfOrNull { group ->
                 (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat)
             }
-            val alternative = groups.flatMap { group ->
-                (0 until group.length).filter { group.isTrackSupported(it) && !group.isTrackSelected(it) &&
-                    group.getTrackFormat(it).language == selected?.language }.map { group to it }
-            }.minByOrNull { (group, i) -> if (group.getTrackFormat(i).sampleMimeType == MimeTypes.AUDIO_AAC) 0 else 1 }
+            val alternative = selected?.let { active ->
+                groups.flatMap { group ->
+                    (0 until group.length).mapNotNull { index ->
+                        if (!group.isTrackSupported(index) || group.isTrackSelected(index)) return@mapNotNull null
+                        val rank = alternateAudioRank(active, group.getTrackFormat(index)) ?: return@mapNotNull null
+                        Triple(group, index, rank)
+                    }
+                }.minByOrNull { it.third }
+            }
             if (alternative != null) {
                 val (group, index) = alternative
                 disableTunnelingForRetry()

@@ -27,7 +27,10 @@ class HolidayFireworksTest {
     }
 
     @Test fun visibleFromEntryAndThroughoutShowWithoutCoveringLowerControls() {
-        val show = HolidayFireworks(301)
+        for (compact in listOf(false, true)) checkShow(HolidayFireworks(301, compact))
+    }
+
+    private fun checkShow(show: HolidayFireworks) {
         for ((width, height) in listOf(360 to 800, 800 to 450)) {
             val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(frame)

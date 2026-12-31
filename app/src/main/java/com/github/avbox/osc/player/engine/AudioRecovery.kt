@@ -7,6 +7,31 @@ import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RendererCapabilities
 
+internal fun alternateAudioRank(selected: Format, candidate: Format): Int? {
+    if (candidate.drmInitData != null || candidate.cryptoType != C.CRYPTO_TYPE_NONE) return null
+    val roles = C.ROLE_FLAG_COMMENTARY or C.ROLE_FLAG_DESCRIBES_VIDEO or C.ROLE_FLAG_SUPPLEMENTARY
+    if ((candidate.roleFlags and roles) != (selected.roleFlags and roles)) return null
+    fun language(format: Format) = format.language?.substringBefore('-')?.lowercase()?.takeUnless {
+        it.isBlank() || it == "und"
+    }
+    val from = language(selected)
+    val to = language(candidate)
+    val languageCost = when {
+        from == to -> 0
+        to == null || from == null -> 10
+        else -> return null
+    }
+    val stereo = candidate.channelCount in 1..2
+    val cost = when {
+        candidate.sampleMimeType == MimeTypes.AUDIO_AAC && stereo -> 0
+        candidate.sampleMimeType == MimeTypes.AUDIO_AAC -> 1
+        stereo -> 2
+        candidate.sampleMimeType != selected.sampleMimeType -> 3
+        else -> 4
+    }
+    return languageCost + cost
+}
+
 internal class AudioRecovery {
     enum class Step { PCM, FFMPEG }
 

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -51,14 +52,20 @@ internal fun AgeCertificationBadge(detail: com.github.avbox.osc.bean.TmdbDetail?
     val inset = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
     val band = if (direct) null else ratingFallback(values, detail.ageHint, detail.genres)
     if (!direct && band == null) return
-    Row(modifier, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (mode == "TW") {
             val label = tw ?: AgeCert.band(band ?: return) ?: return
-            Row(Modifier.clip(shape).background(Color.White)) {
-                Text(label[0], Modifier.background(Color(label[2].toLong(16))).then(inset),
-                    color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
-                Text(label[1], inset, color = Color(0xFF101010), fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
+            Row(Modifier.height(IntrinsicSize.Min).clip(shape)) {
+                Box(Modifier.fillMaxHeight().background(Color(label[2].toLong(16))).then(inset),
+                    contentAlignment = Alignment.Center) {
+                    Text(label[0], color = Color.White, fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
+                }
+                Box(Modifier.fillMaxHeight().background(Color.White).then(inset),
+                    contentAlignment = Alignment.Center) {
+                    Text(label[1], color = Color(0xFF101010), fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1)
+                }
             }
         } else {
             val label = us ?: if (band == 4) "18+" else listOf("G", "PG", "PG-13", "R", "NC-17")[band ?: return]

@@ -17,6 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.avbox.osc.R
 import com.github.avbox.osc.sync.LanPair
+import com.github.avbox.osc.sync.LanSettings
 import com.github.avbox.osc.ui.components.SettingsCard
 import com.github.avbox.osc.ui.components.SettingsCardPosition
 import com.github.avbox.osc.ui.components.SettingsGroup
@@ -31,12 +32,25 @@ internal fun TvPairSettings(enabled: Boolean) {
     val state by vm.state.collectAsStateWithLifecycle()
     val busy = state.busy
     val records = state.records
+    var linked by remember { mutableStateOf(com.github.avbox.osc.sync.LanAuto.linked()) }
+    var synced by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            linked = com.github.avbox.osc.sync.LanAuto.linked()
+            synced = com.github.avbox.osc.sync.LanAuto.lastSync()
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    var outgoing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var unlink by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var pair by remember { mutableStateOf<LanPair?>(null) }
     var message by remember { mutableStateOf("") }
     var showRecords by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
     LaunchedEffect(state) {
+        linked = com.github.avbox.osc.sync.LanAuto.linked()
         when {
             state.failed -> message = context.getString(R.string.tv_sync_failed)
             state.received != null -> message = context.getString(R.string.tv_sync_done, state.received)
@@ -60,20 +74,68 @@ internal fun TvPairSettings(enabled: Boolean) {
                 subtitle = if (busy) stringResource(R.string.tv_sync_busy) else message.ifEmpty { stringResource(R.string.tv_sync_hint) },
                 enabled = enabled && !busy, onClick = { scanning = true })
         }
+        if (linked) {
+            SettingsCard(SettingsCardPosition.MIDDLE) {
+                SettingsRow(stringResource(R.string.lan_send), enabled = !busy, onClick = {
+                    outgoing = true
+                    draft = vm.settingsDraft()
+                    if (draft.isEmpty()) message = context.getString(R.string.lan_invalid)
+                })
+            }
+            SettingsCard(SettingsCardPosition.MIDDLE) {
+                SettingsRow(stringResource(R.string.lan_receive), enabled = !busy, onClick = {
+                    outgoing = false
+                    draft = LanSettings.latest()
+                    if (draft.isEmpty()) message = context.getString(R.string.lan_empty)
+                })
+            }
+        }
+        if (linked) SettingsCard(SettingsCardPosition.MIDDLE) {
+            SettingsRow(stringResource(R.string.lan_linked),
+                subtitle = stringResource(R.string.lan_linked_hint) + if (synced > 0) " · " + android.text.format.DateFormat.format("HH:mm:ss", synced) else "",
+                enabled = !busy, onClick = { unlink = true })
+        }
         SettingsCard(SettingsCardPosition.LAST) {
             SettingsRow(stringResource(R.string.tv_sync_records), subtitle = stringResource(R.string.tv_sync_details),
                 valueText = records.size.toString(), enabled = !busy, onClick = { showRecords = true })
         }
     }
+    if (unlink) AlertDialog(
+        onDismissRequest = { unlink = false },
+        title = { Text(stringResource(R.string.lan_unlink)) },
+        text = { Text(stringResource(R.string.lan_unlink_hint)) },
+        confirmButton = { TextButton({ vm.unbind(); linked = false; unlink = false; message = "" }) { Text(stringResource(R.string.lan_unlink)) } },
+        dismissButton = { TextButton({ unlink = false }) { Text(stringResource(R.string.common_cancel)) } }
+    )
     if (scanning) TvQrScanner(onCode = { code ->
         scanning = false
         pair = runCatching { LanPair.parse(code) }.getOrNull()
         if (pair == null) message = context.getString(R.string.tv_sync_invalid)
     }, onDismiss = { scanning = false })
+    if (draft.isNotEmpty()) AlertDialog(onDismissRequest = { draft = "" },
+        title = { Text(stringResource(if (outgoing) R.string.lan_send else R.string.lan_receive)) },
+        text = { Text(LanSettings.url(draft) + "\n" + LanSettings.keys(draft).joinToString("  ") +
+            "\n" + stringResource(R.string.lan_note)) },
+        dismissButton = {
+            if (!outgoing) TextButton({
+                val clip = context.getSystemService(android.content.ClipboardManager::class.java)
+                clip?.setPrimaryClip(android.content.ClipData.newPlainText("CatTV", LanSettings.url(draft)))
+                draft = ""
+            }) { Text(stringResource(R.string.lan_copy)) }
+            TextButton({ draft = "" }) { Text(stringResource(R.string.common_cancel)) }
+        },
+        confirmButton = { TextButton({
+            message = context.getString(when {
+                outgoing -> { LanSettings.share(draft); R.string.lan_pending }
+                vm.useSite(draft) -> R.string.lan_applied
+                else -> R.string.lan_missing
+            })
+            draft = ""
+        }) { Text(stringResource(if (outgoing) R.string.lan_send else R.string.lan_apply)) } })
     pair?.let { target ->
         AlertDialog(onDismissRequest = { pair = null },
             title = { Text(stringResource(R.string.tv_sync_title)) },
-            text = { Text(stringResource(R.string.tv_sync_confirm, target.address())) },
+            text = { Text(stringResource(if (target.binding()) R.string.lan_confirm else R.string.tv_sync_confirm, target.address())) },
             dismissButton = { TextButton({ pair = null }) { Text(stringResource(R.string.common_cancel)) } },
             confirmButton = {
                 TextButton({

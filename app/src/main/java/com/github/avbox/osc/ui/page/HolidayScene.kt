@@ -18,11 +18,11 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
-internal class HolidayScene(private val kind: String, seed: Int = Random.nextInt()) {
-    private val fireworks = if (kind == "fireworks") HolidayFireworks(seed) else null
-    private val motion = if (fireworks == null) HolidayMotion(kind, seed) else null
+internal class HolidayScene(private val kind: String, seed: Int = Random.nextInt(), compact: Boolean = false) {
+    private val fireworks = if (kind == "fireworks") HolidayFireworks(seed, compact) else null
+    private val motion = if (fireworks == null) HolidayMotion(kind, seed, compact) else null
     private val pose = HolidayMotion.Pose()
-    private val crystal = run {
+    private val crystal by lazy(LazyThreadSafetyMode.NONE) {
         Path().apply {
             repeat(6) { arm ->
                 val a = arm * PI.toFloat() / 3
@@ -41,7 +41,7 @@ internal class HolidayScene(private val kind: String, seed: Int = Random.nextInt
             }
         }
     }
-    private val petal = run {
+    private val petal by lazy(LazyThreadSafetyMode.NONE) {
         Path().apply {
             moveTo(0f, 10f)
             cubicTo(-12f, 0f, -7f, -13f, 0f, -6f)
@@ -51,10 +51,10 @@ internal class HolidayScene(private val kind: String, seed: Int = Random.nextInt
     }
     private val stroke = Stroke(1.25f, cap = StrokeCap.Round)
     private val highlight = Stroke(1.9f, cap = StrokeCap.Round)
-    private val halo = run {
+    private val halo by lazy(LazyThreadSafetyMode.NONE) {
         Brush.radialGradient(listOf(Color(0xffffef85), Color(0x62ffb726), Color(0x00ffb726)), Offset.Zero, 14f)
     }
-    private val meteorTail = run {
+    private val meteorTail by lazy(LazyThreadSafetyMode.NONE) {
         Brush.linearGradient(
             listOf(Color.White, Color(0xffa4eaff), Color(0x005595ff)),
             Offset.Zero, Offset(78f, -44f)

@@ -122,7 +122,7 @@ fun ConfigManageScreen(initialMode: String? = null, initialEditUrl: String? = nu
     val isTmdb = mode == ConfigMode.Tmdb
     val kindFilter = rememberSaveable { mutableStateOf("") }
     val currentItems = if (isVod) vodItems else liveItems
-    val local by androidx.compose.runtime.produceState(emptyMap<String, LocalSubscription>(), currentItems, activeUrl) {
+    val local by androidx.compose.runtime.produceState(emptyMap<String, LocalSubscription>(), currentItems, activeUrl, vm.mixedRevision.intValue) {
         if (!isTmdb) value = vm.localSubscriptions(currentItems.map { parseSubscribe(it).url })
     }
     val classified = remember(vodItems, sourceStats, local) {

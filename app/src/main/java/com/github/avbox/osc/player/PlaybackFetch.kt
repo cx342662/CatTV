@@ -317,6 +317,11 @@ class PlaybackFetch(private val controller: PlaybackController) {
         danmuJob = scope.launch {
             var matched = false
             try {
+                if (rematch == null && tried.isEmpty()) {
+                    kotlinx.coroutines.delay(250L)
+                    if (generation != danmuGeneration || key != controller.progressKey() ||
+                        !controller.playDanmu().isNullOrBlank() || !DanmakuApi.canSearch()) return@launch
+                }
                 val page = com.github.avbox.osc.api.PlatformPage.parse(series?.url)?.url ?: pageUrl
                 val episode = com.github.avbox.osc.api.DanmuMatches.episodeLabel(vod, series?.name)
                 val seriesKey = DanmakuApi.seriesKey(vod)

@@ -25,6 +25,11 @@ class TvQrScannerTest {
         assertEquals(text, decodeTvSyncQr(RGBLuminanceSource(size, size, rgb)))
     }
 
+    @Test fun bindingCodeIsRecognized() {
+        val text = "cattv://sync/v2/192.168.1.15/39001/" + "a".repeat(64)
+        assertEquals(text, decodeTvSyncQr(RGBLuminanceSource(size, size, pixels(text))))
+    }
+
     @Test fun ignoresBlankUnrelatedOrUnsupportedCodes() {
         assertNull(decodeTvSyncQr(RGBLuminanceSource(size, size, IntArray(size * size))))
         for (text in listOf("cattv://sync/v1/", "cattv://sync/v2/other", "other:cattv://sync/v1/sample")) {

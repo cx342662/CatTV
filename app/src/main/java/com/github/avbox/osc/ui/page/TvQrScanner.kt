@@ -175,8 +175,8 @@ internal fun decodeTvSyncQr(source: LuminanceSource): String? {
     } catch (_: ReaderException) {
         return null
     }
-    val prefix = "cattv://sync/v1/"
-    return text?.takeIf { it.startsWith(prefix) && it.length > prefix.length }
+    return text?.takeIf { (it.startsWith("cattv://sync/v1/") && it.length > "cattv://sync/v1/".length) ||
+        (it.startsWith("cattv://sync/v2/") && runCatching { com.github.avbox.osc.sync.LanPair.parse(it) }.isSuccess) }
 }
 
 private fun readTvImage(context: Context, uri: Uri): String? {

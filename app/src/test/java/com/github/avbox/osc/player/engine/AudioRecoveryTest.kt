@@ -42,4 +42,17 @@ class AudioRecoveryTest {
         assertNull(audio.next(ac3.buildUpon().setCryptoType(C.CRYPTO_TYPE_FRAMEWORK).build(), false, true, null) { true })
         assertNull(audio.next(Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H265).build(), false, true, null) { true })
     }
+
+    @Test fun multichannelFallbackPrefersStereoAacWithoutSwitchingLanguageOrCommentary() {
+        val selected = ac3.buildUpon().setSampleMimeType(MimeTypes.AUDIO_E_AC3_JOC)
+            .setLanguage("zh-CN").setChannelCount(6).build()
+        val stereo = selected.buildUpon().setSampleMimeType(MimeTypes.AUDIO_AAC)
+            .setLanguage("zh").setChannelCount(2).build()
+        fun rank(track: Format) = requireNotNull(alternateAudioRank(selected, track))
+        assertTrue(rank(stereo) < rank(stereo.buildUpon().setChannelCount(6).build()))
+        assertTrue(rank(stereo) < rank(stereo.buildUpon().setLanguage(null).build()))
+        assertNull(alternateAudioRank(selected, stereo.buildUpon().setLanguage("en").build()))
+        assertNull(alternateAudioRank(selected, stereo.buildUpon().setRoleFlags(C.ROLE_FLAG_COMMENTARY).build()))
+        assertNull(alternateAudioRank(selected, stereo.buildUpon().setCryptoType(C.CRYPTO_TYPE_FRAMEWORK).build()))
+    }
 }

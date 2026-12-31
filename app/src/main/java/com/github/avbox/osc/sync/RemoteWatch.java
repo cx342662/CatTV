@@ -103,6 +103,13 @@ public final class RemoteWatch {
 
     public static synchronized void save(Context context, JSONArray incoming) {
         JSONArray result = stored(context);
+        if(LanAuto.linked()){
+            // A linked peer supplies a current favorite snapshot. Keep older watch history.
+            for(int i=result.length()-1;i>=0;i--){
+                JSONObject row=result.optJSONObject(i);
+                if(row!=null&&row.optBoolean("favorite"))result.remove(i);
+            }
+        }
         JSONArray safe = clean(incoming);
         for (int i = 0; i < safe.length(); i++) result.put(safe.opt(i));
         if (!prefs(context).edit().putString("records", clean(result).toString()).commit()) throw new IllegalStateException();

@@ -2048,49 +2048,6 @@ private fun ShortPlayDetailEntry(onClick: () -> Unit) {
     }
 }
 
-/** 弹幕开关：短剧页自己那一套，和播放器面板里那颗互不影响。 */
-@Composable
-private fun ShortPlayDanmuButton(
-    on: Boolean,
-    onToggle: () -> Unit,
-) {
-    // 照 B 站那种弹幕图标的样子：圆角描边方框里放一个「弹」字（原来是气泡 + 三行线，太小看不清）。
-    // 关闭时边框和字一起压暗，再压一道斜杠——深色画面上只调暗，看着像按钮没生效。
-    val tint = if (on) Color.White else Color.White.copy(alpha = 0.42f)
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { onToggle() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .border(1.6.dp, tint, RoundedCornerShape(6.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "弹",
-                color = tint,
-                fontSize = 15.sp,
-                lineHeight = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-        }
-        if (!on) {
-            Box(
-                modifier = Modifier
-                    .width(27.dp)
-                    .height(1.6.dp)
-                    .graphicsLayer { rotationZ = -45f }
-                    .background(Color.White.copy(alpha = 0.72f), RoundedCornerShape(1.dp)),
-            )
-        }
-    }
-}
-
 /**
  * 条尾那颗清屏钮。
  *
@@ -2122,47 +2079,6 @@ private fun ShortPlayClearButton(
             color = if (clearScreen) MaterialTheme.colorScheme.primary else Color.White,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
-@Composable
-private fun ShortPlayAction(
-    label: String,
-    onClick: () -> Unit,
-    iconRes: Int? = null,
-    iconVector: androidx.compose.ui.graphics.vector.ImageVector? = null,
-) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.36f))
-                .clickable { onClick() },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (iconVector != null) {
-                Icon(
-                    imageVector = iconVector,
-                    contentDescription = label,
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp),
-                )
-            } else if (iconRes != null) {
-                Icon(
-                    painter = painterResource(iconRes),
-                    contentDescription = label,
-                    tint = Color.White,
-                    modifier = Modifier.size(21.dp),
-                )
-            }
-        }
-        Spacer(Modifier.height(5.dp))
-        Text(
-            text = label,
-            color = Color.White.copy(alpha = 0.82f),
-            fontSize = 10.sp,
         )
     }
 }

@@ -40,6 +40,12 @@
 
 验法：`python .tools/udf_gate.py`（8 条规则，存量已全部归零，新增即 FAIL）。
 
+## CatTV 安卓发版约定
+
+- 以后安卓手机和平板的正式发布（包括小版本和修复版）一律发内置 Node.js 的完整包。沿用 .github/workflows/mobile-panconfig-lifecycle.yml 的运行库校验和提取流程，使用 -PCATTV_FULL=true 构建。
+- 发布前检查正式签名 APK 含目标架构的 libnode.so、libcattv_node.so、启动脚本和 Node.js 许可。缺少运行库时停止发布，修复后重新构建完整包。
+- 单独的测试包默认使用 -PCATTV_FULL=false，保留按需安装入口和加载桥。各版本均不打包 .ctnode 离线安装文件或第三方猫源插件。
+
 ## 交付前必跑
 
 门禁脚本在本地 `.tools/` 目录（已 gitignore，不入库）：

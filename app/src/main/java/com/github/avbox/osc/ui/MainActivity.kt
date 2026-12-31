@@ -21,6 +21,7 @@ class MainActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        com.github.avbox.osc.data.TvSync.install(this)
         if (savedInstanceState == null && intent.action == android.content.Intent.ACTION_MAIN) {
             CatLaunchView.show(this)
         }

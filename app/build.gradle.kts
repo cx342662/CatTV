@@ -40,8 +40,8 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // Release workflow can override the packaged version.
-        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 320
-        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.5.2"
+        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: 330
+        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: "1.5.3"
         multiDexEnabled = true
         val defaultTmdbKey = providers.gradleProperty("CATTV_TMDB_DEFAULT_KEY")
             .orElse(providers.environmentVariable("CATTV_TMDB_DEFAULT_KEY")).orNull.orEmpty().trim()
@@ -162,6 +162,43 @@ androidComponents {
     }
 }
 
+// Compile against the same icon subset that ships in the APK. A new icon missing
+// from this list fails compilation instead of producing a missing class at runtime.
+val extendedIcons = configurations.create("extendedIcons") {
+    isCanBeConsumed = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.attribute,
+            org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType.androidJvm)
+    }
+}
+val iconAar = extendedIcons.incoming.artifactView {
+    componentFilter { it is ModuleComponentIdentifier && it.module == "material-icons-extended-android" }
+}.files
+val selectedMaterialIcons = tasks.register<Jar>("selectedMaterialIcons") {
+    archiveFileName.set("material-icons-selected.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("generated/icons"))
+    val trees = project.objects.newInstance<IconArchives>()
+    from(iconAar.elements.map { artifacts ->
+        val aar = trees.archiveOperations.zipTree(artifacts.single())
+        trees.archiveOperations.zipTree(aar.matching { include("classes.jar") }.singleFile)
+    })
+    include("META-INF/*")
+    fun icons(style: String, names: String) {
+        names.split(' ').forEach { include("androidx/compose/material/icons/$style/" + it + "Kt.class") }
+    }
+    icons("automirrored/filled", "OpenInNew")
+    icons("filled", "ChevronRight Event Fullscreen LockOpen MusicNote Pause PictureInPictureAlt")
+    icons("filled", "ScreenRotation SwapHoriz Visibility VisibilityOff")
+    icons("rounded", "AllInclusive AutoAwesome Bolt BubbleChart Cloud DragIndicator EmojiEvents")
+    icons("rounded", "FilterDrama FilterList Folder LightMode Pets Tune VerticalAlignTop")
+    includeEmptyDirs = false
+}
+
+interface IconArchives {
+    @get:Inject val archiveOperations: ArchiveOperations
+}
+
 dependencies {
     api(fileTree("libs") { include("*.jar", "*.aar") })
 
@@ -223,7 +260,10 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.androidx.compose.material.icons.core)
+    extendedIcons(platform(libs.androidx.compose.bom))
+    extendedIcons(libs.androidx.compose.material.icons.extended) { isTransitive = false }
+    implementation(files(selectedMaterialIcons))
     implementation(libs.androidx.compose.ui.tooling.preview)
     if (providers.gradleProperty("CATTV_COMPOSE_INSPECTOR").orNull == "true") {
         debugImplementation(libs.androidx.compose.ui.tooling)

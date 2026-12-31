@@ -11,7 +11,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /** A looping show. Each cue marks the burst, with the rocket starting a little earlier. */
-internal class HolidayFireworks(seed: Int = Random.nextInt()) {
+internal class HolidayFireworks(seed: Int = Random.nextInt(), compact: Boolean = false) {
     companion object {
         const val PERIOD_SECONDS = 36
     }
@@ -112,18 +112,18 @@ internal class HolidayFireworks(seed: Int = Random.nextInt()) {
     }
 
     // Precompute the directions and reuse the native drawing buffers across every frame.
-    private class Spray(bloom: Bloom, inner: Boolean, random: Random) {
-        private val count = if (inner) bloom.count / 2 else bloom.count
+    private class Spray(bloom: Bloom, inner: Boolean, random: Random, compact: Boolean) {
+        private val count = (if (inner) bloom.count / 2 else bloom.count) / (if (compact) 2 else 1)
         private val dx = FloatArray(count)
         private val dy = FloatArray(count)
         private val life = FloatArray(count)
-        private val tail = Array(4) { FloatArray(count * 4) }
+        private val tail = Array(if (compact) 2 else 4) { FloatArray(count * 4) }
         private val distances = FloatArray(tail.size)
         private val drops = FloatArray(tail.size)
         private val heads = FloatArray(count * 2)
         private val glints = FloatArray(count * 8)
-        private val dust = FloatArray(count * 8)
-        private val variation = FloatArray(count * 4)
+        private val dust = FloatArray(count * tail.size * 2)
+        private val variation = FloatArray(count * tail.size)
 
         init {
             repeat(count) { i ->
@@ -188,7 +188,7 @@ internal class HolidayFireworks(seed: Int = Random.nextInt()) {
                     line[offset + 2] = x
                     line[offset + 3] = y
                     // Tiny detached embers drift down more slowly than the bright tips.
-                    val jitter = variation[i * 4 + k]
+                    val jitter = variation[i * tail.size + k]
                     if (t > .07f && t < .78f && jitter > .15f) {
                         val q = jitter * .32f + .52f
                         dust[dustSize++] = x * q + (jitter - .5f) * .08f
@@ -224,8 +224,8 @@ internal class HolidayFireworks(seed: Int = Random.nextInt()) {
         }
     }
 
-    private val outer = Bloom.entries.map { Spray(it, false, random) }
-    private val inner = Bloom.entries.map { Spray(it, true, random) }
+    private val outer = Bloom.entries.map { Spray(it, false, random, compact) }
+    private val inner = Bloom.entries.map { Spray(it, true, random, compact) }
 
     private fun light(canvas: Canvas, x: Float, y: Float, radius: Float, alpha: Int) {
         canvas.save()

@@ -551,8 +551,12 @@ class PlaybackController {
     fun lastErrorHttpStatus(): Int =
         probeKernelError(0, "exo http status") { it.lastErrorHttpStatus() }
 
+    private fun kernelFailureHint(): Int = probeKernelError(0, "exo failure") {
+        playbackFailureHint(it.lastErrorCodeName(), it.lastErrorTrackKind(), it.transport())
+    }
+
     fun rememberErrorHttpStatus() {
-        st = st.copy(lastHttpStatus = lastErrorHttpStatus())
+        st = st.copy(lastHttpStatus = lastErrorHttpStatus(), lastFailureHint = kernelFailureHint())
     }
 
     fun errorHttpStatusForTip(): Int {
@@ -755,15 +759,18 @@ class PlaybackController {
 
     fun terminalErrorText(err: String, playbackError: Boolean): String {
         val httpStatus = if (playbackError) errorHttpStatusForTip() else 0
+        val hint = if (playbackError) kernelFailureHint().takeIf { it != 0 } ?: st.lastFailureHint else 0
         return when {
             isSourceStub() -> str(R.string.player_source_invalid)
             isIsoBandwidthStopped() -> str(R.string.player_iso_bandwidth_low)
             playbackError && incompatibleDolbyVision() -> str(R.string.player_dolby_color_unsupported)
-            isLastErrorExceedsDecodeCapability() -> str(
+            httpStatus > 0 -> str(httpFailureHint(httpStatus), httpStatus)
+            hint == R.string.playback_audio_decode || hint == R.string.playback_audio_output -> str(hint)
+            playbackError && isLastErrorExceedsDecodeCapability() -> str(
                 if (isLastErrorTenBitFormat()) R.string.player_decode_10bit_tip
                 else R.string.player_decode_exceeds_capability,
             )
-            httpStatus > 0 -> str(R.string.player_error_play_http, httpStatus)
+            hint != 0 -> str(hint)
             playbackError && missingRecoveryVideo() -> str(R.string.player_video_recovery_failed)
             else -> err
         }

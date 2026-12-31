@@ -1,5 +1,7 @@
 package com.github.avbox.osc.ui.page
 
+import android.app.ActivityManager
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -29,6 +31,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.avbox.osc.R
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlin.math.*
 
 @Composable
@@ -220,10 +223,42 @@ internal fun HolidayLayer() {
     if (!active || !model.enabled) return
     val kind = model.live.holidayEffect() ?: return
     val period = if (kind == "fireworks") HolidayFireworks.PERIOD_SECONDS else HolidayMotion.PERIOD_SECONDS
-    val phase = rememberInfiniteTransition(label = "holiday").animateFloat(0f, period.toFloat(),
-        infiniteRepeatable(tween(period * 1000, easing = LinearEasing)), label = "cycle")
-    val scene = remember(kind) { HolidayScene(kind) }
+    val context = LocalContext.current
+    val compact = remember(context) {
+        val memory = context.getSystemService(ActivityManager::class.java)
+        memory == null || compactHoliday(memory.isLowRamDevice, memory.memoryClass, Runtime.getRuntime().availableProcessors())
+    }
+    val phase = if (compact) compactHolidayPhase(period) else {
+        rememberInfiniteTransition(label = "holiday").animateFloat(0f, period.toFloat(),
+            infiniteRepeatable(tween(period * 1000, easing = LinearEasing)), label = "cycle")
+    }
+    val scene = remember(kind, compact) { HolidayScene(kind, compact = compact) }
     Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         scene.draw(this, phase.value)
     }
+}
+
+internal fun compactHoliday(lowRam: Boolean, heapMb: Int, cores: Int): Boolean =
+    lowRam || heapMb <= 128 || (heapMb <= 256 && cores <= 4)
+
+@Composable
+private fun compactHolidayPhase(period: Int): State<Float> {
+    val phase = remember(period) { mutableFloatStateOf(0f) }
+    LaunchedEffect(period) {
+        val duration = coroutineContext[MotionDurationScale]
+        var previous = withFrameMillis { it }
+        while (true) {
+            val scale = duration?.scaleFactor ?: 1f
+            if (scale <= 0f) {
+                snapshotFlow { duration?.scaleFactor ?: 1f }.first { it > 0f }
+                previous = withFrameMillis { it }
+            } else {
+                delay(32L)
+                val now = withFrameMillis { it }
+                phase.floatValue = (phase.floatValue + (now - previous) / (1000f * scale)) % period
+                previous = now
+            }
+        }
+    }
+    return phase
 }

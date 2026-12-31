@@ -66,16 +66,19 @@ internal class HlsEndList(private val filterHls: Boolean = false) : HlsPlaylistP
         }
 
     private fun HlsMultivariantPlaylist.probeUndeclaredAudio(): HlsMultivariantPlaylist {
-        if (audios.isNotEmpty() || muxedAudioFormat != null || variants.isEmpty()) return this
-        for (variant in variants) {
-            val format = variant.format
-            val codecs = format.codecs ?: return this
-            if (variant.audioGroupId != null || format.roleFlags and C.ROLE_FLAG_TRICK_PLAY != 0 ||
-                MimeTypes.getAudioMediaMimeType(codecs) != null ||
-                MimeTypes.getVideoMediaMimeType(codecs) == null
-            ) return this
+        if (muxedAudioFormat?.sampleMimeType != null) return this
+        val declared = audios.map { it.groupId }.toSet()
+        fun needsProbe(variant: HlsMultivariantPlaylist.Variant): Boolean {
+            val codecs = variant.format.codecs ?: return false
+            return variant.format.roleFlags and C.ROLE_FLAG_TRICK_PLAY == 0 &&
+                variant.audioGroupId !in declared &&
+                MimeTypes.getAudioMediaMimeType(codecs) == null &&
+                MimeTypes.getVideoMediaMimeType(codecs) != null
         }
-        val probe = variants.map { it.copyWithFormat(it.format.buildUpon().setCodecs(null).build()) }
+        if (variants.none(::needsProbe)) return this
+        val probe = variants.map {
+            if (needsProbe(it)) it.copyWithFormat(it.format.buildUpon().setCodecs(null).build()) else it
+        }
         return HlsMultivariantPlaylist(
             baseUri, tags, probe, videos, audios, subtitles, closedCaptions, muxedAudioFormat, muxedCaptionFormats,
             hasIndependentSegments, variableDefinitions, sessionKeyDrmInitData, contentSteeringInfo,

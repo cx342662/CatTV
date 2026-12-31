@@ -11,7 +11,7 @@ import kotlin.random.Random
  * Each flight has an independent birth time, lifetime and route. Compute time from
  * the animation clock so skipped frames don't speed up or slow down the scene.
  */
-internal class HolidayMotion(val kind: String, seed: Int = Random.nextInt()) {
+internal class HolidayMotion(val kind: String, seed: Int = Random.nextInt(), compact: Boolean = false) {
     companion object {
         const val PERIOD_SECONDS = 72
         private const val TAU = (PI * 2).toFloat()
@@ -46,7 +46,7 @@ internal class HolidayMotion(val kind: String, seed: Int = Random.nextInt()) {
 
     init {
         // The first number is the number of arrivals over a whole cycle.
-        val (count, minLife, maxLife) = when (kind) {
+        val (total, minLife, maxLife) = when (kind) {
             "snow" -> Triple(224, 7f, 15f)
             "petals" -> Triple(150, 6f, 15f)
             "redpacket" -> Triple(92, 5f, 11f)
@@ -57,6 +57,7 @@ internal class HolidayMotion(val kind: String, seed: Int = Random.nextInt()) {
             else -> Triple(104, 5f, 12f)
         }
         val random = Random(seed)
+        val count = if (compact) (total + 1) / 2 else total
         flights = Array(count) { i ->
             val jitter = if (kind == "meteor") 2.3f else 1.1f
             val time = (i + random.nextFloat() * jitter) * PERIOD_SECONDS / count

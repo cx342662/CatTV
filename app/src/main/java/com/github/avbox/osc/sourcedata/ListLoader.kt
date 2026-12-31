@@ -152,14 +152,14 @@ class ListLoader(
         }
     }
 
-    suspend fun homeRecList(sourceBean: SourceBean, ids: ArrayList<String?>?): MutableList<Movie.Video>? {
+    suspend fun homeRecList(sourceBean: SourceBean, ids: ArrayList<String?>?, onTimeout: () -> Unit = {}): MutableList<Movie.Video>? {
         val type = sourceBean.type
         if (type == 3) {
             val sortJson = withContext(Dispatchers.IO) {
                 BoundedCall.call(Callable<String> {
                     val sp = ApiConfig.get().getCSP(sourceBean)
                     SpiderReaper.track(sp) { sp.homeVideoContent() }
-                }, sourceBean.playTimeoutSeconds() * 1000L, "echo--homeRecList--" + sourceBean.key)
+                }, sourceBean.playTimeoutSeconds() * 1000L, "echo--homeRecList--" + sourceBean.key) { onTimeout() }
             }
             if (sortJson == null) return null
             return withContext(Dispatchers.IO) { resultParser.json(null, sortJson, sourceBean.key)?.movie?.videoList }

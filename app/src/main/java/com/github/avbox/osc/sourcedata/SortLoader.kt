@@ -13,6 +13,8 @@ import com.github.avbox.osc.util.isMusicSite
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -38,9 +40,11 @@ class SortLoader(
     private val sortResult: SourceChannel<AbsSortXml?>,
     private val listLoader: ListLoader,
     private val resultParser: SourceResultParser,
+    private val onRecommendations: () -> Unit = {},
 ) {
 
-    private fun cacheSort(sourceKey: String, sortXml: AbsSortXml?) {
+    private suspend fun cacheSort(sourceKey: String, sortXml: AbsSortXml?) {
+        currentCoroutineContext().ensureActive()
         attachSortSource(sourceKey, sortXml)
         val sourceBean = ApiConfig.get().getSource(sourceKey)
         if (!hasHomeRecVideos(sortXml)) {
@@ -116,7 +120,7 @@ class SortLoader(
             postSortResult(sourceKey, null)
             return
         }
-        val name = sourceBean.name ?: return
+        val name = sourceBean.name.orEmpty()
         if (name.length <= 3 && name.endsWith("搜")) { // i18n: keep
             postSortResult(sourceKey, null)
             return
@@ -174,7 +178,12 @@ class SortLoader(
             val videos = withContext(Dispatchers.IO) { resultParser.json(null, sortJson, sourceBean.key)?.movie?.videoList }
             if (!videos.isNullOrEmpty()) sortXml.videoList = videos
             if (shouldFetchHomeRecommendations(sourceBean, sortXml)) {
-                sortXml.videoList = listLoader.homeRecList(sourceBean, null)
+                onRecommendations()
+                sortXml.videoList = listLoader.homeRecList(sourceBean, null) { timedOut = true }
+                if (timedOut && sortXml.classes?.sortList.isNullOrEmpty() && sortXml.videoList.isNullOrEmpty()) {
+                    postSortFailure(sourceKey, true)
+                    return
+                }
             }
         }
         postSortResult(sourceKey, sortXml)
@@ -205,6 +214,7 @@ class SortLoader(
                 for (vod in recVideoList) {
                     ids.add(vod.id)
                 }
+                onRecommendations()
                 sortXml.videoList = listLoader.homeRecList(sourceBean, ids)
                 postSortResult(sourceKey, sortXml)
                 cacheSort(sourceKey, sortXml)

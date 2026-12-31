@@ -31,6 +31,7 @@ data class PlaybackAttemptState(
     val localProxySession: Boolean = false,
     val slowOpenExtended: Boolean = false,
     val lastHttpStatus: Int = 0,
+    val lastFailureHint: Int = 0,
     val refreshedHttpKey: String? = null,
     val castAborted: Boolean = false,
     val skipEndPending: Boolean = true,
@@ -73,6 +74,7 @@ data class PlaybackAttemptState(
         localProxySession = false,
         slowOpenExtended = false,
         lastHttpStatus = 0,
+        lastFailureHint = 0,
     )
 
     // Survive play(false) and retry counters resetting during the same attempt.
@@ -98,6 +100,7 @@ data class PlaybackAttemptState(
         localProxySession = false,
         slowOpenExtended = false,
         lastHttpStatus = 0,
+        lastFailureHint = 0,
     )
 
     fun userSelfRescue(): PlaybackAttemptState = copy(

@@ -244,7 +244,10 @@ fun DetailScreen(activity: DetailActivity, vm: DetailViewModel) {
                 is PlaybackCommand.StopForContentSwitch -> c.stopForContentSwitch()
                 is PlaybackCommand.StopForSourceSwitch -> c.stopForSourceSwitch(command.tip)
                 is PlaybackCommand.ClearSourceSwitchTip -> c.clearSourceSwitchTip()
-                is PlaybackCommand.SourceFallbackTip -> c.setTip(command.message, !command.failed, command.failed)
+                is PlaybackCommand.SourceFallbackTip -> {
+                    val tip = if (command.failed) c.scheduler.terminalErrorText(command.message, playbackError = true) else command.message
+                    c.setTip(tip, !command.failed, command.failed)
+                }
                 is PlaybackCommand.SetEpisodeSheetOpen -> c.setEpisodeSheetOpen(command.open)
                 is PlaybackCommand.SelectQuality -> c.selectQuality(command.position)
             }

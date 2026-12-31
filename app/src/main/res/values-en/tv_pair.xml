@@ -15,4 +15,19 @@
     <string name="tv_sync_failed">Sync incomplete. Connect both devices to the same local network and scan a new TV code.</string>
     <string name="tv_sync_invalid">Scan a valid CatTV sync code.</string>
     <string name="tv_sync_permission">Allow local network access in system settings and try again.</string>
+    <string name="lan_linked">Paired TV · Auto sync</string>
+    <string name="lan_linked_hint">While both apps are open on your LAN. Tap to manage.</string>
+    <string name="lan_unlink">Unpair</string>
+    <string name="lan_unlink_hint">Stop syncing and keep existing records.</string>
+    <string name="lan_confirm">Pair TV %1$s and replace the previous link? History, progress, favorite changes and artwork previews sync while both apps are open.</string>
+    <string name="lan_send">Share source and preferred site</string>
+    <string name="lan_receive">View TV share</string>
+    <string name="lan_invalid">Use HTTPS without credentials or query parameters.</string>
+    <string name="lan_empty">No share received yet. Try again after sync.</string>
+    <string name="lan_note">Check the URL for private credentials before sharing.</string>
+    <string name="lan_copy">Copy URL</string>
+    <string name="lan_pending">Queued for the next sync within 5 minutes.</string>
+    <string name="lan_applied">Preferred site updated</string>
+    <string name="lan_missing">No matching enabled site on the current source</string>
+    <string name="lan_apply">Use first available site</string>
 </resources>

@@ -7,6 +7,24 @@ import org.junit.Test
 class HolidayMotionTest {
     private val kinds = listOf("snow", "petals", "redpacket", "lantern", "fireflies", "paws", "meteor", "bubbles")
 
+    @Test fun compactDevicesAllocateHalfTheFlightsAcrossTheFullCycle() {
+        assertTrue(compactHoliday(true, 512, 8))
+        assertTrue(compactHoliday(false, 128, 8))
+        assertTrue(compactHoliday(false, 256, 4))
+        assertTrue(!compactHoliday(false, 256, 8))
+        for (kind in kinds) {
+            val normal = HolidayMotion(kind, 300)
+            val reduced = HolidayMotion(kind, 300, compact = true)
+            assertEquals((normal.count + 1) / 2, reduced.count)
+            val pose = HolidayMotion.Pose()
+            for (time in 0 until HolidayMotion.PERIOD_SECONDS step 6) {
+                assertTrue((time until time + 6).any { second ->
+                    (0 until reduced.count).any { reduced.sample(it, second.toFloat(), 360f, 760f, 1f, pose) }
+                })
+            }
+        }
+    }
+
     @Test fun eachFlightLoopsWithoutChangingRouteOrOpacity() {
         for (kind in kinds) {
             val paths = HolidayMotion(kind, 300)

@@ -54,8 +54,24 @@
     <string name="toast_subtitle_style_ok">設定樣式成功</string>
     <string name="toast_subtitle_not_found">未查詢到符合的字幕</string>
 
-    <string name="player_error_sniff">嗅探錯誤</string>
+    <string name="player_error_sniff">未從網頁找到可播放的媒體，請更換線路</string>
     <string name="player_error_play">片源播放失敗，請切換線路或更換片源</string>
+    <string name="playback_dns">無法解析片源網域名稱，請檢查網路或更換線路</string>
+    <string name="playback_tls">無法與片源建立安全連線，請檢查裝置時間或更換線路</string>
+    <string name="playback_timeout">讀取片源逾時，請檢查網路後重試</string>
+    <string name="playback_connection">片源連線失敗，請檢查網路或更換線路</string>
+    <string name="playback_content">無法辨識片源傳回的媒體格式，請更換線路</string>
+    <string name="playback_manifest">無法解析播放清單，請重新整理片源或更換線路</string>
+    <string name="playback_audio_output">音訊輸出失敗，請檢查輸出裝置或切換播放器</string>
+    <string name="playback_audio_decode">音軌解碼失敗，請切換音軌或播放器</string>
+    <string name="playback_video_decode">影片解碼失敗，請降低畫質或切換播放器</string>
+    <string name="playback_decode">媒體解碼失敗，請切換播放器</string>
+    <string name="playback_redirect">片源跳轉失敗，請重新整理播放網址（HTTP %1$d）</string>
+    <string name="playback_denied">片源拒絕存取，請檢查登入狀態或更換線路（HTTP %1$d）</string>
+    <string name="playback_missing">播放網址無法使用，請重新整理片源（HTTP %1$d）</string>
+    <string name="playback_range">片源不支援目前播放位置，請從頭播放（HTTP %1$d）</string>
+    <string name="playback_busy">片源請求過多，請稍後重試（HTTP %1$d）</string>
+    <string name="playback_server">片源伺服器發生錯誤，請稍後重試或更換線路（HTTP %1$d）</string>
     <string name="player_error_play_http">片源播放失敗（HTTP %1$d），請切換線路或更換片源</string>
     <string name="player_site_failed">%1$s：%2$s</string>
     <string name="player_decode_exceeds_capability">超出核心解碼能力上限</string>
@@ -572,7 +588,7 @@
 
     <string name="player_sniffing_url">正在嗅探播放位址</string>
     <string name="player_resolving_url">正在解析播放位址</string>
-    <string name="player_parse_error">解析錯誤</string>
+    <string name="player_parse_error">解析播放網址失敗，請切換解析或線路</string>
     <string name="player_parse_from">解析來自：%1$s</string>
     <string name="player_super_parsing">超級解析中</string>
     <string name="thunder_error_parse">解析異常</string>

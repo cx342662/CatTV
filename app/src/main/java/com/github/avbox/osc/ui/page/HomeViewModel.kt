@@ -27,12 +27,11 @@ import com.github.avbox.osc.util.resolveMusicSite
 import com.github.avbox.osc.util.KV
 import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.LanguageManager
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -57,7 +56,6 @@ import com.github.avbox.osc.api.TmdbCharts
 import com.github.avbox.osc.bean.ChartFeed
 import com.github.avbox.osc.sourcedata.doubanPage
 import com.github.avbox.osc.util.TmdbImages
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import com.github.avbox.osc.data.AppGraph
@@ -65,8 +63,48 @@ import com.github.avbox.osc.ui.components.toVodInfo
 import kotlinx.coroutines.withContext
 
 internal fun homeWatchdogMillis(site: SourceBean?): Long =
-    if (site?.isPythonSpider() == true) maxOf(20_000L, site.metadataTimeoutSeconds() * 1000L + 5_000L)
-    else 20_000L
+    maxOf(20_000L, (site?.metadataTimeoutSeconds() ?: 15) * 1000L + 5_000L)
+
+internal fun recommendationWatchdogMillis(site: SourceBean?): Long =
+    maxOf(20_000L, (site?.playTimeoutSeconds() ?: 15) * 1000L + 5_000L)
+
+internal class HomeRequest(private val scope: CoroutineScope) {
+    private var current: Job? = null
+    val busy get() = current?.isActive == true
+
+    fun cancel() {
+        current?.cancel()
+        current = null
+    }
+
+    fun <T> start(onTimeout: () -> Unit, fetch: suspend ((Long) -> Unit) -> T, deliver: (T) -> Unit) {
+        cancel()
+        val request = scope.launch(start = CoroutineStart.LAZY) {
+            val owner = coroutineContext[Job] ?: error("Missing home request job")
+            var timer: Job? = null
+            try {
+                val value = fetch { millis ->
+                    owner.ensureActive()
+                    timer?.cancel()
+                    timer = launch {
+                        delay(millis)
+                        if (current === owner) {
+                            current = null
+                            owner.cancel()
+                            onTimeout()
+                        }
+                    }
+                }
+                owner.ensureActive()
+                if (current === owner) deliver(value)
+            } finally {
+                timer?.cancel()
+            }
+        }
+        current = request
+        request.start()
+    }
+}
 
 internal fun homeCategories(sorts: List<MovieSort.SortData>) =
     sorts.filter { it.id != "my0" }.distinctBy { it.id.orEmpty() }.map { category ->
@@ -362,13 +400,14 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
     private val sortViewModel = SourceViewModel()
     private val actionViewModel = SourceViewModel()
     private val recViewModel = SourceViewModel()
-    private val loaders = HashMap<String, PartitionLoader>()
+    private val loaders = HashMap<String, HomeRequest>()
+    private val sortRequest = HomeRequest(scope)
+    private val recRequest = HomeRequest(scope)
     private val loadSemaphore = Semaphore(2)
     private val animeSemaphore = Semaphore(1)
     private var loadGeneration = 0
     private var loadingSourceKey: String? = null
     private var configReloading = false
-    private var watchdogJob: Job? = null
 
     private val _activeSortId = MutableStateFlow<String?>(null)
     val activeSortId: StateFlow<String?> = _activeSortId.asStateFlow()
@@ -419,8 +458,6 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
             cardLayoutConfig.map { homeShelves(it).getValue(HomeShelf.ANIME) }.distinctUntilChanged()
                 .collect { updateAnimePlacement(it) }
         }
-        scope.launch { sortViewModel.sortResult.flow.collect { onSortResult(it) } }
-        scope.launch { recViewModel.sortResult.flow.collect { onRecResult(it) } }
         scope.launch {
             actionViewModel.actionResult.flow.collect { json ->
                 val msg = json?.optString("msg").orEmpty()
@@ -430,6 +467,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         scope.launch {
             AppBootstrap.subscriptionCid.drop(1).collect {
                 configReloading = AppBootstrap.state.value !is AppBootstrap.Boot.Ready
+                if (configReloading) invalidateRequests()
                 SourceRuntimeState.clearRuntimeCache()
             }
         }
@@ -469,10 +507,12 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         }
     }
 
-    override fun onCleared() {
-        val staleLoaders = ArrayList(loaders.values)
+    private fun invalidateRequests() {
+        loadGeneration++
+        sortRequest.cancel()
+        recRequest.cancel()
+        loaders.values.forEach { it.cancel() }
         loaders.clear()
-        staleLoaders.forEach { it.release() }
     }
 
     fun reload() {
@@ -607,40 +647,40 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         _partitions.value = emptyList()
         _sorts.value = emptyList()
         _allSorts.value = emptyList()
-        val staleLoaders = ArrayList(loaders.values)
-        loaders.clear()
-        staleLoaders.forEach { it.release() }
-        loadGeneration++
         requestHomeSort()
     }
 
     private fun requestHomeSort() {
-        armWatchdog(homeWatchdogMillis(_currentSource.value))
+        invalidateRequests()
+        val key = loadingSourceKey
+        val site = _currentSource.value
         requestedHomeCards = includeHomeCards
-        sortViewModel.getSort(loadingSourceKey, requestedHomeCards)
+        sortRequest.start(onTimeout = {
+            _sortLoadFailed.value = true
+            _rec.value = Rec(PartitionState.Error, emptyList())
+            _pageLoading.value = false
+            _pageErrorEvents.tryEmit(str(R.string.home_load_failed))
+        }, fetch = { arm ->
+            arm(homeWatchdogMillis(site))
+            sortViewModel.loadHomeSort(key, requestedHomeCards) { arm(recommendationWatchdogMillis(site)) }
+        }, deliver = ::onSortResult)
     }
 
-    private fun onHomeLoadTimeout() {
-        val recLoading = _rec.value.state == PartitionState.Loading
-        val partitionLoading = _partitions.value.any { it.state == PartitionState.Loading }
-        if (!recLoading && !partitionLoading) return
-        if (recLoading) {
-            _rec.value = Rec(PartitionState.Error, emptyList())
-        }
-        if (partitionLoading) {
-            _partitions.value = _partitions.value.map { p ->
-                if (p.state == PartitionState.Loading) p.copy(state = PartitionState.Error) else p
+    private fun requestRecommendations(key: String) {
+        val site = _currentSource.value
+        recRequest.start(onTimeout = {
+            if (_rec.value.state == PartitionState.Loading) {
+                _rec.value = Rec(PartitionState.Error, emptyList())
+                _pageErrorEvents.tryEmit(str(R.string.home_load_partial_timeout))
             }
-        }
-        _pageErrorEvents.tryEmit(
-            if (recLoading) str(R.string.home_load_failed)
-            else str(R.string.home_load_partial_timeout)
-        )
-        _pageLoading.value = false
+        }, fetch = { arm ->
+            arm(homeWatchdogMillis(site))
+            recViewModel.loadHomeSort(key, true) { arm(recommendationWatchdogMillis(site)) }
+        }, deliver = ::onRecResult)
     }
 
     fun retryPartition(partition: Partition) {
-        if (partition.state != PartitionState.Error) return
+        if (partition.state != PartitionState.Error || _partitions.value.none { it === partition }) return
         listRetried.remove(partition.sort.id)
         _partitions.value = _partitions.value.map {
             if (it.sort.id == partition.sort.id) it.copy(state = PartitionState.Loading) else it
@@ -698,7 +738,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
             _rec.value.state != PartitionState.Loading
         ) {
             _rec.value = Rec(PartitionState.Loading, emptyList())
-            recViewModel.getSort(key, true)
+            requestRecommendations(key)
         }
     }
 
@@ -776,7 +816,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         if (music && !requestedHomeCards && absXml?.videoList.isNullOrEmpty()) {
             // A previously unlabelled site may first be recognised by the grid's category-only request.
             _rec.value = Rec(PartitionState.Loading, emptyList())
-            recViewModel.getSort(key, true)
+            requestRecommendations(key)
         } else if (recSort != null) {
             loadRec(absXml)
         } else {
@@ -843,33 +883,25 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
         loadRec(absXml)
     }
 
-    private class LoaderResult(val stale: Boolean, val absXml: AbsXml?)
-
-    private fun armWatchdog(timeoutMillis: Long = 20_000L) {
-        watchdogJob?.cancel()
-        watchdogJob = scope.launch {
-            delay(timeoutMillis)
-            onHomeLoadTimeout()
-        }
-    }
-
     private fun requestPartition(current: Partition, page: Int) {
-        val generation = loadGeneration
-        val sourceKey = loadingSourceKey
-        val loader = loaders.getOrPut(current.sort.id.orEmpty()) { PartitionLoader(sourceKey, current.sort) }
-        scope.launch {
-            val queue = if (current.sort.id == com.github.avbox.osc.sourcedata.ANIME_ID) animeSemaphore else loadSemaphore
-            queue.withPermit {
-                if (generation != loadGeneration || loader.released || loader.sourceKey != loadingSourceKey) return@withPermit
-                armWatchdog()
-                val result = suspendCancellableCoroutine<LoaderResult> { cont ->
-                    loader.request(page) { r -> if (cont.isActive) cont.resume(r) }
-                }
-                if (!result.stale) {
-                    applyPartitionResult(current.sort.id.orEmpty(), page, result.absXml)
+        val key = loadingSourceKey
+        val site = _currentSource.value
+        val id = current.sort.id.orEmpty()
+        val loader = loaders.getOrPut(id) { HomeRequest(scope) }
+        loader.start(onTimeout = {
+            if (page == Partition.FIRST_PAGE) {
+                _partitions.value = _partitions.value.map {
+                    if (it.sort.id == id) it.copy(state = PartitionState.Error) else it
                 }
             }
-        }
+            _pageErrorEvents.tryEmit(str(R.string.home_load_partial_timeout))
+        }, fetch = { arm ->
+            val queue = if (id == com.github.avbox.osc.sourcedata.ANIME_ID) animeSemaphore else loadSemaphore
+            queue.withPermit {
+                arm(recommendationWatchdogMillis(site))
+                sortViewModel.loadHomeList(key, current.sort, page)
+            }
+        }, deliver = { applyPartitionResult(id, page, it) })
     }
 
     private fun applyPartitionResult(sortId: String, page: Int, absXml: AbsXml?) {
@@ -917,12 +949,14 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
 
     fun loadMorePartition(partition: Partition) {
         if (manualHome || partition.state != PartitionState.Ready || !partition.hasMore) return
+        if (_partitions.value.none { it === partition }) return
         val loader = loaders[partition.sort.id] ?: return
         if (loader.busy) return
         requestPartition(partition, partition.nextPage)
     }
 
     fun applyFilter(partition: Partition, filterSelect: Map<String, String>) {
+        if (_partitions.value.none { it.sort === partition.sort }) return
         partition.sort.filterSelect = HashMap(filterSelect)
         _partitions.value = _partitions.value.map {
             if (it.sort.id == partition.sort.id) {
@@ -931,7 +965,7 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
                 it
             }
         }
-        requestPartition(partition.copy(sort = partition.sort), Partition.FIRST_PAGE)
+        requestPartition(partition, Partition.FIRST_PAGE)
     }
 
     fun handleAction(video: Movie.Video) {
@@ -955,50 +989,6 @@ class HomeViewModel : ViewModel(), TmdbPosterCache {
             }
         }
         targets.forEach { p -> requestPartition(p, Partition.FIRST_PAGE) }
-    }
-
-    private inner class PartitionLoader(val sourceKey: String?, val sort: MovieSort.SortData) {
-        private val svm = SourceViewModel()
-        @Volatile
-        private var pending: ((LoaderResult) -> Unit)? = null
-
-        @Volatile
-        var busy: Boolean = false
-            private set
-
-        @Volatile
-        var released: Boolean = false
-            private set
-
-        private val observeScope = CoroutineScope(
-            SupervisorJob(viewModelScope.coroutineContext[Job]) + Dispatchers.Main.immediate
-        )
-
-        init {
-            observeScope.launch {
-                svm.listResult.flow.collect { abs ->
-                    val current = pending
-                    pending = null
-                    busy = false
-                    current?.invoke(LoaderResult(stale = false, absXml = abs))
-                }
-            }
-        }
-
-        fun request(page: Int, onDone: (LoaderResult) -> Unit) {
-            pending?.invoke(LoaderResult(stale = true, absXml = null))
-            pending = onDone
-            busy = true
-            svm.getList(sourceKey, sort, page)
-        }
-
-        fun release() {
-            released = true
-            pending?.invoke(LoaderResult(stale = true, absXml = null))
-            pending = null
-            busy = false
-            observeScope.cancel()
-        }
     }
 }
 

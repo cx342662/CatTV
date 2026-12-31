@@ -17,6 +17,18 @@ public final class LanPair {
     private static final String PREFIX = "cattv://sync/v1/";
     private static final int LIMIT = 8 * 1024 * 1024;
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final String BIND = "cattv://sync/v2/";
+    private boolean binding;
+    private LanPair remembered;
+    public boolean binding(){return binding;}
+    public LanPair remember(){binding=true;return this;}
+    public LanPair remembered(){return remembered;}
+    public int port(){return port;}
+    public LanPair at(InetAddress ip,int endpoint) throws IOException{
+        if(!(ip instanceof Inet4Address)||!ip.isSiteLocalAddress()||endpoint<1024||endpoint>65535)throw new IOException();
+        return new LanPair(ip,endpoint,secret);
+    }
+    String service(){return "CatTV-"+source("https://"+hex(secret)).substring(8,24);}
     private final InetAddress host;
     private final int port;
     private final byte[] secret;
@@ -56,12 +68,14 @@ public final class LanPair {
     }
 
     public String qr() {
-        return PREFIX + address() + "/" + port + "/" + hex(secret);
+        return (binding ? BIND : PREFIX) + address() + "/" + port + "/" + hex(secret);
     }
 
     public String address() { return host.getHostAddress(); }
 
     public static LanPair parse(String code) throws IOException {
+        boolean bind=code!=null&&code.startsWith(BIND);
+        if(bind)code=PREFIX+code.substring(BIND.length());
         if (code == null || code.length() > 128 || !code.startsWith(PREFIX)) throw new IOException();
         String[] parts = code.substring(PREFIX.length()).split("/", -1);
         if (parts.length != 3 || !parts[1].matches("[1-9][0-9]{0,4}") || !parts[2].matches("[0-9a-f]{64}"))
@@ -80,7 +94,7 @@ public final class LanPair {
         byte[] key = new byte[32];
         for (int i = 0; i < key.length; i++)
             key[i] = (byte) Integer.parseInt(parts[2].substring(2 * i, 2 * i + 2), 16);
-        return new LanPair(address, port, key);
+        LanPair pair=new LanPair(address, port, key);pair.binding=bind;return pair;
     }
 
     public interface Library {
@@ -126,7 +140,14 @@ public final class LanPair {
 
     private static JSONArray outgoing(Library local, Set<String> scope) throws Exception {
         JSONArray exact = scope.isEmpty() ? new JSONArray() : filter(local.exportRows(), scope);
-        return new JSONArray().put(exact).put(RemoteWatch.clean(local.watchRows()));
+        JSONArray out = new JSONArray().put(exact).put(RemoteWatch.clean(local.watchRows()));
+        if(local instanceof LanMirror)out.put(((LanMirror)local).prepare(scope,exact));
+        return out;
+    }
+
+    private static int accept(Library local, JSONArray data, JSONArray rows, JSONArray watch)throws Exception {
+        if(local instanceof LanMirror)return ((LanMirror)local).apply(rows,watch,data.getJSONObject(2));
+        return local.merge(rows,watch);
     }
 
     private final class Channel {
@@ -153,7 +174,7 @@ public final class LanPair {
         Cipher cipher(int mode, int step, byte[] iv) throws Exception {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(mode, new SecretKeySpec(secret, "AES"), new GCMParameterSpec(128, iv));
-            cipher.updateAAD(PREFIX.getBytes(StandardCharsets.US_ASCII));
+            cipher.updateAAD((binding?BIND:PREFIX).getBytes(StandardCharsets.US_ASCII));
             cipher.updateAAD(serverNonce);
             cipher.updateAAD(phoneNonce);
             cipher.updateAAD(new byte[] {(byte) step});
@@ -184,7 +205,7 @@ public final class LanPair {
     }
 
     public Result connect(Socket socket, Library local) throws Exception {
-        socket.connect(new InetSocketAddress(host, port), 5000);
+        if(!socket.isConnected())socket.connect(new InetSocketAddress(host, port), 5000);
         Channel channel = new Channel(socket, true);
         Set<String> scope = new HashSet<>(local.sources());
         channel.send(1, new JSONArray(scope));
@@ -192,9 +213,15 @@ public final class LanPair {
         channel.send(3, outgoing(local, scope));
         JSONArray data = channel.read(4);
         JSONArray watch = RemoteWatch.clean(data.getJSONArray(1));
-        int count = local.merge(filter(data.getJSONArray(0), scope), watch);
+        int count = accept(local,data,filter(data.getJSONArray(0), scope), watch);
         channel.send(5, new JSONArray().put(count));
-        return new Result(scope.size(), count, channel.read(6).getInt(0), watch.length());
+        JSONArray ack=channel.read(6);
+        if(binding){
+            LanPair next=parse(ack.getString(1));
+            if(next.binding||!next.host.equals(host))throw new IOException();
+            remembered=next;
+        }
+        return new Result(scope.size(), count, ack.getInt(0), watch.length());
     }
 
     public Result serve(Socket socket, Library local, Runnable authenticated) throws Exception {
@@ -210,8 +237,12 @@ public final class LanPair {
         JSONArray watch = RemoteWatch.clean(data.getJSONArray(1));
         channel.send(4, outgoing(local, scope));
         int other = channel.read(5).getInt(0);
-        int count = local.merge(rows, watch);
-        channel.send(6, new JSONArray().put(count));
+        int count = accept(local,data,rows,watch);
+        JSONArray ack=new JSONArray().put(count);
+        LanPair next=binding?new LanPair(host,port,random(32)):null;
+        if(next!=null)ack.put(next.qr());
+        channel.send(6,ack);
+        remembered=next;
         return new Result(scope.size(), count, other, watch.length());
     }
 }

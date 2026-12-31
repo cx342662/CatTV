@@ -14,14 +14,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,7 +30,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -63,7 +59,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -84,7 +79,6 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.viewinterop.AndroidView
 import com.github.avbox.osc.R
-import com.github.avbox.osc.bean.LiveChannelGroup
 import com.github.avbox.osc.player.core.PlayState
 import com.github.avbox.osc.ui.components.AVBoxAlertDialog
 import com.github.avbox.osc.ui.components.AVBoxBottomSheet
@@ -97,7 +91,6 @@ import com.github.avbox.osc.ui.components.SettingsCardPosition
 import com.github.avbox.osc.ui.components.SettingsGroup
 import com.github.avbox.osc.ui.components.SettingsOptionRow
 import com.github.avbox.osc.ui.components.SettingsSwitchRow
-import com.github.avbox.osc.ui.theme.cardContainer
 import java.util.ArrayList
 import java.util.Date
 import kotlin.math.max
@@ -657,130 +650,6 @@ private fun ChannelInfoSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-    }
-}
-
-@Composable
-private fun ChannelListSection(
-    channelList: LiveChannelListUi,
-    onToggleGroup: (Int) -> Unit,
-    onSelectChannel: (Int, Int) -> Unit,
-    modifier: Modifier,
-) {
-    val listState = rememberLazyListState()
-    LaunchedEffect(channelList.scrollRequestId) {
-        var target = -1
-        for (i in channelList.rows.indices) {
-            val row = channelList.rows[i]
-            if (row.channel != null &&
-                row.group?.groupIndex == channelList.playingGroupIndex &&
-                row.channel.channelIndex == channelList.playingChannelIndex
-            ) {
-                target = i
-                break
-            }
-        }
-        if (target > 0) listState.animateScrollToItem(max(0, target - 2))
-    }
-    val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = navBarInset + 24.dp),
-    ) {
-        itemsIndexed(channelList.rows, key = { _, row -> row.key }) { _, row ->
-            val channel = row.channel
-            if (channel == null) {
-                val group = row.group ?: return@itemsIndexed
-                GroupHeaderRow(
-                    group = group,
-                    expanded = channelList.expandedGroups.contains(group.groupIndex),
-                    locked = channelList.lockedGroups.contains(group.groupIndex),
-                    onToggle = { onToggleGroup(group.groupIndex) },
-                )
-            } else {
-                val group = row.group
-                ChannelRow(
-                    row = row,
-                    selected = group != null &&
-                        group.groupIndex == channelList.playingGroupIndex &&
-                        channel.channelIndex == channelList.playingChannelIndex,
-                    onSelect = { onSelectChannel(group?.groupIndex ?: 0, row.channelPos) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GroupHeaderRow(
-    group: LiveChannelGroup,
-    expanded: Boolean,
-    locked: Boolean,
-    onToggle: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = group.groupName ?: "",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        if (locked) {
-            Icon(
-                imageVector = Icons.Filled.Lock,
-                contentDescription = stringResource(R.string.live_need_password),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-        }
-        Icon(
-            imageVector = Icons.Filled.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .size(20.dp)
-                .rotate(if (expanded) 90f else 0f),
-        )
-    }
-}
-
-@Composable
-private fun ChannelRow(
-    row: LiveListRow,
-    selected: Boolean,
-    onSelect: () -> Unit,
-) {
-    val channel = row.channel ?: return
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (selected) MaterialTheme.colorScheme.cardContainer else Color.Transparent)
-            .clickable(onClick = onSelect)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = channel.channelNum.toString(),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(36.dp),
-        )
-        Text(
-            text = channel.channelName ?: "",
-            fontSize = 15.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 

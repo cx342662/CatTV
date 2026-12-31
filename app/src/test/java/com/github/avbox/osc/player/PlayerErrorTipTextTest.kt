@@ -2,6 +2,7 @@ package com.github.avbox.osc.player
 
 import android.content.res.Configuration
 import com.github.avbox.osc.R
+import com.github.avbox.osc.player.core.RetryPolicy.Transport
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,6 +69,28 @@ class PlayerErrorTipTextTest {
             "咕嚕：Parse Failed",
             format(R.string.player_site_failed, "zh-TW", "咕嚕", "Parse Failed"),
         )
+    }
+
+    @Test fun terminalStatusExplainsTheHttpResponse() {
+        assertEquals("片源跳转失败，请刷新播放地址（HTTP 302）", format(httpFailureHint(302), "zh-CN", 302))
+        for (locale in listOf("zh-CN", "zh-HK", "zh-TW", "en")) {
+            for (status in listOf(302, 401, 403, 404, 410, 416, 429, 503, 418)) {
+                org.junit.Assert.assertTrue(format(httpFailureHint(status), locale, status).contains("HTTP $status"))
+            }
+        }
+    }
+
+    @Test fun safeHintsDistinguishNetworkDecodeAndOutputFailures() {
+        val code = "ERROR_CODE_DECODING_FAILED"
+        assertEquals(R.string.playback_dns, playbackFailureHint(null, 0, Transport.DNS))
+        assertEquals(R.string.playback_timeout, playbackFailureHint(null, 0, Transport.TIMEOUT))
+        assertEquals(R.string.playback_audio_decode, playbackFailureHint(code, ExoPlayer.ERROR_TRACK_AUDIO, Transport.OTHER))
+        assertEquals(R.string.playback_video_decode, playbackFailureHint(code, ExoPlayer.ERROR_TRACK_VIDEO, Transport.OTHER))
+        assertEquals(R.string.playback_audio_output, playbackFailureHint("ERROR_CODE_AUDIO_TRACK_WRITE_FAILED", 1, Transport.OTHER))
+        assertEquals(0, playbackFailureHint("untrusted input", 0, Transport.OTHER))
+        val previous = PlaybackAttemptState(lastFailureHint = R.string.playback_timeout, lastHttpStatus = 404)
+        assertEquals(0, previous.beginNewPlay().lastFailureHint)
+        assertEquals(0, previous.beginSession().lastFailureHint)
     }
 
     private fun format(resId: Int, languageTag: String, vararg args: Any): String {

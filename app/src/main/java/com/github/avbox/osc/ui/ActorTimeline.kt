@@ -24,6 +24,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.asImage
+import coil3.toBitmap
+import com.github.avbox.osc.sync.LanArt
 import com.github.avbox.osc.api.TmdbPoster
 import com.github.avbox.osc.bean.*
 import com.github.avbox.osc.ui.page.jumpToSourcePicker
@@ -112,7 +117,7 @@ internal fun ActorTimeline(member: TmdbCastMember, onDismiss: () -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Box(Modifier.size(64.dp).clip(CircleShape).background(Color.DarkGray), contentAlignment = Alignment.Center) {
                                     Text(work.title.take(1))
-                                    if (work.poster.isNotBlank()) AsyncImage(TmdbImages.imageUrl(work.poster,false), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                    if (work.poster.isNotBlank()) AsyncImage(sharedPoster(work.poster), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                 }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(work.title, style = MaterialTheme.typography.titleMedium)
@@ -141,6 +146,19 @@ private fun ActorChoices(options: List<String>, selected: String, choose: (Strin
 }
 
 @Composable
+private fun sharedPoster(path: String): Any {
+    val url = TmdbImages.imageUrl(path, false)
+    if (!com.github.avbox.osc.sync.LanAuto.linked()) return url
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return androidx.compose.runtime.remember(context, url) {
+        ImageRequest.Builder(context).data(url).allowHardware(false).apply {
+            LanArt.preview(path)?.let { placeholder(it.asImage()) }
+            listener(onSuccess = { _, result -> LanArt.offer(path, result.image.toBitmap()) })
+        }.build()
+    }
+}
+
+@Composable
 private fun CreditWall(paths: List<String>) {
     val motion = rememberInfiniteTransition(label = "演员海报墙")
     val offset by motion.animateFloat(0f, 1f, infiniteRepeatable(tween(23000, easing = LinearEasing), RepeatMode.Reverse), label = "海报移动")
@@ -151,7 +169,7 @@ private fun CreditWall(paths: List<String>) {
         Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = -10f; translationY = -offset * 68.dp.toPx() }) {
             for (col in 0 until columns + 2) for (row in 0 until rows) {
                 val path = paths[(col + row * columns) % paths.size]
-                AsyncImage(TmdbImages.imageUrl(path, false), null,
+                AsyncImage(sharedPoster(path), null,
                     Modifier.offset(step * (col - 1), step * (1.5f * row - .85f + .32f * (col % 2)))
                         .size(step, step * 1.5f).padding(5.dp).clip(RoundedCornerShape(13.dp)), contentScale = ContentScale.Crop)
             }

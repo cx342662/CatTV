@@ -29,6 +29,62 @@ internal object DanmuMatches {
     private fun base(value: String) = queryTitle(value).replace(season, "").filterNot { it.isWhitespace() }
     private fun yearOf(value: String) = year.find(value)?.groupValues?.get(1)?.toIntOrNull()
 
+    private val editions = Regex("""\s+(\d{2}|\d{4}|[\p{IsHan}]{2,4})版$""")
+    private val otherCuts = Regex("""解说|花絮|预告|手语|助听|粤语|国语|普通话|配音|原声|字幕|剪辑|精简|精华|纪念|修复|加长|海外|特别|剧场|动画|真人|电影|重制|导演""")
+
+    private fun canonical(value: String): String = when (val key = base(value)) {
+        "后宫甄嬛传", "后宫·甄嬛传" -> "甄嬛传"
+        else -> key
+    }
+
+    internal class SeriesFilter(title: String, episode: String, yearHint: Int) {
+        private val target = canonical(title)
+        val wantedSeason = seasonOf(episode) ?: seasonOf(title) ?: 1
+        val year = yearOf(title) ?: yearHint.takeIf { it in 1900..2099 }
+
+        fun accepts(name: String): Boolean {
+            val show = seriesTitle(name)
+            val actualYear = yearOf(show)
+            if (year != null && actualYear != null && year != actualYear) return false
+            if (seasonOf(show)?.let { it != wantedSeason } == true || target.isEmpty()) return false
+            if (canonical(show).equals(target, true)) return true
+            if (year == null || actualYear != year) return false
+            val clean = queryTitle(show)
+            val edition = editions.find(clean) ?: return false
+            val qualifier = edition.groupValues[1]
+            if (qualifier.first().isDigit()) {
+                if (!year.toString().endsWith(qualifier)) return false
+            } else if (otherCuts.containsMatchIn(qualifier)) return false
+            return canonical(clean.take(edition.range.first)).equals(target, true)
+        }
+    }
+
+    fun compatibleResponse(body: String, filter: SeriesFilter): JSONObject? {
+        val root = JSONObject(body)
+        val key = listOf("animes", "anime", "data").firstOrNull { root.optJSONArray(it) != null }
+        val rows = key?.let { root.optJSONArray(it) }
+        if (rows == null) {
+            val name = showName(root)
+            return root.takeIf { name.isBlank() || filter.accepts(name) }
+        }
+        val compatible = mutableListOf<JSONObject>()
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            val name = showName(row)
+            if (name.isBlank() || filter.accepts(name) && (seasonOf(name) ?: 1) == filter.wantedSeason) compatible.add(row)
+        }
+        if (compatible.isEmpty()) return null
+        val ordered = compatible.sortedByDescending {
+            filter.year != null && yearOf(seriesTitle(showName(it))) == filter.year
+        }
+        return root.put(key, org.json.JSONArray(ordered))
+    }
+
+    private fun showName(row: JSONObject): String {
+        val show = row.optJSONObject("bangumi") ?: row
+        return show.optString("animeTitle").ifBlank { row.optString("animeTitle") }
+    }
+
     private fun seasonOf(value: String): Int? {
         val tag = season.find(value) ?: return DanmuEpisodeNumber.season(value)
         return tag.groupValues[2].toIntOrNull()
@@ -62,22 +118,18 @@ internal object DanmuMatches {
         val root = JSONObject(body)
         val shows = root.optJSONArray("animes") ?: root.optJSONArray("anime") ?: root.optJSONArray("data")
         val wanted = number(episode)
-        val target = base(title)
-        if (target.isEmpty()) return emptyList()
-        val wantedSeason = seasonOf(episode) ?: seasonOf(title) ?: 1
-        val taggedYear = yearOf(title)
-        val preferredYear = taggedYear ?: yearHint.takeIf { it in 1900..2099 }
+        val filter = SeriesFilter(title, episode, yearHint)
+        val wantedSeason = filter.wantedSeason
+        val preferredYear = filter.year
         val chosen = mutableListOf<Match>()
         val exact = mutableListOf<Match>()
         val matches = mutableListOf<Match>()
         for (i in 0 until (shows?.length() ?: 1)) {
             val row = (if (shows == null) root else shows.optJSONObject(i)) ?: continue
             val show = row.optJSONObject("bangumi") ?: row
-            val name = show.optString("animeTitle").ifBlank { row.optString("animeTitle") }
-            val showTitle = seriesTitle(name)
-            if (name.isNotBlank() && !base(showTitle).equals(target, true)) continue
-            val showYear = yearOf(showTitle)
-            if (taggedYear != null && showYear != null && taggedYear != showYear) continue
+            val name = showName(row)
+            if (name.isNotBlank() && !filter.accepts(name)) continue
+            val showYear = yearOf(seriesTitle(name))
             val showSeason = seasonOf(name)
             if (showSeason != null && showSeason != wantedSeason) continue
             val rows = show.optJSONArray("episodes") ?: continue

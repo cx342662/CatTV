@@ -47,6 +47,14 @@ internal class TvPairViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun settingsDraft() = TvSync.settingsDraft()
+    fun useSite(data: String) = data == com.github.avbox.osc.sync.LanSettings.latest() && TvSync.useSite(data)
+
+    fun unbind() {
+        com.github.avbox.osc.sync.LanAuto.forget()
+        mutable.value = State(mutable.value.records)
+    }
+
     fun clearRecords() {
         if (mutable.value.busy) return
         RemoteWatch.clear(getApplication())

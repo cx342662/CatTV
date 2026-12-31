@@ -6,7 +6,6 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.api.DanmakuApi
 import com.github.avbox.osc.player.danmu.DanmuLoadController
 import com.github.avbox.osc.player.state.DanmuSearchSheetState
-import com.github.avbox.osc.util.AppLog
 import com.github.avbox.osc.util.DanmuSettingsState
 import master.flame.danmaku.ui.widget.DanmakuView
 import kotlinx.coroutines.CoroutineScope
@@ -175,7 +174,7 @@ internal class PlayContainerOverlays(private val host: PlayContainer) {
                 if (host.scheduler.autoRetry()) return@launch
                 host.scheduler.stopMusicSessionForFailedPlayback()
                 if (!host.isAttached()) return@launch
-                val text = terminalErrorText(err, playbackError)
+                val text = host.scheduler.terminalErrorText(err, playbackError)
                 setTip(text, false, true)
                 if (finish) {
                     Toast.makeText(host.context, text, Toast.LENGTH_SHORT).show()
@@ -188,36 +187,12 @@ internal class PlayContainerOverlays(private val host: PlayContainer) {
                 host.scheduler.cancelPlayTimeout()
                 host.scheduler.stopMusicSessionForFailedPlayback()
                 if (!host.isAttached()) return@launch
-                val text = terminalErrorText(err, playbackError)
+                val text = host.scheduler.terminalErrorText(err, playbackError)
                 setTip(text, false, true)
                 if (finish) {
                     Toast.makeText(host.context, text, Toast.LENGTH_SHORT).show()
                 }
             }
         }
-    }
-
-    private fun terminalErrorText(err: String, playbackError: Boolean): String {
-        val httpStatus = if (playbackError) host.scheduler.errorHttpStatusForTip() else 0
-        val text = when {
-            host.scheduler.isSourceStub() -> host.context.getString(R.string.player_source_invalid)
-            host.scheduler.isIsoBandwidthStopped() -> host.context.getString(R.string.player_iso_bandwidth_low)
-            playbackError && host.scheduler.incompatibleDolbyVision() -> host.context.getString(R.string.player_dolby_color_unsupported)
-            host.scheduler.isLastErrorExceedsDecodeCapability() -> host.context.getString(
-                if (host.scheduler.isLastErrorTenBitFormat()) R.string.player_decode_10bit_tip
-                else R.string.player_decode_exceeds_capability,
-            )
-            httpStatus > 0 -> host.context.getString(R.string.player_error_play_http, httpStatus)
-            playbackError && host.scheduler.missingRecoveryVideo() -> host.context.getString(R.string.player_video_recovery_failed)
-            else -> err
-        }
-        AppLog.i(
-            "echo-player tip: $text | stub=" + host.scheduler.isSourceStub() +
-                " bandwidth=" + host.scheduler.isIsoBandwidthStopped() +
-                " exceeds=" + host.scheduler.isLastErrorExceedsDecodeCapability() +
-                " tenBit=" + host.scheduler.isLastErrorTenBitFormat() +
-                " http=" + httpStatus,
-        )
-        return text
     }
 }

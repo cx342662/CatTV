@@ -15,4 +15,19 @@
     <string name="tv_sync_failed">同步未完成。请确认两台设备在同一局域网，重新打开电视端二维码再试。</string>
     <string name="tv_sync_invalid">请扫描 CatTV 电视端的有效同步码。</string>
     <string name="tv_sync_permission">同步需要本地网络权限，请在系统设置中允许后再试。</string>
+    <string name="lan_linked">已绑定电视 · 自动同步</string>
+    <string name="lan_linked_hint">同一局域网内两端打开时同步，点此管理</string>
+    <string name="lan_unlink">解除绑定</string>
+    <string name="lan_unlink_hint">停止自动同步，保留两端已有的记录。</string>
+    <string name="lan_confirm">绑定电视 %1$s 并替换原绑定？两端打开时自动同步观看记录、播放进度、收藏及取消收藏、海报和头像预览。</string>
+    <string name="lan_send">分享接口和首选站点</string>
+    <string name="lan_receive">查看电视分享</string>
+    <string name="lan_invalid">仅支持不含账号和参数的 HTTPS 接口及普通站点标识</string>
+    <string name="lan_empty">暂无分享，请在电视发送后等待同步</string>
+    <string name="lan_note">分享前请确认地址中没有私人凭据。</string>
+    <string name="lan_copy">复制地址</string>
+    <string name="lan_pending">将在 5 分钟内随下次同步发送</string>
+    <string name="lan_applied">已更新首选站点</string>
+    <string name="lan_missing">当前接口没有匹配的可用站点</string>
+    <string name="lan_apply">使用首个可用站点</string>
 </resources>

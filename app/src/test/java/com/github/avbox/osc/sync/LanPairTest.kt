@@ -23,20 +23,95 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class LanPairTest {
-    private class Side(val source: String, val title: String) : LanPair.Library {
+    private class Side(val source: String, val title: String) : LanMirror.Store {
+        var starred = true
+        var created = 100L
+        override fun allFavoriteKeys() = if (starred) setOf(LanMirror.key(LanPair.source(source), "local", "123")) else emptySet()
+        override fun removeFavorite(original: JSONObject) { if (original.getLong("updatedAt")==created) starred=false }
         var exact = -1
         var incoming = JSONArray()
         override fun sources() = setOf(LanPair.source(source))
         override fun exportRows(): JSONArray {
+            if (!starred) return JSONArray()
             val p = JSONObject().put("url", LanPair.source(source)).put("site", "local").put("vodId", "123")
                 .put("name", title).put("pic", "")
-            return JSONArray().put(PortableBackup.row("favorites", p, 100L, "device"))
+            return JSONArray().put(PortableBackup.row("favorites", p, created, "device"))
         }
         override fun watchRows() = JSONArray().put(RemoteWatch.Item(title, "第3集", 105000, 1800000, 100, false).json())
         override fun merge(rows: JSONArray, watch: JSONArray): Int {
             incoming = watch
             exact = rows.length()
             return exact
+        }
+    }
+
+    @Test fun sharingIsExplicitAndRejectsCredentials() {
+        assertEquals("", LanSettings.outgoing())
+        assertEquals("", LanSettings.draft("https://example.org/source?token=private", arrayOf("A")))
+        assertEquals("", LanSettings.draft("https://user@example.org/list", arrayOf("A")))
+        val draft = LanSettings.draft("https://example.org/list", arrayOf("A","B"))
+        LanSettings.accept("",draft)
+        assertEquals("https://example.org/list",LanSettings.url(LanSettings.latest()))
+        assertEquals(listOf("A","B"),LanSettings.keys(LanSettings.latest()).toList())
+        LanSettings.clear()
+        assertEquals("",LanSettings.latest())
+    }
+
+    @Test fun unpairClearsTheStoredCredential() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        val app = activity.get().application
+        val file = File(app.noBackupFilesDir, "cattv-pair-v2")
+        LanAuto.install(activity.get(),false) { Side("https://example.org","A") }
+        val pair = LanPair.parse("cattv://sync/v1/192.168.0.5/34000/" + "a".repeat(64))
+        LanAuto.save(pair)
+        assertTrue(LanAuto.linked())
+        assertEquals(pair.service(), LanPair.parse(file.readText()).service())
+        LanAuto.forget()
+        assertFalse(LanAuto.linked())
+        assertFalse(file.exists())
+        activity.pause().stop().destroy()
+    }
+
+    @Test fun bindAndReconnect() {
+        val app = RuntimeEnvironment.getApplication()
+        val ip = InetAddress.getByName("192.168.1.14")
+        val subnet = android.net.LinkAddress::class.java.getConstructor(InetAddress::class.java, Int::class.javaPrimitiveType).newInstance(ip,24)
+        assertTrue(LanAuto.local(subnet,InetAddress.getByName("192.168.1.73")))
+        assertFalse(LanAuto.local(subnet,InetAddress.getByName("192.168.2.73")))
+        val a = Side("https://example.org/one","Phone")
+        val b = Side("https://example.org/one","TV")
+        ServerSocket(0,1,InetAddress.getByName("127.0.0.1")).use { server ->
+            val tv = LanPair.create(server).at(ip,server.localPort).remember()
+            val phone = LanPair.parse(tv.qr())
+            assertTrue(phone.binding())
+            fun round(host:LanPair, client:LanPair, left:LanPair.Library, right:LanPair.Library) {
+                val job = FutureTask { server.accept().use { host.serve(it,right) {} } }
+                Thread(job).start()
+                Socket(server.inetAddress,server.localPort).use { client.connect(it,left) }
+                assertEquals(1,job.get(5,TimeUnit.SECONDS).shared)
+            }
+            round(tv,phone,a,b)
+            val saved = LanPair.parse(phone.remembered().qr())
+            assertEquals(saved.service(),tv.remembered().service())
+            assertNotEquals(tv.service(),saved.service())
+            assertFalse(saved.binding())
+            fun auto() = round(tv.remembered(),saved,LanMirror(app,"a",a){true},LanMirror(app,"b",b){true})
+            auto()
+            a.starred=false
+            auto()
+            assertFalse(b.starred)
+            assertEquals(0,a.exact)
+            a.starred=true
+            b.starred=true
+            auto()
+            b.starred=false
+            a.created=110L
+            auto()
+            assertTrue(a.starred)
+            assertEquals(1,b.exact)
+            LanMirror.clear(app,"a")
+            LanMirror.clear(app,"b")
+            assertTrue(runCatching { round(tv.remembered(),phone,a,b) }.isFailure)
         }
     }
 
