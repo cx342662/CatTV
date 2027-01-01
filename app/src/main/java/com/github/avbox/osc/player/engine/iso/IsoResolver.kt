@@ -113,8 +113,7 @@ internal class IsoResolver(
                 throw IsoFormatException("unknown length")
             }
             if (isRangeUnsupported(headers)) {
-                IsoSessionSignal.markStub(total)
-                throw IsoFormatException("range unsupported")
+                throw IsoFormatException("range unsupported").apply { initCause(DiscRangeException()) }
             }
             val size = minOf(total, PROBE_SIZE.toLong()).toInt()
             val bytes = ByteArray(size)
@@ -193,7 +192,7 @@ internal class DataSourceRangeReader(
             readOnce(start, length)
         } catch (e: IOException) {
             logAuthFailure(e, logger)
-            if (e is HttpDataSource.InvalidResponseCodeException) throw e
+            if (e is HttpDataSource.InvalidResponseCodeException || e.isDiscRangeFailure()) throw e
             readOnce(start, length)
         }
     }
@@ -262,7 +261,7 @@ internal object IsoVolumeCache {
             running.get()
         } catch (e: ExecutionException) {
             throw (e.cause as? IsoFormatException)
-                ?: IsoFormatException("volume parse failed: ${e.cause?.message}")
+                ?: IsoFormatException("volume parse failed: ${e.cause?.message}").apply { initCause(e.cause) }
         } finally {
             inFlight.remove(key, running)
         }

@@ -11,6 +11,18 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
 class PlayHeadersTest {
+    @Test fun scriptBooleansAndHeaderPairs() {
+        val result = normalizeScriptFlags(JSONObject().put("parse", false).put("jx"," True ")
+            .put("url"," https://example.org/file?sig=a%2Bb ")
+            .put("headers","""[["ua","mobile"],["Referer","https://example.org/"],["X-Bad","a\r\nb"],["x",{}]]"""))
+        assertEquals(0,result.getInt("parse"))
+        assertEquals(1,result.getInt("jx"))
+        assertEquals("https://example.org/file?sig=a%2Bb",result.getString("url"))
+        assertEquals(mapOf("User-Agent" to "mobile","Referer" to "https://example.org/"),
+            SourceHelper.extractPlayHeaders(result))
+        assertEquals(false,normalizeScriptFlags(JSONObject()).has("parse"))
+    }
+
     @Test fun shorthandFieldsAreUsedButOtherMetadataIsNotSent() {
         val response = JSONObject().put("ua", " Player ")
             .put("referrer", "https://video.example/")

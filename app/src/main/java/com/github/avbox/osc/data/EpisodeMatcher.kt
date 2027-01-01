@@ -96,13 +96,14 @@ object EpisodeMatcher {
         vod: VodInfo,
         current: VodInfo.VodSeries?,
         tried: Set<String>,
+        scores: Map<String,Int> = emptyMap(),
     ): Pair<String, Int>? {
         val lines = vod.seriesMap ?: return null
         val flags = lineFlagsInDisplayOrder(vod)
         val start = lineFlagIndex(flags, vod.playFlag) + 1
         val multiple = (lines[vod.playFlag]?.size ?: 0) > 1
-        for (offset in flags.indices) {
-            val flag = flags[(start + offset) % flags.size]
+        val ordered = flags.indices.map { flags[(start + it) % flags.size] }
+        for (flag in ordered.sortedByDescending { scores[it] ?: 0 }) {
             if (flag == vod.playFlag || flag in tried) continue
             val targets = lines[flag] ?: continue
             val index = retryEpisodeIndex(current, targets, vod.playIndex, multiple)

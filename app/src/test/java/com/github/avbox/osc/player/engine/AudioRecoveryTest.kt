@@ -15,6 +15,16 @@ class AudioRecoveryTest {
     private val ac3 = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AC3).build()
     private val audio = AudioRecovery()
 
+    @Test fun onlyClearMultichannelWithConfirmedFallbackBypassesOverLimitDecoder() {
+        val six = ac3.buildUpon().setChannelCount(6).build()
+        assertTrue(audio.preferExtension(six, C.FORMAT_EXCEEDS_CAPABILITIES) { true })
+        assertFalse(audio.preferExtension(six, C.FORMAT_HANDLED) { error("unnecessary probe") })
+        assertFalse(audio.preferExtension(six, C.FORMAT_EXCEEDS_CAPABILITIES) { false })
+        assertFalse(audio.preferExtension(six.buildUpon().setChannelCount(2).build(), C.FORMAT_EXCEEDS_CAPABILITIES) { true })
+        assertFalse(audio.preferExtension(six.buildUpon().setCryptoType(C.CRYPTO_TYPE_FRAMEWORK).build(),
+            C.FORMAT_EXCEEDS_CAPABILITIES) { true })
+    }
+
     @Test fun decodeFailureReroutesOnlyCompatibleAudioAndResetsOnNextEpisode() {
         assertEquals(AudioRecovery.Step.FFMPEG, audio.next(ac3, false, false, "platform") { true })
         assertTrue(audio.routeToExtension(ac3) { true })

@@ -24,7 +24,7 @@ internal class EpisodeSelection private constructor(
         resolve: (String) -> String?,
     ): String? {
         if (first.isNullOrBlank() || !current()) return first
-        val result = JSONObject(first)
+        val result = normalizeScriptFlags(JSONObject(first))
         if (result.optString("url").trim() != request || result.optString("parse") != "0" ||
             result.optString("jx", "0") != "0" || result.optString("playUrl").isNotBlank() ||
             result.optString("msg").isNotBlank() || result.optString("message").isNotBlank() ||

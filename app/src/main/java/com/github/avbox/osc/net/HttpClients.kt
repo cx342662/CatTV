@@ -78,21 +78,7 @@ object HttpClients {
         val base = defaultClient
         val builder = if (base != null) base.newBuilder() else OkHttpClient.Builder()
 
-        builder.eventListenerFactory {
-            object : okhttp3.EventListener() {
-                private var start = -1L
-                override fun connectStart(call: okhttp3.Call, inetSocketAddress: java.net.InetSocketAddress, proxy: java.net.Proxy) {
-                    start = android.os.SystemClock.elapsedRealtime()
-                }
-
-                override fun connectionAcquired(call: okhttp3.Call, connection: okhttp3.Connection) {
-                    if (start < 0) return
-                    val elapsed = android.os.SystemClock.elapsedRealtime() - start
-                    AppLog.i("echo-http connectMs=$elapsed protocol=${connection.protocol()}")
-                    start = -1L
-                }
-            }
-        }
+        builder.playbackTransport()
         builder.connectTimeout(10, TimeUnit.SECONDS)
         builder.readTimeout(18, TimeUnit.SECONDS)
         builder.retryOnConnectionFailure(true)

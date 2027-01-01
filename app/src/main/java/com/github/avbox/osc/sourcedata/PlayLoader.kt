@@ -23,6 +23,19 @@ import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+// Some PY/JS bridges serialize flags as booleans rather than 0/1.
+internal fun normalizeScriptFlags(result: JSONObject): JSONObject {
+    for (key in listOf("parse", "jx")) {
+        when (result.optString(key, "").trim().lowercase()) {
+            "true", "1" -> result.put(key, 1)
+            "false", "0" -> result.put(key, 0)
+        }
+    }
+    val raw = result.opt("url") as? String
+    if (raw != null) result.put("url", raw.trim())
+    return result
+}
+
 internal fun normalizePythonPlayback(result: JSONObject, requestId: String): JSONObject {
     if (result.optString("parse", "1") != "0" || result.optString("jx", "0") == "1" ||
         result.optString("playUrl").isNotBlank()
@@ -190,7 +203,7 @@ class PlayLoader(
                 return@execute
             }
             try {
-                val response = JSONObject(json)
+                val response = normalizeScriptFlags(JSONObject(json))
                 if (sourceBean.isPythonSpider()) normalizePythonPlayback(response, requestUrl)
                 val result = requireNotNull(normalizePlayerResult(response)) { "player result missing" }
                 result.put("key", url)
@@ -282,7 +295,7 @@ class PlayLoader(
             AppLog.i(json)
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val parsed = requireNotNull(normalizePlayerResult(JSONObject(json))) { "player result missing" }
+                    val parsed = requireNotNull(normalizePlayerResult(normalizeScriptFlags(JSONObject(json)))) { "player result missing" }
                     parsed.put("key", url)
                     PushUrlParser.mergePushHeaders(parsed, pushUrl)
                     mergeSiteHeaders(parsed, sourceBean)

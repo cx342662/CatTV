@@ -105,6 +105,7 @@ class PlaybackProgressSampler(private val host: Host) {
         val position = view.currentPosition
         if (duration <= 0 || position <= 0) return
         WatchProgressStore.save(controller.progressOwner(), controller.progressKey(), position, duration)
+        controller.routeAttempt.finish(true)
         PlaybackProgress.onProgress(controller.vod(), position.toInt(), duration.toInt())
         AppLog.i("echo-progress sample: pos=" + position + " dur=" + duration + " key=" + controller.progressKey())
     }

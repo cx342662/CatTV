@@ -12,6 +12,19 @@ internal class ParserHealth(private val clock: () -> Long = { System.nanoTime() 
         val until: Long = 0,
         val probing: Boolean = false,
     )
+    internal fun fallbackDelay(key: Int, constrained: Boolean): Long {
+        val record = get(key)
+        val normal = record.latency.coerceIn(300L,800L)
+        // Stagger existing contenders, without adding endpoints or workers.
+        return when {
+            constrained -> normal
+            record.failures >= 2 -> 120L
+            record.failures == 1 -> 200L
+            record.lastSuccess == null -> 320L
+            else -> normal
+        }
+    }
+
     private val records = object : LinkedHashMap<Int, Record>(128, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Record>) = size > 256
     }

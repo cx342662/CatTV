@@ -5,6 +5,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EpisodeMatcherTest {
+    @Test fun lineScoreNeverRevivesATriedLineOrChangesAnEpisode() {
+        val item = vod(listOf("a","b","c"),"a","b","c").copy(playFlag="a",playIndex=0)
+        val current = series("第1集")
+        val ranking = mapOf("c" to 100,"a" to 500)
+        assertEquals("c" to 0, EpisodeMatcher.nextRetryLine(item,current,emptySet(),ranking))
+        assertEquals("b" to 0, EpisodeMatcher.nextRetryLine(item,current,setOf("c"),ranking))
+        assertEquals(null, EpisodeMatcher.nextRetryLine(item,current,setOf("b","c"),ranking))
+    }
+
 
     private fun series(name: String): VodInfo.VodSeries = VodInfo.VodSeries(name, "http://example/$name")
 

@@ -6,6 +6,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IsoRangeGuardTest {
+    @org.junit.Test
+    fun rangeFailureSurvivesLoaderWrapping() {
+        val wrapped = java.io.IOException(IsoFormatException("parse").apply { initCause(DiscRangeException()) })
+        org.junit.Assert.assertTrue(wrapped.isDiscRangeFailure())
+        org.junit.Assert.assertFalse(java.net.SocketTimeoutException().isDiscRangeFailure())
+    }
+
     @Test fun preventsLinearSkippingOfMultiGigabyteResponses() {
         val request = "bytes=40000000000-40000004095"
         assertFalse(IsoRangeGuard.accepts(request, 200, null))

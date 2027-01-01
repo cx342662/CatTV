@@ -16,9 +16,14 @@ internal data class Bulletin(
     val id: String, val title: String, val body: String, val start: Long, val end: Long,
     val popup: Boolean, val priority: Int, val image: String?, val effect: String,
     val icon: String, val color: String, val seconds: Int,
-    val effectPush: Long = 0L
+    val effectPush: Long = 0L, val noticePush: Long = 0L
 ) {
     val revision get() = org.json.JSONArray(listOf(id, start, title, body, effect, image)).toString()
+    val pushKey = when {
+        noticePush > 0 -> "$id:notice:$noticePush"
+        effectPush > 0 -> "$id:effect:$effectPush"
+        else -> revision
+    }
     fun live(now: Long) = now in start until end
 }
 
@@ -37,9 +42,9 @@ internal fun decodeBulletins(raw: String, build: Int): List<Bulletin> {
         Bulletin(id, title.take(120), o.optString("body").take(4000), start, end,
             o.optBoolean("popup"), o.optInt("priority", 0),
             o.optString("image").takeIf { it.startsWith("https://") },
-            o.optString("effect"), o.optString("icon", "📢").take(12),
+            o.optString("effect"), o.optString("icon", "馃摙").take(12),
             o.optString("color"), o.optInt("seconds", 6).coerceIn(3, 60),
-            o.optLong("effectPush", 0L))
+            o.optLong("effectPush", 0L), o.optLong("noticePush", 0L))
     }.distinctBy { it.id }.sortedByDescending { it.priority }
 }
 
@@ -68,15 +73,23 @@ internal class EventViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private var muted by mutableLongStateOf(prefs.getLong("muteUntil", 0))
     private var hidden by mutableStateOf(prefs.getStringSet("hiddenNotices", emptySet()).orEmpty().toSet())
+    private var dismissed by mutableStateOf(prefs.getStringSet("dismissedPushes", emptySet()).orEmpty().toSet())
+    var centerOpen by mutableStateOf(false)
+        private set
+    fun showCenter(open: Boolean) { centerOpen = open }
+    fun dismiss(item: Bulletin) {
+        dismissed = dismissed.intersect(entries.map { it.pushKey }.toSet()) + item.pushKey
+        prefs.edit().putStringSet("dismissedPushes", dismissed).apply()
+    }
     private var seen by mutableStateOf(prefs.getStringSet("seen", emptySet()).orEmpty().toSet())
     val archive get() = entries.filter { it.start <= now }
     val live get() = entries.filter { it.live(now) }
-    internal fun visibleNotices(items: List<Bulletin>) = if (!banner) emptyList() else items.filter { now >= muted || it.revision !in hidden }
+    internal fun visibleNotices(items: List<Bulletin>) = if (!banner) emptyList() else items.filter { it.pushKey !in dismissed && (it.noticePush > 0L || now >= muted || it.revision !in hidden) }
     val visible get() = visibleNotices(live)
     val display get() = banner && (now >= muted || visible.isNotEmpty())
-    val offer get() = visible.firstOrNull { it.popup && it.id !in seen }
+    val offer get() = visible.firstOrNull { it.popup && it.pushKey !in seen && (it.noticePush > 0L || it.id !in seen) }
     fun read(item: Bulletin) {
-        seen = (seen.intersect(entries.map { it.id }.toSet()) + item.id)
+        seen = (seen.intersect(entries.map { it.pushKey }.toSet()) + item.pushKey)
         prefs.edit().putStringSet("seen", seen).apply()
     }
     fun options(show: Boolean, effects: Boolean, today: Boolean = false, keepMute: Boolean = false, item: Bulletin? = null) {

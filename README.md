@@ -101,3 +101,7 @@ CatTV 在 AVBox 的开源代码基础上进行品牌调整、适配和后续优�
   <img src="images/5.jpg" alt="首页"/>
   <br/><sub>宽屏首页</sub>
 </p>
+
+## 播放兼容性
+
+修改播放、解析或自动换线时，请参照[线路回归检查](PLAYBACK-REGRESSION.md)，核对实际出画线路。

@@ -40,6 +40,7 @@ class OkHttpDataSource private constructor(
 
     class Factory(private val callFactory: Call.Factory) : HttpDataSource.BaseFactory() {
 
+        internal var startupSamples: java.util.concurrent.atomic.AtomicInteger? = null
         private var userAgent: String? = null
         private var transferListener: TransferListener? = null
         private var cacheControl: CacheControl? = null
@@ -59,6 +60,7 @@ class OkHttpDataSource private constructor(
             defaultRequestProperties: HttpDataSource.RequestProperties,
         ): HttpDataSource {
             val dataSource = OkHttpDataSource(callFactory, userAgent, cacheControl, defaultRequestProperties, contentTypePredicate)
+            dataSource.startupSamples = startupSamples
             transferListener?.let { dataSource.addTransferListener(it) }
             return dataSource
         }
@@ -72,6 +74,13 @@ class OkHttpDataSource private constructor(
     private var opened = false
     private var bytesToRead = 0L
     private var bytesRead = 0L
+    private var startupSamples: java.util.concurrent.atomic.AtomicInteger? = null
+    private var trace: com.github.avbox.osc.net.StartupTrace? = null
+    private fun reportTrace(read: Boolean) {
+        val sample = trace ?: return
+        trace = null
+        com.github.avbox.osc.player.PlaybackReport.network(sample, read)
+    }
     private var awaitingFirstByte = -1L
 
     fun setContentTypePredicate(contentTypePredicate: Predicate<String>?) {
@@ -103,7 +112,14 @@ class OkHttpDataSource private constructor(
         bytesToRead = 0
         transferInitializing(dataSpec)
 
-        val request = makeRequest(dataSpec)
+        val original = makeRequest(dataSpec)
+        val path = original.url.encodedPath
+        val initial = dataSpec.position == 0L && !path.endsWith(".ts", true) && !path.endsWith(".m4s", true)
+        val samples = startupSamples
+        val sample = if (initial && samples != null && samples.get() < 2 && samples.getAndIncrement() < 2)
+            com.github.avbox.osc.net.StartupTrace() else null
+        trace = sample
+        val request = if (sample == null) original else original.newBuilder().tag(sample.javaClass, sample).build()
         val openMs = android.os.SystemClock.elapsedRealtime()
         val response: Response
         val responseBody: okhttp3.ResponseBody
@@ -111,12 +127,12 @@ class OkHttpDataSource private constructor(
         try {
             response = executeCall(call)
             this.response = response
-            val path = request.url.encodedPath
-            awaitingFirstByte = if (dataSpec.position == 0L && !path.endsWith(".ts", true) &&
-                !path.endsWith(".m4s", true)) openMs else -1L
+            awaitingFirstByte = if (initial) openMs else -1L
+            sample?.headers(response.code, response.receivedResponseAtMillis - response.sentRequestAtMillis, response.priorResponse != null)
             responseBody = response.body
             responseByteStream = responseBody.byteStream()
         } catch (e: IOException) {
+            reportTrace(false)
             throw HttpDataSource.HttpDataSourceException.createForIOException(
                 e,
                 dataSpec,
@@ -130,6 +146,7 @@ class OkHttpDataSource private constructor(
             com.github.avbox.osc.util.AppLog.i("echo-http: status=$responseCode headersMs=$headersMs redirected=${response.priorResponse != null}")
         }
         if (!response.isSuccessful) {
+            reportTrace(false)
             if (responseCode == 416) {
                 val documentSize = HttpUtil.getDocumentSize(response.headers["Content-Range"])
                 if (dataSpec.position == documentSize) {
@@ -166,8 +183,9 @@ class OkHttpDataSource private constructor(
         val invalid = try {
             if (suspicious && dataSpec.position == 0L && request.method == "GET") {
                 val source = responseBody.source()
-                if (mediaType?.type == "image" && hasTransportPackets(source)) {
-                    contentType = MimeTypes.VIDEO_MP2T
+                val detected = if (mediaType?.type == "image") imageLabeledVideo(source) else null
+                if (detected != null) {
+                    contentType = detected
                     this.response = response.newBuilder().header("Content-Type", contentType).build()
                     false
                 } else if (source.request(1L)) {
@@ -219,6 +237,7 @@ class OkHttpDataSource private constructor(
     }
 
     override fun close() {
+        reportTrace(false)
         if (opened) {
             opened = false
             transferEnded()
@@ -349,11 +368,42 @@ class OkHttpDataSource private constructor(
         if (awaitingFirstByte >= 0 && read > 0) {
             val latency = android.os.SystemClock.elapsedRealtime() - awaitingFirstByte
             com.github.avbox.osc.util.AppLog.i("echo-http firstReadMs=$latency")
+            reportTrace(true)
             awaitingFirstByte = -1L
         }
         bytesRead += read
         bytesTransferred(read)
         return read
+    }
+
+    // Inspect buffered bytes without consuming the extractor's input or issuing another request.
+    private fun imageLabeledVideo(source: BufferedSource): String? {
+        if (hasTransportPackets(source)) return MimeTypes.VIDEO_MP2T
+        if (!source.request(16)) return null
+        if (source.buffer[0] == '#'.code.toByte() || source.buffer[0] == 0xef.toByte()) {
+            source.request(64)
+            val prefix = source.buffer.snapshot(minOf(64L, source.buffer.size).toInt()).utf8()
+            if (Regex("""^\uFEFF?#EXTM3U[ \t]*\r?\n(?:[ \t]*\r?\n)*#EXT(?:-X-[A-Z]|INF:)""").containsMatchIn(prefix)) {
+                return MimeTypes.APPLICATION_M3U8
+            }
+            return null
+        }
+        val header = source.buffer.clone()
+        val size = header.readInt()
+        if (size !in 16..4096 || size % 4 != 0 || header.readUtf8(4) != "ftyp") return null
+        // Exclude still-image containers such as HEIF and AVIF, which also use ftyp.
+        when (header.readUtf8(4)) {
+            "isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1" -> Unit
+            else -> return null
+        }
+        if (!source.request(size + 8L)) return null
+        val next = source.buffer.clone().apply { skip(size.toLong()) }
+        val length = next.readInt().toLong() and 0xffffffffL
+        if (length in 2L..7L) return null
+        return when (next.readUtf8(4)) {
+            "moov", "mdat", "free", "skip", "wide", "sidx", "moof" -> MimeTypes.VIDEO_MP4
+            else -> null
+        }
     }
 
     private fun hasTransportPackets(source: BufferedSource): Boolean {

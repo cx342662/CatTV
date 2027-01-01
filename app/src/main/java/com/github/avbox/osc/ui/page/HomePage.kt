@@ -58,6 +58,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -81,7 +82,9 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
@@ -368,7 +371,10 @@ internal fun HomePage(
     LaunchedEffect(scroll) { hidden.value = false }
     val topSlide = androidx.compose.animation.core.animateFloatAsState(
         if (hidden.value) 1f else 0f, androidx.compose.animation.core.tween(190), label = "homeControls")
+    val capsuleDensity = androidx.compose.ui.platform.LocalDensity.current
+    var capsuleWidth by remember { mutableStateOf(172.dp) }
     AppTopBarScaffold(
+        topBarVerticalInset = if (hasHero) 8.dp else 0.dp,
         modifier = (if (ordinary) background.base(Modifier) else Modifier).nestedScroll(scroll).dramaEntrySwipe { vm.showDrama(true) },
         topMotion = Modifier.graphicsLayer { translationY = -size.height * topSlide.value },
         collapseEnabled = false,
@@ -399,6 +405,7 @@ internal fun HomePage(
                                 (maxWidth - HomeTopBarControlSpacing).coerceAtLeast(0.dp),
                             ),
                         )
+                        .onSizeChanged { capsuleWidth = with(capsuleDensity) { it.width.toDp() } }
                         .then(if (musicHome) Modifier else Modifier.glassTopBarSurface(ContinuousCapsule, MaterialTheme.colorScheme.cardContainer))
                         .heightIn(min = (40.dp * com.github.avbox.osc.ui.theme.ControlSizeState.scale(0)))
                         .clickable {
@@ -578,24 +585,38 @@ internal fun HomePage(
                     when {
                         !showHero -> Spacer(Modifier.height(topPad + 12.dp))
                         heroPager != null -> {
-                            ProvideTmdbPosterLookup(vm) {
-                                HeroSpotlight(
-                                    session = heroSession,
-                                    pagerState = heroPager,
-                                    videos = heroVideos,
-                                    sitePosterOnly = panelHome,
-                                    backdropColor = backdropContainer,
-                                    onBackdropSeed = { argb -> backdropSeed = argb },
-                                    onPosterPic = { pic, site -> backdropPic = pic; sitePic = site },
-                                    onCardClick = { video -> handleCardClick(vm, video, context) },
-                                    fadeToBackdrop = heroBackdropEnabled && !wideHome,
-                                    scrollOffset = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0 },
-                                    loadDoubanRating = vm::heroDoubanRating,
-                                    loadRatings = vm::heroRatings,
-                                    loadLogo = vm::heroLogo,
-                                    loadArtwork = { vm.heroArtwork(it, tablet) },
-                                    cachedOverview = vm::heroOverview,
-                                )
+                            Box {
+                                ProvideTmdbPosterLookup(vm) {
+                                    HeroSpotlight(
+                                        session = heroSession,
+                                        pagerState = heroPager,
+                                        videos = heroVideos,
+                                        sitePosterOnly = panelHome,
+                                        backdropColor = backdropContainer,
+                                        onBackdropSeed = { argb -> backdropSeed = argb },
+                                        onPosterPic = { pic, site -> backdropPic = pic; sitePic = site },
+                                        onCardClick = { video -> handleCardClick(vm, video, context) },
+                                        fadeToBackdrop = heroBackdropEnabled && !wideHome,
+                                        scrollOffset = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else 0 },
+                                        loadDoubanRating = vm::heroDoubanRating,
+                                        loadRatings = vm::heroRatings,
+                                        loadLogo = vm::heroLogo,
+                                        loadArtwork = { vm.heroArtwork(it, tablet) },
+                                        cachedOverview = vm::heroOverview,
+                                    )
+                                }
+                                // Keep the site selector and borderless notice readable across rotating artwork.
+                                val shade = if (foreground.luminance() > .5f) Color.Black else Color.White
+                                Spacer(Modifier.fillMaxWidth().height(topPad + 88.dp).background(
+                                    Brush.verticalGradient(
+                                        0f to shade.copy(alpha = .48f),
+                                        .5f to shade.copy(alpha = .42f),
+                                        1f to shade.copy(alpha = 0f),
+                                    )
+                                ))
+                                Box(Modifier.padding(start = navStart + 16.dp, top = (topPad - 20.dp).coerceAtLeast(0.dp))) {
+                                    BulletinStrip(capsuleWidth)
+                                }
                             }
                         }
                         rec.state == HomeViewModel.PartitionState.Loading ||
@@ -627,7 +648,7 @@ internal fun HomePage(
                             Spacer(modifier = Modifier.height(topPad + 8.dp))
                         }
                     }
-                    if (!hasHero) BulletinStrip()
+                    if (!hasHero) Box(Modifier.padding(start = navStart + 16.dp)) { BulletinStrip() }
                 }
                 fun androidx.compose.foundation.lazy.LazyListScope.shortcuts() {
                 if (historyVisible) item(key = "recent_history") {

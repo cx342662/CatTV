@@ -48,6 +48,7 @@ import com.github.avbox.osc.player.effect.ReplayableCacheVideoRenderer
 import com.github.avbox.osc.player.engine.iso.IsoPlaylistState
 import com.github.avbox.osc.player.engine.iso.IsoSeekAction
 import com.github.avbox.osc.player.engine.iso.IsoSessionSignal
+import com.github.avbox.osc.player.engine.iso.isDiscRangeFailure
 import com.github.avbox.osc.player.engine.iso.isoSeekAction
 import com.github.avbox.osc.player.core.KernelPlayback
 import com.github.avbox.osc.util.AppLog
@@ -128,6 +129,7 @@ class PlayerEngine(
 
     @Volatile
     private var isoSourceBuilt = false
+    private var pendingDiscPosition: Long? = null
 
     private var tunnelingEnabled = false
 
@@ -417,11 +419,16 @@ class PlayerEngine(
             scheduleFirstFrameCheck()
         }
 
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) applyPendingDiscPosition()
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED && retryEmptyRtsp()) return
             AppLog.i("echo-player-buffer-state: state=$playbackState bufferedMs=${internalPlayer?.totalBufferedDuration} positionMs=${internalPlayer?.currentPosition}")
             scheduleFirstFrameCheck()
             if (playbackState == Player.STATE_READY) {
+                applyPendingDiscPosition()
                 trackSelection.markSubtitleSelectionClosed()
             }
             playbackStateListener?.invoke(playbackState)
@@ -474,6 +481,7 @@ class PlayerEngine(
     }
     var lastTransport = RetryPolicy.Transport.OTHER
         private set
+    private var decoderInitMs = -1L
     private var prepareClockMs = -1L
     private var prepareCpuMs = 0L
     var firstFrameMs = -1L
@@ -483,7 +491,7 @@ class PlayerEngine(
     private val analyticsListener = object : AnalyticsListener {
 
         override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
-            streamBudget.bitrate = format.bitrate
+            streamBudget.videoFormat(format.bitrate, format.width, format.height)
             val profileLevel = androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getCodecProfileAndLevel(format)
             AppLog.i("echo-player-video-format: mime=${format.sampleMimeType} codecs=${format.codecs} profile=${profileLevel?.first} level=${profileLevel?.second} size=${format.width}x${format.height} fps=${format.frameRate} bitrate=${format.bitrate} color=${format.colorInfo} reuse=${decoderReuseEvaluation?.result}")
         }
@@ -499,6 +507,9 @@ class PlayerEngine(
                 val cpu = android.os.Process.getElapsedCpuTime() - prepareCpuMs
                 val total = if (playRequestClockMs in 0..prepareClockMs) renderTimeMs - playRequestClockMs else -1L
                 clickToFrameMs = if (total >= 0 && clickedAtMs in 0..playRequestClockMs) renderTimeMs - clickedAtMs else -1L
+                val currentVideo = internalPlayer?.videoFormat
+                com.github.avbox.osc.player.PlaybackReport.frame(firstFrameMs, clickToFrameMs,
+                    currentVideo?.width ?: 0, currentVideo?.height ?: 0, total, decoderInitMs)
                 AppLog.i("echo-prepare-first-frame: elapsedMs=$firstFrameMs requestToFrameMs=$total clickToFrameMs=$clickToFrameMs processCpuToCallbackMs=$cpu")
                 playRequestClockMs = -1L
                 clickedAtMs = -1L
@@ -510,6 +521,7 @@ class PlayerEngine(
 
         override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
             firstFrameWatchdog.resetWindow()
+            decoderInitMs = initializationDurationMs
             AppLog.i("echo-player-video-decoder: name=$decoderName initializationMs=$initializationDurationMs")
         }
 
@@ -535,6 +547,7 @@ class PlayerEngine(
 
         override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, playbackState: Int) {
             if (playbackState == Player.STATE_READY) {
+                streamBudget.ready()
                 playbackStarted = true
             } else if (playbackState == Player.STATE_BUFFERING && playbackStarted) {
                 rebufferCountTotal++
@@ -584,7 +597,9 @@ class PlayerEngine(
         val manager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val memory = android.app.ActivityManager.MemoryInfo().also { manager?.getMemoryInfo(it) }
         val profile = AdaptiveBufferProfile.forDevice(manager?.memoryClass ?: 256,
-            manager?.isLowRamDevice == true || memory.lowMemory || com.github.avbox.osc.util.PlaybackPressure.constrained())
+            manager?.isLowRamDevice == true || memory.lowMemory ||
+                AdaptiveBufferProfile.tightMemory(memory.availMem, memory.threshold) ||
+                com.github.avbox.osc.util.PlaybackPressure.constrained())
         val loadControl = DefaultLoadControl.Builder().apply {
             // High bitrate remux streams can exhaust the heap before the time target.
             setTargetBufferBytes(profile.bytes)
@@ -639,6 +654,7 @@ class PlayerEngine(
         restoreVideoLimit()
         uhdRecovery.reset()
         liveSource = isLive
+        decoderInitMs = -1L
         mediaSources.beginTransfer()
         streamBudget.reset(path, isLive)
         AppLog.i("echo-setDataSource: live=$isLive")
@@ -654,7 +670,8 @@ class PlayerEngine(
         currentHeaders = copyHeaders(headers)
         if (isoSession) IsoPlaylistState.reset()
         selectedIsoPlaylist = null
-        isoSession = MediaSources.isoHeaders(currentHeaders) || MediaSources.isIsoUri(playPath)
+        isoSession = MediaSources.isoHeaders(currentHeaders) || MediaSources.isIsoUri(playPath) ||
+            MediaSources.inferFormatContentType(currentHeaders) == MediaSources.TYPE_ISO
         isoSourceBuilt = false
         if (!isoSession && SourcePolicy.isLocalProxyUrl(playPath)) SlowOpenSignal.arm() else SlowOpenSignal.disarm()
         resetSessionFlags()
@@ -696,6 +713,7 @@ class PlayerEngine(
     }
 
     private fun resetSessionFlags() {
+        pendingDiscPosition = null
         endDecoderRefresh()
         decoderRefreshTried = false
         videoRenderers.filterIsInstance<ReplayableCacheVideoRenderer>().forEach { it.retryAfterDecoder = null }
@@ -778,6 +796,7 @@ class PlayerEngine(
                 return false
             }
             mediaSource = built
+            pendingDiscPosition = seekMs.takeIf { it > 0L }
             isoSourceBuilt = true
             AppLog.i("echo-iso-prepare-rap:$seekMs")
             source = built
@@ -817,7 +836,23 @@ class PlayerEngine(
         internalPlayer?.stop()
     }
 
+    // A disc without a usable CLPI can mount from zero even for a nonzero resume.
+    // Wait for the concatenated timeline. Never apply the offset twice after a RAP start.
+    private fun applyPendingDiscPosition() {
+        val position = pendingDiscPosition ?: return
+        val exo = internalPlayer ?: return
+        if (!isoSession || !isoSourceBuilt || !IsoPlaylistState.seekable()) return
+        if (IsoPlaylistState.baseOffsetMs() > 0L) {
+            pendingDiscPosition = null
+            return
+        }
+        val target = IsoPlaylistState.mountedWindow(position, exo.currentTimeline.windowCount) ?: return
+        pendingDiscPosition = null
+        exo.seekTo(target.first, target.second)
+    }
+
     fun seekTo(positionMs: Long) {
+        pendingDiscPosition = null
         (mediaSource as? RtspStartupSource)?.cancelRetry()
         stallGuard.reset()
         bufferedStall.reset()
@@ -839,13 +874,12 @@ class PlayerEngine(
             }
             IsoSeekAction.BLOCK -> AppLog.i("echo-iso-seek-blocked:$positionMs")
             IsoSeekAction.REBUILD -> {
-                // A mounted chapter already has a Media3 window, even on discs without CLPI.
-                if (activeIsoDisc()?.current?.chaptersMs?.binarySearch(positionMs)?.let { it >= 0 } == true) {
-                    val target = IsoPlaylistState.windowAt(positionMs)
-                    if (target != null && target.first < exo.currentTimeline.windowCount) {
-                        exo.seekTo(target.first, target.second)
-                        return
-                    }
+                // Cross-window jumps do not require CLPI when the target is already mounted.
+                val target = IsoPlaylistState.mountedWindow(positionMs, exo.currentTimeline.windowCount)
+                if (target != null && target.first != exo.currentMediaItemIndex) {
+                    AppLog.i("echo-iso-seek-inperiod:$positionMs:window=${target.first}:local=${target.second}")
+                    exo.seekTo(target.first, target.second)
+                    return
                 }
                 val start = IsoPlaylistState.windowStartMs(exo.currentMediaItemIndex)
                 val duration = IsoPlaylistState.windowDurationMs(exo.currentMediaItemIndex)
@@ -886,6 +920,7 @@ class PlayerEngine(
         mediaSource = source
         isoSourceBuilt = true
         speedPlaybackParameters?.let { exo.setPlaybackParameters(it) }
+        pendingDiscPosition = positionMs.takeIf { it > 0L }
         exo.setMediaSource(source, 0L)
         startPositionApplied = true
         exo.prepare()
@@ -895,6 +930,7 @@ class PlayerEngine(
     }
 
     fun reset() {
+        pendingDiscPosition = null
         (mediaSource as? RtspStartupSource)?.cancelRetry()
         firstFrameHandler?.removeCallbacks(firstFrameCheck)
         internalPlayer?.let {
@@ -1519,13 +1555,14 @@ class PlayerEngine(
             if (firstFrameMs < 0) lastSeekBeforePicture ?: startPositionMs else currentPosition.coerceAtLeast(0)
         } else null
         lastErrorFormatIdValue = failedFormat?.id
-        lastErrorCodeNameValue = codeName
+        lastErrorCodeNameValue = if (isoSession && error.isDiscRangeFailure()) "ISO_RANGE_UNSUPPORTED" else codeName
         lastErrorHttpStatusValue = RetryPolicy.httpStatusForTip(error, SourcePolicy.isLocalProxyUrl(currentPlayPath))
         lastErrorExceedsDecodeCapabilityValue = exceedsDecodeCapability(codeName, error.message)
         lastErrorTenBitValue = isTenBitFormat(failedFormat?.colorInfo)
         AppLog.e("echo-Exo player error: code=$codeName decoder=$videoDecoderName mime=${failedFormat?.sampleMimeType}")
         lastTransport = RetryPolicy.transport(lastErrorHttpStatusValue, error)
         AppLog.i("echo-exo-player-error: code=$codeName transport=$lastTransport status=$lastErrorHttpStatusValue cause=${error.cause?.javaClass?.simpleName}")
+        if (retryAsDisc(error)) return
         if (retryAsBdav(error)) {
             return
         }
@@ -1535,6 +1572,19 @@ class PlayerEngine(
         for (listener in ArrayList(errorListeners)) {
             listener.onPlayerError(error, lastErrorKindValue)
         }
+    }
+
+    private fun retryAsDisc(error: PlaybackException): Boolean {
+        if (isoSession || liveSource || retriedAsHls || firstFrameMs >= 0 ||
+            error.errorCode != PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) return false
+        val failure = error.cause as? androidx.media3.exoplayer.source.UnrecognizedInputFormatException
+        if (!mediaSources.detectedIso && !MediaSources.isoResponseHint(failure?.uri?.path, null)) return false
+        // Replay the original request with its headers. Never reuse a signed redirect URL.
+        isoSession = true
+        SlowOpenSignal.disarm()
+        IsoSessionSignal.markEscalated()
+        AppLog.i("echo-iso-prepare-rap:response hint")
+        return prepare()
     }
 
     private fun retryAsBdav(error: PlaybackException): Boolean {
@@ -1562,7 +1612,7 @@ class PlayerEngine(
     private fun retryAsHls(error: PlaybackException): Boolean {
         val exo = internalPlayer ?: return false
         val path = currentPlayPath ?: return false
-        if (retriedAsHls || !isParsingError(error)) {
+        if ((isoSession && !retriedAsBdav) || retriedAsHls || !isParsingError(error)) {
             return false
         }
         retriedAsHls = true

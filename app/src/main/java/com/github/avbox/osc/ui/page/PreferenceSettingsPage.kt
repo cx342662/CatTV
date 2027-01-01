@@ -169,6 +169,7 @@ internal fun PreferenceControls(section: Int) {
                 SettingsCard(SettingsCardPosition.FIRST) {
                     SettingsSwitchRow(
                         title = stringResource(R.string.settings_auto_switch_line),
+                        subtitle = "优先使用近期稳定、响应快的线路，保留手动选线和续播记录",
                         leadingIconRes = R.drawable.ic_pref_auto_switch_line,
                         checked = playbackConfig.autoSwitchLine,
                         onCheckedChange = { PlaybackSettingsState.autoSwitchLine = it },

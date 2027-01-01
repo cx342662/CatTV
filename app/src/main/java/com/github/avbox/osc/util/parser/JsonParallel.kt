@@ -36,7 +36,7 @@ object JsonParallel {
 
         fun webDelay(targets: Map<String, String>): Long {
             val best = health.ranked(targets.values.toList(), ::key).firstOrNull() ?: return 0
-            return health.get(key(best)).latency.coerceIn(300L, 800L)
+            return health.fallbackDelay(key(best), com.github.avbox.osc.util.PlaybackPressure.constrained())
         }
 
         fun parse(targets: Map<String, String>, url: String): JSONObject? {

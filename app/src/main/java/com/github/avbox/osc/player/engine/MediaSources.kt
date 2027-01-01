@@ -45,9 +45,13 @@ class MediaSources(
     private val appContext: Context = context.applicationContext
     private var transfer: NetworkSpeed? = null
 
+    private var startupSamples: java.util.concurrent.atomic.AtomicInteger? = null
     internal fun beginTransfer() {
+        startupSamples = java.util.concurrent.atomic.AtomicInteger()
         transfer = NetworkSpeed()
     }
+
+    internal val detectedIso: Boolean get() = transfer?.isoResponse == true
 
     internal fun bytesPerSecond(): Long = transfer?.bytesPerSecond() ?: 0L
 
@@ -171,6 +175,7 @@ class MediaSources(
             }
         }
         val httpFactory = OkHttpDataSource.Factory(client ?: HttpClients.itvClient() ?: FallbackClient.INSTANCE)
+        httpFactory.startupSamples = startupSamples
         httpFactory.setUserAgent(userAgent)
         httpFactory.setDefaultRequestProperties(requestHeaders)
         return measured(DefaultDataSource.Factory(appContext, httpFactory))
@@ -331,6 +336,10 @@ class MediaSources(
             val subtype = value.substringAfterLast('/')
             return subtype == "iso" || subtype == "x-iso" || subtype.contains("iso9660")
         }
+
+        internal fun isoResponseHint(finalPath: String?, mime: String?): Boolean =
+            finalPath?.endsWith(".iso", ignoreCase = true) == true ||
+                isIsoFormat(mime?.substringBefore(';'))
 
         @JvmStatic
         fun isoHeaders(headers: Map<String, String>?): Boolean =

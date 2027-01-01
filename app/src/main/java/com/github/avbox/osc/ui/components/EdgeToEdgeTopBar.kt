@@ -65,6 +65,7 @@ fun AppTopBarScaffold(
     floatingBottomInset: Dp = 0.dp,
     floatingActions: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null,
     topMotion: Modifier = Modifier,
+    topBarVerticalInset: Dp = 0.dp,
     content: @Composable androidx.compose.foundation.layout.BoxScope.(topPadding: androidx.compose.ui.unit.Dp, bottomPadding: androidx.compose.ui.unit.Dp) -> Unit,
 ) {
     val scrollBehavior = if (collapseEnabled) {
@@ -94,7 +95,8 @@ fun AppTopBarScaffold(
                 TopAppBar(
                     modifier = topMotion
                         .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
-                        .padding(start = topBarStartInset),
+                        .padding(start = topBarStartInset, top = topBarVerticalInset, bottom = topBarVerticalInset),
+                    expandedHeight = TopAppBarDefaults.TopAppBarExpandedHeight - topBarVerticalInset * 2,
                     windowInsets = WindowInsets(0, 0, 0, 0),
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,

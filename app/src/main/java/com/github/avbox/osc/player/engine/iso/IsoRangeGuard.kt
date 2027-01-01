@@ -4,6 +4,8 @@ import java.io.IOException
 import okhttp3.Interceptor
 import okhttp3.Response
 
+internal class DiscRangeException : IOException("Disc server did not honor byte range")
+
 // OkHttpDataSource normally handles a server ignoring Range by skipping from the
 // beginning. On a disc that could consume tens of gigabytes just to read a UDF block.
 internal object IsoRangeGuard : Interceptor {
@@ -26,8 +28,11 @@ internal object IsoRangeGuard : Interceptor {
         val response = chain.proceed(request)
         if (!accepts(request.header("Range"), response.code, response.header("Content-Range"))) {
             response.close()
-            throw IOException("Disc server did not honor byte range")
+            throw DiscRangeException()
         }
         return response
     }
 }
+
+internal fun Throwable.isDiscRangeFailure(): Boolean =
+    generateSequence(this) { it.cause }.take(10).any { it is DiscRangeException }

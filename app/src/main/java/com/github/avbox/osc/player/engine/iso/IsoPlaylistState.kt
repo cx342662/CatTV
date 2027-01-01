@@ -96,6 +96,9 @@ object IsoPlaylistState {
         return null
     }
 
+    internal fun mountedWindow(positionMs: Long, count: Int): Pair<Int, Long>? =
+        windowAt(positionMs)?.takeIf { it.first < count }
+
     fun windowStartMs(index: Int): Long? {
         val durations = windowDurations
         if (index < 0 || index >= durations.size) return null

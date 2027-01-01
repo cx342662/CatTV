@@ -162,6 +162,7 @@ class PlaybackEngine(context: Context) : PlaybackHostApi, VideoCodecObserver {
         }
         if (liveMode) return
         if (playState == PlayState.PLAYING) {
+            if (!liveMode && controller.webPlayUrl() != null) controller.routeAttempt.playing()
             controller.ensureAudioOnlyRender()
             controller.onPlayerStateForPreload(playState)
         }

@@ -147,6 +147,44 @@ class PlaybackDataSourceTest {
         }
     }
 
+    @Test fun imageLabeledHlsNeedsAnActualPlaylistAndPreservesBytes() {
+        for (header in listOf("#EXTM3U\n#EXT-X-VERSION:3", "\uFEFF#EXTM3U\r\n#EXT-X-STREAM-INF:BANDWIDTH=480000")) {
+            val data = "$header\nnext.m3u8\n".toByteArray()
+            val source = open("image/webp", data)
+            try {
+                assertEquals(listOf("application/x-mpegURL"), source.responseHeaders["Content-Type"])
+                val copy = ByteArray(data.size)
+                assertEquals(data.size, source.read(copy, 0, copy.size))
+                assertArrayEquals(data, copy)
+            } finally {
+                source.close()
+            }
+        }
+        assertEquals(2, requests.size)
+        for (bad in listOf("#EXTM3U", "#EXTM3UX\n#EXT-X-VERSION:3", "<html>#EXTM3U\n#EXT-X-VERSION:3")) {
+            assertThrows(HttpDataSource.InvalidContentTypeException::class.java) { open("image/jpeg", bad) }
+        }
+    }
+
+    @Test fun jpegLabeledMp4PreservesHeaderAndDoesNotProbeAgain() {
+        val data = java.nio.ByteBuffer.allocate(40).putInt(32).put("ftypisom".toByteArray())
+            .putInt(512).put("isomiso2avc1mp41".toByteArray()).putInt(8).put("free".toByteArray()).array()
+        val source = open("image/jpeg", data, 206)
+        try {
+            assertEquals(listOf("video/mp4"), source.responseHeaders["Content-Type"])
+            val buffer = ByteArray(data.size)
+            assertEquals(data.size, source.read(buffer, 0, data.size))
+            assertArrayEquals(data, buffer)
+            assertEquals(1, requests.size)
+        } finally {
+            source.close()
+        }
+        for (bad in listOf(data.copyOf(32), data.clone().apply { this[8] = 97 },
+                data.clone().apply { this[36] = 0 }, byteArrayOf(-1, -40, -1, -32))) {
+            assertThrows(HttpDataSource.InvalidContentTypeException::class.java) { open("image/jpeg", bad) }
+        }
+    }
+
     @Test fun rejectsRealImagesAndFalseSyncPatterns() {
         val samples = listOf(
             byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 13, 10, 26, 10),

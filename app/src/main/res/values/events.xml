@@ -1,6 +1,9 @@
 <resources>
     <string name="event_center">公告中心</string>
-    <string name="event_mute">今日不再提醒</string>
+    <string name="event_mute">不再显示</string>
+    <string name="event_ok">知道了</string>
+    <string name="event_switch_hint">特效与公告开关在</string>
+    <string name="event_heading">CatTV · 公告</string>
     <string name="event_bar">首页公告</string>
     <string name="event_fx">节日特效</string>
     <string name="event_fx_hint">关闭后，下次推送特效时自动开启。</string>

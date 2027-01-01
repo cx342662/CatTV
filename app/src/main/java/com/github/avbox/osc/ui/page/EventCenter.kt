@@ -6,8 +6,17 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import com.kyant.capsule.ContinuousCapsule
-import com.github.avbox.osc.ui.components.glassTopBarSurface
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import com.github.avbox.osc.ui.HomeCanvas
+import com.github.avbox.osc.ui.components.HomeBackdrop
+import kotlinx.coroutines.launch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -25,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Size
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -41,147 +49,189 @@ internal fun EventHost(content: @Composable () -> Unit) {
         model.tick(force = true)
         onPauseOrDispose { }
     }
-    CompositionLocalProvider(LocalEvents provides model, content = content)
+    CompositionLocalProvider(LocalEvents provides model) {
+        content()
+        if (model.centerOpen) BulletinSettings(model)
+    }
 }
 
 @Composable
-internal fun BulletinStrip() {
+internal fun BulletinStrip(capsuleWidth: androidx.compose.ui.unit.Dp = 172.dp) {
     val model = LocalEvents.current ?: return
     val items = model.visible
     if (items.isEmpty()) return
     var index by remember(items) { mutableIntStateOf(0) }
-    val current = items[index]
+    var active by remember(items) { mutableIntStateOf(0) }
+    val current = items[active]
     var detail by remember { mutableStateOf<Bulletin?>(null) }
-    val glass = com.github.avbox.osc.ui.theme.LiquidGlassState.config
-    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-        Row(
-            Modifier.widthIn(max = 272.dp)
-                .glassTopBarSurface(
-                    ContinuousCapsule, Color(0x55212a3a), pressEffect = false,
-                    surfaceTint = Color(0xff202536).copy(alpha = (.26f * glass.containerAlphaScale).coerceIn(.12f, .46f)),
-                    forceGlass = glass.navbarEnabled
-                )
-                .border(.65.dp, Brush.verticalGradient(listOf(Color(0x86ffffff), Color(0x22ffffff))), ContinuousCapsule),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(Modifier.weight(1f, fill = false).clickable { detail = current }.padding(start = 3.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                coil3.compose.AsyncImage(
-                    model = R.drawable.cat_announcer,
-                    imageLoader = IconFeed.images(LocalContext.current),
-                    contentDescription = null,
-                    modifier = Modifier.size(39.dp, 34.dp)
-                )
-                val style = LocalTextStyle.current.copy(
-                    color = Color(0xfffffaf4), fontSize = 13.sp, lineHeight = 19.sp,
-                    letterSpacing = .35.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                    shadow = androidx.compose.ui.graphics.Shadow(Color(0xa6000000), Offset(0f, 1f), 4f)
-                )
-                val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-                val layouts = remember(items, measurer, style) {
-                    items.map { measurer.measure(androidx.compose.ui.text.AnnotatedString(
-                        it.title.lines().joinToString(" ") { part -> part.trim() }
-                    ), style = style, softWrap = false) }
-                }
-                val density = androidx.compose.ui.platform.LocalDensity.current
-                val gap = with(density) { 22.dp.toPx() }
-                val step = remember(layouts, gap) { layouts.map { it.size.width + gap } }
-                val cycle = step.sum()
-                var offset by remember(step) { mutableFloatStateOf(0f) }
-                val viewport = with(density) { (layouts.maxOf { it.size.width } + 24.dp.toPx()).toDp() }
-                val height = with(density) { layouts.maxOf { it.size.height }.toDp() + 4.dp }
-                var windowWidth by remember { mutableIntStateOf(0) }
-                var running by remember { mutableStateOf(false) }
-                LifecycleResumeEffect(Unit) {
-                    running = true
-                    onPauseOrDispose { running = false }
-                }
-                LaunchedEffect(items, step, detail, windowWidth, running) {
-                    if (!running || detail != null || windowWidth == 0) return@LaunchedEffect
-                    var previous = withFrameNanos { it }
-                    while (true) {
-                        withFrameNanos { now ->
-                            offset = (offset + (now - previous).coerceAtMost(80_000_000L) * 34f * density.density / 1e9f) % cycle
-                            previous = now
-                            var center = (offset + windowWidth / 2f) % cycle
-                            for (n in step.indices) {
-                                if (center < step[n]) {
-                                    if (index != n) index = n
-                                    break
-                                }
-                                center -= step[n]
-                            }
-                        }
+    val lightInk = LocalContentColor.current.luminance() > .5f
+    val ink = if (lightInk) Color(0xFFF9F7F3) else LocalContentColor.current
+    val shade = if (lightInk) Color.Black.copy(alpha = .78f) else Color.White.copy(alpha = .55f)
+    val fade = 12.dp
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val pan = remember(items) { Animatable(0f) }
+    Row(
+        Modifier.widthIn(max = 212.dp).heightIn(min = 34.dp)
+            .clickable(interactionSource = null, indication = null) { detail = current },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_bulletin), null, Modifier.size(16.dp).drawWithContent {
+            drawContent()
+            // Share the marquee clock so the wave also stops when the banner is paused.
+            val pulse = (1f - cos(2f * PI.toFloat() * pan.value / 74.dp.toPx())) * .5f
+            val radius = (4f + pulse * .65f).dp.toPx()
+            drawArc(ink, -39f, 78f, false,
+                topLeft = Offset(size.width - 3.dp.toPx(), center.y - radius),
+                size = Size(radius * 2, radius * 2), alpha = .25f + pulse * .65f,
+                style = Stroke(1.1.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+        }, tint = ink)
+        val style = LocalTextStyle.current.copy(
+            color = ink, fontSize = 13.sp, lineHeight = 19.sp,
+            letterSpacing = .35.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+            shadow = androidx.compose.ui.graphics.Shadow(shade, Offset(0f, .7f * density.density), 2.2f * density.density)
+        )
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val layouts = remember(items, measurer, style) {
+            items.map { measurer.measure(androidx.compose.ui.text.AnnotatedString(
+                it.title.lines().joinToString(" ") { part -> part.trim() }
+            ), style = style, softWrap = false) }
+        }
+        val height = with(density) { layouts.maxOf { it.size.height }.toDp() + 4.dp }
+        var windowWidth by remember { mutableIntStateOf(0) }
+        var running by remember { mutableStateOf(false) }
+        LifecycleResumeEffect(Unit) {
+            running = true
+            onPauseOrDispose { running = false }
+        }
+        val steps = remember(layouts, windowWidth, density) {
+            layouts.map { max(windowWidth.toFloat(), it.size.width + 36f * density.density) }
+        }
+        LaunchedEffect(steps, detail, running, model.centerOpen) {
+            if (!running || detail != null || windowWidth == 0 || model.centerOpen) return@LaunchedEffect
+            val motion = coroutineContext[MotionDurationScale]?.scaleFactor != 0f
+            while (true) {
+                if (motion) {
+                    // Keep even a single short headline moving, with the next copy entering at the right edge.
+                    val distance = steps[index]
+                    val duration = ((distance - pan.value) * 1000f / (24.65f * density.density)).roundToInt()
+                    pan.animateTo(distance, tween(duration.coerceAtLeast(1), easing = LinearEasing)) {
+                        if (value >= layouts[index].size.width + with(density) { fade.toPx() }) active = (index + 1) % items.size
                     }
+                } else {
+                    pan.snapTo(0f)
+                    delay(items[index].seconds * 1000L)
                 }
-                Canvas(Modifier.weight(1f, fill = false).padding(horizontal = 4.dp)
-                    .width(if (items.size == 1) viewport else 200.dp).height(height)
-                    .onSizeChanged { windowWidth = it.width }
-                    .semantics { contentDescription = current.title }
-                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {
-                    var x = -offset
-                    while (x < size.width) {
-                        layouts.forEachIndexed { n, layout ->
-                            if (x + layout.size.width > 0 && x < size.width) {
-                                drawText(layout, topLeft = Offset(x, (size.height - layout.size.height) / 2f))
-                            }
-                            x += step[n]
-                        }
-                    }
-                    val edge = min(14.dp.toPx(), size.width * .22f)
-                    val clear = Color.Transparent
-                    val solid = Color.White
-                    drawRect(Brush.horizontalGradient(listOf(clear, solid), 0f, edge),
-                        size = Size(edge, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
-                    drawRect(Brush.horizontalGradient(listOf(solid, clear), size.width - edge, size.width),
-                        topLeft = Offset(size.width - edge, 0f), size = Size(edge, size.height),
-                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
-                }
-            }
-            Box(Modifier.size(33.dp).clickable(onClickLabel = stringResource(R.string.event_mute)) {
-                model.options(true, model.enabled, today = true, item = current)
-            }, contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(17.dp)) {
-                    drawCircle(Color(0x20ffffff))
-                    val r = 3.dp.toPx()
-                    for (sign in listOf(-1f, 1f)) {
-                        val arm = Offset(r, r * sign)
-                        drawLine(Color(0xdfffffff), center - arm, center + arm, 1.25.dp.toPx(), StrokeCap.Round)
-                    }
-                }
+                index = (index + 1) % items.size
+                active = index
+                pan.snapTo(0f)
             }
         }
+        Canvas(Modifier.weight(1f, fill = false).padding(horizontal = 4.dp)
+            .width((capsuleWidth - 24.dp).coerceIn(86.dp, 188.dp)).height(height)
+            .onSizeChanged { windowWidth = it.width }
+            .semantics { contentDescription = current.title }
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {
+            val edge = min(fade.toPx(), size.width * .22f)
+            fun drawHeadline(n: Int, x: Float) {
+                val layout = layouts[n]
+                drawText(layout, topLeft = Offset(x, (size.height - layout.size.height) / 2f))
+            }
+            val x = edge - pan.value
+            drawHeadline(index, x)
+            if (x + steps[index] < size.width) drawHeadline((index + 1) % items.size, x + steps[index])
+            val mask = androidx.compose.ui.graphics.BlendMode.DstIn
+            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.White), 0f, edge),
+                size = Size(edge, size.height), blendMode = mask)
+            drawRect(Brush.horizontalGradient(listOf(Color.White, Color.Transparent), size.width - edge, size.width),
+                topLeft = Offset(size.width - edge, 0f), size = Size(edge, size.height), blendMode = mask)
+        }
     }
-
     detail?.let { item -> BulletinDialog(item) { model.read(item); detail = null } }
 }
 
 @Composable
 internal fun BulletinDialog(item: Bulletin, close: () -> Unit) {
     val model = LocalEvents.current ?: return
-    AlertDialog(onDismissRequest = close, title = { Text(item.icon + " " + item.title) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                item.image?.let {
-                    coil3.compose.AsyncImage(model = it, imageLoader = IconFeed.images(LocalContext.current),
-                        contentDescription = null, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp))
+    val tone = remember(item) {
+        val seed = HomeBackdrop.seedOf(HomeCanvas.poster) ?: HomeCanvas.surface.toArgb()
+        Color(HomeBackdrop.categoryColor(seed, true))
+    }
+    val accent = Color(0xFFFFD599)
+    val entrance = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var leaving by remember { mutableStateOf(false) }
+    fun finish(action: () -> Unit = {}) {
+        if (leaving) return
+        leaving = true
+        scope.launch {
+            entrance.animateTo(0f, tween(165))
+            close()
+            action()
+        }
+    }
+    Dialog(onDismissRequest = { finish() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        LaunchedEffect(view) {
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                val window = (view.parent as? DialogWindowProvider)?.window
+                if (window != null && window.windowManager.isCrossWindowBlurEnabled) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    window.attributes = window.attributes.apply { blurBehindRadius = 22 }
                 }
-                Text(item.body, Modifier.padding(top = 10.dp))
             }
-        }, confirmButton = { TextButton(close) { Text(stringResource(R.string.common_done)) } },
-        dismissButton = { TextButton({ model.options(true, model.enabled, today = true, item = item); close() }) { Text(stringResource(R.string.event_mute)) } })
+            entrance.animateTo(1f, spring(dampingRatio = .82f, stiffness = 440f))
+        }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) { finish() })
+            Column(
+                Modifier.widthIn(max = 560.dp).fillMaxWidth().statusBarsPadding()
+                    .graphicsLayer { translationY = (1f - entrance.value) * size.height }
+                    .background(Brush.verticalGradient(listOf(tone.copy(alpha = .96f), androidx.compose.ui.graphics.lerp(tone, Color.Black, .55f))), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .navigationBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp, 16.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    coil3.compose.AsyncImage(R.drawable.cat_announcer, null, imageLoader = IconFeed.images(LocalContext.current), modifier = Modifier.size(48.dp))
+                    Text(stringResource(R.string.event_heading), Modifier.padding(start = 8.dp), color = accent, style = MaterialTheme.typography.labelMedium)
+                }
+                Text(item.title, Modifier.padding(top = 10.dp), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                item.image?.let {
+                    coil3.compose.AsyncImage(it, null, imageLoader = IconFeed.images(LocalContext.current),
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(max = 240.dp))
+                }
+                if (item.body.isNotBlank()) Text(item.body, Modifier.padding(top = 10.dp), color = Color.White.copy(alpha = .82f), fontSize = 15.sp, lineHeight = 24.sp)
+                Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button({ finish { model.dismiss(item) } }, Modifier.weight(1f).heightIn(min = 46.dp),
+                        colors = ButtonDefaults.buttonColors(Color.White.copy(alpha = .11f), Color.White),
+                        contentPadding = PaddingValues(8.dp)) { Text(stringResource(R.string.event_mute)) }
+                    Button({ finish() }, Modifier.weight(1f).heightIn(min = 46.dp),
+                        colors = ButtonDefaults.buttonColors(Color.White, Color(0xFF191A1C)),
+                        contentPadding = PaddingValues(8.dp)) { Text(stringResource(R.string.event_ok)) }
+                }
+                TextButton({ finish { model.showCenter(true) } }, Modifier.align(Alignment.CenterHorizontally)) {
+                    Text(androidx.compose.ui.text.buildAnnotatedString {
+                        append(stringResource(R.string.event_switch_hint))
+                        pushStyle(androidx.compose.ui.text.SpanStyle(color = accent, fontWeight = FontWeight.Medium))
+                        append("  " + stringResource(R.string.tab_mine) + "  ›  " + stringResource(R.string.event_center))
+                        pop()
+                    }, color = Color.White.copy(alpha = .74f), fontSize = 12.sp)
+                }
+            }
+        }
+    }
 }
 
 @Composable
 internal fun EventCenter() {
     val model = LocalEvents.current ?: return
-    var open by remember { mutableStateOf(false) }
+    TextButton({ model.showCenter(true) }) { Text(stringResource(R.string.event_center)) }
+}
+
+@Composable
+private fun BulletinSettings(model: EventViewModel) {
     var selected by remember { mutableStateOf<Bulletin?>(null) }
     val title = stringResource(R.string.event_center)
-    TextButton({ open = true }) { Text(title) }
-    if (!open) return
     selected?.let { item -> BulletinDialog(item) { model.read(item); selected = null }; return }
-    AlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = {
+    AlertDialog(onDismissRequest = { model.showCenter(false) }, title = { Text(title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.event_bar), Modifier.weight(1f))
@@ -202,7 +252,7 @@ internal fun EventCenter() {
                 Text(item.icon + " " + item.title, Modifier.fillMaxWidth().clickable { selected = item }.padding(vertical = 16.dp))
             }
         }
-    }, confirmButton = { TextButton({ open = false }) { Text(stringResource(R.string.common_done)) } },
+    }, confirmButton = { TextButton({ model.showCenter(false) }) { Text(stringResource(R.string.common_done)) } },
         dismissButton = { TextButton({ model.tick(true) }, enabled = !model.busy) { Text(stringResource(R.string.event_refresh)) } })
 }
 
@@ -224,10 +274,18 @@ internal fun HolidayLayer() {
     val kind = model.live.holidayEffect() ?: return
     val period = if (kind == "fireworks") HolidayFireworks.PERIOD_SECONDS else HolidayMotion.PERIOD_SECONDS
     val context = LocalContext.current
-    val compact = remember(context) {
+    val limited = remember(context) {
         val memory = context.getSystemService(ActivityManager::class.java)
         memory == null || compactHoliday(memory.isLowRamDevice, memory.memoryClass, Runtime.getRuntime().availableProcessors())
     }
+    val compact = limited || androidx.compose.runtime.produceState(
+        com.github.avbox.osc.util.PlaybackPressure.constrained(), context
+    ) {
+        while (true) {
+            kotlinx.coroutines.delay(3000L)
+            value = com.github.avbox.osc.util.PlaybackPressure.constrained()
+        }
+    }.value
     val phase = if (compact) compactHolidayPhase(period) else {
         rememberInfiniteTransition(label = "holiday").animateFloat(0f, period.toFloat(),
             infiniteRepeatable(tween(period * 1000, easing = LinearEasing)), label = "cycle")

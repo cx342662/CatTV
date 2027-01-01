@@ -8,6 +8,17 @@ import org.junit.Test
 
 class MediaSourcesTest {
     @Test
+    fun redirectedDiscUsesFinalPathOrResponseTypeOnly() {
+        assertTrue(MediaSources.isoResponseHint("/signed/film.ISO", "application/octet-stream"))
+        assertTrue(MediaSources.isoResponseHint("/file", "application/x-iso9660-image; charset=binary"))
+        assertTrue(MediaSources.isoResponseHint(null, "video/x-iso; v=1"))
+        assertFalse(MediaSources.isoResponseHint("/clip.iso.mp4", "video/mp4"))
+        assertFalse(MediaSources.isoResponseHint("/episode", "text/html; charset=iso-8859-1"))
+        assertFalse(MediaSources.isoResponseHint("/live/index.m3u8", "application/vnd.apple.mpegurl"))
+        assertFalse(MediaSources.isoResponseHint(null, null))
+    }
+
+    @Test
     fun explicitFlvDoesNotBecomeHlsBecauseOfLivePath() {
         assertFalse(MediaSources.isHlsUri("https://cdn.example/live/room.flv?signature=abc"))
         assertEquals(C.TYPE_OTHER, MediaSources.inferContentType("https://cdn.example/live/room.flv", null))

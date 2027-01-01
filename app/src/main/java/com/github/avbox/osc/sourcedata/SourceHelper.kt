@@ -218,6 +218,20 @@ object SourceHelper {
     @JvmStatic
     fun appendJsonHeaders(headers: HashMap<String, String>?, rawHeaders: Any?) {
         if (headers == null || rawHeaders == null || rawHeaders === JSONObject.NULL) return
+        val pairs = when {
+            rawHeaders is org.json.JSONArray -> rawHeaders
+            rawHeaders is String && rawHeaders.trimStart().startsWith("[") ->
+                runCatching { org.json.JSONArray(rawHeaders) }.getOrNull()
+            else -> null
+        }
+        if (pairs != null) {
+            for (i in 0 until minOf(64, pairs.length())) {
+                val pair = pairs.optJSONArray(i) ?: continue
+                if (pair.length() != 2) continue
+                putPlayHeader(headers, pair.opt(0) as? String ?: continue, pair.opt(1) as? String ?: continue)
+            }
+            return
+        }
         val json = when (rawHeaders) {
             is JSONObject -> rawHeaders
             is String -> runCatching { JSONObject(rawHeaders.trim()) }.getOrNull() ?: return

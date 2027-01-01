@@ -560,6 +560,7 @@
     <string name="player_play_url_empty">获取播放地址为空</string>
     <string name="player_iso_unsupported">ISO 格式的蓝光原盘无法播放</string>
     <string name="player_iso_music_unsupported">ISO 蓝光原盘不支持音乐模式</string>
+    <string name="player_iso_range_unsupported">当前线路不支持 ISO 分段读取，请切换线路或下载后播放</string>
     <string name="player_source_invalid">该线路返回的资源不完整</string>
     <string name="player_iso_cast_unsupported">ISO 格式的蓝光原盘不支持投屏</string>
     <string name="player_iso_bandwidth_low">网盘限速，带宽不足</string>

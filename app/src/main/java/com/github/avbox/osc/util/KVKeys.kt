@@ -32,6 +32,7 @@ object KVKeys {
     const val EXO_PCM_ONLY = "exo_output_pcm_only"
     const val EXO_SEAMLESS_FRAMERATE = "exo_seamless_framerate"
     const val EXO_UHD_RECOVERY = "exo_uhd_recovery"
+    const val LINE_METRICS = "playback_line_metrics_v1"
     const val SMART_BUFFER = "exo_smart_buffer"
     const val HDR_MODE = "exo_hdr_mode"
     const val PLAY_TUNNEL = "play_tunnel"

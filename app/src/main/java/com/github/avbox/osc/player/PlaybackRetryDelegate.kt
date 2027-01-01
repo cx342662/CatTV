@@ -59,6 +59,7 @@ class PlaybackRetryDelegate(private val host: Host) {
 
         fun resolverConsumeFoundUrl()
 
+        fun lineFailed() {}
         fun play(reset: Boolean)
 
         fun playUrl(url: String, headers: HashMap<String, String>?)
@@ -505,7 +506,9 @@ class PlaybackRetryDelegate(private val host: Host) {
         if (!currentFlag.isNullOrEmpty()) {
             host.updateAttemptState { it.withTriedLine(currentFlag) }
         }
-        val next = EpisodeMatcher.nextRetryLine(vod, currentSeries, host.attemptState().triedLineFlags)
+        host.lineFailed()
+        val scores = RouteLearning.scores(vod.sourceKey, EpisodeMatcher.lineFlagsInDisplayOrder(vod))
+        val next = EpisodeMatcher.nextRetryLine(vod, currentSeries, host.attemptState().triedLineFlags, scores)
         val view = host.view()
         if (next == null) {
             AppLog.i("echo-autoRetry all lines exhausted")

@@ -4,6 +4,7 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.player.core.RetryPolicy.Transport
 
 internal fun playbackFailureHint(code: String?, track: Int, transport: Transport): Int {
+    if (code == "ISO_RANGE_UNSUPPORTED") return R.string.player_iso_range_unsupported
     return when (transport) {
         Transport.DNS -> R.string.playback_dns
         Transport.TLS -> R.string.playback_tls

@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -326,7 +327,10 @@ internal fun PlayControls(section: Int) {
                 checked = config.smartBuffer, onCheckedChange = { PlaybackSettingsState.smartBuffer = it })
         }
     }
-    if (section == 3 || section == -1) AdvancedPlaybackSettings()
+    if (section == 3 || section == -1) {
+        AdvancedPlaybackSettings()
+        PlaybackDiagnosticsExport()
+    }
     if (section == 5 || section == -1) SettingsGroup(title = "音轨") {
                 SettingsCard(SettingsCardPosition.MIDDLE) {
                     SettingsSwitchRow(
@@ -507,5 +511,69 @@ internal fun PlayControls(section: Int) {
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun PlaybackDiagnosticsExport() {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    fun save(uri: android.net.Uri?) {
+        if (saving) return
+        saving = true
+        scope.launch {
+            try {
+                val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        val config = PlaybackSettingsState.config
+                        val report = buildString {
+                            appendLine("CatTV ${com.github.avbox.osc.BuildConfig.VERSION_NAME} / Android API ${android.os.Build.VERSION.SDK_INT}")
+                            appendLine("内核设置 ${config.playType}  智能缓冲 ${config.smartBuffer}  自动换线 ${config.autoSwitchLine}")
+                            appendLine("最近 12 条播放事件（本次运行）")
+                            appendLine(com.github.avbox.osc.player.PlaybackReport.text().ifBlank { "暂无记录" })
+                        }
+                        savePlaybackReport(context.contentResolver, uri, report)
+                    }.isSuccess
+                }
+                val message = if (!ok) "保存失败，请检查可用空间" else if (uri == null) "已保存至下载目录" else "诊断已保存"
+                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+            } finally {
+                saving = false
+            }
+        }
+    }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri -> if (uri != null) save(uri) }
+    SettingsGroup(title = "播放故障诊断") {
+        SettingsCard(SettingsCardPosition.SINGLE) {
+            SettingsRow(title = "导出脱敏诊断", valueText = if (saving) "保存中" else "保存 TXT", onClick = {
+                if (android.os.Build.VERSION.SDK_INT >= 29) save(null) else launcher.launch("CatTV-playback.txt")
+            })
+        }
+    }
+}
+
+private fun savePlaybackReport(resolver: android.content.ContentResolver, chosen: android.net.Uri?, report: String) {
+    if (chosen != null) {
+        requireNotNull(resolver.openOutputStream(chosen, "wt")).bufferedWriter().use { it.write(report) }
+        return
+    }
+    check(android.os.Build.VERSION.SDK_INT >= 29)
+    val values = android.content.ContentValues().apply {
+        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "CatTV-playback-${System.currentTimeMillis()}.txt")
+        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+        put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+    }
+    val uri = requireNotNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+    try {
+        requireNotNull(resolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(report) }
+        values.clear()
+        values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+        check(resolver.update(uri,values,null,null) == 1)
+    } catch (error: Exception) {
+        resolver.delete(uri,null,null)
+        throw error
     }
 }

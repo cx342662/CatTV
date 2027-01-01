@@ -11,7 +11,15 @@ internal class NetworkSpeed(private val clock: () -> Long = SystemClock::elapsed
 
     override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
 
-    override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+    @Volatile var isoResponse = false
+        private set
+
+    override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {
+        if (!isNetwork || dataSpec.position != 0L || isoResponse) return
+        val mime = source.responseHeaders.entries.firstOrNull { it.key.equals("Content-Type", true) }
+            ?.value?.firstOrNull()
+        if (MediaSources.isoResponseHint(source.uri?.path, mime)) isoResponse = true
+    }
 
     override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
 

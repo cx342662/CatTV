@@ -14,12 +14,33 @@ internal class StreamBudget {
     @Volatile private var segmented = false
     @Volatile private var peer = false
     @Volatile var stalls = 0
+    @Volatile private var opening = false
+    @Volatile private var standardVideo = false
+
+    fun videoFormat(rate: Int, width: Int, height: Int) {
+        standardVideo = width in 1..1920 && height in 1..1080
+        bitrate = rate
+    }
+
+    fun ready() { opening = false }
+
+    // Only accelerate initial HTTP VOD on a healthy link. A seek or a
+    // rebuffer after READY must go back through Media3's normal policy.
+    fun canStartEarly(profile: AdaptiveBufferProfile, estimate: Long, bufferedUs: Long,
+                      speed: Float, rebuffering: Boolean): Boolean {
+        if (!opening || !standardVideo || rebuffering || stalls != 0 || speed != 1f || profile.startMs > 500) return false
+        val rate = bitrate
+        return rate in 1..8_000_000 && estimate >= 3L * (rate + 512_000) &&
+            bufferedUs >= (profile.startMs - 140L) * 1000L
+    }
 
     fun reset(path: String, isLive: Boolean) {
         bitrate = -1
         stalls = 0
         live = isLive
         val clean = path.substringBefore('?').substringBefore('#').lowercase()
+        standardVideo = false
+        opening = !isLive && (clean.startsWith("https://") || clean.startsWith("http://"))
         segmented = clean.endsWith(".m3u8") || clean.endsWith(".mpd")
         peer = clean.startsWith("p2p://") || clean.startsWith("p3p://")
     }
@@ -37,7 +58,7 @@ internal class StreamBudget {
     }
 }
 
-// Only cap speculative loading. Media3 retains startup, allocator and rebuffer decisions.
+// Preserve Media3 allocator and rebuffer decisions.
 internal class BudgetLoadControl(
     private val base: LoadControl,
     private val profile: AdaptiveBufferProfile,
@@ -55,7 +76,12 @@ internal class BudgetLoadControl(
     override fun getAllocator(playerId: PlayerId) = base.getAllocator(playerId)
     override fun getBackBufferDurationUs(playerId: PlayerId) = base.getBackBufferDurationUs(playerId)
     override fun retainBackBufferFromKeyframe(playerId: PlayerId) = base.retainBackBufferFromKeyframe(playerId)
-    override fun shouldStartPlayback(parameters: LoadControl.Parameters) = base.shouldStartPlayback(parameters)
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters) =
+        base.shouldStartPlayback(parameters) ||
+            (parameters.bufferedDurationUs >= 260_000L &&
+                stream.canStartEarly(profile, bandwidth.bitrateEstimate, parameters.bufferedDurationUs,
+                    parameters.playbackSpeed, parameters.rebuffering) &&
+                !com.github.avbox.osc.util.PlaybackPressure.constrained())
     override fun shouldContinuePreloading(playerId: PlayerId, timeline: Timeline,
                                           mediaPeriodId: MediaSource.MediaPeriodId, bufferedDurationUs: Long) =
         !com.github.avbox.osc.util.PlaybackPressure.constrained() &&

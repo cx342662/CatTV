@@ -1,6 +1,9 @@
 <resources>
     <string name="event_center">Announcements</string>
-    <string name="event_mute">Mute today</string>
+    <string name="event_mute">Hide this notice</string>
+    <string name="event_ok">Got it</string>
+    <string name="event_switch_hint">Effects and notices in</string>
+    <string name="event_heading">CatTV · Announcement</string>
     <string name="event_bar">Home notices</string>
     <string name="event_fx">Holiday effects</string>
     <string name="event_fx_hint">Turns back on with the next holiday effect announcement.</string>

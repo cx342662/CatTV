@@ -30,6 +30,8 @@ import com.github.avbox.osc.ui.components.isRatingNote
 import com.github.avbox.osc.util.RatingDisplaySettings
 import java.util.Locale
 
+internal val DetailRatingGold = Color(0xFFFFC647)
+
 private val typeSeparators = Regex("[,，、/|;；]+")
 private val mediaTags = listOf(
     Regex("""(?i)(?<![a-z0-9.])\d+(?:\.\d+)?\s*[GM]i?B(?![a-z0-9])"""),
@@ -98,7 +100,7 @@ internal fun DetailMetadata(
         ) {
             if (score != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Icon(painterResource(R.drawable.ic_tab_collect_filled), null, Modifier.size(13.dp), tint = Color(0xFFFFC647))
+                    Icon(painterResource(R.drawable.ic_tab_collect_filled), null, Modifier.size(13.dp), tint = DetailRatingGold)
                     DetailField(String.format(Locale.ROOT, "%.1f", score), ink)
                 }
             }

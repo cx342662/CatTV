@@ -79,15 +79,25 @@ internal class AudioRecovery {
             mime == format.sampleMimeType && format.drmInitData == null && format.cryptoType == C.CRYPTO_TYPE_NONE && supports()
         } == true
 
+    // Do not try an over-limit hardware path first when an installed audio
+    // renderer explicitly supports the clear multi-channel stream.
+    internal fun preferExtension(format: Format, primarySupport: Int, supported: () -> Boolean): Boolean {
+        if (format.drmInitData != null || format.cryptoType != C.CRYPTO_TYPE_NONE) return false
+        if (extensionMime == format.sampleMimeType && extensionMime != null) return supported()
+        return primarySupport == C.FORMAT_EXCEEDS_CAPABILITIES && format.channelCount > 2 &&
+            format.sampleMimeType?.let { MimeTypes.isAudio(it) && it != MimeTypes.AUDIO_RAW } == true && supported()
+    }
+
     fun withFallback(primary: Renderer, extension: Renderer): Renderer = object : ForwardingRenderer(primary) {
         private val original = primary.capabilities
         private val routed = object : RendererCapabilities by original {
             override fun supportsFormat(format: Format): Int {
-                val useExtension = routeToExtension(format) {
+                val primarySupport = original.supportsFormat(format)
+                val useExtension = preferExtension(format, RendererCapabilities.getFormatSupport(primarySupport)) {
                     RendererCapabilities.getFormatSupport(extension.capabilities.supportsFormat(format)) == C.FORMAT_HANDLED
                 }
                 return if (useExtension) RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
-                else original.supportsFormat(format)
+                else primarySupport
             }
         }
         override fun getCapabilities(): RendererCapabilities = routed

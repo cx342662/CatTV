@@ -1130,7 +1130,13 @@ class DetailViewModel : ViewModel(), TmdbPosterCache {
                 val selection = keep?.takeIf { keepFlag != null && !info.seriesMap?.get(keepFlag).isNullOrEmpty() }
                     ?: record
                 val flag = selection?.playFlag?.takeIf { !info.seriesMap?.get(it).isNullOrEmpty() }
-                    ?: info.seriesMap?.entries?.firstOrNull { it.value.isNotEmpty() }?.key
+                    ?: run {
+                        val flags = EpisodeMatcher.lineFlagsInDisplayOrder(info).filter { !info.seriesMap?.get(it).isNullOrEmpty() }
+                        val scores = if (pendingRemote == null && selection == null)
+                            com.github.avbox.osc.player.RouteLearning.scores(info.sourceKey, flags) else emptyMap()
+                        flags.maxByOrNull { scores[it] ?: 0 }
+                            ?: info.seriesMap?.entries?.firstOrNull { it.value.isNotEmpty() }?.key
+                    }
                 info = info.copy(
                     playFlag = flag, playerCfg = record?.playerCfg.orEmpty(),
                     reverseSort = selection?.reverseSort == true,

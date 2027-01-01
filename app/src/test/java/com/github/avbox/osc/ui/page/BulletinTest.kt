@@ -28,8 +28,26 @@ class BulletinTest {
         val updated = notice.copy(title = "B")
         val items = listOf(notice, updated)
         assertEquals(listOf(updated), next.visibleNotices(items))
+        val republished = notice.copy(noticePush = 42)
+        assertEquals(listOf(republished), next.visibleNotices(listOf(notice, republished)))
         next.options(true, true)
         assertEquals(2, next.visibleNotices(items).size)
+    }
+
+    @Test fun dismissalSurvivesRestartButNotAnotherPush() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val raw = """{"items":[{"id":"a","title":"A","noticePush":100,"end":9999999999}]}"""
+        val first = decodeBulletins(raw, 330).single()
+        val second = decodeBulletins(raw.replace("100", "101"), 330).single()
+        val model = EventViewModel(app)
+        model.dismiss(first)
+        val restarted = EventViewModel(app)
+        assertTrue(restarted.visibleNotices(listOf(first)).isEmpty())
+        assertEquals(listOf(second), restarted.visibleNotices(listOf(first, second)))
+        restarted.options(false, true)
+        assertTrue(restarted.visibleNotices(listOf(second)).isEmpty())
+        restarted.options(true, false)
+        assertEquals(listOf(second), restarted.visibleNotices(listOf(first, second)))
     }
 
     @Test fun sameSiteSurvivesBackgroundRefresh() {

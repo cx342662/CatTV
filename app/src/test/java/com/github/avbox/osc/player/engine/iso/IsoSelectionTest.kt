@@ -68,6 +68,21 @@ class IsoSelectionTest {
     }
 
     @Test
+    fun jumpAcrossClipsWithoutClpiWaitsForMountedWindow() {
+        val clips = (1..3).map { target("0000$it.m2ts", it * 192L, 192L).copy(durationMs = 12000L) }
+        IsoPlaylistState.update(IsoSelection(clips, "00001.mpls", 36000L))
+        try {
+            assertNull(IsoPlaylistState.mountedWindow(16694L, 1))
+            assertEquals(1 to 4694L, IsoPlaylistState.mountedWindow(16694L, 3))
+            assertEquals(2 to 0L, IsoPlaylistState.mountedWindow(24000L, 3))
+            assertEquals(0 to 3500L, IsoPlaylistState.mountedWindow(3500L, 3))
+            assertNull(IsoPlaylistState.mountedWindow(36000L, 3))
+        } finally {
+            IsoPlaylistState.reset()
+        }
+    }
+
+    @Test
     fun chapterWindowsRespectResumeOffsetAndBoundaries() {
         val segments = listOf(
             target("00001.m2ts", 0L, 192L).copy(durationMs = 500L),

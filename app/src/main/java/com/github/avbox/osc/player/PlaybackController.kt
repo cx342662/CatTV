@@ -423,6 +423,7 @@ class PlaybackController {
             resolver.consumeFoundUrl()
         }
 
+        override fun lineFailed() = routeAttempt.finish(false)
         override fun play(reset: Boolean) {
             this@PlaybackController.play(reset)
         }
@@ -674,6 +675,14 @@ class PlaybackController {
         if (recoveryJob?.isActive == true || st.switchStopPending) return
         if (retryOriginalPlaylist()) return
         rememberErrorHttpStatus()
+        val stage = when {
+            st.lastFailureHint == R.string.playback_audio_decode || st.lastFailureHint == R.string.playback_audio_output ->
+                PlaybackReport.Stage.AUDIO
+            st.lastFailureHint == R.string.playback_video_decode || isLastErrorExceedsDecodeCapability() ->
+                PlaybackReport.Stage.DECODE
+            else -> PlaybackReport.Stage.PLAYER
+        }
+        routeAttempt.failed(stage, st.lastHttpStatus, st.userPickedLine)
         if (isPlaybackStarted()) {
             val failed = view?.mediaPlayer()
             if (failed is ExoPlayer && isSameStartedContent()) {
@@ -852,10 +861,12 @@ class PlaybackController {
     }
 
     fun handleResolvePlayUrlTimeout() {
+        if (!st.castPrepareOnly && !st.switchStopPending) routeAttempt.failed(PlaybackReport.Stage.TIMEOUT, 0, st.userPickedLine)
         scope.launch { retry.handleResolvePlayUrlTimeout() }
     }
 
     fun handleResolvePlayUrlFailed(err: String) {
+        if (!st.castPrepareOnly && !st.switchStopPending) routeAttempt.failed(PlaybackReport.Stage.RESOLVE, 0, st.userPickedLine)
         scope.launch { retry.handleResolvePlayUrlFailed(err) }
     }
 
@@ -1190,7 +1201,10 @@ class PlaybackController {
 
     })
 
+    internal val routeAttempt = RouteAttempt()
+
     fun play(reset: Boolean) {
+        if (!st.castPrepareOnly) routeAttempt.begin(vod?.sourceKey, vod?.playFlag)
         clearCastAbort()
         if (reset) st = st.copy(retryPosition = null)
         starter.play(reset)
