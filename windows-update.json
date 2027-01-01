@@ -1,7 +1,7 @@
 {
   "app": "CatTV.Windows",
-  "version": "1.4.3",
-  "page": "https://github.com/cx342662/CatTV/releases/tag/windows-v1.4.3",
-  "package": "https://github.com/cx342662/CatTV/releases/download/windows-v1.4.3/CatTV-Windows-1.4.3.msi",
-  "sha256": "5e828a6536306d24957c43cd638072ea12bac88fdb9a3c83a45e59478064291e"
+  "version": "1.4.4",
+  "page": "https://github.com/cx342662/CatTV/releases/tag/windows-v1.4.4",
+  "package": "https://github.com/cx342662/CatTV/releases/download/windows-v1.4.4/CatTV-Windows-1.4.4.msi",
+  "sha256": "e573bac4fdc5554dbefe98889f865088d80100b85bfb03bd14c6293991f8fe2c"
 }
